@@ -123,7 +123,21 @@ export type LaunchStep = typeof LaunchStepSchema.Type;
  */
 export const LAUNCHED_SOURCE = "conduit.launch";
 
-/** One repository's checkout in a planned launch, on the intent's new branch. */
+/**
+ * A checkout's branch: one the intent creates, which only its creation marker lets an undo
+ * delete, or one that already exists, which no undo deletes.
+ */
+export const BranchPlanSchema = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal("create"),
+		name: Schema.String,
+		creationMarker: Schema.String,
+	}),
+	Schema.Struct({ kind: Schema.Literal("reuse"), name: Schema.String }),
+]);
+export type BranchPlan = typeof BranchPlanSchema.Type;
+
+/** One repository's checkout in a planned launch. */
 export const PlannedCheckoutSchema = Schema.Struct({
 	/** The real path of the first project folder in this repository; Git runs here. */
 	folder: Schema.String,
@@ -133,6 +147,8 @@ export const PlannedCheckoutSchema = Schema.Struct({
 	base: Schema.String,
 	/** `base`'s local commit when planned; with `fromOrigin`, its fetched upstream replaces it. */
 	head: Schema.String,
+	/** Absent, as every launch plans it: create the intent's `branchName` with its `creationMarker`. */
+	branch: Schema.optionalKey(BranchPlanSchema),
 });
 export type PlannedCheckout = typeof PlannedCheckoutSchema.Type;
 
@@ -155,7 +171,7 @@ export const WorkspaceIntentSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("existing"), directory: Schema.String }),
 	/** A No-project session runs in a new folder of its own. */
 	Schema.Struct({ kind: Schema.Literal("scratch"), directory: Schema.String }),
-	/** The session runs in the project folder's new checkout, on a new branch in every Git project folder. */
+	/** The session runs in the project folder's new checkout, on its planned branch in every Git project folder. */
 	Schema.Struct({
 		kind: Schema.Literal("new-worktree"),
 		directory: Schema.String,

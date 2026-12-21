@@ -24,6 +24,8 @@ export interface CreatedWorktrees {
 	readonly worktrees: Readonly<Record<string, string>>;
 	/** Checkout roots and original refs, retained by the canonical launch event. */
 	readonly ownership: readonly SessionWorktreeOwnership[];
+	/** The plan these were made from; `rollback` undoes by it. */
+	readonly intent: WorktreeIntent;
 }
 
 export type LaunchStepReport = (
@@ -147,7 +149,7 @@ export interface WorktreeService {
 		/** Start from each base branch's fetched upstream commit instead of the local one. */
 		fromOrigin?: boolean,
 	) => Effect.Effect<CreatedWorktrees, WorktreeCreationError>;
-	/** Undo an uncommitted launch; this is not the session deletion policy. */
+	/** Undo an uncommitted launch by its intent, as `undo` does; this is not the session deletion policy. */
 	readonly rollback: (
 		created: CreatedWorktrees,
 	) => Effect.Effect<void, WorktreeCreationError>;
@@ -160,7 +162,9 @@ export interface WorktreeService {
 	) => Effect.Effect<void, WorktreeCreationError>;
 	/** At startup: rolls back each held launch no session `owns`, then forgets them all. */
 	readonly recoverHeld: <E, R>(
-		owns: (created: CreatedWorktrees) => Effect.Effect<boolean, E, R>,
+		owns: (
+			created: Pick<CreatedWorktrees, "worktrees">,
+		) => Effect.Effect<boolean, E, R>,
 	) => Effect.Effect<void, never, R>;
 }
 

@@ -111,7 +111,7 @@ const launchOf = (harness: ProcessHarness, sessionId: string) =>
 			.map((event) => String(event["type"])),
 		directory: db
 			.prepare(
-				"SELECT json_extract(data, '$.intent.directory') AS directory FROM events WHERE session_id = ? AND type = 'session.launch_reserved' ORDER BY sequence DESC LIMIT 1",
+				"SELECT json_extract(data, '$.intent.directory') AS directory FROM events WHERE session_id = ? AND type = 'session.workspace_reserved' ORDER BY sequence DESC LIMIT 1",
 			)
 			.get(sessionId)?.["directory"],
 	}));
@@ -274,7 +274,7 @@ test("a new worktree send shows its preparing session on every client at once, s
 		launch_kind: "new-worktree",
 		launch_ready_at: null,
 	});
-	expect(preparing.events).toContain("session.launch_reserved");
+	expect(preparing.events).toContain("session.workspace_reserved");
 	expect(preparing.events).not.toContain("session.launch_ready");
 	const directory = String(preparing.directory);
 	expect(directory).not.toBe(harness.projectDir);

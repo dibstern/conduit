@@ -34,6 +34,7 @@ import {
 } from "effect";
 import { SCRATCH_FOLDER } from "../../../contracts/scratch-project.js";
 import type {
+	BranchPlan,
 	PlannedCheckout,
 	SessionWorktreeOwnership,
 	WorktreeIntent,
@@ -388,13 +389,65 @@ const removeEach = <A>(
 		Effect.uninterruptible,
 	);
 
-/** Claims the checkout's directory, then creates its branch with the intent's creation marker. */
+/** The checkout's planned branch; absent, as every launch plans it, the intent's branch to create. */
+const checkoutBranch = (
+	intent: WorktreeIntent,
+	checkout: PlannedCheckout,
+): BranchPlan =>
+	checkout.branch ?? {
+		kind: "create",
+		name: intent.branchName,
+		creationMarker: intent.creationMarker,
+	};
+
+/** Creates a planned branch at the checkout's head, its creation marker its first reflog entry. */
+const createBranch = (
+	git: Git,
+	checkout: PlannedCheckout,
+	branch: BranchPlan & { readonly kind: "create" },
+) =>
+	// An empty expected old ref creates only when absent. Its reflog marker
+	// proves ownership if Git writes the ref before failure or timeout.
+	git(checkout.folder, [
+		"update-ref",
+		"--create-reflog",
+		"-m",
+		branch.creationMarker,
+		`refs/heads/${branch.name}`,
+		checkout.head,
+		"",
+	]).pipe(
+		Effect.catch((failure) =>
+			Effect.gen(function* () {
+				const [latest] = yield* branchReflog(git, checkout.folder, branch.name);
+				if (latest?.message === branch.creationMarker) return yield* failure;
+				const branches = yield* git(checkout.folder, [
+					"for-each-ref",
+					"--format=%(refname:lstrip=2)",
+					"refs/heads",
+				]);
+				return yield* branchConflicts(
+					new Set(branches.split("\n")),
+					branch.name,
+				)
+					? new WorktreeCreationError({
+							path: checkout.folder,
+							reason: "branch-exists",
+							message: `Worktree branch already exists: ${branch.name}`,
+						})
+					: failure;
+			}),
+		),
+	);
+
+/** Claims the checkout's directory, then creates its branch if the intent plans one. */
 const claimCheckout = (
 	git: Git,
 	intent: WorktreeIntent,
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
+		const branch = checkoutBranch(intent, checkout);
 		yield* filesystem(dirname(checkout.path), () =>
 			mkdir(dirname(checkout.path), { recursive: true }),
 		);
@@ -410,43 +463,7 @@ const claimCheckout = (
 						: `Could not create worktree directory: ${String(cause)}`,
 				}),
 		});
-		// An empty expected old ref creates only when absent. Its reflog marker
-		// proves ownership if Git writes the ref before failure or timeout.
-		yield* git(checkout.folder, [
-			"update-ref",
-			"--create-reflog",
-			"-m",
-			intent.creationMarker,
-			`refs/heads/${intent.branchName}`,
-			checkout.head,
-			"",
-		]).pipe(
-			Effect.catch((failure) =>
-				Effect.gen(function* () {
-					const [latest] = yield* branchReflog(
-						git,
-						checkout.folder,
-						intent.branchName,
-					);
-					if (latest?.message === intent.creationMarker) return yield* failure;
-					const branches = yield* git(checkout.folder, [
-						"for-each-ref",
-						"--format=%(refname:lstrip=2)",
-						"refs/heads",
-					]);
-					return yield* branchConflicts(
-						new Set(branches.split("\n")),
-						intent.branchName,
-					)
-						? new WorktreeCreationError({
-								path: checkout.folder,
-								reason: "branch-exists",
-								message: `Worktree branch already exists: ${intent.branchName}`,
-							})
-						: failure;
-				}),
-			),
-		);
+		if (branch.kind === "create") yield* createBranch(git, checkout, branch);
 	});
 
 /**
@@ -489,13 +506,14 @@ const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 /**
  * Git's worktree fields at a checkout's path if the path is this launch's, and
  * the branch's newest reflog entry. Only the launch that won the path's mkdir
- * writes the branch, so while the branch exists without the intent's creation
- * marker the path is a concurrent creator's, and nothing Git lists there is
- * this launch's. Commits since push the marker back; they cannot remove it.
+ * writes a created branch, so while it exists without its creation marker the
+ * path is a concurrent creator's, and nothing Git lists there is this launch's.
+ * Commits since push the marker back; they cannot remove it. A reused branch
+ * proves nothing, so its path is taken as this launch's.
  */
 const claimedRegistration = (
 	git: Git,
-	intent: WorktreeIntent,
+	branch: BranchPlan,
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
@@ -506,16 +524,17 @@ const claimedRegistration = (
 			"--porcelain",
 			"-z",
 		]);
-		const ref = `refs/heads/${intent.branchName}`;
-		const reflog = yield* branchReflog(git, checkout.folder, intent.branchName);
+		const ref = `refs/heads/${branch.name}`;
+		const reflog = yield* branchReflog(git, checkout.folder, branch.name);
 		const refs = yield* git(checkout.folder, [
 			"for-each-ref",
 			"--format=%(refname)",
 			ref,
 		]);
 		const claimed =
+			branch.kind === "reuse" ||
 			!refs.split("\n").includes(ref) ||
-			reflog.some(({ message }) => message === intent.creationMarker);
+			reflog.some(({ message }) => message === branch.creationMarker);
 		return {
 			fields: claimed
 				? (listed
@@ -543,12 +562,13 @@ const undoCheckout = (
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
+		const branch = checkoutBranch(intent, checkout);
 		const { fields, latest } = yield* claimedRegistration(
 			git,
-			intent,
+			branch,
 			checkout,
 		);
-		if (fields.includes(`branch refs/heads/${intent.branchName}`))
+		if (fields.includes(`branch refs/heads/${branch.name}`))
 			yield* discardCheckout(git, checkout.folder, checkout.path);
 		else {
 			if (
@@ -569,15 +589,32 @@ const undoCheckout = (
 				}),
 			);
 		}
-		// A branch moved since has newer entries; it is no longer this launch's to delete.
-		if (latest?.message === intent.creationMarker)
+		// Only a created branch is this launch's, and one moved since has newer entries.
+		if (branch.kind === "create" && latest?.message === branch.creationMarker)
 			yield* git(checkout.folder, [
 				"update-ref",
 				"-d",
-				`refs/heads/${intent.branchName}`,
+				`refs/heads/${branch.name}`,
 				latest.commit,
 			]);
 	});
+
+const undoIntent = (git: Git, configDir: string, intent: WorktreeIntent) =>
+	removeEach(intent.checkouts, (checkout) =>
+		undoCheckout(git, configDir, intent, checkout),
+	);
+
+/** A held note: one held before c1sda.1 has no intent. */
+type HeldWorktrees = Omit<CreatedWorktrees, "intent"> &
+	Partial<Pick<CreatedWorktrees, "intent">>;
+
+/** A held note's undo. One without an intent cannot prove its branches, so they stay. */
+const undoHeld = (git: Git, configDir: string, created: HeldWorktrees) =>
+	created.intent
+		? undoIntent(git, configDir, created.intent)
+		: removeEach(created.ownership, (owned) =>
+				discardCheckout(git, owned.folder, owned.path),
+			);
 
 /** Initialized submodules beneath a checkout, nested ones included, relative to it. */
 const initializedSubmodules = (git: Git, path: string) =>
@@ -1859,20 +1896,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							: error,
 					),
 				);
-			const rollback: WorktreeService["rollback"] = (created) =>
-				removeEach(created.ownership, (owned) =>
-					discardCheckout(git, owned.folder, owned.path).pipe(
-						// Compare the original commit so a ref changed by someone else is preserved.
-						Effect.andThen(
-							git(owned.folder, [
-								"update-ref",
-								"-d",
-								`refs/heads/${owned.branchName}`,
-								owned.head,
-							]),
-						),
-					),
-				);
 			const plan: WorktreeService["plan"] = (
 				folders,
 				baseBranches,
@@ -2080,9 +2103,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					};
 				});
 			const undo: WorktreeService["undo"] = (intent) =>
-				removeEach(intent.checkouts, (checkout) =>
-					undoCheckout(git, configDir, intent, checkout),
-				);
+				undoIntent(git, configDir, intent);
+			const rollback: WorktreeService["rollback"] = (created) =>
+				undo(created.intent);
 			const materialize: WorktreeService["materialize"] = (
 				intent,
 				report = () => Effect.void,
@@ -2097,11 +2120,11 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						for (const checkout of checkouts)
 							yield* claimCheckout(git, intent, checkout);
 						yield* report("branch", { status: "done" });
-						const ownership = checkouts.map(({ folder, path, head }) => ({
-							folder,
-							path,
-							branchName: intent.branchName,
-							head,
+						const ownership = checkouts.map((checkout) => ({
+							folder: checkout.folder,
+							path: checkout.path,
+							branchName: checkoutBranch(intent, checkout).name,
+							head: checkout.head,
 						}));
 						// Every branch exists before any checkout, so each step reports once across folders.
 						// Git's long steps stay interruptible: a stop kills Git, and the rollback below undoes the claim.
@@ -2113,6 +2136,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								branchName: intent.branchName,
 								worktrees: intent.worktrees,
 								ownership,
+								intent,
 							}),
 						);
 					}).pipe(
@@ -2167,12 +2191,13 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					);
 					for (const name of names)
 						yield* Effect.gen(function* () {
-							const created: CreatedWorktrees = JSON.parse(
+							const created: HeldWorktrees = JSON.parse(
 								yield* filesystem(held, () =>
 									readFile(join(held, name), "utf8"),
 								),
 							);
-							if (!(yield* owns(created))) yield* rollback(created);
+							if (!(yield* owns(created)))
+								yield* undoHeld(git, configDir, created);
 							yield* filesystem(held, () =>
 								rm(join(held, name), { force: true }),
 							);

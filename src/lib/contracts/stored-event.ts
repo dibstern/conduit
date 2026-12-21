@@ -947,12 +947,24 @@ export const CanonicalEvents = {
 			),
 		}),
 	),
-	/** A launch's workspace intent, recorded before anything outside the store is touched. */
-	"session.launch_reserved": live(
+	// c1sda.1: Session Workspace records the intent; stored ones still decode and are still undone.
+	"session.launch_reserved": retired(
+		"Session Workspace records the Workspace Intent as session.workspace_reserved",
 		Schema.Struct({
 			sessionId: Schema.String.pipe(SessionRef(false)),
 			intent: WorkspaceIntentSchema,
 		}),
+	),
+	/** A Workspace Intent, recorded before anything outside the store is touched. */
+	"session.workspace_reserved": live(
+		Schema.Struct({
+			sessionId: Schema.String.pipe(SessionRef(false)),
+			intent: WorkspaceIntentSchema,
+		}),
+	),
+	/** The session's unfinished Workspace Intent was undone: what it made outside the store is gone. */
+	"session.workspace_undone": live(
+		Schema.Struct({ sessionId: Schema.String.pipe(SessionRef(false)) }),
 	),
 	/** The launched session's workspace is ready for its first turn. */
 	"session.launch_ready": live(

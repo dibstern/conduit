@@ -30,6 +30,12 @@
 //   since; a removal that arrives late leaves the attachment in the draft.
 // cjak5.26: a first message with no text, handed back by a failed launch or a Cancel, puts a
 //   blank line ahead of the composer's text.
+// c1sda.1, Session Workspace's Workspace Preparation:
+// - A ready commit its caller refuses records the workspace, or leaves the checkout or branch.
+// - A crash after the intent or the checkout leaves them for good or the session preparing; one
+//   recovery needs the other to run first, or retention drops the intent before it is undone; a
+//   stored session.launch_reserved is not undone.
+// - Undoing a reused branch deletes it.
 
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,6 +62,11 @@ import {
 	OwnerScopes,
 } from "../../../../src/lib/domain/daemon/Services/owner-scopes.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
+import {
+	type WorktreeService,
+	WorktreeServiceTag,
+} from "../../../../src/lib/domain/daemon/Services/worktree-service.js";
+import { EventRetentionTag } from "../../../../src/lib/domain/persistence/Services/event-retention.js";
 import { ContinuationTag } from "../../../../src/lib/domain/project-services/Services/continuation.js";
 import { DraftPreWarmTag } from "../../../../src/lib/domain/project-services/Services/draft-prewarm.js";
 import { InputDraftsTag } from "../../../../src/lib/domain/project-services/Services/input-drafts.js";
@@ -69,18 +80,23 @@ import {
 } from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
 import {
 	cancelLaunch,
+	endLaunch,
 	launch,
 	type NewWorktreeLaunchPlan,
 } from "../../../../src/lib/domain/project-services/Services/session-launch.js";
 import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { SessionSetupTag } from "../../../../src/lib/domain/project-services/Services/session-setup.js";
 import {
+	provision,
 	SessionGone,
+	SessionWorkspaceRecoveryLive,
 	SessionWorkspaceTag,
 } from "../../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { deleteSessionForClient } from "../../../../src/lib/handlers/session.js";
+import { makeCommitAndSignal } from "../../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
 import type { ReadQueryEffectTag } from "../../../../src/lib/persistence/effect/read-query-effect.js";
+import { canonicalEvent } from "../../../../src/lib/persistence/events.js";
 import { DaemonTurnsOrOwn } from "../../../helpers/daemon-turns.js";
 import {
 	makeMockConfig,
@@ -130,10 +146,23 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 		recorded: Recorded,
 		gitExecutable?: string,
 		owners: Layer.Layer<never> = Layer.empty,
+		options: {
+			/** A store file a later layer reopens, as a restart does. */
+			readonly store?: string;
+			readonly worktrees?: (live: WorktreeService) => WorktreeService;
+		} = {},
 	) => {
+		const worktrees = makeWorktreeLive(context.configDir, {
+			...(gitExecutable && { gitExecutable }),
+			gitTimeoutMs: 60_000,
+			checkoutTimeoutMs: 60_000,
+		});
 		const base = Layer.mergeAll(
 			makeTestHandlerLayer({
-				persistenceLayer: makePersistenceEffectLayer(":memory:", project),
+				persistenceLayer: makePersistenceEffectLayer(
+					options.store ?? ":memory:",
+					project,
+				),
 				config: makeMockConfig({
 					projectDir: context.repository,
 					configDir: context.configDir,
@@ -208,11 +237,12 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 			Layer.provideMerge(
 				Layer.mergeAll(
 					SessionEventBusLive,
-					makeWorktreeLive(context.configDir, {
-						...(gitExecutable && { gitExecutable }),
-						gitTimeoutMs: 60_000,
-						checkoutTimeoutMs: 60_000,
-					}),
+					options.worktrees === undefined
+						? worktrees
+						: Layer.effect(
+								WorktreeServiceTag,
+								Effect.map(WorktreeServiceTag, options.worktrees),
+							).pipe(Layer.provide(worktrees)),
 				),
 			),
 		);
@@ -316,7 +346,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				});
 				yield* eventually(Effect.sync(() => existsSync(reached())));
 				expect(yield* eventTypes(sessionId)).toContain(
-					"session.launch_reserved",
+					"session.workspace_reserved",
 				);
 				expect(context.repositoryState()).toEqual(before);
 				// The title is asked for from the first message while the launch prepares.
@@ -368,7 +398,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					"session.variant_changed",
 					"session.context_window_changed",
 					"input.admitted",
-					"session.launch_reserved",
+					"session.workspace_reserved",
 				]);
 				const ready = types.indexOf("session.launch_ready");
 				expect(types[ready - 1]).toBe("session.workspace_changed");
@@ -966,7 +996,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					yield* sql`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,
 				).toEqual([{ cause: "launch-failed", returnedTo: draftId }]);
 				expect(yield* eventTypes(sessionId)).not.toContain(
-					"session.launch_reserved",
+					"session.workspace_reserved",
 				);
 				// Every client hears the hand-back once the delete has committed.
 				expect(
@@ -1056,7 +1086,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				yield* eventually(Effect.sync(() => recorded.sends.length > 0));
 				expect(recorded.sends[0]).toEqual({ text: "hello", root: directory });
 				const types = yield* eventTypes(sessionId);
-				expect(types.indexOf("session.launch_reserved")).toBeGreaterThan(
+				expect(types.indexOf("session.workspace_reserved")).toBeGreaterThan(
 					types.indexOf("input.admitted"),
 				);
 				expect(types[types.indexOf("session.launch_ready") - 1]).toBe(
@@ -1141,6 +1171,262 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				]);
 				expect(readdirSync(directory)).toEqual(["keep.txt"]);
 				expect(recorded.sends).toEqual([]);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a Workspace Intent refused at its ready commit records no workspace and undoes its checkout and branch",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				yield* draftFeed;
+				const { sessionId } = yield* launch({
+					...(yield* plan()),
+					kind: "local",
+				});
+				const before = context.repositoryState();
+				expect(
+					yield* provision(
+						sessionId,
+						{ kind: "new-worktree", worktree: {} },
+						() => Effect.succeed(false),
+					),
+				).toBe(false);
+				expect(context.repositoryState()).toEqual(before);
+				const types = yield* eventTypes(sessionId);
+				expect(
+					types.slice(types.indexOf("session.workspace_reserved")),
+				).toEqual(["session.workspace_reserved", "session.workspace_undone"]);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live.each([
+		{
+			stop: "its reservation",
+			first: "workspace",
+			stored: "session.workspace_reserved",
+		},
+		{
+			stop: "its reservation",
+			first: "launch",
+			stored: "session.workspace_reserved",
+		},
+		{
+			stop: "its checkout",
+			first: "workspace",
+			stored: "session.workspace_reserved",
+		},
+		{
+			stop: "its checkout",
+			first: "launch",
+			stored: "session.workspace_reserved",
+		},
+		{
+			stop: "its checkout",
+			first: "workspace",
+			stored: "session.launch_reserved",
+		},
+	] as const)(
+		"a launch a crash stopped after $stop, its intent stored as $stored, is undone and ended by the next start with $first recovery first",
+		(crash) => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const store = join(context.fixture, "events.db");
+			const settingUp = Deferred.makeUnsafe<void>();
+			// The first run stops for good, as a crash does: nothing it holds is let go.
+			const crashed =
+				crash.stop === "its checkout"
+					? layer(
+							recorded,
+							undefined,
+							Layer.succeed(SessionSetupTag, {
+								start: () =>
+									Deferred.succeed(settingUp, undefined).pipe(
+										Effect.andThen(Effect.never),
+									),
+								wait: () => Effect.void,
+								recover: () => Effect.void,
+							}),
+							{ store },
+						)
+					: layer(recorded, undefined, Layer.empty, {
+							store,
+							worktrees: (live) => ({
+								...live,
+								materialize: () => Effect.never,
+							}),
+						});
+			return Effect.gen(function* () {
+				const before = context.repositoryState();
+				const sessionId = yield* Effect.gen(function* () {
+					yield* draftFeed;
+					const { sessionId } = yield* launch(yield* plan());
+					if (crash.stop === "its checkout") {
+						yield* Deferred.await(settingUp);
+						expect(context.repositoryState()).not.toEqual(before);
+					} else
+						yield* eventually(
+							Effect.map(eventTypes(sessionId), (types) =>
+								types.includes("session.workspace_reserved"),
+							),
+						);
+					return sessionId;
+				}).pipe(Effect.provide(crashed, { local: true }), Effect.scoped);
+
+				const recoverWorkspaces = Effect.scoped(
+					Layer.build(SessionWorkspaceRecoveryLive),
+				);
+				const endPreparing = endLaunch(
+					sessionId,
+					"Conduit restarted while preparing this session",
+				);
+				yield* Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					if (crash.stored === "session.launch_reserved")
+						yield* sql`UPDATE events SET type = 'session.launch_reserved' WHERE type = 'session.workspace_reserved'`;
+					if (crash.first === "workspace") {
+						yield* recoverWorkspaces;
+						yield* endPreparing;
+					} else {
+						yield* endPreparing;
+						// Retention follows every deletion; the intent outlasts it until it is undone.
+						yield* (yield* EventRetentionTag).drain();
+						yield* recoverWorkspaces;
+					}
+					expect(context.repositoryState()).toEqual(before);
+					expect(yield* rows(sessionId)).toEqual([]);
+					expect(yield* deletionCause(sessionId)).toEqual([
+						{ cause: "launch-failed" },
+					]);
+				}).pipe(
+					Effect.provide(layer(recorded, undefined, Layer.empty, { store }), {
+						local: true,
+					}),
+					Effect.scoped,
+				);
+			});
+		},
+		120_000,
+	);
+
+	it.live(
+		"undoing a Workspace Intent that reuses a branch removes its checkout and keeps the branch, even at its planned head behind a creation marker",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const sessionId = "ses_reused";
+				const head = context.git("rev-parse", "HEAD");
+				const creationMarker = "conduit: created session worktree reused";
+				context.git(
+					"update-ref",
+					"--create-reflog",
+					"-m",
+					creationMarker,
+					"refs/heads/kept",
+					head,
+					"",
+				);
+				const directory = join(context.fixture, "kept");
+				context.git("worktree", "add", "-q", directory, "kept");
+				yield* (yield* makeCommitAndSignal)([
+					canonicalEvent("session.workspace_reserved", sessionId, {
+						sessionId,
+						intent: {
+							kind: "new-worktree",
+							directory,
+							worktree: {
+								branchName: "kept",
+								creationMarker,
+								fromOrigin: false,
+								worktrees: { [context.repository]: directory },
+								checkouts: [
+									{
+										folder: context.repository,
+										path: directory,
+										base: "main",
+										head,
+										branch: { kind: "reuse", name: "kept" },
+									},
+								],
+							},
+						},
+					}),
+				]);
+				yield* Effect.scoped(Layer.build(SessionWorkspaceRecoveryLive));
+				expect(existsSync(directory)).toBe(false);
+				expect(context.git("rev-parse", "refs/heads/kept")).toBe(head);
+				expect(yield* eventTypes(sessionId)).toEqual([
+					"session.workspace_reserved",
+					"session.workspace_undone",
+				]);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"retention never leaves a finished Workspace Intent's reservation without its completion, so recovery keeps a deleted session's checkout",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const sessionId = "ses_finished";
+				const head = context.git("rev-parse", "HEAD");
+				const creationMarker = "conduit: created session worktree finished";
+				context.git(
+					"update-ref",
+					"--create-reflog",
+					"-m",
+					creationMarker,
+					"refs/heads/finished",
+					head,
+					"",
+				);
+				const directory = join(context.fixture, "finished");
+				context.git("worktree", "add", "-q", directory, "finished");
+				const worktrees = { [context.repository]: directory };
+				// One retention batch is 500 events: the newest 500 hold the completion, not the reservation.
+				yield* (yield* makeCommitAndSignal)([
+					canonicalEvent("session.workspace_reserved", sessionId, {
+						sessionId,
+						intent: {
+							kind: "new-worktree",
+							directory,
+							worktree: {
+								branchName: "finished",
+								creationMarker,
+								fromOrigin: false,
+								worktrees,
+								checkouts: [
+									{
+										folder: context.repository,
+										path: directory,
+										base: "main",
+										head,
+									},
+								],
+							},
+						},
+					}),
+					canonicalEvent("session.workspace_changed", sessionId, {
+						sessionId,
+						path: directory,
+						cause: "launch",
+						worktrees,
+						origin: "conduit",
+					}),
+					...Array.from({ length: 499 }, () =>
+						canonicalEvent("provider.alive", sessionId, {}),
+					),
+					canonicalEvent("session.deleted", sessionId, { sessionId }),
+				]);
+				yield* (yield* EventRetentionTag).drain();
+				expect(yield* eventTypes(sessionId)).toEqual(["session.deleted"]);
+				yield* Effect.scoped(Layer.build(SessionWorkspaceRecoveryLive));
+				expect(existsSync(directory)).toBe(true);
+				expect(context.git("rev-parse", "refs/heads/finished")).toBe(head);
 			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
 		},
 		120_000,

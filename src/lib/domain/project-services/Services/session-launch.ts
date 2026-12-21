@@ -1,20 +1,18 @@
 // Session Launch: a session from the send that starts it to ready. It chooses the session id and
 // composes each module's own write into the launch's commit: the session command its creation,
 // the draft its promotion, the inbox its first message's admission. A launch outside the project
-// folder is then preparing until a second commit records its workspace and readiness, or its
-// ending deletes it and hands the draft back. It never touches providers.
+// folder is then preparing until Session Workspace's ready commit records its workspace and
+// readiness, or its ending deletes it and hands the draft back. It never touches providers or
+// the folder.
 
-import { Effect, Fiber, Option, Schema } from "effect";
+import { Effect, Fiber, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Account } from "../../../contracts/account.js";
 import {
 	PROVIDER_DRIVERS,
 	PROVIDER_SESSION_CAPABILITIES,
 } from "../../../contracts/provider-instance.js";
-import {
-	WorkspaceIntentSchema,
-	WorkspaceMoveError,
-} from "../../../contracts/session-workspace.js";
+import { WorkspaceMoveError } from "../../../contracts/session-workspace.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import { sessionInputRequest } from "../../../handlers/prompt.js";
@@ -30,7 +28,6 @@ import type { SessionPermissionMode } from "../../../shared-types.js";
 import { publishSessionCreated } from "../../daemon/Services/daemon-pubsub.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
-import * as WorkspacePreparation from "../../daemon/Services/workspace-preparation.js";
 import type { LaunchStepReport } from "../../daemon/Services/worktree-service.js";
 import { DraftPreWarmTag } from "./draft-prewarm.js";
 import { InputDraftsTag } from "./input-drafts.js";
@@ -45,10 +42,10 @@ import {
 	createLocalSessionId,
 	projectSessionManager,
 } from "./session-manager-service.js";
-import { SessionSetupTag } from "./session-setup.js";
 import {
-	type ResolvedWorkspaceTarget,
+	provision,
 	SessionWorkspaceTag,
+	unfinishedWorktreePaths,
 } from "./session-workspace.js";
 
 /** A send into a new session, from a draft or from an MCP launch. */
@@ -360,116 +357,38 @@ const forkPreparation = (plan: PreparedLaunchPlan, sessionId: string) =>
 		);
 	}).pipe(Effect.asVoid);
 
-/** Prepare with its Git steps on the session's row until preparation ends, however it ends. */
+/**
+ * Prepare with its Git steps on the session's row until preparation ends, however it ends. Session
+ * Workspace provisions the folder; its ready commit is admitted only while the session is still
+ * preparing, and marks it ready. The inbox hands its held first message off on that commit's advance.
+ */
 const prepare = (plan: PreparedLaunchPlan, sessionId: string) =>
 	Effect.acquireUseRelease(
 		launchSteps(sessionId),
-		(steps) => prepareFolder(plan, sessionId, steps.report),
-		(steps) => steps.clear,
-	).pipe(Effect.withSpan("session.launch.prepare"));
-
-/**
- * Record the reserved folder before anything is written, so any ending can undo it; make it;
- * start setup; then one commit, admitted only while the session is still preparing, records the
- * workspace and readiness. The inbox hands its held first message off on that commit's advance.
- */
-const prepareFolder = (
-	plan: PreparedLaunchPlan,
-	sessionId: string,
-	report: LaunchStepReport | undefined,
-) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-		const eventStore = yield* EventStoreEffectTag;
-		const workspace = yield* SessionWorkspaceTag;
-		const commit = yield* makeCommitAndSignal;
-		const intent = yield* reserveFolder(plan, sessionId, report);
-		yield* commit.write((project) =>
-			eventStore
-				.appendBatch([
-					canonicalEvent("session.launch_reserved", sessionId, {
-						sessionId,
-						intent,
+		(steps) =>
+			provision(
+				sessionId,
+				plan.kind === "scratch"
+					? { kind: "scratch", provider: plan.account.id }
+					: plan,
+				(project) =>
+					Effect.gen(function* () {
+						if (!(yield* isPreparing(sessionId))) return false;
+						const eventStore = yield* EventStoreEffectTag;
+						yield* project(
+							yield* eventStore.appendBatch([
+								canonicalEvent("session.launch_ready", sessionId, {
+									sessionId,
+									readyAt: Date.now(),
+								}),
+							]),
+						);
+						return true;
 					}),
-				])
-				.pipe(Effect.flatMap(project)),
-		);
-		const ownership = yield* WorkspacePreparation.materialize(intent, report);
-		const ready = yield* Effect.gen(function* () {
-			const recorded: ReadonlyArray<ResolvedWorkspaceTarget> =
-				intent.kind === "existing"
-					? [yield* workspace.resolve(sessionId, intent.directory, "launch")]
-					: intent.kind === "scratch"
-						? // Recorded, not resolved: the folder is Conduit's, so there is no Git to check.
-							[
-								{
-									path: intent.directory,
-									projectFolder: config.projectDir,
-									reset: false,
-									provider: plan.account.id,
-									origin: "existing",
-								},
-							]
-						: (yield* Effect.forEach(
-								Object.entries(intent.worktree.worktrees),
-								([folder, path]) =>
-									workspace.resolve(
-										sessionId,
-										path,
-										"launch",
-										"conduit",
-										folder,
-									),
-							)).map((target, index) =>
-								index === 0 ? { ...target, ownership } : target,
-							);
-			// Its gate stands before the ready commit wakes the drain, so the first turn waits for it.
-			const setup = yield* Effect.serviceOption(SessionSetupTag);
-			if (intent.kind === "new-worktree" && Option.isSome(setup))
-				yield* setup.value.start(sessionId, intent.directory);
-			return yield* workspace.withLaunch(
-				sessionId,
-				commit.write((project) => commitReady(sessionId, recorded, project)),
-			);
-		}).pipe(
-			// Resolving reads the session's row, so a delete before the ready commit fails it, and
-			// the failure's ending finds nothing preparing to undo.
-			Effect.catch((error) =>
-				Effect.flatMap(isPreparing(sessionId), (preparing) =>
-					preparing ? Effect.fail(error) : Effect.succeed(false),
-				),
+				steps.report,
 			),
-		);
-		// Deleted while it prepared by a delete that did not stop it: nothing else owns the folder.
-		if (!ready) return yield* WorkspacePreparation.undo(intent);
-	});
-
-/** The folder the launch will make or check, reserved without touching it. */
-const reserveFolder = (
-	plan: PreparedLaunchPlan,
-	sessionId: string,
-	report: LaunchStepReport | undefined,
-) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-		if (plan.kind === "existing")
-			return yield* WorkspacePreparation.reserveExisting(plan.directory);
-		if (plan.kind === "scratch")
-			return yield* WorkspacePreparation.reserveScratch(
-				config.projectDir,
-				sessionId,
-			);
-		return yield* WorkspacePreparation.reserveNewWorktree(
-			{
-				projectSlug: config.slug,
-				sessionId,
-				folders: [config.projectDir, ...(config.extraFolders ?? [])],
-				base: plan.worktree.base,
-				fromOrigin: plan.worktree.fromOrigin,
-			},
-			report,
-		);
-	});
+		(steps) => steps.clear,
+	).pipe(Effect.asVoid, Effect.withSpan("session.launch.prepare"));
 
 /**
  * A preparing launch's Git steps, a Sidebar Overlay held in memory: a step that moved re-sends
@@ -506,36 +425,6 @@ const launchSteps = (sessionId: string) =>
 		};
 	});
 
-/** The ready commit's writes, made only while the session is still preparing. */
-const commitReady = (
-	sessionId: string,
-	targets: ReadonlyArray<ResolvedWorkspaceTarget>,
-	project: CommitAndSignalProject,
-) =>
-	Effect.gen(function* () {
-		if (!(yield* isPreparing(sessionId))) return false;
-		const workspace = yield* SessionWorkspaceTag;
-		const eventStore = yield* EventStoreEffectTag;
-		yield* Effect.forEach(
-			targets,
-			(target) => workspace.record(sessionId, target, "launch", { project }),
-			{ discard: true },
-		);
-		yield* project(
-			yield* eventStore.appendBatch([
-				canonicalEvent("session.launch_ready", sessionId, {
-					sessionId,
-					readyAt: Date.now(),
-				}),
-			]),
-		);
-		return true;
-	});
-
-const decodeIntent = Schema.decodeUnknownEffect(
-	Schema.fromJsonString(WorkspaceIntentSchema),
-);
-
 /**
  * Delete is cancel: stop a preparing session's launch, then end it as the user's delete, its draft
  * discarded with it. False when the session is not preparing, so the delete is an ordinary one.
@@ -558,42 +447,14 @@ export const cancelLaunch = (sessionId: string) =>
 		return true;
 	}).pipe(Effect.uninterruptible);
 
-/** Undo the folder a launch reserved; the paths of any worktrees it could not remove. */
-const undoReserved = (sessionId: string) =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const [reserved] = yield* sql<{ intent: string }>`
-			SELECT json_extract(data, '$.intent') AS intent FROM events
-			WHERE session_id = ${sessionId} AND type = 'session.launch_reserved'
-			ORDER BY sequence DESC LIMIT 1`;
-		const intent = reserved && (yield* decodeIntent(reserved.intent));
-		if (intent === undefined) return [];
-		return yield* WorkspacePreparation.undo(intent).pipe(
-			Effect.as([]),
-			Effect.catch((cause) =>
-				Effect.logWarning(
-					`Launch ${sessionId} left a folder it could not undo`,
-					cause,
-				).pipe(
-					// The deletion's cleanup looks only for worktrees.
-					Effect.as(
-						intent.kind === "new-worktree"
-							? intent.worktree.checkouts.map(({ path }) => path)
-							: [],
-					),
-				),
-			),
-		);
-	});
-
 /**
- * End a preparing launch that will not become ready: undo its recorded folder, then one
- * commit, admitted only while the session is still preparing, deletes it. A failed launch hands
- * its draft and queued inputs back with `error`; without one the user deleted it, and they go
- * with the session. Undo runs first, so a crash between the two leaves the row preparing for the
- * next ending; an undo that fails hands its paths to the delete's cleanup. Callers must not race
- * a live preparation: its own failure, recovery after it, or a cancel that stopped it. A commit
- * that fails is the caller's to report.
+ * End a preparing launch that will not become ready: one commit, admitted only while the session
+ * is still preparing, deletes it. A failed launch hands its draft and queued inputs back with
+ * `error`; without one the user deleted it, and they go with the session. Session Workspace undoes
+ * the folder: the stopped preparation did, or its startup recovery will, so the checkouts of an
+ * intent still unfinished go to the delete's cleanup. Callers must not race a live preparation:
+ * its own failure, recovery after it, or a cancel that stopped it. A commit that fails is the
+ * caller's to report.
  */
 export const endLaunch = (sessionId: string, error?: string) =>
 	Effect.gen(function* () {
@@ -601,7 +462,7 @@ export const endLaunch = (sessionId: string, error?: string) =>
 		if (!(yield* isPreparing(sessionId))) return;
 		const drafts = yield* InputDraftsTag;
 		const inbox = yield* SessionInboxTag;
-		const leftoverPaths = yield* undoReserved(sessionId);
+		const leftoverPaths = yield* unfinishedWorktreePaths(sessionId);
 		// Only this ending unpromotes the draft, so it is still the one the commit hands back.
 		const [draft] =
 			error === undefined

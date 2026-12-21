@@ -175,6 +175,17 @@ export const WORKTREE_CLEANUP_PATHS_SQL = `
 	WHERE events.type = 'session.deleted' AND json_extract(events.data, '$.sessionId') = events.session_id
 		AND mapping.type = 'text'`;
 
+/**
+ * Matches `reserved`, a Workspace Intent that may have made something outside the store and was
+ * neither recorded as the session's workspace nor undone. Stored `session.launch_reserved` count.
+ */
+export const UNFINISHED_WORKSPACE_INTENT_SQL = `
+	reserved.type IN ('session.workspace_reserved', 'session.launch_reserved')
+	AND json_extract(reserved.data, '$.intent.kind') IN ('scratch', 'new-worktree')
+	AND NOT EXISTS (SELECT 1 FROM events later
+		WHERE later.session_id = reserved.session_id AND later.sequence > reserved.sequence
+			AND later.type IN ('session.workspace_changed', 'session.workspace_undone'))`;
+
 // Several project folders can share one checkout and its single ownership row.
 export const recordedOwnershipForFolder = (
 	ownership: readonly SessionWorktreeOwnership[],

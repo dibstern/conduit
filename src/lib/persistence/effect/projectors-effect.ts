@@ -2908,8 +2908,10 @@ export type UnprojectedReasons<T extends LiveEventType> = [T] extends [never]
 
 // Every unhandled live event needs a reason; handled or retired entries are stale.
 export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
-	"session.launch_reserved":
-		"Launch recovery reads the reserved intent from the event itself",
+	"session.workspace_reserved":
+		"Session Workspace's recovery reads the reserved intent from the event itself",
+	"session.workspace_undone":
+		"Session Workspace's recovery reads it as the end of the intent before it",
 	"session.provider_cleanup_failed":
 		"Audit receipt for failed upstream cleanup; no materialized projection needed",
 	"session.handoff_delivered":

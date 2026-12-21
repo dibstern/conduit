@@ -134,3 +134,124 @@ describe("the old launch path stays deleted (cjak5.11)", () => {
 		expect(deletedNamesIn(text)).toEqual([]);
 	});
 });
+
+// c1sda.1: Session Workspace owns Workspace Preparation and its journal; Session Launch only the
+// launch's. Nothing outside Session Workspace can undo a Workspace Intent.
+
+/** Event types a file writes: a canonicalEvent's first argument, or an event literal's `type`. */
+function eventsWritten(text: string): string[] {
+	const source = ts.createSourceFile(
+		"s.ts",
+		text,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const hits: string[] = [];
+	const visit = (node: ts.Node) => {
+		const written =
+			ts.isCallExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			node.expression.text === "canonicalEvent"
+				? node.arguments[0]
+				: ts.isPropertyAssignment(node) &&
+						ts.isIdentifier(node.name) &&
+						node.name.text === "type"
+					? node.initializer
+					: undefined;
+		if (written && ts.isStringLiteral(written)) hits.push(written.text);
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return hits;
+}
+
+const writers = (prefix: string) => [
+	...new Set(
+		files.flatMap((file) => {
+			const text = readFileSync(file, "utf8");
+			return text.includes(`"${prefix}`)
+				? eventsWritten(text)
+						.filter((type) => type.startsWith(prefix))
+						.map((type) => `${file}: ${type}`)
+				: [];
+		}),
+	),
+];
+
+const sessionWorkspace =
+	"src/lib/domain/project-services/Services/session-workspace.ts";
+
+function exportedNames(file: string): string[] {
+	const source = ts.createSourceFile(
+		file,
+		readFileSync(file, "utf8"),
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	return source.statements.flatMap((statement) => {
+		if (ts.isExportDeclaration(statement))
+			return statement.exportClause && ts.isNamedExports(statement.exportClause)
+				? statement.exportClause.elements.map(({ name }) => name.text)
+				: [];
+		const exported =
+			ts.canHaveModifiers(statement) &&
+			ts
+				.getModifiers(statement)
+				?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+		if (!exported) return [];
+		if (ts.isVariableStatement(statement))
+			return statement.declarationList.declarations.flatMap(({ name }) =>
+				ts.isIdentifier(name) ? [name.text] : [],
+			);
+		return (ts.isFunctionDeclaration(statement) ||
+			ts.isClassDeclaration(statement) ||
+			ts.isInterfaceDeclaration(statement) ||
+			ts.isTypeAliasDeclaration(statement)) &&
+			statement.name
+			? [statement.name.text]
+			: [];
+	});
+}
+
+describe("Session Workspace owns Workspace Preparation (c1sda.1)", () => {
+	it("leaves the launch's events to Session Launch", () => {
+		expect(writers("session.launch_")).toEqual([
+			"src/lib/domain/project-services/Services/session-launch.ts: session.launch_ready",
+		]);
+	});
+
+	it("leaves the workspace's events to Session Workspace, and the provider's own declaration to it", () => {
+		expect(writers("session.workspace_").sort()).toEqual([
+			"src/lib/domain/project-services/Layers/session-workspace-layer.ts: session.workspace_changed",
+			"src/lib/domain/project-services/Services/session-workspace-hint.ts: session.workspace_hint_changed",
+			`${sessionWorkspace}: session.workspace_reserved`,
+			`${sessionWorkspace}: session.workspace_undone`,
+			"src/lib/provider/provider-runtime-event-to-domain.ts: session.workspace_started",
+		]);
+	});
+
+	it("prepares workspaces only in Session Workspace, which exports provision and no undo", () => {
+		expect(
+			files.filter((file) =>
+				readFileSync(file, "utf8").includes("workspace-preparation.js"),
+			),
+		).toEqual([sessionWorkspace]);
+		const exported = exportedNames(sessionWorkspace);
+		expect(exported).toContain("provision");
+		expect(exported.filter((name) => /undo/i.test(name))).toEqual([]);
+	});
+
+	it.each([
+		[
+			'canonicalEvent("session.launch_ready", id, data)',
+			["session.launch_ready"],
+		],
+		[
+			'store.append({ type: "session.workspace_hint_changed" })',
+			["session.workspace_hint_changed"],
+		],
+		['if (event.type === "session.workspace_changed") {}', []],
+	])("reads the events %s writes", (text, written) => {
+		expect(eventsWritten(text)).toEqual(written);
+	});
+});

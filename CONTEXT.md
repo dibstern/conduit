@@ -265,15 +265,25 @@ it records, makes or builds its folder. A Preparing session has no Effective Fol
 folder lookup waits for ready, so terminals, diff and turns start in the
 worktree. Its inbox admits messages but holds them until ready.
 
-A **Launch Intent** is what a launch claims before it writes anything: paths,
-branch, base and the branch's creation marker. Session Launch records it as
-`session.launch_reserved`, so undoing a launch after a crash knows what to
-remove and never deletes a branch or folder it did not create.
+A **Workspace Intent** is what Session Workspace claims before it writes
+anything: paths, base, and each checkout's branch, planned as create (name and
+creation marker) or reuse (name only); launches always plan create. Session
+Workspace owns it and records it as `session.workspace_reserved` (stored
+`session.launch_reserved` events still decode), so undoing after a crash knows
+what to remove and never deletes a branch or folder it did not create: undo
+deletes only a create branch whose reflog still shows its creation marker.
+_Avoid_: Launch Intent.
 
-**Workspace Preparation** is Session Launch's internal seam for making a
-workspace: `reserve` reads and validates and returns the Launch Intent,
+**Workspace Preparation** is Session Workspace's internal seam for making a
+workspace: `reserve` reads and validates and returns the Workspace Intent,
 `materialize` writes it and reports progress, and `undo` removes it,
-idempotently and from partial work.
+idempotently and from partial work. Session Workspace runs it behind
+`provision(sessionId, intent, onReady)`: the ready commit records the
+workspace and runs `onReady` (Session Launch's appends `session.launch_ready`);
+`onReady` returning false records nothing and undoes the work. Undo is private:
+`provision` undoes on refusal, failure or interruption, and Session
+Workspace's startup recovery undoes every unfinished Workspace Intent,
+recording `session.workspace_undone`.
 See [ADR-0019](docs/adr/0019-a-launch-is-a-phase-of-the-session.md).
 
 ## Setup Script

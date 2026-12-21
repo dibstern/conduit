@@ -79,6 +79,7 @@ import { ProviderTurnsLive } from "../../project-services/Services/provider-turn
 import { SessionEventBusLive } from "../../project-services/Services/session-event-bus.js";
 import { makeOverridesStateLive } from "../../project-services/Services/session-overrides-state.js";
 import { DaemonSessionSetupLive } from "../../project-services/Services/session-setup.js";
+import { SessionWorkspaceRecoveryLive } from "../../project-services/Services/session-workspace.js";
 import { SessionWorkspaceHintReactorLive } from "../../project-services/Services/session-workspace-hint.js";
 import { AuthManagerFromConfigLive } from "../../server/Layers/auth-middleware.js";
 import {
@@ -963,6 +964,19 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	).pipe(Layer.provideMerge(withNewSessionProjectChanges));
+	// Before any launch can start: undoes the Workspace Intents a crash left unfinished.
+	const withWorkspaceRecovery = Layer.unwrap(
+		Effect.gen(function* () {
+			const store = yield* PersistenceStore;
+			return SessionWorkspaceRecoveryLive.pipe(
+				Layer.provide(
+					makePersistenceDaemonLayer().pipe(
+						Layer.provideMerge(Layer.succeedContext(store)),
+					),
+				),
+			);
+		}),
+	).pipe(Layer.provideMerge(withSessionWorkspace));
 	const withSessionSetup = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;
@@ -974,7 +988,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			);
 		}),
-	).pipe(Layer.provideMerge(withSessionWorkspace));
+	).pipe(Layer.provideMerge(withWorkspaceRecovery));
 	// Before runs can start: it finishes evictions a crash interrupted.
 	const withEviction = Layer.unwrap(
 		Effect.gen(function* () {
