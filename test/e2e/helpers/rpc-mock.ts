@@ -239,6 +239,9 @@ export class RpcMockControl {
 	>();
 	readonly attachmentData = new Map<string, { mime: string; bytes: Buffer }>();
 	private readonly promotedDrafts = new Map<string, string>();
+	/** The draft feed and the create reply are separate streams, so a sender can
+	 *  hear the reply first: this holds the promotion back that long. */
+	draftPromotionLagMs = 0;
 
 	stubs: StubTable = {};
 
@@ -1433,8 +1436,9 @@ function socketTable(
 					draftId &&
 					isRecord(value) &&
 					typeof value["sessionId"] === "string"
-				)
-					control.promoteInputDraft(
+				) {
+					const promote = control.promoteInputDraft.bind(
+						control,
 						draftId,
 						value["sessionId"],
 						String(payload["projectSlug"]),
@@ -1442,6 +1446,10 @@ function socketTable(
 							? payload["draftText"]
 							: "",
 					);
+					if (control.draftPromotionLagMs > 0)
+						setTimeout(promote, control.draftPromotionLagMs);
+					else promote();
+				}
 				if (!rpc._tag.startsWith("Get") && isRecord(value)) {
 					if (Array.isArray(value["projects"]))
 						control.setProjects({

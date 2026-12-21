@@ -131,8 +131,10 @@ function showsAtOnce(
 	inputId: string,
 	sessionId: string,
 ): boolean {
+	// A reply that beats the draft's promotion leaves the send on the draft the
+	// sender still shows; the promotion moves it as the sender follows.
 	return "draft" in input
-		? localSends.has(inputId)
+		? localSends.has(inputId) && localSends.get(inputId)?.draftId === undefined
 		: input.delivery !== "steer" && predictsHandoff(sessionId);
 }
 
