@@ -77,32 +77,32 @@ describe("daemon settings across restarts", () => {
 			});
 			return { pid: generation.pid, status: observed, saved: saved(current) };
 		};
-		const keepAwakeChild = async (pid: number) => {
+		const childrenOf = (pid: number) =>
+			execFileSync("pgrep", ["-P", String(pid)], {
+				encoding: "utf8",
+				timeout: 2000,
+				maxBuffer: 4096,
+			})
+				.trim()
+				.split(/\s+/);
+		const keepAwakeChild = async (keeperPid: number) => {
 			if (process.platform !== "darwin") return null;
 			// test-waits-allow polling: child ownership is observable only through the OS process table.
 			return vi
 				.waitFor(
 					() => {
-						const pids = execFileSync("pgrep", ["-P", String(pid)], {
-							encoding: "utf8",
-							timeout: 2000,
-							maxBuffer: 4096,
-						});
+						// The Keeper's one child is the Daemon Generation, which owns keep-awake.
+						const daemon = Number(childrenOf(keeperPid)[0]);
 						const rows = execFileSync(
 							"ps",
-							[
-								"-o",
-								"pid=,ppid=,command=",
-								"-p",
-								pids.trim().split(/\s+/).join(","),
-							],
+							["-o", "pid=,ppid=,command=", "-p", childrenOf(daemon).join(",")],
 							{ encoding: "utf8", timeout: 2000, maxBuffer: 16384 },
 						);
 						const child = rows.split("\n").find((row) => {
 							const match = /^\s*\d+\s+(\d+)\s+(?:\S*\/)?sleep 86400$/.exec(
 								row,
 							);
-							return Number(match?.[1]) === pid;
+							return Number(match?.[1]) === daemon;
 						});
 						expect(child).toBeDefined();
 						return child?.trim();
