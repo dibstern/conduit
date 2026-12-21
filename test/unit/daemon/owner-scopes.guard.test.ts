@@ -315,7 +315,7 @@ describe("one alert feed and pollers held by tabs (82tn.12)", () => {
 
 	it("only the daemon builds the alert feed", () => {
 		expect(read(`${root}/Layers/daemon-layers.ts`)).toContain(
-			"Layer.merge(AlertsLive)",
+			"\t\tAlertsLive,\n",
 		);
 		// Its definition, and the daemon's import and one build.
 		expect(

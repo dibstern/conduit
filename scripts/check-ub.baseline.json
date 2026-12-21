@@ -135,7 +135,7 @@
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 37
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
-			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 28
+			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 26
 		},
 		"src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts": {
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.cursorAuth": 10,

@@ -556,6 +556,8 @@ export interface DaemonLiveOptions {
 	persistedConfig?: DaemonConfig;
 	/** Computed while loading that snapshot, before normalization discards the old values. */
 	persistedConfigNeedsMigration?: boolean;
+	/** Taken first at Takeover, before the store opens. In-process test daemons share no lease. */
+	serverLease?: Layer.Layer<never, unknown>;
 	/** Test seam: an in-process Claude SDK for the provider adapters and every project. */
 	claudeSdk?: ClaudeSdkSeam;
 	/** Test seam: stands in for every OpenCode server the daemon reaches. */
@@ -567,6 +569,44 @@ export interface DaemonLiveOptions {
 	/** Test seam: how long a Browser Tab may sit unused before it closes. */
 	browserTabIdleCloseMs?: number;
 }
+
+/** A test's Claude SDK also answers the capability and usage probes, so no real Claude runs. */
+const claudeProbeQuery = (sdk: ClaudeSdkSeam | undefined) =>
+	sdk ? { queryFactory: sdk.query } : {};
+
+/**
+ * Warm-up: the layers a Daemon Generation builds before Takeover (ADR-0020). A next
+ * generation builds them while the old one still serves, so each must stay inside
+ * this process. RIn = never rejects a layer that needs the store, Daemon Settings or
+ * any other Takeover service. Types can't see a layer that opens a file, socket or
+ * child process itself, so this list admits only in-process state.
+ */
+const makeDaemonWarmUpLive = ({ configDir, socketPath }: DaemonLiveOptions) =>
+	Layer.mergeAll(
+		PinoLoggerLive,
+		SessionActivityDaemonLive.pipe(
+			Layer.provideMerge(Layer.merge(DaemonEventBusLive, SessionEventBusLive)),
+		),
+		BrowserRpcConnectionsLive,
+		DaemonLifecycleContextLive(socketPath),
+		makeDaemonStateLive({ configDir, socketPath }),
+		HttpServerRefLive,
+		// One alert feed for the daemon: every project's services publish to it,
+		// so a tab on any project hears completions from all of them (82tn.12).
+		AlertsLive,
+		WorktreeCleanupQueueLive,
+		// One send limiter for the daemon, keyed by tab, as t3code keeps its limits
+		// server-wide (apps/server/src/server.ts:375). Process-fake benchmarks lift it.
+		RateLimiterLive({
+			maxRequests:
+				process.env["NODE_ENV"] === "test" &&
+				process.send &&
+				process.env["CONDUIT_TEST_CLAUDE_QUERY_MODULE"]
+					? 10_000
+					: 5,
+			windowMs: 10_000,
+		}),
+	) satisfies Layer.Layer<never, unknown, never>;
 
 /**
  * Compose all daemon lifecycle Layers into a single Layer using tiered
@@ -582,12 +622,9 @@ export interface DaemonLiveOptions {
  *
  * Each tier uses `Layer.provideMerge` so downstream tiers can access
  * upstream Tags without re-providing them. Scope finalizers run in
- * reverse order on shutdown.
+ * reverse order on shutdown. These tiers are Takeover, built on Warm-up's
+ * layers; without a Keeper the two run back to back.
  */
-/** A test's Claude SDK also answers the capability and usage probes, so no real Claude runs. */
-const claudeProbeQuery = (sdk: ClaudeSdkSeam | undefined) =>
-	sdk ? { queryFactory: sdk.query } : {};
-
 export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const { configDir, socketPath } = options;
 	const launchLogin =
@@ -609,7 +646,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const storageStartup = makeDaemonSharedStoreLayer(
 		configDir,
 		options.persistedConfig ?? defaultDaemonConfig(),
-	).pipe(Layer.provideMerge(configMigration), Layer.provide(PinoLoggerLive));
+	).pipe(
+		Layer.provideMerge(configMigration),
+		Layer.provide(options.serverLease ?? Layer.empty),
+	);
 
 	// Tier 0: Foundation (no inter-dependencies)
 	// These Layers have zero dependencies on other Tags. They form the base
@@ -631,7 +671,8 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(Layer.mergeAll(configFile, TailscaleCliLive, keepAwake)),
 	);
 	const foundation = Layer.mergeAll(
-		EventLoopBlockMonitorLive.pipe(Layer.provide(PinoLoggerLive)),
+		// Its warnings reach daemon.log, a file the serving generation shares.
+		EventLoopBlockMonitorLive,
 		SubprocessLive,
 		Layer.effectDiscard(
 			Effect.acquireRelease(Effect.sync(startContentionMetrics), (metrics) =>
@@ -644,14 +685,8 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			),
 		),
-		SessionActivityDaemonLive.pipe(
-			Layer.provideMerge(Layer.merge(DaemonEventBusLive, SessionEventBusLive)),
-		),
-		BrowserRpcConnectionsLive,
-		PinoLoggerLive,
 		makeDaemonTracingLive(resolveTraceConfig(configDir)),
 		settings,
-		DaemonLifecycleContextLive(socketPath),
 		InstanceHealthCheckLive,
 		SignalHandlerLayer,
 		ProcessErrorHandlerLayer,
@@ -691,16 +726,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				getKnownPorts: () => Effect.succeed(new Set<number>()),
 				scanNow: () => Effect.succeed({ discovered: [], lost: [], active: [] }),
 			});
-	const auxiliaryServices = Layer.mergeAll(
+	const auxiliaryServices = Layer.merge(
 		versionCheckLayer,
 		portScannerLayer,
-		WorktreeCleanupQueueLive,
 	).pipe(Layer.provideMerge(services));
-
-	// State containers and factories. ProjectRegistryLive and
-	// InstanceManagerStateLive have no construction deps but are logically
-	// grouped here.
-	const stateLayer = makeDaemonStateLive({ configDir, socketPath });
 
 	// Compose registry layers explicitly to preserve type information.
 	const projectRegistryLayer = options.persistedConfig
@@ -738,12 +767,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		instanceManagerOptions,
 	);
 
-	const registryBase = Layer.mergeAll(
+	const registryBase = Layer.merge(
 		projectRegistryLayer,
 		instanceManagerLayer,
-	)
-		.pipe(Layer.provideMerge(stateLayer))
-		.pipe(Layer.provideMerge(auxiliaryServices));
+	).pipe(Layer.provideMerge(auxiliaryServices));
 	const registryState = Layer.merge(
 		CursorAccountResourcesLive(configDir),
 		CodexAccountResourcesLive(configDir),
@@ -808,12 +835,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			yield* deleteEmptyInputDrafts().pipe(Effect.provide(store));
 			return InputDraftsLive.pipe(Layer.provide(Layer.succeedContext(store)));
 		}),
-	).pipe(
-		// One alert feed for the daemon: every project's services publish to it,
-		// so a tab on any project hears completions from all of them (82tn.12).
-		Layer.merge(AlertsLive),
-		Layer.provideMerge(withProjectContext),
-	);
+	).pipe(Layer.provideMerge(withProjectContext));
 	// One PortWatcher per daemon (CONTRACT.md 8.7), serving every registered project's sessions.
 	// One watcher, one alarm scheduler, one retention scheduler and one status poller per daemon,
 	// serving registered projects' sessions; retention and the poller run once at start, so a
@@ -1007,20 +1029,9 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		DaemonTurnsLive,
 		ProviderTurnsLive,
 	).pipe(Layer.provideMerge(withEviction));
-	const withOrchestration = Layer.mergeAll(
+	const withOrchestration = Layer.merge(
 		DaemonOrchestrationLive,
 		makeHostedTerminalsLive(configDir),
-		// One send limiter for the daemon, keyed by tab, as t3code keeps its limits
-		// server-wide (apps/server/src/server.ts:375). Process-fake benchmarks lift it.
-		RateLimiterLive({
-			maxRequests:
-				process.env["NODE_ENV"] === "test" &&
-				process.send &&
-				process.env["CONDUIT_TEST_CLAUDE_QUERY_MODULE"]
-					? 10_000
-					: 5,
-			windowMs: 10_000,
-		}),
 	).pipe(Layer.provideMerge(withSessionManager));
 	// Each project's context comes from the registry (82tn.16).
 	const withProjectServices = makeProjectServicesLive({
@@ -1049,10 +1060,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const httpRequestHandler = makeDaemonHttpRouterLive(options.staticDir);
 	// The listening server is the server layer's, as t3code's HTTP layer owns
 	// its server (apps/server/src/server.ts:305-320).
-	const http = HttpServerLive.pipe(
-		Layer.provideMerge(httpRequestHandler),
-		Layer.provideMerge(HttpServerRefLive),
-	);
+	const http = HttpServerLive.pipe(Layer.provideMerge(httpRequestHandler));
 
 	const tailscale = TailscaleServeLive.pipe(
 		Layer.provideMerge(http),
@@ -1117,5 +1125,5 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		makePreviewGateLive(configDir),
 	).pipe(Layer.provideMerge(withWsProjectRouter));
 
-	return scopedFibers;
+	return scopedFibers.pipe(Layer.provideMerge(makeDaemonWarmUpLive(options)));
 };

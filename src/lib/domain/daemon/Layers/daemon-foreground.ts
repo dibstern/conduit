@@ -420,9 +420,8 @@ export async function startForegroundDaemon(
 		),
 	);
 	runtime = ManagedRuntime.make(
-		makeDaemonLive(liveOptions).pipe(
+		makeDaemonLive({ ...liveOptions, serverLease }).pipe(
 			Layer.provide(NodePath.layer),
-			Layer.provide(serverLease),
 		),
 	);
 	try {
