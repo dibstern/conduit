@@ -33,7 +33,8 @@ const questions = [
 		custom: true,
 	},
 ];
-/** A set keeps its Q&A card; a lone blocking question answers in the dock. */
+/** An answered "Answer anytime" set, for the history rows. The dock answers
+ *  blocking questions, so only an async one is still a Q&A hand-back. */
 const questionSet = [
 	...questions,
 	{
@@ -90,7 +91,10 @@ function tool(
 					name === "Read"
 						? { filePath: `src/${id}.ts` }
 						: name === "AskUserQuestion"
-							? { questions: asked }
+							? {
+									questions: asked,
+									...(asked === questionSet && { delivery: "async" }),
+								}
 							: { plan: "Deploy to staging." },
 			},
 			...(waiting

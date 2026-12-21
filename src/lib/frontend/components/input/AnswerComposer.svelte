@@ -32,9 +32,9 @@
 		onmessage?: ((text: string) => Promise<boolean>) | undefined;
 	} = $props();
 
-	const question = $derived(request.questions[0]);
 	const progress = $derived(answerState(request));
-	const text = $derived(progress.questions[0]?.text ?? "");
+	const question = $derived(request.questions[progress.tab]);
+	const text = $derived(progress.questions[progress.tab]?.text ?? "");
 	const sending = $derived(answerFor(answerKey(request)) !== undefined);
 	const optionsOnly = $derived(!question?.custom && !question?.isSecret);
 	const placeholder = $derived(optionsOnly ? "Choose an option above" : question?.isSecret ? "Type the secret answer" : "Type your own answer…");
@@ -76,18 +76,19 @@
 	}
 
 	function sendAsMessage() {
+		const { tab } = progress;
 		const sent = text;
 		void onmessage?.(sent).then((ok) => {
-			if (ok && answerState(request).questions[0]?.text === sent) writeText(request, 0, "");
+			if (ok && answerState(request).questions[tab]?.text === sent) writeText(request, tab, "");
 		});
 	}
 </script>
 
 <ComposerFrame joined compact={sessionViewState.compact} data-testid="answer-composer">
 	{#if question?.isSecret}
-		<TextInput bind:element={secretField} id="answer-input" type="password" autocomplete="off" chrome="bare" aria-label="Your answer" {placeholder} disabled={sending} value={text} class="composer-text-metrics w-full" oninput={(event) => writeText(request, 0, event.currentTarget.value)} {onkeydown} />
+		<TextInput bind:element={secretField} id="answer-input" type="password" autocomplete="off" chrome="bare" aria-label="Your answer" {placeholder} disabled={sending} value={text} class="composer-text-metrics w-full" oninput={(event) => writeText(request, progress.tab, event.currentTarget.value)} {onkeydown} />
 	{:else}
-		<Textarea bind:element={textField} id="answer-input" chrome="bare" size="content" rows={1} aria-label="Your answer" {placeholder} disabled={optionsOnly || sending} value={text} enterkeyhint={enterSends ? "send" : "enter"} class="composer-text-metrics max-h-[var(--composer-field-max,120px)] w-full resize-none" oninput={(event) => writeText(request, 0, event.currentTarget.value)} {onkeydown} />
+		<Textarea bind:element={textField} id="answer-input" chrome="bare" size="content" rows={1} aria-label="Your answer" {placeholder} disabled={optionsOnly || sending} value={text} enterkeyhint={enterSends ? "send" : "enter"} class="composer-text-metrics max-h-[var(--composer-field-max,120px)] w-full resize-none" oninput={(event) => writeText(request, progress.tab, event.currentTarget.value)} {onkeydown} />
 	{/if}
 	<div class="flex items-center gap-[3px]">
 		{#if parked}<span data-testid="answer-parked-hint" class="min-w-0 truncate text-[12px] text-text-muted">Your draft is saved</span>{/if}
@@ -100,7 +101,7 @@
 		{/if}
 		<ComposerSendGroup>
 			<Button variant="ghost" size="content" tone="inherit" hoverFill="none" id="answer-send" data-testid="answer-primary" class="h-full px-[12px] pl-[15px] text-[13px] font-semibold whitespace-nowrap touch-manipulation" disabled={sending || !progress.ready} onclick={answer}>
-				{sending ? "Submitting…" : "Answer"}
+				{sending ? "Submitting…" : progress.action === "next" ? "Next" : progress.action === "submit" ? "Submit" : "Answer"}
 			</Button>
 			<Menu bind:open={menuOpen} presentation={sessionViewState.compact ? "sheet" : "popover"} side="top" align="end" ariaLabel="Answer options" class={sessionViewState.compact ? "px-[14px]" : "w-[320px] p-[5px]"} data-testid="answer-send-menu">
 				{#snippet trigger({ props })}

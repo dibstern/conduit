@@ -114,6 +114,9 @@ const LIGHT_STORY_IDS = new Set([
 	"input-questiondock--parked-draft",
 	"input-questiondock--menu-open",
 	"input-questiondock--above-edit",
+	"input-questiondock--answered-tab",
+	"input-questiondock--tabs-overflowing",
+	"ui-tabs--question",
 ]);
 
 /** Fidelity-gate mode for migration swap commits — see playwright.config.ts. */

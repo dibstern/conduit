@@ -100,10 +100,20 @@ export const SEGMENTED_VARIANTS = {
 		selected: "border-accent text-text",
 		unselected: "border-transparent text-text-secondary hover:text-text",
 	},
+	/**
+	 * The Question dock's header: one small tab per question, the current one
+	 * raised on the surface. The strip scrolls sideways rather than wrapping.
+	 */
+	question: {
+		list: "flex min-w-0 gap-[4px] overflow-x-auto [scrollbar-width:none]",
+		item: "inline-flex shrink-0 items-center gap-[4px] whitespace-nowrap rounded-[7px] px-[10px] py-[3px] text-[12.5px] cursor-pointer transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-text",
+		selected: "bg-bg-surface text-text ring-1 ring-border",
+		unselected: "text-text-secondary hover:text-text",
+	},
 } as const satisfies Record<string, SegmentedRecipe>;
 
 export type TabVariant = keyof typeof SEGMENTED_VARIANTS;
-export type SegmentedVariant = Exclude<TabVariant, "footer">;
+export type SegmentedVariant = Exclude<TabVariant, "footer" | "question">;
 
 export const TAB_VARIANT_NAMES = Object.keys(
 	SEGMENTED_VARIANTS,

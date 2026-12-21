@@ -75,3 +75,54 @@ Scenario: several open questions show one at a time and the dock folds
   Then the dock shows the first question with 1 more
   When I collapse the dock
   Then the dock is collapsed to its question line
+
+Scenario Outline: a three-question set is answered tab by tab and submitted at once
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking set of three questions
+  Then the dock tabs are Database, Migrations, Seed data with Database current
+  And no question card is in the transcript
+  When I choose PostgreSQL in the dock
+  Then the dock tabs are Database answered, Migrations, Seed data with Migrations current
+  And the primary action reads Next and is disabled
+  And the composer region visually matches question-dock-tabs-<viewport> at 98 percent
+  When I type Only for orders into the Answer box
+  Then the primary action reads Next and is enabled
+  When I press Next
+  Then the dock tabs are Database answered, Migrations answered, Seed data with Seed data current
+  And the primary action reads Submit and is disabled
+  When I choose the Database question tab
+  Then the dock asks Which database should I use? with PostgreSQL picked
+  When I choose the Seed data question tab
+  And I type test/seed into the Answer box
+  And I press Submit
+  Then the docked set is sent as PostgreSQL, Only for orders, test/seed
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario: typed answers in a set survive switching tabs and the session view
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking set of three questions
+  And I type SQLite into the Answer box
+  And I choose the Seed data question tab
+  And I type test/seed into the Answer box
+  And I choose the Terminal session view
+  When I choose the Chat session view
+  Then the Answer box reads test/seed
+  When I choose the Database question tab
+  Then the Answer box reads SQLite
+
+Scenario: overflowing tabs scroll while more, Collapse and Skip stay in view
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the OpenCode harness
+  And the docked question answers are stubbed
+  When OpenCode asks a blocking set of seven questions and one more question
+  Then the dock tabs scroll while +1 more, Collapse and Skip stay in view

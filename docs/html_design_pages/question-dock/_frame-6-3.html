@@ -75,8 +75,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Gei
 .tbtn { font-size: 13px; font-weight: 500; color: var(--sec); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
 .q { font-size: 13.5px; font-weight: 500; margin-top: 6px; }
 /* header tabs (ui/Tabs, C3 look) */
-.qtabs { display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
-.qtabs.of { -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent); mask-image: linear-gradient(90deg, #000 84%, transparent); }
+.qtabs { display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; }
 .qtab { flex: none; font-size: 12.5px; padding: 3px 10px; border-radius: 7px; color: var(--sec); white-space: nowrap; }
 .qtab.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
 /* option rows: ui/ChoiceLabel + ui/Radio or ui/Checkbox, ChoiceLabel's own selected state */

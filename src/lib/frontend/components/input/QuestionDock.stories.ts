@@ -2,7 +2,11 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { Effect } from "effect";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { AskUserQuestion } from "../../../shared-types.js";
-import { chooseOption, writeText } from "../../stores/answering.svelte.js";
+import {
+	chooseOption,
+	showQuestion,
+	writeText,
+} from "../../stores/answering.svelte.js";
 import { getOrCreateSessionActivity } from "../../stores/chat.svelte.js";
 import { instanceState } from "../../stores/instance.svelte.js";
 import {
@@ -249,6 +253,74 @@ export const MoreWaiting: Story = {
 		await expect(
 			docked.getByTestId("question-dock-question"),
 		).toHaveTextContent(target.question);
+	},
+};
+
+const timing: AskUserQuestion = {
+	header: "Window",
+	question: "When should the deploy run?",
+	options: [{ label: "Tonight" }, { label: "Tomorrow" }],
+	multiSelect: false,
+	custom: true,
+};
+
+/** A set: Target is answered, Window is current and not yet. */
+export const AnsweredTab: Story = {
+	beforeEach: () => {
+		const request = ask([target, timing, checks]);
+		chooseOption(request, 0, "Staging");
+		showQuestion(request, 1);
+	},
+	play: async ({ canvasElement }) => {
+		const docked = within(await dock(canvasElement));
+		const answered = docked.getByRole("tab", { name: "Target, answered" });
+		await expect(answered).toHaveTextContent("✓Target");
+		await expect(answered).toHaveAttribute("aria-selected", "false");
+		await expect(docked.getByRole("tab", { name: "Window" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		const next = within(canvasElement).getByTestId("answer-primary");
+		await expect(next).toHaveTextContent("Next");
+		await expect(next).toBeDisabled();
+	},
+};
+
+/** More tabs than fit: they scroll; +1 more, Collapse and Skip stay put. */
+export const TabsOverflowing: Story = {
+	beforeEach: () => {
+		seedSessions(mockOpenCodeAccount);
+		ask(
+			[
+				"Deploy target",
+				"Release window",
+				"Pre-deploy checks",
+				"Target region",
+				"Rollback plan",
+				"Who to notify",
+				"Release tag name",
+			].map((header) => ({ ...target, header })),
+			{ providerId: "opencode" },
+		);
+		ask([checks], { providerId: "opencode" });
+	},
+	play: async ({ canvasElement }) => {
+		const docked = within(await dock(canvasElement));
+		const list = docked.getByRole("tablist", { name: "Questions" });
+		await expect(docked.getAllByRole("tab")).toHaveLength(7);
+		await expect(list.scrollWidth).toBeGreaterThan(list.clientWidth);
+		// The tabs scroll; the asker keeps its whole name.
+		const asker = docked.getByTestId("question-dock-asker");
+		await expect(asker.scrollWidth).toBeLessThanOrEqual(asker.clientWidth);
+		const edge = list.getBoundingClientRect().right;
+		for (const control of [
+			docked.getByTestId("question-dock-more"),
+			docked.getByTestId("question-dock-toggle"),
+			docked.getByRole("button", { name: "Skip" }),
+		])
+			await expect(control.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+				edge,
+			);
 	},
 };
 

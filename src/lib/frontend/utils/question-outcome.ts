@@ -57,26 +57,21 @@ function askedOption(o: { label?: string; description?: string }) {
 	return { label: o.label ?? "", description: o.description ?? "" };
 }
 
-/** Whether the Question dock answers this request: a blocking one with one
- *  question. Sets and async asks keep their cards for now. */
+/** Whether the Question dock answers this request: any blocking one with a
+ *  question to answer. Async asks keep their cards for now. */
 export const docks = (request: QuestionRequest): boolean =>
-	request.delivery !== "async" && request.questions.length === 1;
+	request.delivery !== "async" && request.questions.length > 0;
 
-/** A blocking AskUserQuestion with one question: the Question dock answers
- *  it, so it is no Q&A hand-back. The pending request decides while there is
- *  one, since OpenCode fills the tool's questions in only once it completes;
- *  an input without questions is that window after answering. */
+/** A blocking AskUserQuestion: the Question dock answers it, so it is no Q&A
+ *  hand-back. The pending request decides while there is one, else the
+ *  tool's input. */
 export function answersInDock(
 	tool: ToolMessage,
 	pending?: QuestionRequest,
 ): boolean {
 	if (tool.name !== "AskUserQuestion") return false;
 	if (pending) return docks(pending);
-	const asked = askedQuestions(tool.input);
-	return (
-		!(isRecord(tool.input) && tool.input["delivery"] === "async") &&
-		(asked === null || asked.length === 1)
-	);
+	return !(isRecord(tool.input) && tool.input["delivery"] === "async");
 }
 
 export function questionOutcome(tool: ToolMessage): QuestionOutcome {

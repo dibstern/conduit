@@ -388,7 +388,7 @@ describe("answersInDock", () => {
 	const one = [{ question: "Pick", options: [{ label: "A" }] }];
 	it.each<[string, Partial<ToolMessage>, boolean]>([
 		["a blocking question asked alone", { input: { questions: one } }, true],
-		["a set", { input: { questions: [...one, ...one] } }, false],
+		["a set", { input: { questions: [...one, ...one] } }, true],
 		[
 			"an async question",
 			{ input: { questions: one, delivery: "async" } },
@@ -421,7 +421,7 @@ describe("answersInDock", () => {
 		[
 			"a pending set",
 			asked({ questions: [...asked({}).questions, ...asked({}).questions] }),
-			false,
+			true,
 		],
 		["a pending async question", asked({ delivery: "async" }), false],
 	])("decides from %s when the tool input is empty", (_name, pending, expected) => {

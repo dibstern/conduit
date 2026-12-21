@@ -32,7 +32,10 @@ import type { Approval } from "../../../src/lib/shared-types.js";
 // nothing is answered; the primary never reads Submitting; "Send as a message
 // instead" sends with no text, keeps the typed text after sending, or promises
 // an interrupt where the provider doesn't interrupt; docking steals focus from
-// somewhere other than the composer.
+// somewhere other than the composer. In a set: a tab is missing, misnamed or
+// not ticked once answered; a pick does not move on, or sends early; the
+// primary says Answer, runs before the current question has an answer, or
+// Submit sends one call per question; typed text leaks between questions.
 
 vi.mock("../../../src/lib/frontend/stores/client-identity.js", () => ({
 	getBrowserClientId: vi.fn(() => "client-1"),
@@ -60,8 +63,13 @@ const question = (extra: Partial<Question> = {}): Question => ({
 	...extra,
 });
 
-function ask(
+const ask = (
 	extra: Partial<Question> = {},
+	fields: Partial<Omit<QuestionRow, "_tag" | "questions">> = {},
+): QuestionRequest => askAll([question(extra)], fields);
+
+function askAll(
+	questions: Question[],
 	fields: Partial<Omit<QuestionRow, "_tag" | "questions">> = {},
 ): QuestionRequest {
 	const toolId = fields.toolId ?? `que-dock-${++nextId}`;
@@ -73,7 +81,7 @@ function ask(
 			providerId: "claude",
 			...fields,
 			toolId,
-			questions: [question(extra)],
+			questions,
 		},
 		sequence: ++sequence,
 	});
@@ -318,5 +326,109 @@ describe("AnswerComposer", () => {
 		composer(ask());
 		await tick();
 		expect(document.activeElement).toBe(box());
+	});
+});
+
+describe("a set of questions", () => {
+	const askSet = (
+		fields: Partial<Omit<QuestionRow, "_tag" | "questions">> = {},
+	) =>
+		askAll(
+			[
+				question(),
+				question({
+					question: "Should I add migrations now?",
+					header: "migrations",
+					options: [{ label: "Yes, now" }, { label: "Later" }],
+				}),
+				question({ question: "Where should seed data come from?", header: "" }),
+			],
+			fields,
+		);
+	const tabs = () => screen.getAllByRole("tab");
+	const selectedTab = () =>
+		tabs().find((tab) => tab.getAttribute("aria-selected") === "true");
+	const primary = () =>
+		screen.getByTestId("answer-primary") as HTMLButtonElement;
+	const box = () => screen.getByLabelText("Your answer") as HTMLTextAreaElement;
+
+	it("shows one header tab per question, falling back to its number", () => {
+		dock(askSet());
+		expect(screen.getByRole("tablist", { name: "Questions" })).toBeTruthy();
+		expect(tabs().map((tab) => tab.textContent?.trim())).toEqual([
+			"Database",
+			"Migrations",
+			"Question 3",
+		]);
+		expect(selectedTab()?.textContent?.trim()).toBe("Database");
+		expect(screen.getByTestId("question-dock-question").textContent).toBe(
+			"Which database should I use?",
+		);
+	});
+
+	it("ticks an answered tab, names it answered, and moves on without sending", async () => {
+		const request = askSet();
+		dock(request, { onsend: (sending: Promise<void>) => void sending });
+		await fireEvent.click(screen.getByLabelText(/PostgreSQL/));
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		expect(
+			screen.getByRole("tab", { name: "Database, answered" }).textContent,
+		).toContain("✓");
+		expect(selectedTab()?.textContent?.trim()).toBe("Migrations");
+		expect(screen.getByTestId("question-dock-question").textContent).toBe(
+			"Should I add migrations now?",
+		);
+	});
+
+	it("jumps to a clicked tab", async () => {
+		const request = askSet();
+		dock(request);
+		await fireEvent.click(screen.getByRole("tab", { name: "Question 3" }));
+		expect(answerState(request).tab).toBe(2);
+		expect(screen.getByTestId("question-dock-question").textContent).toBe(
+			"Where should seed data come from?",
+		);
+	});
+
+	it("reads Next until the set is complete, then Submit sends every answer at once", async () => {
+		const request = askSet();
+		composer(request);
+		expect(primary().textContent?.trim()).toBe("Next");
+		expect(primary().disabled).toBe(true);
+		await fireEvent.input(box(), { target: { value: "SQLite" } });
+		expect(primary().disabled).toBe(false);
+		await fireEvent.click(primary());
+		expect(answerState(request).tab).toBe(1);
+		await fireEvent.input(box(), { target: { value: "Only for orders" } });
+		await fireEvent.click(primary());
+		expect(answerState(request).tab).toBe(2);
+		expect(primary().textContent?.trim()).toBe("Submit");
+		expect(primary().disabled).toBe(true);
+		await fireEvent.input(box(), { target: { value: "test/seed" } });
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		await fireEvent.click(primary());
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(1);
+		expect(rpcCalls("AnswerQuestion")[0]?.[1]).toMatchObject({
+			answers: { "0": "SQLite", "1": "Only for orders", "2": "test/seed" },
+		});
+	});
+
+	it("keeps each question's typed text across tab switches", async () => {
+		const request = askSet();
+		dock(request);
+		composer(request);
+		await fireEvent.input(box(), { target: { value: "SQLite" } });
+		await fireEvent.click(screen.getByRole("tab", { name: "Question 3" }));
+		expect(box().value).toBe("");
+		await fireEvent.input(box(), { target: { value: "test/seed" } });
+		await fireEvent.click(
+			screen.getByRole("tab", { name: "Database, answered" }),
+		);
+		expect(box().value).toBe("SQLite");
+		expect(answerState(request).questions.map((q) => q.text)).toEqual([
+			"SQLite",
+			"",
+			"test/seed",
+		]);
 	});
 });

@@ -23,6 +23,7 @@
 		pickOption,
 		questionHeader,
 		setDockForm,
+		showQuestion,
 	} from "../../stores/answering.svelte.js";
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
 	import { answerFor, answerKey } from "../../stores/permissions.svelte.js";
@@ -34,6 +35,7 @@
 	import ChoiceLabel from "../ui/ChoiceLabel.svelte";
 	import ComposerStrip from "../ui/ComposerStrip.svelte";
 	import Radio from "../ui/Radio.svelte";
+	import Tabs from "../ui/Tabs.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 
 	let { request, more, asker, error, onsend }: {
@@ -48,17 +50,21 @@
 	} = $props();
 	const id = $props.id();
 
-	const question = $derived(request.questions[0]);
 	const progress = $derived(answerState(request));
+	const tab = $derived(progress.tab);
+	const question = $derived(request.questions[tab]);
 	const sending = $derived(answerFor(answerKey(request)) !== undefined);
 	const expanded = $derived(progress.form === "expanded");
 	const provider = $derived(getProviderPresentation(request.providerId)?.label ?? "Agent");
 	const canSkip = $derived(getDriverTraits(request.providerId)?.supportsQuestionSkip ?? false);
-	const isPicked = (label: string) => progress.questions[0]?.selected.includes(label) ?? false;
+	const isPicked = (label: string) => progress.questions[tab]?.selected.includes(label) ?? false;
+	const tabNames = $derived(request.questions.map((q, i) => (q.header ? questionHeader(q.header) : `Question ${i + 1}`)));
+	// The tick is drawn; the name says it.
+	const tabs = $derived(tabNames.map((name, i) => ({ value: String(i), label: progress.questions[i]?.answered ? `${name}, answered` : name, testId: "question-dock-tab" })));
 
 	function choose(label: string) {
-		if (question?.multiSelect) chooseOption(request, 0, label);
-		else onsend(pickOption(request, 0, label), "No response from server. You can try again, or send a follow-up message to continue.");
+		if (question?.multiSelect) chooseOption(request, tab, label);
+		else onsend(pickOption(request, tab, label), "No response from server. You can try again, or send a follow-up message to continue.");
 	}
 </script>
 
@@ -66,8 +72,18 @@
 	<ComposerStrip variant="dock" data-testid="question-dock" data-question-tool-id={request.toolId}>
 		<div class="flex min-h-[26px] min-w-0 items-center gap-[8px]">
 			{#if isKnownDriverKind(request.providerId)}<HarnessLogo driver={request.providerId} size={18} />{/if}
-			<span data-testid="question-dock-asker" class="min-w-0 truncate text-[12.5px] font-medium text-text-secondary">{provider} asks{#if asker}<span class="text-text-muted">{` · ${asker}`}</span>{/if}</span>
-			{#if expanded}
+			<span data-testid="question-dock-asker" class:shrink-0={!asker} class="min-w-0 truncate text-[12.5px] font-medium text-text-secondary">{provider} asks{#if asker}<span class="text-text-muted">{` · ${asker}`}</span>{/if}</span>
+			{#if expanded && tabs.length > 1}
+				<!-- The tabs give way first, scrolling, before the asker truncates. -->
+				<div class="min-w-0 shrink-[999]">
+					<Tabs variant="question" label="Questions" value={String(tab)} options={tabs} data-testid="question-dock-tabs" onValueChange={(value) => showQuestion(request, Number(value))}>
+						{#snippet optionContent(option)}
+							{#if progress.questions[Number(option.value)]?.answered}<span aria-hidden="true">✓</span>{/if}{tabNames[Number(option.value)]}
+						{/snippet}
+					</Tabs>
+				</div>
+				<span class="grow"></span>
+			{:else if expanded}
 				{#if question.header}<span data-testid="question-dock-header" class="truncate font-mono text-[10.5px] font-semibold tracking-[.04em] text-text-muted uppercase">{questionHeader(question.header)}</span>{/if}
 				<span class="grow"></span>
 			{:else}

@@ -47,17 +47,43 @@ const shapes: Record<string, Question> = {
 	" options-only": { ...database, custom: false },
 };
 
-/** Upserts blocking questions with no tool part, as when the ask beats its tool event. */
+/** A set: Database, Migrations, then Seed data, each with options and typed text. */
+const questionSet: Question[] = [
+	database,
+	{
+		question: "Should I add migrations now?",
+		header: "migrations",
+		options: [
+			{ label: "Yes, now", description: "Write the first migration" },
+			{ label: "Later", description: "Use db push until then" },
+		],
+		multiSelect: false,
+		custom: true,
+	},
+	{
+		question: "Where should seed data come from?",
+		header: "seed data",
+		options: [
+			{ label: "The fixtures", description: "Same data as the tests" },
+			{ label: "Generate it", description: "Faker, 500 orders" },
+		],
+		multiSelect: false,
+		custom: true,
+	},
+];
+
+/** Upserts blocking requests, each asking its questions, with no tool part,
+ *  as when the ask beats its tool event. */
 function ask(
 	page: Page,
 	provider: "claude" | "opencode",
-	questions: readonly Question[],
+	requests: readonly (readonly Question[])[],
 ): void {
 	const sessionId =
 		provider === "claude" ? "sess-bound-claude" : "sess-bound-opencode";
 	requireRpcControl(page).sendChunk(
 		"SubscribeApprovals",
-		questions.map((question, index) => ({
+		requests.map((questions, index) => ({
 			_tag: "upsert",
 			sequence: nextSequence(page),
 			item: {
@@ -66,13 +92,14 @@ function ask(
 				toolId: `dock-question-${index}`,
 				toolUseId: `dock-question-${index}-call`,
 				providerId: provider,
-				questions: [question],
+				questions: [...questions],
 			} satisfies Approval,
 		})),
 	);
 }
 
 const dock = (page: Page) => page.getByTestId("question-dock");
+const primary = (page: Page) => page.getByTestId("answer-primary");
 
 export const questionDockHandlers: StepHandler[] = [
 	{
@@ -97,7 +124,7 @@ export const questionDockHandlers: StepHandler[] = [
 		run: ({ world, match }) => {
 			const shape = shapes[match[2] ?? ""];
 			if (!shape) throw new Error(`Unknown question shape: ${match[2]}`);
-			ask(world.page, match[1] === "Claude" ? "claude" : "opencode", [shape]);
+			ask(world.page, match[1] === "Claude" ? "claude" : "opencode", [[shape]]);
 		},
 	},
 	{
@@ -105,9 +132,164 @@ export const questionDockHandlers: StepHandler[] = [
 		match: /^Claude asks two blocking questions$/,
 		run: ({ world }) => {
 			ask(world.page, "claude", [
-				database,
-				shapes[" multi-select"] ?? database,
+				[database],
+				[shapes[" multi-select"] ?? database],
 			]);
+		},
+	},
+	{
+		name: "ask a blocking set of three questions",
+		match: /^Claude asks a blocking set of three questions$/,
+		run: ({ world }) => {
+			ask(world.page, "claude", [questionSet]);
+		},
+	},
+	{
+		name: "ask an overflowing blocking set behind one more",
+		match:
+			/^OpenCode asks a blocking set of seven questions and one more question$/,
+		run: ({ world }) => {
+			const more = ["Connection pool", "Backups", "Monitoring", "Access"].map(
+				(header) => ({ ...database, header }),
+			);
+			ask(world.page, "opencode", [[...questionSet, ...more], [database]]);
+		},
+	},
+	{
+		name: "assert the dock tabs",
+		match: /^the dock tabs are (.+) with (.+) current$/,
+		run: async ({ world, match }) => {
+			const tabs = (match[1] ?? "").split(", ").map((tab) => {
+				const name = tab.replace(/ answered$/, "");
+				return { name, answered: name !== tab };
+			});
+			const list = dock(world.page).getByRole("tablist", { name: "Questions" });
+			await expect(list.getByRole("tab")).toHaveCount(tabs.length);
+			for (const [index, { name, answered }] of tabs.entries()) {
+				const tab = list.getByRole("tab").nth(index);
+				await expect(tab).toHaveAccessibleName(
+					answered ? `${name}, answered` : name,
+				);
+				await expect(tab).toHaveText(answered ? `✓${name}` : name);
+				await expect(tab).toHaveAttribute(
+					"aria-selected",
+					String(name === match[2]),
+				);
+			}
+		},
+	},
+	{
+		name: "assert no question card",
+		match: /^no question card is in the transcript$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator(".question-card")).toHaveCount(0);
+		},
+	},
+	{
+		name: "choose a dock option",
+		match: /^I choose (.+) in the dock$/,
+		run: async ({ world, match }) => {
+			// A click, not check(): the dock moves on, so the radio is gone after it.
+			await dock(world.page)
+				.getByRole("radio", { name: match[1] ?? "" })
+				.click();
+			// The next question's option now sits under the pointer; move off it.
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert the primary action",
+		match: /^the primary action reads (Next|Submit) and is (disabled|enabled)$/,
+		run: async ({ world, match }) => {
+			await expect(primary(world.page)).toHaveText(match[1] ?? "");
+			if (match[2] === "disabled")
+				await expect(primary(world.page)).toBeDisabled();
+			else await expect(primary(world.page)).toBeEnabled();
+		},
+	},
+	{
+		name: "choose a question tab",
+		match: /^I choose the (.+) question tab$/,
+		run: async ({ world, match }) => {
+			await dock(world.page)
+				.getByRole("tab", { name: new RegExp(`^${match[1]}(, answered)?$`) })
+				.click();
+		},
+	},
+	{
+		name: "assert the shown question and its pick",
+		match: /^the dock asks (.+) with (.+) picked$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.getByTestId("question-dock-question")).toHaveText(
+				match[1] ?? "",
+			);
+			await expect(
+				dock(world.page).getByRole("radio", { name: match[2] ?? "" }),
+			).toBeChecked();
+		},
+	},
+	{
+		name: "assert the docked set",
+		match: /^the docked set is sent as (.+)$/,
+		run: async ({ world, match }) => {
+			const rpc = requireRpcControl(world.page);
+			const request = await rpc.waitForRequest(
+				(candidate) => candidate.tag === "AnswerQuestion",
+			);
+			expect(request.payload["toolId"]).toBe("dock-question-0");
+			expect(request.payload["answers"]).toEqual(
+				Object.fromEntries(
+					(match[1] ?? "").split(", ").map((answer, i) => [String(i), answer]),
+				),
+			);
+			expect(
+				rpc.getRequests().filter((sent) => sent.tag === "AnswerQuestion"),
+			).toHaveLength(1);
+			await expect(dock(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the Answer box text",
+		match: /^the Answer box reads (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.locator("#answer-input")).toHaveValue(
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "assert overflowing tabs scroll",
+		match:
+			/^the dock tabs scroll while \+(\d+) more, Collapse and Skip stay in view$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const list = dock(page).getByRole("tablist", { name: "Questions" });
+			await expect(list.getByRole("tab")).toHaveCount(7);
+			const fits = await list.evaluate((el) => ({
+				overflows: el.scrollWidth > el.clientWidth,
+				scrolls: getComputedStyle(el).overflowX === "auto",
+			}));
+			expect(fits).toEqual({ overflows: true, scrolls: true });
+			await expect(page.getByTestId("question-dock-more")).toHaveText(
+				`+${match[1]} more`,
+			);
+			const listBox = await list.boundingBox();
+			for (const id of [
+				"question-dock-more",
+				"question-dock-toggle",
+				"question-dock-skip",
+			]) {
+				const control = page.getByTestId(id);
+				await expect(control).toBeInViewport({ ratio: 1 });
+				const box = await control.boundingBox();
+				if (!listBox || !box) throw new Error(`${id} has no bounds`);
+				expect(box.x).toBeGreaterThanOrEqual(listBox.x + listBox.width);
+			}
+			await list.getByRole("tab").last().click();
+			await expect(list.getByRole("tab").last()).toBeInViewport({ ratio: 1 });
+			await expect(page.getByTestId("question-dock-question")).toHaveText(
+				database.question,
+			);
 		},
 	},
 	{
@@ -157,10 +339,11 @@ export const questionDockHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "press Answer",
-		match: /^I press Answer$/,
-		run: async ({ world }) => {
-			await world.page.getByTestId("answer-primary").click();
+		name: "press the primary action",
+		match: /^I press (Answer|Next|Submit)$/,
+		run: async ({ world, match }) => {
+			await expect(primary(world.page)).toHaveText(match[1] ?? "");
+			await primary(world.page).click();
 		},
 	},
 	{

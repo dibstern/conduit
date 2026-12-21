@@ -1,11 +1,12 @@
 # Questions (the Question dock)
 
-When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. Question sets and "Answer anytime" questions keep their cards in the transcript.
+When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. A set of several questions docks with one header tab per question: answering one ticks its tab and moves on, **Next** walks the unanswered ones, and **Submit** sends them all at once. "Answer anytime" questions keep their cards in the transcript.
 
 ## Sub-features
 
 - `question-option` answers a single-select question with one click on an option.
 - `question-typed` types an answer into the answer box and sends it with Enter.
+- `question-set` answers a Codex set tab by tab, with **Next** and one **Submit**.
 - `question-skip` declines an OpenCode question with **Skip**.
 - `question-side-thread` answers a side thread's question from the parent, where the dock names the side thread.
 - `question-turn` checks that the waiting Turn's ? pin and Asked row point at the dock instead of opening Q&A.
@@ -15,6 +16,7 @@ When an agent asks one blocking question, it docks above the composer, and the c
 
 - Ask the agent something that makes it call its question tool. The dock (`[data-testid=question-dock]`) appears above the composer with `{Provider} asks` (`question-dock-asker`), the header (`question-dock-header`), the question (`question-dock-question`) and its options (`.question-dock-option`, each wrapping a radio or checkbox with `data-testid=question-dock-option`).
 - The answer box is `#answer-input` ("Your answer"), sent with **Answer** (`[data-testid=answer-primary]`). The menu beside it (`composer-send-menu-trigger`) offers **Send as a message instead** (`answer-send-as-message`).
+- A set shows its tabs in `tablist "Questions"` (`question-dock-tabs`). An answered tab gets a tick and the name `<header>, answered`. The primary button reads **Next** while another question is unanswered and **Submit** once all are.
 - The chevron (`question-dock-toggle`) collapses the dock to one line; OpenCode questions also offer **Skip** (`question-dock-skip`).
 - A draft in `#input` before the question arrives is parked; the hint `answer-parked-hint` reads "Your draft is saved".
 
@@ -68,6 +70,24 @@ $V ws-log --payloads > "$D/07-ws.json"
 
 To answer instead of skipping, click `.question-dock-option:has-text("Use the word 'Alpha'")` before `release`.
 
+Codex: a set of two. `question-blocking` asks Route (Fast or Safe) and a secret Access code. Picking Safe ticks Route and moves to Access code; going back to Route shows **Next**:
+
+```bash
+D="test-results/verify-conduit/$RUN_ID/questions"
+mkdir -p "$D"
+$V up --codex-turn question-blocking
+$V new-session
+$V send 'Plan the route' --harness codex --model gpt-6.1-sol --provider codex
+$V click '.question-dock-option:has-text("Safe")'
+$V click 'role=tab[name="Route, answered"]'
+$V click '[data-testid=answer-primary]:has-text("Next")'
+$V fill '#answer-input' 'fixture-secret'
+$V screenshot --file "$D/08-set-submit.png"
+$V click '[data-testid=answer-primary]:has-text("Submit")'
+$V wait-settle
+$V ws-log --payloads > "$D/09-ws.json"
+```
+
 Check these results:
 
 - Cursor: the dock reads `Cursor asks`, `DEPLOYMENT`, `Which deployment?`, with radios `Blue` and `Green`. Clicking Blue sends `AnswerQuestion` with answers `{"0":"Blue"}` in `ws-log --payloads`; the dock closes, focus is back in `#input`, and the agent replies `Hi, David.`
@@ -75,6 +95,7 @@ Check these results:
 - `send` returns `waitingOn:"question"` while the dock is up; `wait-settle` after the answer returns `settled:true`.
 - OpenCode in the side thread: the dock reads `OpenCode asks` and `Choice`, with `Alpha` and `Beta`. The expanded Turn shows `? Asking Which word should we use? Answer below`, and no Q&A region opens.
 - In the parent, the dock reads `OpenCode asks · <side thread title>`. Skip sends `RejectQuestion` with the side thread's `sessionId`, and the dock closes.
+- Codex set: the tabs read `Route` and `Access code`, and no question card is in the transcript. The Access code box is a password field. Submit sends one `AnswerQuestion` with `{"0":"Safe","1":"fixture-secret"}`, and `wait-settle` returns `turnStatus:"completed"`.
 
 ## Gotchas
 
@@ -83,4 +104,5 @@ Check these results:
 - `click` right after `send` waits for the dock itself, so no wait-settle is needed between them; `send` already returns at the question.
 - Option radios are named by label and description together (`Blue Blue deployment`), so `role=radio[name=...]` needs the full text. Prefer `.question-dock-option:has-text(...)`.
 - `type` needs a focused element, which a headless page may not have. Use `fill '#answer-input' ...` and `press Enter`.
-- Sets of several questions and "Answer anytime" questions still use the card in the transcript, with its own Submit.
+- "Answer anytime" questions still use the card in the transcript, with its own Submit.
+- Picking a single-select option in a set moves to the next unanswered tab at once, so **Next** only shows on a tab that is answered while another is not.

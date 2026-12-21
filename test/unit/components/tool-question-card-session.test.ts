@@ -98,3 +98,30 @@ describe("ToolQuestionCard log row after a dock answer", () => {
 		);
 	});
 });
+
+// A blocking set docks like a lone question: the Turn keeps no form for it.
+describe("ToolQuestionCard with a docked set", () => {
+	afterEach(() => {
+		cleanup();
+		permissionsState.pendingQuestions = [];
+	});
+
+	it("points at the dock instead of rendering a question card", () => {
+		permissionsState.pendingQuestions = [
+			{
+				toolId: "que-set",
+				sessionId: "ses-b",
+				toolUseId: mockQuestionRunning.id,
+				questions: [
+					...sameText,
+					...sameText.map((q) => ({ ...q, header: "effort" })),
+				],
+			},
+		];
+		const { container, getByTestId } = render(ToolQuestionCard, {
+			props: { message: mockQuestionRunning },
+		});
+		expect(container.querySelector(".question-card")).toBeNull();
+		expect(getByTestId("question-answer-below")).toBeTruthy();
+	});
+});
