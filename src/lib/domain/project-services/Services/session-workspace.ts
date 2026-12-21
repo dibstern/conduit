@@ -14,6 +14,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
 import { PROVIDER_SESSION_CAPABILITIES } from "../../../contracts/provider-instance.js";
 import {
+	type NewWorktree,
 	type NewWorktreeFailure,
 	type SessionWorkspace as RecordedWorkspace,
 	type SessionWorktreeOwnership,
@@ -416,6 +417,8 @@ export const provision = <E, R>(
 		const eventStore = yield* EventStoreEffectTag;
 		const workspace = yield* SessionWorkspaceTag;
 		const commit = yield* makeCommitAndSignal;
+		// Only this call's own reservation is undone: a refused one may be another attempt's.
+		let reserved = false;
 		const prepare = Effect.gen(function* () {
 			const intent = yield* reserve(sessionId, request, report);
 			yield* workspace.withLaunch(
@@ -431,6 +434,7 @@ export const provision = <E, R>(
 								}),
 							]),
 						);
+						reserved = true;
 					}),
 				),
 			);
@@ -466,7 +470,7 @@ export const provision = <E, R>(
 		return yield* prepare.pipe(
 			Effect.catchTag("WorkspaceRefused", () => Effect.succeed(false)),
 			Effect.onExit((exit) =>
-				Exit.isSuccess(exit) && exit.value
+				!reserved || (Exit.isSuccess(exit) && exit.value)
 					? Effect.void
 					: undoUnfinished(commit, sessionId),
 			),
@@ -494,10 +498,10 @@ const readNewWorktree = (sessionId: string) =>
 		),
 	);
 
-/** Appends `event` in one commit while the session's New worktree admits `fact`; otherwise it is stale. */
+/** Appends `event` in one commit while the session's New worktree is `admitted`; otherwise it is stale. */
 const appendAdmitted = (
 	sessionId: string,
-	fact: "requested" | "failed",
+	admitted: (state: NewWorktree | null) => boolean,
 	event: ReturnType<typeof canonicalEvent>,
 ) =>
 	Effect.gen(function* () {
@@ -505,7 +509,7 @@ const appendAdmitted = (
 		const commit = yield* makeCommitAndSignal;
 		yield* commit.write((project) =>
 			Effect.gen(function* () {
-				if (!admits(yield* readNewWorktree(sessionId), fact)) return;
+				if (!admitted(yield* readNewWorktree(sessionId))) return;
 				yield* project(yield* eventStore.appendBatch([event]));
 			}),
 		);
@@ -534,7 +538,7 @@ export const requestNewWorktree = (sessionId: string) =>
 		}
 		yield* appendAdmitted(
 			sessionId,
-			"requested",
+			(state) => admits(state, "requested"),
 			canonicalEvent("session.new_worktree_requested", sessionId, {
 				sessionId,
 			}),
@@ -597,64 +601,117 @@ const closedClaims = (sessionId: string) =>
 		return { unmapped, gone: unmapped.filter((_, index) => missing[index]) };
 	});
 
+/** Conduit stopped the session's New worktree attempt: a restart, its project closing, or a stop. */
+const restarted = (sessionId: string) =>
+	canonicalEvent("session.new_worktree_failed", sessionId, {
+		sessionId,
+		reason: { kind: "restarted" },
+	});
+
+/**
+ * What one start of a session's New worktree holds: the pending request until its own
+ * reservation is admitted, then its attempt. A creating attempt may be a racing start's.
+ */
+const startHold = (sessionId: string) => {
+	let reserved = false;
+	return {
+		/** Provision's admit, which notes whether the reservation was this start's. */
+		admit: (fact: "reserved" | "moved") =>
+			readNewWorktree(sessionId).pipe(
+				Effect.map((current) => admits(current, fact)),
+				Effect.tap((admitted) =>
+					Effect.sync(() => {
+						if (fact === "reserved") reserved = admitted;
+					}),
+				),
+			),
+		/** A failure fails what the start holds. */
+		holds: (current: NewWorktree | null) =>
+			current?.state === (reserved ? "creating" : "pending"),
+		/** A stop fails only a reserved attempt; a pending request survives for the drain. */
+		holdsAttempt: (current: NewWorktree | null) =>
+			reserved && current?.state === "creating",
+	};
+};
+
 /**
  * Starts the session's pending New worktree: undoes an unfinished attempt, retires the gone
  * checkouts, then provisions a worktree for the closed folders that reopens a branch that
  * survived. Its reservation is admitted only while pending and its move only while creating, so
- * a stale start records nothing. A failure is recorded for Try again.
+ * a stale start records nothing. A failure is recorded for Try again; an interrupted attempt
+ * fails as restarted once it is undone. A start ends only what it holds.
  */
 export const startNewWorktree = (sessionId: string) =>
 	Effect.gen(function* () {
-		const state = yield* readNewWorktree(sessionId);
-		if (state?.state !== "pending") return;
 		const config = yield* ConfigTag;
 		const worktrees = yield* WorktreeServiceTag;
-		yield* undoUnfinished(yield* makeCommitAndSignal, sessionId);
-		const claims = yield* closedClaims(sessionId);
-		yield* Effect.forEach(
-			claims.gone,
-			(owned) =>
-				worktrees
-					.remove(
-						{ path: owned.folder, projectSlug: config.slug, sessionId },
-						owned,
-					)
-					.pipe(
-						Effect.catch((error) =>
-							Effect.logWarning(
-								`Session ${sessionId}'s gone checkout ${owned.path} was not retired`,
-								error,
+		const commit = yield* makeCommitAndSignal;
+		// Read and undone under the launch lock, so a racing start's reservation is not undone.
+		const state = yield* (yield* SessionWorkspaceTag).withLaunch(
+			sessionId,
+			readNewWorktree(sessionId).pipe(
+				Effect.tap((state) =>
+					state?.state === "pending"
+						? undoUnfinished(commit, sessionId)
+						: Effect.void,
+				),
+			),
+		);
+		if (state?.state !== "pending") return;
+		const hold = startHold(sessionId);
+		const attempt = Effect.gen(function* () {
+			const claims = yield* closedClaims(sessionId);
+			yield* Effect.forEach(
+				claims.gone,
+				(owned) =>
+					worktrees
+						.remove(
+							{ path: owned.folder, projectSlug: config.slug, sessionId },
+							owned,
+						)
+						.pipe(
+							Effect.catch((error) =>
+								Effect.logWarning(
+									`Session ${sessionId}'s gone checkout ${owned.path} was not retired`,
+									error,
+								),
 							),
 						),
-					),
-			{ discard: true },
-		);
-		yield* provision(
-			sessionId,
-			{
-				kind: "new-worktree",
-				worktree: {},
-				closed: { folders: state.folders, claims: claims.unmapped },
-			},
-			() => Effect.succeed(true),
-			{
-				admit: (fact) =>
-					readNewWorktree(sessionId).pipe(
-						Effect.map((current) => admits(current, fact)),
-					),
-			},
-		).pipe(
+				{ discard: true },
+			);
+			yield* provision(
+				sessionId,
+				{
+					kind: "new-worktree",
+					worktree: {},
+					closed: { folders: state.folders, claims: claims.unmapped },
+				},
+				() => Effect.succeed(true),
+				{ admit: hold.admit },
+			);
+		});
+		yield* attempt.pipe(
 			Effect.catchCause((cause) =>
 				Failure.isInterruptedOnly(cause)
 					? Effect.failCause(cause)
 					: appendAdmitted(
 							sessionId,
-							"failed",
+							hold.holds,
 							canonicalEvent("session.new_worktree_failed", sessionId, {
 								sessionId,
 								reason: newWorktreeFailure(cause),
 							}),
 						),
+			),
+			Effect.onInterrupt(() =>
+				appendAdmitted(sessionId, hold.holdsAttempt, restarted(sessionId)).pipe(
+					Effect.catchCause((cause) =>
+						Effect.logWarning(
+							`Session ${sessionId}'s stopped New worktree was not recorded`,
+							cause,
+						),
+					),
+				),
 			),
 		);
 	});
@@ -677,9 +734,34 @@ export const unfinishedWorktreePaths = (sessionId: string) =>
 /**
  * At startup, before any launch can start: undoes every Workspace Intent a crash left
  * unfinished, in every project. Session Launch's recovery ends their sessions, in either order.
+ * A New worktree left creating then fails as restarted, which releases the inputs it held; one
+ * still pending waits for its project's drain.
  */
 export const SessionWorkspaceRecoveryLive = Layer.effectDiscard(
-	Effect.flatMap(makeUnboundCommitAndSignal, (commit) =>
-		undoUnfinished(commit),
+	Effect.gen(function* () {
+		const commit = yield* makeUnboundCommitAndSignal;
+		yield* undoUnfinished(commit);
+		const creating = yield* (yield* SqlClient.SqlClient)<{
+			id: string;
+			project_id: string;
+		}>`SELECT id, project_id FROM sessions
+			WHERE json_extract(new_worktree, '$.state') = 'creating'`;
+		yield* Effect.forEach(
+			creating,
+			(row) =>
+				commit([restarted(row.id)], { projectId: row.project_id }).pipe(
+					Effect.catchCause((cause) =>
+						Effect.logWarning(
+							`Session ${row.id}'s stopped New worktree was not recorded`,
+							cause,
+						),
+					),
+				),
+			{ discard: true },
+		);
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.logWarning("Stopped New worktrees could not be read", cause),
+		),
 	),
 );

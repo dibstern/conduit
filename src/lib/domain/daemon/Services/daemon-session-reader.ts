@@ -155,6 +155,10 @@ export const hasProviderRecoveryCandidate = (
 				SELECT 1 FROM pending_inputs pending
 				JOIN sessions session ON session.id = pending.session_id
 				WHERE session.project_id = ${project.slug} AND pending.state = 'queued'
+			) OR EXISTS (
+				-- A requested New worktree waits for the inbox drain too.
+				SELECT 1 FROM sessions WHERE project_id = ${project.slug}
+					AND json_extract(new_worktree, '$.state') = 'pending'
 			) AS needs_recovery`;
 			return rows[0]?.needs_recovery === 1;
 		}).pipe(Effect.provide(database));

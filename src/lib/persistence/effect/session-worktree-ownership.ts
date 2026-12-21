@@ -162,7 +162,8 @@ export const readSessionWorktreeOwnershipSnapshot = (
 export const WORKTREE_CLEANUP_PATHS_SQL = `
 	WITH worktree_events AS (
 		SELECT session_id, type, CASE WHEN json_valid(data) THEN data ELSE '{}' END AS data, sequence FROM events
-		WHERE project_id = ? AND type IN ('session.workspace_changed', 'session.deleted')
+		WHERE project_id = ? AND type IN ('session.workspace_changed', 'session.deleted',
+			'session.workspace_reserved', 'session.launch_reserved')
 	)
 	SELECT DISTINCT events.session_id, mapping.value AS path
 	FROM worktree_events AS events, json_each(events.data, '$.worktrees') AS mapping
@@ -173,18 +174,29 @@ export const WORKTREE_CLEANUP_PATHS_SQL = `
 	SELECT events.session_id, mapping.value AS path
 	FROM worktree_events AS events, json_each(events.data, '$.worktreeOwnership.discoveryPaths') AS mapping
 	WHERE events.type = 'session.deleted' AND json_extract(events.data, '$.sessionId') = events.session_id
-		AND mapping.type = 'text'`;
+		AND mapping.type = 'text'
+	UNION
+	SELECT events.session_id, json_extract(mapping.value, '$.path') AS path
+	FROM worktree_events AS events, json_each(events.data, '$.intent.worktree.checkouts') AS mapping
+	WHERE events.type IN ('session.workspace_reserved', 'session.launch_reserved')
+		AND json_type(mapping.value, '$.path') = 'text'`;
 
 /**
  * Matches `reserved`, a Workspace Intent that may have made something outside the store and was
- * neither recorded as the session's workspace nor undone. Stored `session.launch_reserved` count.
+ * neither recorded by its own ready commit nor undone. A closure, rename or other move meanwhile
+ * finishes nothing; a stored move without a cause predates them and does. Stored
+ * `session.launch_reserved` count.
  */
 export const UNFINISHED_WORKSPACE_INTENT_SQL = `
 	reserved.type IN ('session.workspace_reserved', 'session.launch_reserved')
 	AND json_extract(reserved.data, '$.intent.kind') IN ('scratch', 'new-worktree')
 	AND NOT EXISTS (SELECT 1 FROM events later
 		WHERE later.session_id = reserved.session_id AND later.sequence > reserved.sequence
-			AND later.type IN ('session.workspace_changed', 'session.workspace_undone'))`;
+			AND (later.type = 'session.workspace_undone'
+				OR (later.type = 'session.workspace_changed'
+					AND CASE WHEN json_valid(later.data)
+						THEN coalesce(json_extract(later.data, '$.cause') IN ('launch', 'new-worktree'), 1)
+						ELSE 1 END)))`;
 
 /** A claim is live while a folder still maps into its checkout; a closure or a move away retires it. */
 export const liveOwnership = (

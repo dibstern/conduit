@@ -27,6 +27,10 @@ Failure modes, written before implementation:
   allows.
 - A failed attempt keeps its held messages waiting instead of releasing them
   into the main folder.
+- A request pending when the daemon dies is lost, or waits until something
+  else opens its project.
+- An attempt creating when the daemon dies leaves its checkout, stays creating
+  with no Try again, or leaves its path taken so Try again cannot use it.
 Folders are removed with rm -rf, so git's stale registration remains.
 */
 import { execFileSync } from "node:child_process";
@@ -37,6 +41,7 @@ import {
 	realpathSync,
 	rmSync,
 	symlinkSync,
+	watch,
 	writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -1051,6 +1056,151 @@ describe("Worktree Closure through the built daemon", () => {
 		);
 		expect(newWorktreeEvents(fixture, sessionId)).toEqual([]);
 		expect((await row(sessionId))?.newWorktree).toBeUndefined();
+	});
+
+	/** The session's stored New worktree and workspace, read without asking the daemon. */
+	function storedSession(fixture: ProcessHarness, sessionId: string) {
+		const db = new Database(fixture.daemonStorePath(), { readonly: true });
+		try {
+			const row = db
+				.prepare("SELECT new_worktree, workspace FROM sessions WHERE id = ?")
+				.get(sessionId) as
+				| { new_worktree: string | null; workspace: string | null }
+				| undefined;
+			return {
+				newWorktree: row?.new_worktree ? JSON.parse(row.new_worktree) : null,
+				workspace: row?.workspace ? JSON.parse(row.workspace) : null,
+			};
+		} finally {
+			db.close();
+		}
+	}
+
+	/**
+	 * A closed session whose New worktree a SIGKILL stops while git holds: at its first git call
+	 * ("any"), or once `git worktree add` has made the checkout ("add"). The daemon restarts
+	 * without the shim.
+	 */
+	async function killedNewWorktree(name: string, hold: "any" | "add") {
+		const closed = await closedOwned(name);
+		const { fixture, socket, sessionId, directory } = closed;
+		const shim = join(fixture.root, "git-shim");
+		const block = join(shim, "block");
+		const reached = join(shim, "reached");
+		mkdirSync(shim);
+		const realGit = execFileSync("/usr/bin/which", ["git"], {
+			env: gitEnv,
+			encoding: "utf8",
+		}).trim();
+		writeFileSync(
+			join(shim, "git"),
+			`#!${process.execPath}
+const { spawnSync } = require("node:child_process");
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const mode = existsSync(${JSON.stringify(block)}) ? readFileSync(${JSON.stringify(block)}, "utf8") : "";
+const hold = () => {
+  writeFileSync(${JSON.stringify(reached)}, args.join(" "));
+  const daemon = process.ppid;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try { process.kill(daemon, 0); } catch { process.exit(1); }
+    Atomics.wait(pause, 0, 0, 50);
+  }
+};
+if (mode === "any") hold();
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+if (mode === "add" && args.includes("worktree") && args.includes("add")) hold();
+process.exit(result.status ?? 1);
+`,
+			{ mode: 0o755 },
+		);
+		// Watched from now, so the watch is live long before git holds; the test's timeout bounds it.
+		const holding = new Promise<void>((resolve) => {
+			const watcher = watch(shim, () => {
+				if (!existsSync(reached)) return;
+				watcher.close();
+				resolve();
+			}).on("error", () => watcher.close());
+		});
+		await fixture.kill();
+		await fixture.restart({ startupTimeoutMs: 30_000, pathPrefix: shim });
+		// The project is open before git holds, so the request reaches its inbox.
+		await fixture.connect();
+		await closed.row(sessionId);
+		writeFileSync(block, hold);
+		await requestNewWorktree(socket, sessionId);
+		await holding;
+		const held = {
+			...storedSession(fixture, sessionId),
+			checkout: existsSync(`${directory}-2`),
+		};
+		evidence["held"] = held;
+		await fixture.kill();
+		await fixture.restart({ startupTimeoutMs: 30_000 });
+		return { ...closed, held };
+	}
+
+	it("starts a New worktree requested before the daemon was killed once it is back, with nothing opening its project", async () => {
+		const { fixture, main, sessionId, directory, held } =
+			await killedNewWorktree("new-worktree-killed-pending", "any");
+		expect(held).toMatchObject({
+			newWorktree: { state: "pending" },
+			checkout: false,
+		});
+		// Nothing connects, so the startup drain alone must start it.
+		// test-waits-allow polling: a browser would open the project, and the store's writes raise no file event.
+		await vi.waitFor(
+			() =>
+				expect(storedSession(fixture, sessionId)).toMatchObject({
+					newWorktree: null,
+					workspace: {
+						cause: "new-worktree",
+						worktrees: { [main]: `${directory}-2` },
+					},
+				}),
+			{ timeout: 30_000, interval: 100 },
+		);
+		expect(existsSync(`${directory}-2`)).toBe(true);
+		expect(newWorktreeEvents(fixture, sessionId)).toEqual([
+			{ type: "session.new_worktree_requested", data: { sessionId } },
+		]);
+	});
+
+	it("fails a New worktree the daemon was killed while creating as restarted, undoes its checkout, and Try again makes it", async () => {
+		const closed = await killedNewWorktree(
+			"new-worktree-killed-creating",
+			"add",
+		);
+		const { fixture, main, sessionId, directory, branch, held } = closed;
+		expect(held).toMatchObject({
+			newWorktree: { state: "creating" },
+			checkout: true,
+		});
+		const reason = { kind: "restarted" };
+		const failed = await closed.row(sessionId);
+		evidence["failedRow"] = failed;
+		expect(failed?.newWorktree).toEqual({
+			state: "failed",
+			folders: [main],
+			reason,
+		});
+		expect(existsSync(`${directory}-2`)).toBe(false);
+		// The attempt retired the merged branch and created it again; the undo deleted that one.
+		expect(git(main, "branch", "--list", branch)).toBe("");
+		const browser = await fixture.connect();
+		const moved = await settledNewWorktree(
+			{ ...closed, browser },
+			sessionId,
+			"moved",
+		);
+		evidence["movedRow"] = moved;
+		expect(moved?.workspace?.worktrees).toEqual({ [main]: `${directory}-2` });
+		expect(newWorktreeEvents(fixture, sessionId)).toEqual([
+			{ type: "session.new_worktree_requested", data: { sessionId } },
+			{ type: "session.new_worktree_failed", data: { sessionId, reason } },
+			{ type: "session.new_worktree_requested", data: { sessionId } },
+		]);
 	});
 
 	async function startTwoFolders(

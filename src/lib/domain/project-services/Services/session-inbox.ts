@@ -71,6 +71,7 @@ import {
 } from "../../../provider/runner/runner-provider-instance.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
+import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { Usage } from "../../daemon/Services/usage.js";
 import { type Continuation, ContinuationTag } from "./continuation.js";
 import { InputDraftsTag } from "./input-drafts.js";
@@ -538,6 +539,7 @@ export const SessionInboxLive = Layer.effect(
 				Effect.Services<ReturnType<typeof startNewWorktree>>
 			>();
 		const scope = yield* Effect.scope;
+		const owners = yield* Effect.serviceOption(OwnerScopes);
 		// Sessions whose New worktree attempt is running, so a drain starts each once.
 		const startingNewWorktree = new Set<string>();
 		// The daemon holds the permits, so two generations of one project share them.
@@ -1010,22 +1012,43 @@ export const SessionInboxLive = Layer.effect(
 					);
 				});
 
-		// Git work runs off the drain permit, in the inbox's scope.
+		// Git work runs off the drain permit, in the session's Owner Scope, so a delete or the
+		// project's close stops the attempt and undoes it.
 		const startPendingNewWorktree = (sessionId: string) =>
 			Effect.suspend(() => {
 				if (startingNewWorktree.has(sessionId)) return Effect.void;
 				startingNewWorktree.add(sessionId);
-				return startNewWorktree(sessionId).pipe(
+				const finished = Effect.sync(() =>
+					startingNewWorktree.delete(sessionId),
+				);
+				const run = startNewWorktree(sessionId).pipe(
 					Effect.provide(newWorktreeContext),
 					Effect.catchCause((cause) =>
 						Effect.sync(() =>
 							log.warn(`session=${sessionId} New worktree failed: ${cause}`),
 						),
 					),
-					Effect.ensuring(
-						Effect.sync(() => startingNewWorktree.delete(sessionId)),
+					Effect.ensuring(finished),
+				);
+				if (Option.isNone(owners))
+					return Effect.asVoid(Effect.forkIn(run, scope));
+				return owners.value.sessionScope(sessionId).pipe(
+					Effect.flatMap((owner) =>
+						owner.acquire<unknown, never, never>(
+							Effect.forkScoped(Effect.interruptible(run), {
+								uninterruptible: "inherit",
+							}),
+						),
 					),
-					Effect.forkIn(scope),
+					// Closed: the session is gone, and its request with it.
+					Effect.catchTag("OwnerScopeClosedError", () => finished),
+					Effect.catch((error) =>
+						Effect.sync(() =>
+							log.warn(
+								`session=${sessionId} New worktree starts without a session owner: ${error}`,
+							),
+						).pipe(Effect.andThen(Effect.forkIn(run, scope))),
+					),
 					Effect.asVoid,
 				);
 			});

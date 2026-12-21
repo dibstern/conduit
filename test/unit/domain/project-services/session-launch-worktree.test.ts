@@ -40,6 +40,16 @@
 // - A double request, or a drain that sees the request twice, starts two attempts.
 // - A failure after the reused branch is checked out deletes the branch or its commits, leaves
 //   the checkout, or leaves the state creating instead of failed.
+// c1sda.7, New worktree across restarts and races:
+// - A crash after the attempt's reservation, its checkout or its setup leaves the checkout or a
+//   created branch, leaves the state creating with no Try again, or holds a message for good;
+//   cleanup discovery cannot find the checkout before recovery undoes it.
+// - An interrupted attempt records nothing, so its state stays creating.
+// - A folder that closes during the attempt is dropped, or ends the attempt's intent so a
+//   failure leaves the checkout behind.
+// - Deleting the session mid-attempt leaves Git running, or its checkout or created branch.
+// - Without the inbox's dedupe, a start refused its reservation undoes the running attempt's
+//   intent, or a second start's undo finishes it.
 
 import {
 	existsSync,
@@ -63,6 +73,7 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import type { WorktreeIntent } from "../../../../src/lib/contracts/session-workspace.js";
 import { WorktreeCreationError } from "../../../../src/lib/contracts/worktree.js";
 import type { InputDraftEnvelope } from "../../../../src/lib/contracts/ws-rpc.js";
 import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
@@ -103,12 +114,14 @@ import {
 	SessionGone,
 	SessionWorkspaceRecoveryLive,
 	SessionWorkspaceTag,
+	startNewWorktree,
 } from "../../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { deleteSessionForClient } from "../../../../src/lib/handlers/session.js";
 import { makeCommitAndSignal } from "../../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
 import type { ReadQueryEffectTag } from "../../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../../src/lib/persistence/events.js";
+import { readWorktreeCleanupPaths } from "../../../../src/lib/session/worktree-cleanup-sweep.js";
 import { DaemonTurnsOrOwn } from "../../../helpers/daemon-turns.js";
 import {
 	makeMockConfig,
@@ -162,6 +175,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 			/** A store file a later layer reopens, as a restart does. */
 			readonly store?: string;
 			readonly worktrees?: (live: WorktreeService) => WorktreeService;
+			readonly extraFolders?: readonly string[];
 		} = {},
 	) => {
 		const worktrees = makeWorktreeLive(context.configDir, {
@@ -178,6 +192,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				config: makeMockConfig({
 					projectDir: context.repository,
 					configDir: context.configDir,
+					...(options.extraFolders && { extraFolders: options.extraFolders }),
 				}),
 				sessionTitleService: {
 					titleFromMessage: (input) =>
@@ -460,47 +475,50 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 		120_000,
 	);
 
+	/** Owners whose session scopes outlive the layer, as a crash leaves them, and close only when asked. */
+	const sessionOwners = Layer.effect(
+		OwnerScopes,
+		Effect.gen(function* () {
+			const project = yield* Scope.make();
+			const sessions = new Map<string, Scope.Closeable>();
+			const closed = new Set<string>();
+			return {
+				projectScope: () =>
+					Effect.succeed({
+						acquire: (resource) => resource.pipe(Scope.provide(project)),
+					}),
+				sessionScope: (sessionId) =>
+					Effect.gen(function* () {
+						if (closed.has(sessionId))
+							return yield* new OwnerScopeClosedError({
+								target: { kind: "session", sessionId },
+								reason: "remove",
+							});
+						const scope = sessions.get(sessionId) ?? (yield* Scope.make());
+						sessions.set(sessionId, scope);
+						return {
+							acquire: (resource) => resource.pipe(Scope.provide(scope)),
+						};
+					}),
+				close: (target) =>
+					Effect.suspend(() => {
+						if (target.kind !== "session" || closed.has(target.sessionId))
+							return Effect.void;
+						closed.add(target.sessionId);
+						const scope = sessions.get(target.sessionId);
+						return scope ? Scope.close(scope, Exit.void) : Effect.void;
+					}),
+			} satisfies OwnerScopes["Service"];
+		}),
+	);
+
 	/** Owners whose close interrupts the session's work, and a setup that holds its launch after Git. */
 	const heldAfterGit = (
 		settingUp: Deferred.Deferred<void>,
 		held: Effect.Effect<void> = Effect.never,
 	) =>
 		Layer.mergeAll(
-			Layer.effect(
-				OwnerScopes,
-				Effect.gen(function* () {
-					const project = yield* Scope.make();
-					const sessions = new Map<string, Scope.Closeable>();
-					const closed = new Set<string>();
-					return {
-						projectScope: () =>
-							Effect.succeed({
-								acquire: (resource) => resource.pipe(Scope.provide(project)),
-							}),
-						sessionScope: (sessionId) =>
-							Effect.gen(function* () {
-								if (closed.has(sessionId))
-									return yield* new OwnerScopeClosedError({
-										target: { kind: "session", sessionId },
-										reason: "remove",
-									});
-								const scope = sessions.get(sessionId) ?? (yield* Scope.make());
-								sessions.set(sessionId, scope);
-								return {
-									acquire: (resource) => resource.pipe(Scope.provide(scope)),
-								};
-							}),
-						close: (target) =>
-							Effect.suspend(() => {
-								if (target.kind !== "session" || closed.has(target.sessionId))
-									return Effect.void;
-								closed.add(target.sessionId);
-								const scope = sessions.get(target.sessionId);
-								return scope ? Scope.close(scope, Exit.void) : Effect.void;
-							}),
-					} satisfies OwnerScopes["Service"];
-				}),
-			),
+			sessionOwners,
 			Layer.succeed(SessionSetupTag, {
 				start: () =>
 					Deferred.succeed(settingUp, undefined).pipe(Effect.andThen(held)),
@@ -1559,6 +1577,381 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					layer(recorded, undefined, Layer.empty, {
 						worktrees: failingAfterCheckout,
 					}),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	/** Each intent the worktree service was asked to make, and the repository as the second began. */
+	interface Attempts {
+		readonly intents: WorktreeIntent[];
+		before?: ReturnType<typeof context.repositoryState>;
+	}
+
+	type Made = ReturnType<WorktreeService["materialize"]>;
+
+	/** The launch's checkout is made as is; the New worktree attempt's after it goes through `attempt`. */
+	const attempted =
+		(seen: Attempts, attempt: (made: Made) => Made) =>
+		(live: WorktreeService): WorktreeService => ({
+			...live,
+			materialize: (intent, report) =>
+				Effect.suspend(() => {
+					seen.intents.push(intent);
+					if (seen.intents.length === 1)
+						return live.materialize(intent, report);
+					seen.before = context.repositoryState();
+					return attempt(live.materialize(intent, report));
+				}),
+		});
+
+	/** A setup that lets the launch's run, and holds the attempt's for good once `holding` is given. */
+	const attemptSetup = (holding?: Deferred.Deferred<void>) => {
+		let starts = 0;
+		return Layer.succeed(SessionSetupTag, {
+			start: () =>
+				Effect.suspend(() => {
+					starts += 1;
+					return starts === 1 || holding === undefined
+						? Effect.void
+						: Deferred.succeed(holding, undefined).pipe(
+								Effect.andThen(Effect.never),
+							);
+				}),
+			wait: () => Effect.void,
+			recover: () => Effect.void,
+		});
+	};
+
+	it.live.each(["its reservation", "its checkout", "its setup"] as const)(
+		"a New worktree a crash stopped after %s is undone at the next start, fails as restarted, holds no message, and Try again makes it",
+		(pause) => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const store = join(context.fixture, "events.db");
+			const paused = Deferred.makeUnsafe<void>();
+			const seen: Attempts = { intents: [] };
+			const stop = (made: Effect.Effect<unknown, WorktreeCreationError>) =>
+				made.pipe(
+					Effect.andThen(Deferred.succeed(paused, undefined)),
+					Effect.andThen(Effect.never),
+				);
+			// The attempt stops at its pause for good, as a crash does: its session's owner outlives the layer.
+			const crashed = layer(
+				recorded,
+				undefined,
+				Layer.mergeAll(
+					sessionOwners,
+					attemptSetup(pause === "its setup" ? paused : undefined),
+				),
+				{
+					store,
+					worktrees: attempted(seen, (made) =>
+						pause === "its reservation"
+							? stop(Effect.void)
+							: pause === "its checkout"
+								? stop(made)
+								: made,
+					),
+				},
+			);
+			return Effect.gen(function* () {
+				const sessionId = yield* Effect.gen(function* () {
+					const { sessionId } = yield* closedSession(recorded);
+					yield* requestNewWorktree(sessionId);
+					yield* Deferred.await(paused);
+					expect(yield* newWorktree(sessionId)).toMatchObject({
+						state: "creating",
+					});
+					yield* (yield* SessionInboxTag).submit({
+						clientId: "client",
+						sessionId,
+						inputId: "held",
+						delivery: "queue",
+						request: { text: "held" },
+						draft: { key: { session: sessionId }, attachmentIds: [] },
+					});
+					return sessionId;
+				}).pipe(Effect.provide(crashed, { local: true }), Effect.scoped);
+				const checkouts = (seen.intents[1]?.checkouts ?? []).map(
+					({ path }) => path,
+				);
+				expect(checkouts).toHaveLength(1);
+
+				yield* Effect.gen(function* () {
+					// Cleanup discovery finds the attempt's checkout before recovery undoes it.
+					expect(
+						(yield* readWorktreeCleanupPaths)
+							.filter((row) => row.session_id === sessionId)
+							.map(({ path }) => path),
+					).toEqual(expect.arrayContaining(checkouts));
+					yield* Effect.scoped(Layer.build(SessionWorkspaceRecoveryLive));
+					expect(yield* newWorktree(sessionId)).toEqual({
+						state: "failed",
+						folders: [context.repository],
+						reason: { kind: "restarted" },
+					});
+					expect(context.repositoryState()).toEqual(seen.before);
+					expect(checkouts.filter((path) => existsSync(path))).toEqual([]);
+					// The launch's turn ended in an error, which pauses the queue, so Send now shows
+					// the New worktree no longer holds the message. It goes once, in the main folder.
+					const inbox = yield* SessionInboxTag;
+					yield* inbox.start;
+					yield* inbox.sendNow({
+						clientId: "client",
+						sessionId,
+						inputId: "held",
+					});
+					yield* eventually(
+						Effect.sync(() =>
+							recorded.sends.some(({ text }) => text === "held"),
+						),
+					);
+					expect(recorded.sends.filter(({ text }) => text === "held")).toEqual([
+						{ text: "held", root: context.repository },
+					]);
+					// Try again makes the worktree.
+					yield* requestNewWorktree(sessionId);
+					yield* eventually(
+						Effect.map(newWorktree(sessionId), (state) => state === null),
+					);
+					const moved = (yield* (yield* SessionWorkspaceTag).folders(sessionId))
+						.workspaceRoot;
+					expect(moved).not.toBe(context.repository);
+					expect(existsSync(join(moved, "tracked.txt"))).toBe(true);
+				}).pipe(
+					Effect.provide(layer(recorded, undefined, sessionOwners, { store }), {
+						local: true,
+					}),
+					Effect.scoped,
+				);
+			});
+		},
+		120_000,
+	);
+
+	it.live.each(["is made", "fails"] as const)(
+		"a folder that closes while a New worktree is creating joins it, and stays when the attempt %s",
+		(ending) => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const second = context.secondGitFolder().path;
+			const paused = Deferred.makeUnsafe<void>();
+			const release = Deferred.makeUnsafe<void>();
+			const seen: Attempts = { intents: [] };
+			const heldAfterCheckout = attempted(seen, (made) =>
+				made.pipe(
+					Effect.tap(() => Deferred.succeed(paused, undefined)),
+					Effect.tap(() => Deferred.await(release)),
+					Effect.tap(() =>
+						ending === "fails"
+							? Effect.fail(
+									new WorktreeCreationError({
+										reason: "git-failed",
+										path: "",
+										message: "after checkout",
+									}),
+								)
+							: Effect.void,
+					),
+				),
+			);
+			return Effect.gen(function* () {
+				const workspace = yield* SessionWorkspaceTag;
+				const { sessionId } = yield* closedSession(recorded);
+				expect(yield* newWorktree(sessionId)).toEqual({
+					state: "open",
+					folders: [context.repository],
+				});
+				const secondCheckout = seen.intents[0]?.worktrees[second];
+				expect(secondCheckout).toBeDefined();
+				yield* requestNewWorktree(sessionId);
+				yield* Deferred.await(paused);
+				rmSync(secondCheckout ?? "", { recursive: true, force: true });
+				yield* workspace.folders(sessionId);
+				expect(yield* newWorktree(sessionId)).toEqual({
+					state: "creating",
+					folders: [context.repository, second],
+				});
+				yield* Deferred.succeed(release, undefined);
+				const attempt = seen.intents[1]?.worktrees[context.repository] ?? "";
+				yield* eventually(
+					Effect.map(
+						newWorktree(sessionId),
+						(state) => state?.state !== "creating",
+					),
+				);
+				if (ending === "is made") {
+					expect(yield* newWorktree(sessionId)).toEqual({
+						state: "open",
+						folders: [second],
+					});
+					expect((yield* workspace.folders(sessionId)).workspaceRoot).toBe(
+						attempt,
+					);
+				} else {
+					expect(yield* newWorktree(sessionId)).toEqual({
+						state: "failed",
+						folders: [context.repository, second],
+						reason: { kind: "git-failed", message: "after checkout" },
+					});
+					// The closure leaves the attempt's intent unfinished, so the failure undoes its checkout.
+					expect(existsSync(attempt)).toBe(false);
+				}
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, Layer.empty, {
+						extraFolders: [second],
+						worktrees: heldAfterCheckout,
+					}),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"deleting a session mid-attempt stops its New worktree and undoes the checkout and the branch it created",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const seen: Attempts = { intents: [] };
+			return Effect.gen(function* () {
+				const { sessionId, branch } = yield* closedSession(recorded);
+				// With its branch gone, the attempt creates the branch it checks out.
+				context.git("worktree", "prune");
+				context.git("branch", "-D", branch);
+				yield* requestNewWorktree(sessionId);
+				yield* Deferred.await(settingUp);
+				expect(context.repositoryState()).not.toEqual(seen.before);
+				yield* (yield* SessionManagerServiceTag)
+					.forProject(project)
+					.deleteSession(sessionId, { cause: "user" });
+				expect(context.repositoryState()).toEqual(seen.before);
+				expect(
+					existsSync(seen.intents[1]?.worktrees[context.repository] ?? ""),
+				).toBe(false);
+			}).pipe(
+				Effect.provide(
+					layer(
+						recorded,
+						undefined,
+						Layer.mergeAll(sessionOwners, attemptSetup(settingUp)),
+						{ worktrees: attempted(seen, (made) => made) },
+					),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"starts that race past the inbox's dedupe make one New worktree attempt and undo none of it",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const seen: Attempts = { intents: [] };
+			return Effect.gen(function* () {
+				const { sessionId } = yield* closedSession(recorded);
+				yield* requestNewWorktree(sessionId);
+				// The attempt's Git is slow, so the inbox's start and these two overlap it.
+				yield* Effect.all(
+					[startNewWorktree(sessionId), startNewWorktree(sessionId)],
+					{ concurrency: 2 },
+				);
+				yield* eventually(
+					Effect.map(newWorktree(sessionId), (state) => state === null),
+				);
+				// A start after the attempt finds nothing pending and does nothing.
+				yield* startNewWorktree(sessionId);
+				const types = yield* eventTypes(sessionId);
+				const count = (type: string) =>
+					types.filter((candidate) => candidate === type).length;
+				// The launch's reservation and the one attempt's.
+				expect(count("session.workspace_reserved")).toBe(2);
+				expect(count("session.workspace_undone")).toBe(0);
+				expect(count("session.new_worktree_failed")).toBe(0);
+				expect(seen.intents).toHaveLength(2);
+				const moved = (yield* (yield* SessionWorkspaceTag).folders(sessionId))
+					.workspaceRoot;
+				expect(moved).toBe(seen.intents[1]?.worktrees[context.repository]);
+				expect(existsSync(join(moved, "tracked.txt"))).toBe(true);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, Layer.empty, {
+						worktrees: attempted(seen, (made) =>
+							Effect.sleep("2 seconds").pipe(Effect.andThen(made)),
+						),
+					}),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a racing start stopped before its reservation leaves the other start's attempt to finish",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const seen: Attempts = { intents: [] };
+			const firstPlans = Deferred.makeUnsafe<void>();
+			const secondPlans = Deferred.makeUnsafe<void>();
+			const creating = Deferred.makeUnsafe<void>();
+			const release = Deferred.makeUnsafe<void>();
+			let plans = 0;
+			// The inbox's start plans once the second start is planning, which never ends.
+			const raced = (live: WorktreeService): WorktreeService => ({
+				...attempted(seen, (made) =>
+					Deferred.succeed(creating, undefined).pipe(
+						Effect.andThen(Deferred.await(release)),
+						Effect.andThen(made),
+					),
+				)(live),
+				plan: (...args) =>
+					Effect.suspend(() => {
+						plans += 1;
+						if (plans === 2)
+							return Deferred.succeed(firstPlans, undefined).pipe(
+								Effect.andThen(Deferred.await(secondPlans)),
+								Effect.andThen(live.plan(...args)),
+							);
+						if (plans === 3)
+							return Deferred.succeed(secondPlans, undefined).pipe(
+								Effect.andThen(Effect.never),
+							);
+						return live.plan(...args);
+					}),
+			});
+			return Effect.gen(function* () {
+				const { sessionId } = yield* closedSession(recorded);
+				yield* requestNewWorktree(sessionId);
+				yield* Deferred.await(firstPlans);
+				const second = yield* Effect.forkChild(startNewWorktree(sessionId));
+				yield* Deferred.await(creating);
+				yield* Fiber.interrupt(second);
+				yield* Deferred.succeed(release, undefined);
+				yield* eventually(
+					Effect.map(
+						newWorktree(sessionId),
+						(state) => state?.state !== "creating",
+					),
+				);
+				expect(yield* newWorktree(sessionId)).toBeNull();
+				const types = yield* eventTypes(sessionId);
+				expect(types).not.toContain("session.new_worktree_failed");
+				expect(types).not.toContain("session.workspace_undone");
+				const moved = (yield* (yield* SessionWorkspaceTag).folders(sessionId))
+					.workspaceRoot;
+				expect(moved).toBe(seen.intents[1]?.worktrees[context.repository]);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, Layer.empty, { worktrees: raced }),
 					{ local: true },
 				),
 				Effect.scoped,
