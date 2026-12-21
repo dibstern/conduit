@@ -29,7 +29,7 @@ Needs `node_modules` (run `pnpm install` in a fresh worktree). TLC 1.7.4 comes f
 | Switch | Anchor in the code |
 |---|---|
 | `ChainAwaitsPrevious` | `sse-wiring.ts` `wireSSEConsumerEffect` handleEvent: `Effect.andThen(Fiber.await(previous), handle)` |
-| `BackfillChecksRevision` | ingress `onSSEEventEffect`: `historyRevisions.set(sessionId, … + 1)` right before `sessionGate`, and `applyBackfill`'s `historyRevision !== (this.historyRevisions.get(sessionId) ?? 0)` |
+| `BackfillChecksRevision` | ingress `onSSEEventEffect`: `historyRevisions.set(sessionId, … + 1)` right before `sessionGate`, and `applyBackfill`'s `stale()`: `historyRevision !== (this.historyRevisions.get(sessionId) ?? 0)` |
 | `EndClearsConnected` | `sse-stream.ts` `singleConnection`: `// Stream ended` … `if (this.running) { this.connected = false;` |
 | `AbortClearsConnected` | `sse-stream.ts` `run().catch`: the `AbortError && !this.staleTeardown` branch sets `this.connected = false` |
 
@@ -49,7 +49,7 @@ Never weaken a rule or shrink a bound to make a run pass. A replay exiting 2 mea
 ## Known findings (at the sync commit)
 
 1. **Foreign AbortError leaves `connected` true** (`ForeignAbort` config fails `HealthHonest`, then `GapRecovered`). Path: the stream's iterator throws an `AbortError` that the stale watchdog did not raise; `run().catch` resumes `Effect.void` without clearing `connected`; the loop backs off; the next connection's first frame sees `connected` already true and never notifies `"connected"`; `sse-wiring` never calls `onReconnect`; the synced session is never repaired. `replay-foreign-abort.ts` reproduces it on the real `SSEStream`. The OpenCode SDK swallows its own errors, so reaching it needs a throw from `subscribe()` or the iterator itself; the baseline assumes it does not happen (`ForeignAbort = FALSE`).
-2. **The background repair gives up** (`RepairBudget` config, N = 4, fails `GapRecovered`). Path: the settling event falls in the gap; after `onReconnect`, each backfill races a live event for the same session, which bumps `historyRevisions`; `applyBackfill` dies as stale and counts a pending attempt; after `BACKFILL_PENDING_MAX_ATTEMPTS` (3) nothing restarts it, because the terminal recheck needs a settling event that already went missing. `replay-repair-budget.ts` reproduces it on the real ingress and SQLite store. Opening the session (`session-detail-subscription` → `reconcileSession`) repairs it; a viewer already on the page sees the gap until it resubscribes.
+2. **The background repair gives up** (`RepairBudget` config, N = 4, fails `GapRecovered`). Path: the settling event falls in the gap; after `onReconnect`, each backfill races a live event for the same session, which bumps `historyRevisions`; `applyBackfill` dies as stale and counts a pending attempt; after `BACKFILL_PENDING_MAX_ATTEMPTS` (3) nothing restarts it, because the terminal recheck needs a settling event that already went missing. `replay-repair-budget.ts` reproduces it on the real ingress and SQLite store. Opening the session (`session-detail-subscription` → `reconcileSession`) repairs it, because `reconcileSession` skips only a session with `history_complete = 1` that this process has synced, and this one is not synced; a viewer already on the page sees the gap until it resubscribes. Since `b326e567d` a snapshot that committed can also count as a stale attempt: a live event that bumps `historyRevisions` between the commit and the history-check write (`BfCheck`) marks it incomplete.
 
 When a fix lands: flip the matching expectation in `check.sh`, flip the replay's exit codes so the fixed behaviour exits 0, and move the finding out of this list.
 
@@ -59,7 +59,7 @@ Update the action that stands for the changed code (table below), keep atomic st
 
 ## Coverage record
 
-Sync commit: `13b0d1633`. Every action and rule was checked against this commit; `check.sh --breaks` passes there, and a scratch break of the `Fiber.await(previous)` chain was caught (baseline failed `LiveInOrder`) and reverted.
+Sync commit: `943eeaa8d`. Every action and rule was checked against this commit; `check.sh --breaks` passes there, and a scratch break that dropped the `historyRevision` comparison from `applyBackfill`'s `stale()` was caught (`BackfillChecksRevision=FALSE`, baseline failed `NoLiveWriteLost`) and reverted. Resync from `13b0d1633`: `applyBackfill` now records its history check in a second write after the snapshot commit, so `BfSettle` became `BfApply` + `BfCheck`.
 
 Covered files: `src/lib/provider/opencode/sse-stream.ts`, `src/lib/provider/opencode/sse-wiring.ts`, `src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts` ("ingress" below), `src/lib/domain/daemon/Layers/opencode-instances-layer.ts`.
 
@@ -70,14 +70,15 @@ Covered files: `src/lib/provider/opencode/sse-stream.ts`, `src/lib/provider/open
 | `ForeignDrop` | `sse-stream.ts` `run().catch`, `AbortError && !staleTeardown` branch; then the loop's success-result backoff |
 | `Reopen` | `sse-stream.ts` first frame: `if (!this.connected) { … notify("connected") }` |
 | `DeliverConn` | `sse-wiring.ts` `wireSSEConsumerWithCallbacks` `onConnected` → `opencodeRuntimeIngress.onReconnect` synchronous prefix (generation++, synced/retries/attempts/rechecks cleared) |
-| `Sweep` | ingress `onReconnect` per-session step under `sessionGate`: `history_complete = 0`, `startBackfill` |
+| `Sweep` | ingress `onReconnect` per-session step under `sessionGate`: `hasProjectedSession`, `invalidateHistory`, `startBackfill` |
 | `DeliverEvent` | `sse-wiring.ts` `wireSSEConsumerEffect` handleEvent: `runFork` chained on `sessionTails` |
 | `LiveStart` | ingress `onSSEEventEffect`: `historyRevisions` + 1 before `sessionGate` |
 | `LiveApply` | ingress `ingestSessionEvent` under `sessionGate`, then `shouldStartBackfill` / `startBackfill` |
 | `BfBegin` | ingress `startBackfill` fork → `backfill`: reads generation, captures `historyRevision` |
 | `BfFetch` | ingress `backfill`: `fetchSessionMessages` |
-| `BfSettle` | ingress `backfill` post-fetch generation check, `applyBackfill` stale checks and snapshot commit, `catchCause` (`pendingAttempts`, `deferBackfill`), `ensuring` restart branches |
+| `BfApply` | ingress `backfill` post-fetch generation check, then under `sessionGate` `applyBackfill`'s `stale()` checks and the snapshot commit; a stale snapshot goes on to `catchCause` (`pendingAttempts`, `deferBackfill`) and the `ensuring` restart branches; a committed one keeps the gate |
+| `BfCheck` | `applyBackfill`'s history-check write (`ingestion.ingestBatch` with `session.history_reconciled`, `complete &&= !stale() && …`), still under the gate; then `syncedSessions.add` or `pendingAttempts` + `deferBackfill`, and the `ensuring` restart branches |
 
 Bounds: baseline N = 3 events, 2 drops, `MaxAttempts` = 3 (the real constant); findings use the same, `RepairBudget` N = 4. Abstractions: event k is the k-th change to the session's history; a snapshot fetched at version v rewrites history to exactly 1..v (worst case for staleness); REST fetches succeed; retry delays and the stale watchdog's timing are not modeled; one session, one instance.
 
-Not covered: other sessions and instances sharing a stream; the translator's announcement epochs; `message.part.removed` and fork-copy handling; projector rules for live events on rows with `rest_digest`; `MessagePoller`; the Claude, Codex and Cursor runners.
+Not covered: other sessions and instances sharing a stream; the translator's announcement epochs; `message.part.removed` and fork-copy handling; projector rules for live events on rows with `rest_digest`; `MessagePoller`; the Claude, Codex and Cursor runners. Also not covered: `history_complete` itself (`session.history_reconciled` events, `invalidateHistory` on every busy status, `reconcileSession`'s skip); `BfCheck`'s `lastSequence` comparison, through which any event write for the session that skips `sessionGate` (conduit's own prompt or run events, for example) also marks a committed snapshot incomplete and counts an attempt; `onProcessLost` (`recordLostProcess` after `sessionTails`, under the gate, no history writes); the observed-listener `confirmListener` wrapper around `subscribe()`, whose failures take `run().catch`'s non-abort branch, which clears `connected` like `Drop`.
