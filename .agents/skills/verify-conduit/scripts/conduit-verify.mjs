@@ -203,17 +203,18 @@ const commands = {
 			timeout: "value",
 		},
 		details:
-			"text is one quoted argument. --harness, --model and --provider must be supplied together. Model selection supports Icons and Words on desktop and phone and happens before filling the prompt. --no-wait returns after clicking Send and navigating to the session, without waiting for the reply. --timeout milliseconds bounds settling, default 60000. Settling waits for inactive turns, an empty or paused queue, 300 ms of DOM quiet and 750 ms without turn or queue changes. A reply is the last assistant .md-content, excluding user messages. Replay prompt limits still apply.",
+			'text is one quoted argument. --harness, --model and --provider must be supplied together. Model selection supports Icons and Words on desktop and phone and happens before filling the prompt. --no-wait returns after clicking Send and navigating to the session, without waiting for the reply. --timeout milliseconds bounds settling, default 60000. Settling waits for inactive turns, an empty or paused queue, 300 ms of DOM quiet and 750 ms without turn or queue changes. A blocking question stops the wait: the reply adds waitingOn "question" and the pending requestId instead of timing out. A reply is the last assistant .md-content, excluding user messages. Replay prompt limits still apply.',
 		example:
 			'send "Say hello" --harness claude --model opus --provider claude --timeout 60000',
-		output: "{path, sessionId, reply, turnStatus, ms}",
+		output:
+			'{path, sessionId, reply, turnStatus, ms}, plus {waitingOn:"question", requestId} at an open question',
 	},
 	click: {
 		purpose: "Click the single element matching a Playwright selector.",
 		args: ["selector"],
 		options: { double: "flag", button: "value" },
 		details:
-			"--double sends a double-click. --button left|right|middle selects the mouse button, default left; it can be combined with --double. A selector matching zero or multiple elements fails with its count and a snapshot hint.",
+			"--double sends a double-click. --button left|right|middle selects the mouse button, default left; it can be combined with --double. Waits up to 5 seconds for the selector to appear, then a selector matching zero or multiple elements fails with its count and a snapshot hint.",
 		example: 'click "#input" --button right',
 		output: "{clicked:selector}",
 	},
@@ -231,7 +232,7 @@ const commands = {
 		args: ["selector", "text"],
 		options: {},
 		details:
-			"selector must match exactly one element. Quote both arguments when they contain spaces.",
+			"selector must match exactly one element; waits up to 5 seconds for it to appear. Quote both arguments when they contain spaces.",
 		example: 'fill "#input" "Hello there"',
 		output: "{filled:selector}",
 	},
@@ -308,9 +309,10 @@ const commands = {
 		args: [],
 		options: { timeout: "value" },
 		details:
-			"--timeout milliseconds defaults to 60000. Session turns must be inactive, the composer must have no Stop control, and pending-input rows must be empty or explicitly paused. Requires 300 ms of DOM quiet and 750 ms without turn or queue changes. A new turn restarts the quiet window. Drafts use the same DOM and queue checks without stored turns. Timeout errors include the last observed state.",
+			"--timeout milliseconds defaults to 60000. Session turns must be inactive, the composer must have no Stop control, and pending-input rows must be empty or explicitly paused. Requires 300 ms of DOM quiet and 750 ms without turn or queue changes. A new turn restarts the quiet window. Drafts use the same DOM and queue checks without stored turns. A pending blocking question in the session or a child session returns at once with settled false; Answer anytime questions do not. Timeout errors include the last observed state.",
 		example: "wait-settle --timeout 60000",
-		output: "{settled, ms, turnStatus}",
+		output:
+			'{settled, ms, turnStatus}; at an open question {settled:false, waitingOn:"question", requestId, ms, turnStatus}',
 	},
 	console: {
 		purpose:
@@ -398,7 +400,7 @@ const commands = {
 		args: [],
 		options: {},
 		details:
-			"Defaults to run id selftest. Requires a stopped run. Runs features check first, starts with --video, checks flag toggling, HTTP load summary, scrolling, project selection, each harness's reply and stored model, inspection commands and dry-run immutability, then stops and checks non-empty videos and cleanup evidence. Always attempts down after failure.",
+			"Defaults to run id selftest. Requires a stopped run. Runs features check first, starts with --video, checks flag toggling, HTTP load summary, scrolling, project selection, each harness's reply and stored model, that send stops at a Cursor question and a click right after it answers, inspection commands and dry-run immutability, then stops and checks non-empty videos and cleanup evidence. Always attempts down after failure.",
 		example: "selftest --run selftest",
 		output: "{ok, steps:[{name, ok, ms, detail}]}",
 	},
@@ -1164,7 +1166,10 @@ async function selftest(context) {
 				`run '${context.id}' is already running; choose a fresh selftest run id`,
 			);
 			started = true;
-			const result = await call("up", [], { video: true });
+			const result = await call("up", [], {
+				video: true,
+				"cursor-trace": "question-basic",
+			});
 			instance = instanceFor(context);
 			assert(
 				result.baseUrl && result.controlSocket && result.cdpUrl,
@@ -1273,12 +1278,6 @@ async function selftest(context) {
 			["claude", "opus", "claude", "pong"],
 			["opencode", "claude-opus-4-6", "anthropic", "pong"],
 			["codex", "gpt-6.1-sol", "codex", "Hello from the mock model."],
-			[
-				"cursor",
-				"composer-2.5",
-				"cursor",
-				"Hi David — good to meet you. What would you like to work on today?",
-			],
 		]) {
 			await step(`chat:${harness}`, async () => {
 				await call("new-session");
@@ -1316,6 +1315,51 @@ async function selftest(context) {
 				};
 			});
 		}
+		await step("question:cursor", async () => {
+			await call("new-session");
+			const asked = await call(
+				"send",
+				["Call the human custom tool exactly once, then say hi."],
+				{
+					harness: "cursor",
+					model: "composer-2.5",
+					provider: "cursor",
+					timeout: 60000,
+				},
+			);
+			assert(
+				asked.waitingOn === "question" && asked.requestId,
+				`send did not stop at the question: ${JSON.stringify(asked)}`,
+			);
+			// No wait between send and click: click must wait for the card itself.
+			await call("click", ["text=Blue deployment"]);
+			await call("click", [".question-submit-btn"]);
+			const settled = await call("wait-settle");
+			assert(
+				settled.settled,
+				`answer did not settle: ${JSON.stringify(settled)}`,
+			);
+			const [approval] = await call("store", [
+				"sql",
+				`select status from pending_approvals where id = '${asked.requestId}'`,
+			]);
+			assert(
+				approval?.status === "resolved",
+				`question not resolved: ${JSON.stringify(approval)}`,
+			);
+			const messages = await call("store", ["messages"], {
+				session: asked.sessionId,
+			});
+			assert(
+				messages.some(
+					(message) =>
+						message.role === "assistant" &&
+						message.text?.includes("Hi, David."),
+				),
+				"store has no reply after the answer",
+			);
+			return { asked, settled };
+		});
 		await step("console", async () => {
 			const result = await call("console");
 			assert(

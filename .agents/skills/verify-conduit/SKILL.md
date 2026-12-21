@@ -84,11 +84,20 @@ $V snapshot
 
 `send` optionally picks the harness/model/provider, fills the composer, clicks send and waits for the reply to settle. Picking the model first avoids leaving a new prompt behind if selection fails. It returns `{path, sessionId, reply, turnStatus, ms}` and reads the last assistant message. Use `--no-wait` to inspect a running turn, then `$V wait-settle --timeout 30000`.
 
+A blocking question keeps its turn running with Stop visible until it is answered, so a wait would only time out. When the session or one of its child sessions has a pending blocking question, `send` and `wait-settle` return at once with `waitingOn:"question"` and the question's `requestId`; `wait-settle` also returns `settled:false`. "Answer anytime" questions don't block the turn, so they don't stop a wait. Answer a blocking one through the UI, then `wait-settle` again. With `up --cursor-trace question-basic`, any Cursor prompt asks "Which deployment?":
+
+```bash
+$V send "Call the human custom tool exactly once, then say hi." --harness cursor --model composer-2.5 --provider cursor
+$V click 'text=Blue deployment'
+$V click '.question-submit-btn'
+$V wait-settle
+```
+
 `wait-settle` requires inactive stored turns, no Stop control and an empty or explicitly paused pending-input queue. It also requires 300 ms without DOM mutations and 750 ms without turn or queue changes. A new turn resets that quiet window, so the gap between queued turns does not count as settled. On a draft, the same queue and quiet checks apply without stored turns. `--timeout` defaults to 60000 ms. Timeout errors include the last observed turn, queue and DOM state.
 
 `pick-model --harness ... --model ... --provider ...` exposes the picker step separately and returns `{instanceId, shownProvider, shownModel, sendDisabled}`. A failed pick closes the picker and sheet before reporting the error. Both `send` and `pick-model` support Icons and Words controls on desktop and phone. They use the desktop Words model word or open the phone Composer sheet, then close the picker and sheet after selecting.
 
-For other actions, use `click <selector>`, `hover <selector>`, `fill <selector> <text>`, `type <text>`, `press <key>`, `upload-image <file>` and `open-session <id>`. `click` accepts `--double` and `--button left|right|middle`, with left as the default. The flags can be combined. Locator commands reject zero or multiple matches and suggest `snapshot` to find a stable handle.
+For other actions, use `click <selector>`, `hover <selector>`, `fill <selector> <text>`, `type <text>`, `press <key>`, `upload-image <file>` and `open-session <id>`. `click` accepts `--double` and `--button left|right|middle`, with left as the default. The flags can be combined. Locator commands wait up to 5 seconds for the selector to appear, so a click right after `send` doesn't race a card that is still rendering. They then reject zero or multiple matches and suggest `snapshot` to find a stable handle.
 
 `scroll <selector>` scrolls the matched element into view. `--to top|bottom` moves its own scroll container or the nearest scrollable ancestor. `--by <pixels>` uses a real mouse wheel over the element. Use only one of these options. The result is `{scrollTop, scrollHeight, clientHeight}`.
 
@@ -118,7 +127,7 @@ Inspect the event store before `down`, because teardown deletes the root:
 $V store sessions
 $V store messages --session <id>
 $V store turns --session <id>
-$V store sql "select id, model_provider, model_id, title, status from sessions"
+$V store sql "select id, model_provider, model_id, title from sessions"
 ```
 
 For tools the CLI does not wrap, such as `run-code`, run `$V info` and use its `playwrightAttach` command. It attaches `playwright-cli -s=verify-<id>` to the same launcher-owned page over CDP. Attaching late only shows requests from that moment on. Use `network-log` for HTTP history from context creation, and `ws-log` for WebSocket traffic.
@@ -187,7 +196,7 @@ The skill lives in `.agents/skills/verify-conduit/`, which Codex, Cursor and Ope
 - `scripts/features-check.mjs`: static feature-map checker used by `features check`. It needs no server or browser.
 - `scripts/launch.ts`: what `up` runs (`node --import tsx scripts/launch.ts <run-dir>`). Use the env vars above first. Change the `ProcessHarness` options here only when a feature needs something they can't select, and note it in the feature's Gotchas.
 - `scripts/codex-capture.mjs`: isolated preload that changes the configured Codex capture file from overwrite to append. Other files keep their normal open mode.
-- `$V selftest`: runs `features check` first, launches with `--video`, toggles debug on and off, checks the HTTP load summary, proves scrolling on a temporary overflow fixture and selects `process-test` through the scope menu. It tests chat and stored model/reply rows across all four harnesses, inspection tools and dry-run immutability, then checks non-empty `.webm` files, teardown evidence and process cleanup, including Chromium when its pid is known. It defaults to run id `selftest` and always attempts `down` after a launch attempt. See [features/chat.md](features/chat.md) for replay limits.
+- `$V selftest`: runs `features check` first, launches with `--video`, toggles debug on and off, checks the HTTP load summary, proves scrolling on a temporary overflow fixture and selects `process-test` through the scope menu. It tests chat and stored model/reply rows across all four harnesses, with Cursor replaying `question-basic` so its send stops at the question and an immediate click answers it, inspection tools and dry-run immutability, then checks non-empty `.webm` files, teardown evidence and process cleanup, including Chromium when its pid is known. It defaults to run id `selftest` and always attempts `down` after a launch attempt. See [features/chat.md](features/chat.md) for replay limits.
 
 ## Other surfaces
 
