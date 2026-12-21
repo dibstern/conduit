@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 const FTL = "src/lib/domain/daemon/Layers/folder-timeline-layer.ts";
 const SR = "src/lib/domain/project-services/Services/session-rewind.ts";
 const SC = "src/lib/domain/project-services/Services/session-command.ts";
+const SI = "src/lib/domain/project-services/Services/session-inbox.ts";
 const DO = "src/lib/domain/daemon/Layers/daemon-orchestration-layer.ts";
 const CS = "src/lib/persistence/effect/commit-and-signal.ts";
 
@@ -98,6 +99,16 @@ const anchors = [
 		ok: body(SC, "admitSessionCommand").includes(
 			'if (facts.headMoving) return "head_move_in_progress";',
 		),
+	},
+	{
+		action: "RollForward (startup lands started, never-moved moves)",
+		code: `${SI}: startup danglingHeadMoves -> landHeld -> finishHeadMove`,
+		ok: inOrder(readFileSync(SI, "utf8"), [
+			"danglingHeadMoves(eventStore.projectId)",
+			"landHeld(sessionId, move)",
+			"const landHeld = (",
+			"yield* finishHeadMove(sessionId, move)",
+		]),
 	},
 	{
 		action: "Journal is one atomic, uninterruptible step",
