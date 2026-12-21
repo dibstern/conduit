@@ -79,7 +79,7 @@ Any other result is a change. The guards found are ClaimStatus, ClaimCas, Reclai
 
 ## Coverage record
 
-Sync commit: `943eeaa8d`
+Sync commit: `64731b8cc` (no covered file changed since the resync at `943eeaa8d`)
 
 Covered files:
 

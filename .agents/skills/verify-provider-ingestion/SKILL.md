@@ -59,7 +59,7 @@ Update the action that stands for the changed code (table below), keep atomic st
 
 ## Coverage record
 
-Sync commit: `943eeaa8d`. Every action and rule was checked against this commit; `check.sh --breaks` passes there, and a scratch break that dropped the `historyRevision` comparison from `applyBackfill`'s `stale()` was caught (`BackfillChecksRevision=FALSE`, baseline failed `NoLiveWriteLost`) and reverted. Resync from `13b0d1633`: `applyBackfill` now records its history check in a second write after the snapshot commit, so `BfSettle` became `BfApply` + `BfCheck`.
+Sync commit: `64731b8cc`. No covered file changed between `943eeaa8d` and `64731b8cc` (main). Every action and rule was checked against this commit; `check.sh --breaks` passes there, and a scratch break that dropped the `historyRevision` comparison from `applyBackfill`'s `stale()` was caught (`BackfillChecksRevision=FALSE`, baseline failed `NoLiveWriteLost`) and reverted. Resync from `13b0d1633`: `applyBackfill` now records its history check in a second write after the snapshot commit, so `BfSettle` became `BfApply` + `BfCheck`.
 
 Covered files: `src/lib/provider/opencode/sse-stream.ts`, `src/lib/provider/opencode/sse-wiring.ts`, `src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts` ("ingress" below), `src/lib/domain/daemon/Layers/opencode-instances-layer.ts`.
 
