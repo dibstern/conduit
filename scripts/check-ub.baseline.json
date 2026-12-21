@@ -1322,7 +1322,7 @@
 		},
 		"src/lib/provider/codex/codex-item-mapper.ts": {
 			"lib.provider.codex.codex-item-mapper.isRecord": 3,
-			"lib.provider.codex.codex-item-mapper.mapCodexItem": 95,
+			"lib.provider.codex.codex-item-mapper.mapCodexItem": 90,
 			"lib.provider.codex.codex-item-mapper.outputTail": 4,
 			"lib.provider.codex.codex-item-mapper.toolForItem": 33,
 			"lib.provider.codex.codex-item-mapper.withoutImages": 4
@@ -1343,11 +1343,11 @@
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.open": 102,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.persistIdentity": 7,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.pushGoal": 15,
-			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.runTurn": 179,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.runTurn": 173,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendNativeCommand": 37,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendTurn": 9,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sessionFor": 35,
-			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.steer": 24,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.steer": 19,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.stopTask": 11,
 			"lib.provider.codex.codex-runner-payload.turnFailure": 11
 		},

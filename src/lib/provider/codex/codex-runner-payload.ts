@@ -77,6 +77,7 @@ import {
 	type CodexItemState,
 	codexRuntimeEvent,
 	mapCodexItem,
+	startCodexSteerReply,
 } from "./codex-item-mapper.js";
 import { answerServerMark, SERVER_MARK_TOOL } from "./codex-server-mark.js";
 import { codexSessionConfig } from "./codex-session-config.js";
@@ -462,6 +463,27 @@ export class CodexRunnerPayload implements RunnerPayload {
 		});
 	}
 
+	/** Shows a prompt or steer in the transcript. A continuation's message already is. */
+	private placeUserMessage(input: CodexPayloadTurn, sink: EventSink) {
+		return Effect.gen({ self: this }, function* () {
+			const sinkId = this.sinks.sinkId(sink);
+			if (!sinkId || input.continuation) return;
+			yield* this.emit({
+				type: "place-user-message",
+				sinkId,
+				input: {
+					sessionId: input.sessionId,
+					inputId: input.inputId,
+					...(input.runId ? { runId: input.runId } : {}),
+					text: input.text ?? input.prompt,
+					...(input.images?.length
+						? { images: input.images.map(({ ref }) => ref) }
+						: {}),
+				},
+			});
+		});
+	}
+
 	private runTurn(
 		input: CodexPayloadTurn,
 		sink: EventSink,
@@ -531,6 +553,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 									{
 										kind: "text",
 										id: partId,
+										messageId: active.state.items.messageId,
 										itemId: requestId,
 										text,
 										closed: true,
@@ -734,24 +757,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 			return yield* Effect.scoped(
 				Effect.gen({ self: this }, function* () {
 					const outcome = yield* Effect.gen({ self: this }, function* () {
-						const sinkId = this.sinks.sinkId(sink);
-						const admitInput = () =>
-							Effect.gen({ self: this }, function* () {
-								if (sinkId && !input.continuation)
-									yield* this.emit({
-										type: "place-user-message",
-										sinkId,
-										input: {
-											sessionId: input.sessionId,
-											inputId: input.inputId,
-											...(input.runId ? { runId: input.runId } : {}),
-											text: input.text ?? input.prompt,
-											...(input.images?.length
-												? { images: input.images.map(({ ref }) => ref) }
-												: {}),
-										},
-									});
-							});
+						const admitInput = () => this.placeUserMessage(input, sink);
 						let child: CodexChild;
 						if (wake) {
 							if (!current.child)
@@ -1065,6 +1071,15 @@ export class CodexRunnerPayload implements RunnerPayload {
 								if (steer) {
 									const { input: steered } = steer;
 									current.steers.delete(steered.inputId);
+									// The steer lands at its echo, once Codex has read it. Placed at its
+									// reply, which the client settles ahead of queued notifications, it
+									// would land above output and echoes Codex sent before reading it
+									// (verify-steer-placement).
+									// The steer lands at its echo, once Codex has read it. Placed at its
+									// reply, which the client settles ahead of queued notifications, it
+									// would land above output and echoes Codex sent before reading it
+									// (verify-steer-placement).
+									yield* this.placeUserMessage(steered, steer.sink);
 									yield* this.sinks.releaseSinkEffect(steer.sink);
 									if (
 										steer.host !== active &&
@@ -1087,17 +1102,26 @@ export class CodexRunnerPayload implements RunnerPayload {
 													}
 												: {}),
 										});
+									const steerMessageId =
+										steered.continuation?.cutOffMessageId ?? steered.inputId;
 									yield* push(
 										"message.created",
 										{
 											sessionId: steered.sessionId,
-											messageId:
-												steered.continuation?.cutOffMessageId ??
-												steered.inputId,
+											messageId: steerMessageId,
 											role: "user",
 										},
 										{ source: "codex.native-turn" },
 									);
+									const [items, reply] = startCodexSteerReply(
+										{ ...active.state.items, now: Date.now() },
+										steerMessageId,
+										createEventId(),
+									);
+									active.state = { ...active.state, items };
+									yield* Effect.forEach(reply, (event) => sink.push(event), {
+										discard: true,
+									});
 								}
 							}
 							const result = yield* apply(
@@ -1405,22 +1429,8 @@ export class CodexRunnerPayload implements RunnerPayload {
 					yield* this.sinks.releaseSinkEffect(sink);
 					return declined;
 				}
-				// The reply only places the steer; its echo joins it to the run (J2).
+				// The reply neither places nor joins the steer: its echo does both (J2).
 				session.last = { input, sink };
-				if (!input.continuation)
-					yield* this.emit({
-						type: "place-user-message",
-						sinkId,
-						input: {
-							sessionId: input.sessionId,
-							inputId: input.inputId,
-							...(input.runId ? { runId: input.runId } : {}),
-							text: input.text ?? input.prompt,
-							...(input.images?.length
-								? { images: input.images.map(({ ref }) => ref) }
-								: {}),
-						},
-					});
 				return { ...declined, status: "accepted" as const };
 			}),
 		).pipe(

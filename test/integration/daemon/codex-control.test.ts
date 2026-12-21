@@ -392,13 +392,26 @@ describe("Codex control through the daemon and detached runner", () => {
 			expect(echoed[0]?.message?.params?.["turnId"]).toBe(
 				steer?.message?.params?.["expectedTurnId"],
 			);
-			const user = (await browser.history(id)).filter(
-				(message) => message.role === "user",
-			);
+			const history = await browser.history(id);
+			const user = history.filter((message) => message.role === "user");
 			expect(user).toHaveLength(2);
 			expect(
 				user.filter((message) => JSON.stringify(message).includes(STEER)),
 			).toHaveLength(1);
+			// The reply Codex writes after the echo answers the steer, so it reads below it.
+			expect(
+				history.map(({ role, parts }) => ({
+					role,
+					text: (parts ?? [])
+						.flatMap((part) => (part.type === "text" ? [part.text] : []))
+						.join(""),
+				})),
+			).toEqual([
+				{ role: "user", text: "Say hello" },
+				{ role: "assistant", text: "Hello from " },
+				{ role: "user", text: STEER },
+				{ role: "assistant", text: "Hello from the mock model." },
+			]);
 		},
 		TIMEOUT * 2,
 	);

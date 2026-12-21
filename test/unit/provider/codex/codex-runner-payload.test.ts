@@ -836,6 +836,7 @@ describe("Codex runner preparation", () => {
 						}),
 				);
 				const events: ProviderRuntimeEvent[] = [];
+				const placed: string[] = [];
 				const started = yield* Deferred.make<void>();
 				const ended = yield* Deferred.make<void>();
 				const wakeEnded = yield* Deferred.make<void>();
@@ -851,6 +852,8 @@ describe("Codex runner preparation", () => {
 					},
 					(output) =>
 						Effect.gen(function* () {
+							if (output.type === "place-user-message")
+								placed.push(output.input.inputId);
 							if (output.type !== "event") return {};
 							events.push(output.event);
 							if (output.event.type === "run.started")
@@ -913,8 +916,10 @@ describe("Codex runner preparation", () => {
 					expect(yield* Fiber.join(steering)).toMatchObject({
 						status: "accepted",
 					});
-					// The reply only places the steer: no join before its echo.
+					// The reply neither places nor joins the steer: both wait for its echo
+					// (verify-steer-placement: placeAtReply).
 					expect(joins()).toEqual([]);
+					expect(placed).not.toContain("steer");
 				} else yield* Deferred.await(ended);
 				writeFileSync(gate, String(Number.MAX_SAFE_INTEGER));
 				expect(yield* Fiber.join(steering)).toMatchObject({

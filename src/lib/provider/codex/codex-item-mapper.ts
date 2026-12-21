@@ -21,6 +21,8 @@ import type {
 type ToolPart = {
 	readonly kind: "tool";
 	readonly id: string;
+	/** A tool open across a steer keeps reporting to the message it started in. */
+	readonly messageId: string;
 	readonly itemId: string;
 	readonly toolName: string;
 	readonly input: CanonicalToolInput;
@@ -47,6 +49,7 @@ type ContentPart =
 	| {
 			readonly kind: "text";
 			readonly id: string;
+			readonly messageId: string;
 			readonly itemId: string;
 			readonly text: string;
 			readonly closed: boolean;
@@ -54,6 +57,7 @@ type ContentPart =
 	| {
 			readonly kind: "thinking";
 			readonly id: string;
+			readonly messageId: string;
 			readonly itemId: string;
 			/** Codex streams summaries and raw reasoning as separately indexed parts. */
 			readonly stream: "summary" | "content";
@@ -258,10 +262,9 @@ export function codexSubagentSessionId(
 
 function toolCompletion(
 	part: ToolPart,
-	messageId: string,
 ): ProviderRuntimeEventPayloadMap["tool.completed"] {
 	return {
-		messageId,
+		messageId: part.messageId,
 		partId: part.id,
 		input: part.input,
 		result: part.result,
@@ -277,6 +280,8 @@ export interface CodexItemState {
 	readonly runId?: string | undefined;
 	readonly turnId: string;
 	readonly messageId: string;
+	/** The user message the current reply answers: the turn's prompt until Codex echoes a steer. */
+	readonly parentId?: string | undefined;
 	readonly providerId: string;
 	readonly threadId: string;
 	readonly nativeTurnId?: string | undefined;
@@ -310,14 +315,15 @@ export function mapCodexItem(
 		events.push(event);
 	};
 	const text = (itemId: string, value: string, complete: boolean) => {
-		let index = next.parts.findIndex(
-			(part) => part.kind === "text" && part.itemId === itemId,
-		);
+		// The id names the message, so text after a steer's echo starts a new part.
+		const id = `${state.messageId}:text:${itemId}`;
+		let index = next.parts.findIndex((part) => part.id === id);
 		if (index < 0) {
 			index = next.parts.length;
 			next.parts.push({
 				kind: "text",
-				id: `${state.messageId}:text:${itemId}`,
+				id,
+				messageId: state.messageId,
 				itemId,
 				text: "",
 				closed: false,
@@ -359,19 +365,14 @@ export function mapCodexItem(
 		value: string,
 		complete: boolean,
 	) => {
-		let index = next.parts.findIndex(
-			(part) =>
-				part.kind === "thinking" &&
-				part.itemId === itemId &&
-				part.stream === stream &&
-				part.index === streamIndex,
-		);
+		const id = `${state.messageId}:${stream === "summary" ? "thinking" : "reasoning"}:${itemId}:${streamIndex}`;
+		let index = next.parts.findIndex((part) => part.id === id);
 		if (index < 0) {
 			index = next.parts.length;
-			const id = `${state.messageId}:${stream === "summary" ? "thinking" : "reasoning"}:${itemId}:${streamIndex}`;
 			next.parts.push({
 				kind: "thinking",
 				id,
+				messageId: state.messageId,
 				itemId,
 				stream,
 				index: streamIndex,
@@ -425,11 +426,11 @@ export function mapCodexItem(
 			if (part.kind === "thinking")
 				emit(
 					"thinking.end",
-					{ messageId: state.messageId, partId: part.id },
+					{ messageId: part.messageId, partId: part.id },
 					itemId,
 				);
 			if (part.kind === "tool")
-				emit("tool.completed", toolCompletion(part, state.messageId), itemId);
+				emit("tool.completed", toolCompletion(part), itemId);
 		}
 	};
 	switch (notification.method) {
@@ -464,7 +465,7 @@ export function mapCodexItem(
 			if (publish)
 				emit(
 					"tool.running",
-					{ messageId: state.messageId, partId: part.id, metadata: { output } },
+					{ messageId: part.messageId, partId: part.id, metadata: { output } },
 					itemId,
 				);
 			break;
@@ -482,47 +483,49 @@ export function mapCodexItem(
 					})),
 				},
 			};
-			const index = next.parts.findIndex(
-				(part) => part.kind === "tool" && part.itemId === itemId,
-			);
 			const result = input.raw;
-			if (index < 0) {
-				const id = `${state.messageId}:tool:${itemId}`;
-				next.parts.push({
+			// A plan updated after a steer's echo stays in the message it started in.
+			const previous = next.parts.find(
+				(part): part is ToolPart =>
+					part.kind === "tool" && part.itemId === itemId,
+			);
+			const todo: ToolPart = {
+				...(previous ?? {
 					kind: "tool",
-					id,
+					id: `${state.messageId}:tool:${itemId}`,
+					messageId: state.messageId,
 					itemId,
 					toolName: "TodoWrite",
-					input,
-					result,
 					metadata: {},
 					outcome: "succeeded",
 					output: "",
 					closed: true,
-				});
+				}),
+				input,
+				result,
+			};
+			if (previous) next.parts[next.parts.indexOf(previous)] = todo;
+			else {
+				next.parts.push(todo);
 				emit(
 					"tool.started",
 					{
-						messageId: state.messageId,
-						partId: id,
+						messageId: todo.messageId,
+						partId: todo.id,
 						callId: itemId,
 						toolName: "TodoWrite",
 						input,
 					},
 					itemId,
 				);
-			} else {
-				const part = next.parts[index];
-				if (part?.kind !== "tool") break;
-				next.parts[index] = { ...part, input, result };
 			}
 			// Updating the plan is synchronous. Each version is complete, so the
 			// todo read model can publish it while the surrounding turn continues.
 			emit(
 				"tool.completed",
 				{
-					messageId: state.messageId,
-					partId: `${state.messageId}:tool:${itemId}`,
+					messageId: todo.messageId,
+					partId: todo.id,
 					input,
 					result,
 					outcome: "succeeded",
@@ -582,6 +585,7 @@ export function mapCodexItem(
 					const part: ToolPart = {
 						kind: "tool",
 						id: `${state.messageId}:tool:${item.id}`,
+						messageId: state.messageId,
 						itemId: item.id,
 						toolName: "AskUserQuestion",
 						input: { tool: "AskUserQuestion", delivery: "async", questions },
@@ -603,11 +607,7 @@ export function mapCodexItem(
 						},
 						item.id,
 					);
-					emit(
-						"tool.completed",
-						toolCompletion(part, state.messageId),
-						item.id,
-					);
+					emit("tool.completed", toolCompletion(part), item.id);
 					emit(
 						"question.asked",
 						{
@@ -649,6 +649,7 @@ export function mapCodexItem(
 					next.parts.push({
 						kind: "tool",
 						id,
+						messageId: state.messageId,
 						itemId: item.id,
 						...tool,
 						output: "",
@@ -668,14 +669,14 @@ export function mapCodexItem(
 					);
 				}
 				const part = next.parts[index];
-				if (part?.kind === "tool" && !part.closed)
-					next.parts[index] = { ...part, ...tool };
+				if (part?.kind !== "tool") break;
+				if (!part.closed) next.parts[index] = { ...part, ...tool };
 				if (tool.background || (!complete && tool.metadata["providerTaskId"])) {
 					emit(
 						"tool.running",
 						{
-							messageId: state.messageId,
-							partId: `${state.messageId}:tool:${item.id}`,
+							messageId: part.messageId,
+							partId: part.id,
 							metadata: tool.metadata,
 						},
 						item.id,
@@ -743,7 +744,7 @@ export function settleCodexItems(
 				const [updated, event] = codexRuntimeEvent(
 					next,
 					"tool.running",
-					{ messageId: state.messageId, partId: part.id, background: true },
+					{ messageId: part.messageId, partId: part.id, background: true },
 					part.itemId,
 				);
 				next = updated;
@@ -756,13 +757,53 @@ export function settleCodexItems(
 		const [updated, event] = codexRuntimeEvent(
 			next,
 			"thinking.end",
-			{ messageId: state.messageId, partId: part.id },
+			{ messageId: part.messageId, partId: part.id },
 			part.itemId,
 		);
 		next = updated;
 		events.push(event);
 	}
 	return [{ ...next, parts }, events];
+}
+
+/**
+ * Codex echoes a steer at its next model call, so what follows the echo answers
+ * the steer. It starts a new message under the steer, as a Claude or Cursor reply
+ * does; left in the earlier reply, it would read above the steer it answers.
+ * Open tools stay with the message they started in.
+ */
+export function startCodexSteerReply(
+	state: CodexItemState,
+	steerMessageId: string,
+	replyMessageId: string,
+): readonly [CodexItemState, ProviderRuntimeEvent[]] {
+	let next = state;
+	const events: ProviderRuntimeEvent[] = [];
+	const parts = state.parts.map((part) => {
+		if (part.kind === "tool" || part.closed) return part;
+		if (part.kind === "thinking") {
+			const [updated, event] = codexRuntimeEvent(
+				next,
+				"thinking.end",
+				{ messageId: part.messageId, partId: part.id },
+				part.itemId,
+			);
+			next = updated;
+			events.push(event);
+		}
+		return { ...part, closed: true };
+	});
+	const [items, created] = codexRuntimeEvent(
+		{ ...next, parts, messageId: replyMessageId, parentId: steerMessageId },
+		"message.created",
+		{
+			sessionId: state.sessionId,
+			messageId: replyMessageId,
+			role: "assistant",
+			parentID: steerMessageId,
+		},
+	);
+	return [items, [...events, created]];
 }
 
 export function codexRuntimeEvent<
@@ -808,7 +849,9 @@ export function recordCodexTurnRefs(state: CodexItemState, completed = false) {
 			sessionId: state.sessionId,
 			messageId,
 			role,
-			...(role === "assistant" ? { parentID: state.turnId } : {}),
+			...(role === "assistant"
+				? { parentID: state.parentId ?? state.turnId }
+				: {}),
 		});
 		next = items;
 		events.push({
@@ -829,27 +872,29 @@ function codexMessageSnapshot(
 		id: state.messageId,
 		sessionID: state.sessionId,
 		role: "assistant",
-		parentID: state.turnId,
-		parts: state.parts.map((part) =>
-			part.kind === "tool"
-				? {
-						id: part.id,
-						type: "tool",
-						tool: part.toolName,
-						callID: part.itemId,
-						state: {
-							status: part.closed ? "completed" : "running",
-							...(part.closed ? { outcome: part.outcome } : {}),
-							input: part.input,
-							...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
-							output:
-								typeof part.result === "string"
-									? part.result
-									: JSON.stringify(part.result),
-							metadata: part.metadata,
-						},
-					}
-				: { id: part.id, type: part.kind, text: part.text },
-		),
+		parentID: state.parentId ?? state.turnId,
+		parts: state.parts
+			.filter((part) => part.messageId === state.messageId)
+			.map((part) =>
+				part.kind === "tool"
+					? {
+							id: part.id,
+							type: "tool",
+							tool: part.toolName,
+							callID: part.itemId,
+							state: {
+								status: part.closed ? "completed" : "running",
+								...(part.closed ? { outcome: part.outcome } : {}),
+								input: part.input,
+								...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
+								output:
+									typeof part.result === "string"
+										? part.result
+										: JSON.stringify(part.result),
+								metadata: part.metadata,
+							},
+						}
+					: { id: part.id, type: part.kind, text: part.text },
+			),
 	};
 }
