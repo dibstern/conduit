@@ -121,6 +121,7 @@ import { userAvatarHandlers } from "./steps/userAvatar.js";
 import { visualHandlers } from "./steps/visual.js";
 import { whyBusyHandlers } from "./steps/whyBusy.js";
 import { worktreeCleanupSettingsHandlers } from "./steps/worktreeCleanupSettings.js";
+import { worktreeClosureHandlers } from "./steps/worktreeClosure.js";
 
 const driver = new PlaywrightDriver();
 
@@ -187,6 +188,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnHoverHandlers,
 	...turnOpeningHandlers,
 	...silenceNoticeHandlers,
+	...worktreeClosureHandlers,
 	...surfacingMarksHandlers,
 	...surfacingMinimiseHandlers,
 	...surfacingRecapHandlers,

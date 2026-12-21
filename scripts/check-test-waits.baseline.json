@@ -844,10 +844,6 @@
 		"polling": 11,
 		"timeout-override": 3
 	},
-	"test/integration/daemon/multi-folder-worktree-missing.test.ts": {
-		"polling": 4,
-		"timeout-override": 5
-	},
 	"test/integration/daemon/multi-folder-worktree.test.ts": {
 		"polling": 4,
 		"timeout-override": 6
@@ -1109,14 +1105,6 @@
 	"test/integration/daemon/session-workspace-fork.test.ts": {
 		"polling": 6,
 		"timeout-override": 3
-	},
-	"test/integration/daemon/session-workspace-isolated-missing.test.ts": {
-		"polling": 4,
-		"timeout-override": 8
-	},
-	"test/integration/daemon/session-workspace-missing.test.ts": {
-		"polling": 4,
-		"timeout-override": 6
 	},
 	"test/integration/daemon/session-workspace.test.ts": {
 		"polling": 2,
@@ -1384,7 +1372,7 @@
 		"polling": 2
 	},
 	"test/unit/daemon/session-git.test.ts": {
-		"polling": 12,
+		"polling": 10,
 		"real-wait": 2
 	},
 	"test/unit/daemon/storage-monitor.test.ts": {

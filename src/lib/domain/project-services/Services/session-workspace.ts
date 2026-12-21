@@ -1,24 +1,17 @@
-import { lstat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
 import { Context, Data, Effect, Exit, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
 import {
 	type SessionWorkspace as RecordedWorkspace,
-	SessionWorkspaceSchema,
 	type SessionWorktreeOwnership,
 	type WorkspaceIntent,
 	WorkspaceIntentSchema,
 	type WorkspaceMoveCause,
 	type WorkspaceMoveError,
 } from "../../../contracts/session-workspace.js";
-import {
-	type WorkspaceMissing,
-	type WorktreeBranchRenameError,
-	WorktreeRecoveryError,
-} from "../../../contracts/worktree.js";
-import { ConduitError } from "../../../errors.js";
+import type { WorktreeBranchRenameError } from "../../../contracts/worktree.js";
+import type { ConduitError } from "../../../errors.js";
 import {
 	type CommitAndSignal,
 	type CommitAndSignalProject,
@@ -30,17 +23,12 @@ import {
 	type ReadQueryEffectError,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
-import { readPublishedWorkspaceMissing } from "../../../persistence/effect/session-git-publication.js";
 import {
-	recordedOwnershipForFolder,
+	liveOwnership,
+	readSessionWorktreeOwnershipSnapshot,
 	UNFINISHED_WORKSPACE_INTENT_SQL,
 } from "../../../persistence/effect/session-worktree-ownership.js";
 import { canonicalEvent } from "../../../persistence/events.js";
-import { labelProjectFolders } from "../../../project-folders.js";
-import {
-	effectiveWorkingDirectory,
-	workspacePlacement,
-} from "../../../session/session-workspace.js";
 import type { readWorkspaceFolders } from "../../../session/workspace-directories.js";
 import type { SessionInfo } from "../../../shared-types.js";
 import {
@@ -48,12 +36,8 @@ import {
 	OpenCodeUnavailable,
 } from "../../daemon/Services/opencode-instances-service.js";
 import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
-import { SessionGit } from "../../daemon/Services/session-git.js";
 import * as WorkspacePreparation from "../../daemon/Services/workspace-preparation.js";
-import {
-	type LaunchStepReport,
-	WorktreeServiceTag,
-} from "../../daemon/Services/worktree-service.js";
+import type { LaunchStepReport } from "../../daemon/Services/worktree-service.js";
 import { ConfigTag } from "./services.js";
 import type {
 	ApplySessionCommandOptions,
@@ -61,7 +45,6 @@ import type {
 } from "./session-command.js";
 import type { SessionEventBusTag } from "./session-event-bus.js";
 import { SessionSetupTag } from "./session-setup.js";
-import { readSessionWorktreeOwnership } from "./session-worktree-deletion.js";
 
 /** The session was deleted while a folder lookup waited for its launch to be ready. */
 export class SessionGone extends Data.TaggedError("SessionGone")<{
@@ -138,16 +121,18 @@ export interface SessionWorkspace {
 		options?: Pick<ApplySessionCommandOptions, "project">,
 	) => Effect.Effect<string, WorkspaceMoveError | SessionCommandError>;
 	/**
-	 * A request's folders, read without a launch permit: the named session's
-	 * Effective Folders, or the caller's project folders when it names none.
-	 * A preparing session has no Effective Folders yet, so this waits until its
-	 * launch is ready, and fails with SessionGone if the session is deleted first.
+	 * A request's folders: the named session's Effective Folders, or the caller's
+	 * project folders when it names none. A preparing session has no Effective
+	 * Folders yet, so this waits until its launch is ready, and fails with
+	 * SessionGone if the session is deleted first. A mapped worktree that is gone
+	 * is closed here, under the launch permit, so callers must not hold it.
 	 */
 	readonly folders: (
 		sessionId: string | undefined,
 	) => Effect.Effect<
 		Effect.Success<ReturnType<typeof readWorkspaceFolders>>,
 		| ConduitError
+		| SessionCommandError
 		| SessionGone
 		| ReadQueryEffectError
 		| SqlError
@@ -214,227 +199,24 @@ export const makeSessionOpenCodeClient = Effect.gen(function* () {
 		});
 });
 
-// Snapshot-only callers have no event store; Git registration remains sufficient
-// for them. Recovery uses only recorded ownership, never legacy branch inference.
-const readRecordedWorktreeOwnership = (
-	sessionId: string,
+/** Rename is offered while the session's own launch keeps a live claim: forks inherit its workspace, not its launch. */
+export const withSessionWorktreeStatus = (
+	session: SessionInfo,
 	projectSlug: string,
 ) =>
 	Effect.gen(function* () {
-		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		if (sql._tag === "None") return [];
-		return yield* readSessionWorktreeOwnership(
-			sessionId,
-			false,
-			projectSlug,
-		).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
-	});
-
-export const recreateSessionWorktrees = (sessionId: string) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-		const workspace = yield* SessionWorkspaceTag;
-		const worktrees = yield* WorktreeServiceTag;
-		const read = yield* ReadQueryEffectTag;
-		const result = yield* workspace.withLaunch(
-			sessionId,
-			Effect.gen(function* () {
-				const row = yield* read.getSession(sessionId);
-				if (!row)
-					return yield* Effect.fail(
-						new ConduitError(`Session ${sessionId} not found`, {
-							code: "SESSION_NOT_FOUND",
-						}),
-					);
-				const state =
-					row.workspace == null
-						? null
-						: yield* Schema.decodeUnknownEffect(
-								Schema.fromJsonString(SessionWorkspaceSchema),
-							)(row.workspace);
-				const directory = effectiveWorkingDirectory(
-					config.projectDir,
-					workspacePlacement({ workspace: state }),
-				);
-				const folders =
-					state?.origin === "conduit" ? Object.entries(state.worktrees) : [];
-				if (folders.length === 0)
-					return yield* new WorktreeRecoveryError({
-						path: directory,
-						reason: "not-owned",
-						message:
-							"Could not recreate worktree: the session has no Conduit-owned worktree.",
-					});
-				const ownership = yield* readRecordedWorktreeOwnership(
-					sessionId,
-					config.slug,
-				);
-				yield* worktrees.recreateAll(
-					folders.map(([path, directory]) => {
-						const recordedBranch = recordedOwnershipForFolder(
-							ownership,
-							path,
-							directory,
-						)?.branchName;
-						return {
-							folder: { path, projectSlug: config.slug, sessionId },
-							directory,
-							...(recordedBranch ? { recordedBranch } : {}),
-						};
-					}),
-				);
-				return { directory };
-			}),
-		);
-		const git = yield* Effect.serviceOption(SessionGit);
-		if (git._tag === "Some") yield* git.value.invalidate({ sessionId });
-		return result;
-	});
-
-/** Enrich canonical workspace state with current filesystem/Git availability. */
-export const inspectSessionWorktree = (
-	session: Pick<SessionInfo, "id" | "workspace">,
-	project: {
-		readonly projectDir: string;
-		readonly slug: string;
-		readonly extraFolders?: readonly string[];
-	},
-	/** Directory publication can inspect just its own Project Folder. */
-	onlyFolder?: string,
-): Effect.Effect<WorkspaceMissing | undefined> =>
-	Effect.gen(function* () {
-		if (session.workspace?.origin !== "conduit") return undefined;
-		const allEntries = Object.entries(session.workspace.worktrees);
-		const entries = allEntries.filter(
-			([folder]) => onlyFolder === undefined || folder === onlyFolder,
-		);
-		const service = yield* Effect.serviceOption(WorktreeServiceTag);
-		const ownership = yield* Effect.cached(
-			readRecordedWorktreeOwnership(session.id, project.slug).pipe(
-				Effect.orElseSucceed(() => []),
-			),
-		);
-		const missing = (yield* Effect.forEach(entries, ([folder, directory]) =>
-			Effect.gen(function* () {
-				// List reads inspect every session. A real checkout with a `.git`
-				// file needs no Git call; symlinks and unusable paths are inspected.
-				const present = yield* Effect.tryPromise(
-					async () =>
-						(await lstat(directory)).isDirectory() &&
-						(await lstat(join(directory, ".git"))).isFile(),
-				).pipe(Effect.orElseSucceed(() => false));
-				if (present) return [];
-				const recorded = yield* ownership;
-				const checkoutRoot = recorded.find(
-					({ path }) =>
-						resolve(directory) === resolve(path) ||
-						resolve(directory).startsWith(`${resolve(path)}${sep}`),
-				)?.path;
-				if (checkoutRoot && checkoutRoot !== directory) {
-					const healthy = yield* Effect.tryPromise(
-						async () =>
-							(await lstat(directory)).isDirectory() &&
-							(await lstat(checkoutRoot)).isDirectory() &&
-							(await lstat(join(checkoutRoot, ".git"))).isFile(),
-					).pipe(Effect.orElseSucceed(() => false));
-					if (healthy) return [];
-				}
-				const state: WorkspaceMissing | undefined =
-					service._tag === "None"
-						? { path: directory, canRecreate: false, reason: "git-failed" }
-						: yield* service.value
-								.inspectMissing(
-									{
-										path: folder,
-										projectSlug: project.slug,
-										sessionId: session.id,
-									},
-									directory,
-									allEntries.map(([folder]) => folder),
-									recordedOwnershipForFolder(recorded, folder, directory)
-										?.branchName,
-								)
-								.pipe(
-									Effect.catch((error) =>
-										Effect.succeed({
-											path: directory,
-											canRecreate: false,
-											reason:
-												error.reason === "not-owned"
-													? ("not-owned" as const)
-													: ("git-failed" as const),
-										}),
-									),
-								);
-				return state ? [{ folder, ...state }] : [];
-			}),
-		)).flat();
-		const first = missing[0];
-		if (!first) return undefined;
-		const { folder: _folder, ...state } = first;
-		const reason = missing.find((entry) => !entry.canRecreate)?.reason;
+		const directories = Object.values(session.workspace?.worktrees ?? {});
+		const snapshot =
+			session.workspace?.origin === "conduit" &&
+			directories.length > 0 &&
+			session.launch?.branch !== undefined
+				? yield* readSessionWorktreeOwnershipSnapshot(projectSlug, session.id)
+				: undefined;
 		return {
-			...state,
-			canRecreate: missing.every((entry) => entry.canRecreate),
-			...(reason ? { reason } : {}),
-			...(entries.length > 1 || project.extraFolders?.length
-				? { folders: missing }
-				: {}),
-		};
-	});
-
-export const withSessionWorktreeStatus = (
-	session: SessionInfo,
-	project: {
-		readonly projectDir: string;
-		readonly slug: string;
-		readonly extraFolders?: readonly string[];
-	},
-) =>
-	Effect.gen(function* () {
-		const workspaceMissing = yield* readPublishedWorkspaceMissing(session.id, [
-			project.projectDir,
-			...(project.extraFolders ?? []),
-		]).pipe(Effect.orElseSucceed(() => undefined));
-		// Only the session's own launch owns branches: forks inherit its workspace, not its launch.
-		const base = {
 			...session,
-			workspaceMissing,
 			canRenameBranch:
-				session.workspace?.origin === "conduit" &&
-				Object.keys(session.workspace.worktrees).length > 0 &&
-				session.launch?.branch !== undefined,
-		};
-		if (!workspaceMissing) return base satisfies SessionInfo;
-		if (!workspaceMissing.folders)
-			return { ...base, git: undefined } satisfies SessionInfo;
-		const roots = [
-			...new Set([
-				project.projectDir,
-				...(project.extraFolders ?? []),
-				...Object.keys(session.workspace?.worktrees ?? {}),
-			]),
-		];
-		const folders = labelProjectFolders(roots).flatMap(({ root, label }) => {
-			if (workspaceMissing.folders?.some(({ folder }) => folder === root))
-				return [{ root, label, missing: true }];
-			const status = session.git?.folders?.find(
-				(folder) => folder.root === root,
-			);
-			return status ? [status] : [];
-		});
-		const { folders: _folders, ...primary } = session.git ?? {};
-		const primaryMissing = workspaceMissing.folders.some(
-			({ path }) =>
-				path ===
-				effectiveWorkingDirectory(
-					project.projectDir,
-					workspacePlacement(session),
-				),
-		);
-		return {
-			...base,
-			git: { ...(!primaryMissing ? primary : {}), folders },
+				snapshot?._tag === "Owned" &&
+				liveOwnership(snapshot.ownership, directories).length > 0,
 		} satisfies SessionInfo;
 	});
 

@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
 	Clock,
-	Context,
+	type Context,
 	Deferred,
 	Effect,
 	HashMap,
@@ -21,10 +21,6 @@ import {
 	type SessionWorkspace,
 	SessionWorkspaceSchema,
 } from "../../../contracts/session-workspace.js";
-import {
-	type WorkspaceMissing,
-	WorkspaceMissingSchema,
-} from "../../../contracts/worktree.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	type CanonicalDirectory,
@@ -44,15 +40,13 @@ import {
 	SessionGitSchema,
 } from "../../../shared-types.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
-import { inspectSessionWorktree } from "../../project-services/Services/session-workspace.js";
 import { DaemonStoreAvailability } from "../Services/daemon-store-availability.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
 import { ProjectRegistryTag } from "../Services/project-registry-service.js";
 import { ReadRequest } from "../Services/read-request.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import type { SessionGit, SessionGitChange } from "../Services/session-git.js";
-import { Subprocess, SubprocessPriority } from "../Services/subprocess.js";
-import { WorktreeServiceTag } from "../Services/worktree-service.js";
+import { Subprocess } from "../Services/subprocess.js";
 import {
 	defaultRefDependencies,
 	makeSessionGitReader,
@@ -96,7 +90,6 @@ interface DirectoryState {
 	repositoryDirectory?: string;
 	gitDirectory?: string;
 	git: GitState | undefined;
-	workspaceMissing: WorkspaceMissing | undefined;
 	published: boolean;
 	needsCanonicalPublication: boolean;
 	lastRead: number;
@@ -130,7 +123,6 @@ export const makeSessionGit = Effect.gen(function* () {
 	const commit = yield* makeUnboundCommitAndSignal;
 	const activity = yield* Effect.serviceOption(SessionActivityTag);
 	const events = yield* Effect.serviceOption(SessionEventBusTag);
-	const worktrees = yield* Effect.serviceOption(WorktreeServiceTag);
 	const changes = yield* Effect.acquireRelease(
 		PubSub.unbounded<SessionGitChange>(),
 		PubSub.shutdown,
@@ -154,13 +146,7 @@ export const makeSessionGit = Effect.gen(function* () {
 	const decodeGit = Schema.decodeUnknownOption(
 		Schema.fromJsonString(SessionGitSchema),
 	);
-	const decodeMissing = Schema.decodeUnknownOption(
-		Schema.fromJsonString(WorkspaceMissingSchema),
-	);
-	const initial = new Map<
-		CanonicalDirectory,
-		{ git: GitState | undefined; missing: WorkspaceMissing | undefined }
-	>();
+	const initial = new Map<CanonicalDirectory, { git: GitState | undefined }>();
 	const legacyAliases = new Map<CanonicalDirectory, string[]>();
 	const ownedWorkspaces = new Map<string, string | null>();
 	const rememberWorkspace = (
@@ -200,8 +186,7 @@ export const makeSessionGit = Effect.gen(function* () {
 	for (const row of yield* sql<{
 		directory: string;
 		git: string | null;
-		workspace_missing: string | null;
-	}>`SELECT directory, git, workspace_missing FROM session_git_published`) {
+	}>`SELECT directory, git FROM session_git_published`) {
 		const git = row.git === null ? Option.some(undefined) : decodeGit(row.git);
 		if (Option.isNone(git)) continue;
 		const key = publicationDirectory(row.directory);
@@ -211,13 +196,7 @@ export const makeSessionGit = Effect.gen(function* () {
 				row.directory,
 			]);
 		if (key !== row.directory && initial.has(key)) continue;
-		initial.set(key, {
-			git: git.value,
-			missing:
-				row.workspace_missing === null
-					? undefined
-					: Option.getOrUndefined(decodeMissing(row.workspace_missing)),
-		});
+		initial.set(key, { git: git.value });
 	}
 
 	const tier = (entry: DirectoryState): Tier => {
@@ -430,7 +409,6 @@ export const makeSessionGit = Effect.gen(function* () {
 				abort: new AbortController(),
 				rootProjects: new Set(),
 				git: seed?.git,
-				workspaceMissing: seed?.missing,
 				published: seed !== undefined,
 				needsCanonicalPublication: legacyAliases.has(directory),
 				lastRead: Number.NEGATIVE_INFINITY,
@@ -606,33 +584,6 @@ export const makeSessionGit = Effect.gen(function* () {
 			),
 		);
 
-	const missingState = (entry: DirectoryState, exists: boolean) =>
-		Effect.gen(function* () {
-			if (!exists && entry.present === exists) return entry.workspaceMissing;
-			for (const id of entry.sessions) {
-				const session = sessions.get(id);
-				if (session?.workspace?.origin !== "conduit") continue;
-				const pair = Object.entries(session.workspace.worktrees).find(
-					([, path]) =>
-						workspaceDirectory(path, session.workspace) === entry.directory,
-				);
-				if (!pair) continue;
-				return yield* inspectSessionWorktree(
-					{ id, workspace: session.workspace },
-					{ projectDir: session.folders[0] ?? "", slug: session.projectId },
-					pair[0],
-				).pipe(
-					Effect.provideService(SqlClient.SqlClient, sql),
-					Effect.provideService(SubprocessPriority, "background"),
-					Effect.provide(
-						Option.isSome(worktrees)
-							? Context.make(WorktreeServiceTag, worktrees.value)
-							: Context.empty(),
-					),
-				);
-			}
-			return undefined;
-		});
 	const refresh = (entry: DirectoryState) =>
 		Effect.gen(function* () {
 			if (
@@ -646,20 +597,18 @@ export const makeSessionGit = Effect.gen(function* () {
 			const exists = yield* present(entry.directory);
 			if (entry.present !== undefined && exists !== entry.present)
 				forgetCanonicalDirectory(entry.directory);
-			const workspaceMissing = yield* missingState(entry, exists);
-			const git =
-				exists && workspaceMissing === undefined
-					? yield* Effect.tryPromise({
-							try: (signal) =>
-								reader.read(
-									entry.directory,
-									entry.git,
-									runner,
-									AbortSignal.any([signal, entry.abort.signal]),
-								),
-							catch: (cause) => cause,
-						})
-					: undefined;
+			const git = exists
+				? yield* Effect.tryPromise({
+						try: (signal) =>
+							reader.read(
+								entry.directory,
+								entry.git,
+								runner,
+								AbortSignal.any([signal, entry.abort.signal]),
+							),
+						catch: (cause) => cause,
+					})
+				: undefined;
 			// Cadence runs from when git answered, not from queue wait or publication.
 			const readAt = yield* Clock.currentTimeMillis;
 			if (
@@ -670,8 +619,7 @@ export const makeSessionGit = Effect.gen(function* () {
 			if (
 				!entry.published ||
 				entry.needsCanonicalPublication ||
-				!isDeepStrictEqual(entry.git, git) ||
-				!isDeepStrictEqual(entry.workspaceMissing, workspaceMissing)
+				!isDeepStrictEqual(entry.git, git)
 			)
 				yield* publicationLock.withPermits(1)(
 					Effect.gen(function* () {
@@ -689,7 +637,7 @@ export const makeSessionGit = Effect.gen(function* () {
 										yield* stamp((nextVersion) =>
 											Effect.gen(function* () {
 												version = nextVersion;
-												yield* sql`INSERT INTO session_git_published (directory, git, workspace_missing, version) VALUES (${entry.directory}, ${git === undefined ? null : JSON.stringify(git)}, ${workspaceMissing === undefined ? null : JSON.stringify(workspaceMissing)}, ${version}) ON CONFLICT (directory) DO UPDATE SET git = excluded.git, workspace_missing = excluded.workspace_missing, version = excluded.version`;
+												yield* sql`INSERT INTO session_git_published (directory, git, version) VALUES (${entry.directory}, ${git === undefined ? null : JSON.stringify(git)}, ${version}) ON CONFLICT (directory) DO UPDATE SET git = excluded.git, version = excluded.version`;
 												const aliases = legacyAliases.get(entry.directory);
 												if (aliases?.length)
 													yield* sql`DELETE FROM session_git_published WHERE directory IN ${sql.in(aliases)}`;
@@ -741,10 +689,9 @@ export const makeSessionGit = Effect.gen(function* () {
 						)
 							return;
 						entry.git = git;
-						entry.workspaceMissing = workspaceMissing;
 						entry.published = true;
 						entry.needsCanonicalPublication = false;
-						initial.set(entry.directory, { git, missing: workspaceMissing });
+						initial.set(entry.directory, { git });
 						legacyAliases.delete(entry.directory);
 						yield* PubSub.publish(changes, {
 							directory: entry.directory,

@@ -5,7 +5,6 @@ import type {
 	WorktreeIntent,
 } from "../../../contracts/session-workspace.js";
 import type {
-	WorkspaceMissing,
 	WorktreeBranchRenameError,
 	WorktreeCleanup,
 	WorktreeCreationError,
@@ -96,29 +95,6 @@ export interface WorktreeService {
 		head: string,
 		changed: Effect.Effect<boolean, E, R>,
 	) => Effect.Effect<string | undefined, WorktreeRecoveryError | E, R>;
-	/** Read Git's registration, including prunable entries, without changing refs; fall back to the recorded branch only when Git has none. */
-	readonly inspectMissing: (
-		folder: WorktreeFolder,
-		directory?: string,
-		/** Recorded Project Folders can share a checkout created for any one of them. */
-		workspaceFolders?: readonly string[],
-		recordedBranch?: string,
-	) => Effect.Effect<WorkspaceMissing | undefined, WorktreeRecoveryError>;
-	/** Re-add an owned checkout from its existing branch; Git's registration takes precedence over recordedBranch. Never create a branch. */
-	readonly recreate: (
-		folder: WorktreeFolder,
-		directory?: string,
-		workspaceFolders?: readonly string[],
-		recordedBranch?: string,
-	) => Effect.Effect<string, WorktreeRecoveryError>;
-	/** Restore missing checkouts together, using recorded branches only when registrations lack them; keep present checkouts and all refs. */
-	readonly recreateAll: (
-		folders: readonly {
-			readonly folder: WorktreeFolder;
-			readonly directory: string;
-			readonly recordedBranch?: string;
-		}[],
-	) => Effect.Effect<void, WorktreeRecoveryError>;
 	/** Reads only: names the branch and paths `create` would claim, skipping any path already on disk. Fails as `create` does on bases and branch names. */
 	readonly plan: (
 		folders: readonly WorktreeFolder[],

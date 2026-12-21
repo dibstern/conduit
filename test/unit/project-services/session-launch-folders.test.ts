@@ -15,7 +15,9 @@ import {
 	ConfigTag,
 	LoggerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeMockConfig } from "../../helpers/mock-factories.js";
 
 // Failure modes: a non-git primary starts in a secondary worktree; unmapped
@@ -32,7 +34,7 @@ it.each([
 		const attached = join(root, "late");
 		for (const directory of [primary, secondary, worktree, attached])
 			mkdirSync(directory);
-		// A present checkout has a worktree `.git` file; turns refuse missing ones.
+		// A present checkout has a worktree `.git` file; turns close missing ones.
 		writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
 		const result = await Effect.runPromise(
 			resolveSessionFolders({
@@ -52,6 +54,10 @@ it.each([
 				),
 				Effect.provideService(LoggerTag, createSilentLogger()),
 				Effect.provide(AlertsLive, { local: true }),
+				Effect.provide(SessionEventBusLive),
+				Effect.provide(
+					makePersistenceEffectLayer(":memory:", "launch-folders"),
+				),
 			),
 		);
 		expect(result).toEqual({
@@ -94,6 +100,10 @@ it("preserves main's launch-folder order, paths and duplicates for an unmoved se
 				),
 				Effect.provideService(LoggerTag, createSilentLogger()),
 				Effect.provide(AlertsLive, { local: true }),
+				Effect.provide(SessionEventBusLive),
+				Effect.provide(
+					makePersistenceEffectLayer(":memory:", "launch-folders"),
+				),
 			),
 		);
 		expect(result).toEqual({

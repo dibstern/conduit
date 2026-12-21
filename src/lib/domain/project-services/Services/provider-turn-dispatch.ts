@@ -24,10 +24,6 @@ import {
 	type SessionWorkspace,
 	SessionWorkspaceSchema,
 } from "../../../contracts/session-workspace.js";
-import {
-	MissingWorktreeError,
-	WorktreeRecoveryError,
-} from "../../../contracts/worktree.js";
 import { DraftAttachmentMissing } from "../../../contracts/ws-rpc.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { ConduitError, formatErrorDetail } from "../../../errors.js";
@@ -51,8 +47,9 @@ import {
 	type TurnSettings,
 } from "../../../provider/turn-settings.js";
 import type { ModelInfo, SendTurnInput } from "../../../provider/types.js";
-import { delivers } from "../../../server/event-audiences.js";
 import {
+	type EffectiveFolder,
+	type SessionFolders,
 	sessionFolders,
 	workspacePlacement,
 } from "../../../session/session-workspace.js";
@@ -62,8 +59,6 @@ import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
 import { OpenCodeProjectStreams } from "../../daemon/Services/opencode-project-streams.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
-import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
-import { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
 import { publishAlert } from "./alerts.js";
 import { OpenCodeProcessLinkTag } from "./opencode-runtime-ingress-service.js";
 import { PendingInteractionServiceTag } from "./pending-interaction-service.js";
@@ -80,11 +75,7 @@ import { sessionPermissionMode } from "./session-manager-permission-mode.js";
 import type { OverridesStateTag } from "./session-overrides-state.js";
 import { storedSessionPick } from "./session-pick.js";
 import { SessionSetupTag } from "./session-setup.js";
-import {
-	inspectSessionWorktree,
-	recreateSessionWorktrees,
-	SessionWorkspaceTag,
-} from "./session-workspace.js";
+import { SessionWorkspaceTag } from "./session-workspace.js";
 import { makeFailTurn } from "./turn-failure.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
@@ -114,24 +105,22 @@ export const buildSessionLaunchInput = (
 	contextWindow: pick.contextWindow,
 });
 
-/** Apply the same folder mapping and missing-extra-folder policy before any launch. */
-export const resolveLaunchFolders = (
-	state: SessionWorkspace | null,
-	sessionId?: string,
-	workingDirectory?: string,
+/** Skip, with a warning, extra folders that do not exist before any launch. */
+const presentLaunchFolders = (
+	folders: SessionFolders,
+	sessionId: string | undefined,
 ) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
-		const folders = sessionFolders(
-			[config.projectDir, ...(config.extraFolders ?? [])],
-			workspacePlacement({ workspace: state }),
-		);
-		const workspaceRoot = workingDirectory ?? folders.workspaceRoot;
-		const { effectiveFolders } = folders;
+		// A session in the main folders launches with the configured list, duplicates included.
+		const launchFolders =
+			folders.workspaceRoot === config.projectDir &&
+			folders.effectiveFolders.every(
+				({ root, directory }) => root === directory,
+			)
+				? (config.extraFolders ?? [])
+				: folders.extraFolders;
 		const extraFolders: string[] = [];
-		const launchFolders = state
-			? folders.directories.filter((folder) => folder !== workspaceRoot)
-			: (config.extraFolders ?? []);
 		for (const folder of launchFolders) {
 			if (yield* workspaceFolderPresent(folder)) extraFolders.push(folder);
 			else {
@@ -151,138 +140,71 @@ export const resolveLaunchFolders = (
 				});
 			}
 		}
-		return { workspaceRoot, extraFolders, effectiveFolders };
+		return {
+			workspaceRoot: folders.workspaceRoot,
+			extraFolders,
+			// A launch keeps main's folder shape; presence was only for the read.
+			effectiveFolders: folders.effectiveFolders.map(
+				({
+					present: _present,
+					...folder
+				}: EffectiveFolder & { present?: boolean }) => folder,
+			),
+		};
 	});
 
-/** Turn preparation alone may recover or move a missing workspace. */
+/** Apply the same folder mapping and missing-extra-folder policy before any launch. */
+export const resolveLaunchFolders = (
+	state: SessionWorkspace | null,
+	sessionId?: string,
+) =>
+	Effect.gen(function* () {
+		const config = yield* ConfigTag;
+		return yield* presentLaunchFolders(
+			sessionFolders(
+				[config.projectDir, ...(config.extraFolders ?? [])],
+				workspacePlacement({ workspace: state }),
+			),
+			sessionId,
+		);
+	});
+
+/** A turn's folders. A closed worktree continues in the main folder; a missing main folder fails. */
 export const resolveSessionFolders = (
 	session: Pick<SessionRow, "id" | "workspace">,
-	{
-		fallbackMissingWorktree = false,
-		recreateMissingWorktree = false,
-	}: {
-		readonly fallbackMissingWorktree?: boolean;
-		readonly recreateMissingWorktree?: boolean;
-	} = {},
 ) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
 		const workspace = yield* Effect.serviceOption(SessionWorkspaceTag);
-		const read = yield* Effect.serviceOption(ReadQueryEffectTag);
-		// Snapshot-only callers can resolve without project services. Open projects
-		// provide both services, including in the provider turn's captured context.
-		// A second tab may have read session.created before the draft's launch
-		// move finished. Wait and reread; rollback must never fall back to main.
-		const savedWorkspace =
-			workspace._tag === "Some" && read._tag === "Some"
-				? yield* workspace.value.withLaunch(
-						session.id,
-						Effect.gen(function* () {
-							const row = yield* read.value.getSession(session.id);
-							if (!row)
-								return yield* Effect.fail(
-									new ConduitError(`Session ${session.id} not found`, {
-										code: "SESSION_NOT_FOUND",
-									}),
-								);
-							return row.workspace;
+		// Snapshot-only callers resolve without project services. Open projects
+		// provide them, including in the provider turn's captured context.
+		const folders =
+			workspace._tag === "Some"
+				? yield* workspace.value
+						// A second tab may have read session.created before the draft's
+						// launch move finished: wait for it, then read.
+						.withLaunch(session.id, Effect.void)
+						.pipe(Effect.andThen(workspace.value.folders(session.id)))
+				: sessionFolders(
+						[config.projectDir, ...(config.extraFolders ?? [])],
+						workspacePlacement({
+							workspace:
+								session.workspace == null
+									? null
+									: yield* Schema.decodeUnknownEffect(
+											Schema.fromJsonString(SessionWorkspaceSchema),
+										)(session.workspace),
 						}),
-					)
-				: session.workspace;
-		let state =
-			savedWorkspace == null
-				? null
-				: yield* Schema.decodeUnknownEffect(
-						Schema.fromJsonString(SessionWorkspaceSchema),
-					)(savedWorkspace);
-		let workspaceRoot = sessionFolders(
-			[config.projectDir, ...(config.extraFolders ?? [])],
-			workspacePlacement({ workspace: state }),
-		).workspaceRoot;
-		const missing = yield* inspectSessionWorktree(
-			{ id: session.id, workspace: state },
-			config,
-		);
-		// A deleted branch can never be recreated, so a fresh turn continues in
-		// the main folder. The "missing" cause tells the UI the session moved.
-		if (
-			missing?.reason === "branch-missing" &&
-			fallbackMissingWorktree &&
-			workspace._tag === "Some" &&
-			(yield* workspaceFolderPresent(config.projectDir))
-		) {
-			workspaceRoot = yield* workspace.value.withLaunch(
-				session.id,
-				workspace.value.move(session.id, config.projectDir, "missing"),
-			);
-			state = null;
-		} else if (missing) {
-			const branch =
-				missing.folders?.find(({ reason }) => reason === "branch-missing")
-					?.branch ?? missing.branch;
-			const error = new MissingWorktreeError({
-				path: workspaceRoot,
-				message:
-					missing.reason === "branch-missing"
-						? `Worktree missing: ${workspaceRoot}. Branch${branch ? ` ${branch}` : ""} no longer exists, so it cannot be recreated. Continue in main folder before sending another message.`
-						: `Worktree missing: ${workspaceRoot}. Recreate worktree or Continue in main folder before sending another message.`,
-			});
-			const worktrees = yield* Effect.serviceOption(WorktreeServiceTag);
-			if (
-				!recreateMissingWorktree ||
-				!missing.canRecreate ||
-				workspace._tag === "None" ||
-				read._tag === "None" ||
-				worktrees._tag === "None"
-			)
-				return yield* error;
-			// The locked reread above has finished. Recreation owns the same
-			// non-reentrant launch lock, so it must run outside that block.
-			const recreated = yield* recreateSessionWorktrees(session.id).pipe(
-				Effect.provideService(SessionWorkspaceTag, workspace.value),
-				Effect.provideService(ReadQueryEffectTag, read.value),
-				Effect.provideService(WorktreeServiceTag, worktrees.value),
-				Effect.mapError((cause) =>
-					cause instanceof WorktreeRecoveryError &&
-					cause.reason === "branch-missing"
-						? new MissingWorktreeError({
-								path: workspaceRoot,
-								message: `Worktree missing: ${workspaceRoot}. ${cause.message}`,
-							})
-						: error,
+					);
+		if (!(yield* workspaceFolderPresent(folders.workspaceRoot)))
+			return yield* Effect.fail(
+				new ConduitError(
+					// A No-project session never falls back to the shared scratch root.
+					`${config.slug === SCRATCH_PROJECT_SLUG ? "Session" : "Main project"} folder does not exist: ${folders.workspaceRoot}`,
+					{ code: "FILE_NOT_FOUND" },
 				),
 			);
-			workspaceRoot = recreated.directory;
-		}
-		if (!(yield* workspaceFolderPresent(workspaceRoot))) {
-			// A No-project session never falls back to the shared scratch root; nothing recreates it.
-			if (config.slug === SCRATCH_PROJECT_SLUG)
-				return yield* Effect.fail(
-					new ConduitError(`Session folder does not exist: ${workspaceRoot}`, {
-						code: "FILE_NOT_FOUND",
-					}),
-				);
-			const fallback =
-				fallbackMissingWorktree &&
-				workspace._tag === "Some" &&
-				state?.origin === "existing" &&
-				workspaceRoot !== config.projectDir;
-			if (!fallback || !(yield* workspaceFolderPresent(config.projectDir)))
-				return yield* Effect.fail(
-					new ConduitError(
-						`Main project folder does not exist: ${fallback ? config.projectDir : workspaceRoot}`,
-						{
-							code: "FILE_NOT_FOUND",
-						},
-					),
-				);
-			workspaceRoot = yield* workspace.value.withLaunch(
-				session.id,
-				workspace.value.move(session.id, config.projectDir, "missing"),
-			);
-			state = null;
-		}
-		return yield* resolveLaunchFolders(state, session.id, workspaceRoot);
+		return yield* presentLaunchFolders(folders, session.id);
 	});
 
 const loadClaudeHistoryMetadata = (sessionId: string) =>
@@ -444,14 +366,11 @@ const handleDispatchFailure = (
 			`client=${input.clientId} session=${input.sessionId} Failed to send message:`,
 			formatErrorDetail(sendErr),
 		);
-		const missing = sendErr instanceof MissingWorktreeError;
-		const error = missing
-			? { message: sendErr.message, code: "WORKTREE_MISSING" }
-			: ConduitError.fromCaught(
-					sendErr,
-					"SEND_FAILED",
-					failureCode ? undefined : "Failed to send message",
-				);
+		const error = ConduitError.fromCaught(
+			sendErr,
+			"SEND_FAILED",
+			failureCode ? undefined : "Failed to send message",
+		);
 		const placement = yield* restoreFailedPlacement(input, driver, runId, {
 			message: error.message,
 			code: failureCode ?? error.code,
@@ -465,28 +384,6 @@ const handleDispatchFailure = (
 					? { runId: placement.runId }
 					: { inputId: input.commandId },
 			);
-		if (missing) {
-			// Any connection on the daemon that would receive the session's events.
-			const activity = yield* Effect.serviceOption(SessionActivityTag);
-			const audience = {
-				_tag: "session",
-				sessionId: input.sessionId,
-				projectId: (yield* ConfigTag).slug,
-			} as const;
-			if (
-				Option.isSome(activity) &&
-				[...activity.value.connectionInterests.values()].some((interests) =>
-					delivers(audience, interests),
-				)
-			)
-				yield* publishAlert({
-					_tag: "alert",
-					kind: "error",
-					alertId: randomUUID(),
-					sessionId: input.sessionId,
-					message: error.message,
-				});
-		}
 	});
 
 const prepareEngineTurnInput = (
@@ -610,16 +507,10 @@ const prepareEngineTurnInput = (
 		const priorHistoryMetadata = traits.needsPriorHistoryMetadata
 			? yield* loadClaudeHistoryMetadata(resolvedInput.sessionId)
 			: undefined;
-		const folders = yield* resolveSessionFolders(
-			{
-				id: resolvedInput.sessionId,
-				workspace: sessionRow?.workspace ?? null,
-			},
-			{
-				fallbackMissingWorktree: !resolvedInput.steer,
-				recreateMissingWorktree: true,
-			},
-		);
+		const folders = yield* resolveSessionFolders({
+			id: resolvedInput.sessionId,
+			workspace: sessionRow?.workspace ?? null,
+		});
 		if (traits.runsOpenCodeServer) {
 			// The daemon's streams, so a turn built outside a project generation still hears its folder.
 			const streams = yield* Effect.serviceOption(OpenCodeProjectStreams);
@@ -945,8 +836,7 @@ const sendViaEngine = (
 		const prepared = yield* prepareEngineTurnInput(input, account).pipe(
 			Effect.catchIf(
 				(cause) =>
-					cause instanceof MissingWorktreeError ||
-					(cause instanceof ConduitError && cause.code === "FILE_NOT_FOUND"),
+					cause instanceof ConduitError && cause.code === "FILE_NOT_FOUND",
 				(cause) => handleDispatchFailure(input, cause, account.driver),
 			),
 		);

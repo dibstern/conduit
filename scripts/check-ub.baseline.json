@@ -190,9 +190,8 @@
 		},
 		"src/lib/domain/daemon/Layers/session-git-layer.ts": {
 			"lib.domain.daemon.Layers.session-git-layer.attach": 10,
-			"lib.domain.daemon.Layers.session-git-layer.missingState": 10,
 			"lib.domain.daemon.Layers.session-git-layer.probe": 17,
-			"lib.domain.daemon.Layers.session-git-layer.refresh": 32,
+			"lib.domain.daemon.Layers.session-git-layer.refresh": 29,
 			"lib.domain.daemon.Layers.session-git-layer.setProbeTargets": 19
 		},
 		"src/lib/domain/daemon/Layers/session-git/git-reader.ts": {
@@ -220,7 +219,7 @@
 			"lib.domain.daemon.Layers.worktree-cleanup-layer.WorktreeCleanupLive": 29
 		},
 		"src/lib/domain/daemon/Layers/worktree-layer.ts": {
-			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 197
+			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 158
 		},
 		"src/lib/domain/daemon/Services/account-directory.ts": {
 			"lib.domain.daemon.Services.account-directory.makeAccountDirectory": 11
@@ -326,8 +325,8 @@
 		"src/lib/domain/project-services/Layers/session-workspace-layer.ts": {
 			"lib.domain.project-services.Layers.session-workspace-layer.inherit": 7,
 			"lib.domain.project-services.Layers.session-workspace-layer.projectFor": 7,
-			"lib.domain.project-services.Layers.session-workspace-layer.record": 24,
-			"lib.domain.project-services.Layers.session-workspace-layer.resolve": 39
+			"lib.domain.project-services.Layers.session-workspace-layer.record": 23,
+			"lib.domain.project-services.Layers.session-workspace-layer.resolve": 34
 		},
 		"src/lib/domain/project-services/Services/agent-service.ts": {
 			"lib.domain.project-services.Services.agent-service.filterAgents": 11
@@ -383,10 +382,7 @@
 		},
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
 			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 28,
-			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 10,
 			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 44,
-			"lib.domain.project-services.Services.provider-turn-dispatch.resolveLaunchFolders": 8,
-			"lib.domain.project-services.Services.provider-turn-dispatch.resolveSessionFolders": 33,
 			"lib.domain.project-services.Services.provider-turn-dispatch.restoreFailedPlacement": 27,
 			"lib.domain.project-services.Services.provider-turn-dispatch.sendTurn": 7
 		},
@@ -473,9 +469,7 @@
 			"lib.domain.project-services.Services.session-workspace-hint.observeTurn": 17
 		},
 		"src/lib/domain/project-services/Services/session-workspace.ts": {
-			"lib.domain.project-services.Services.session-workspace.inspectSessionWorktree": 23,
-			"lib.domain.project-services.Services.session-workspace.recreateSessionWorktrees": 9,
-			"lib.domain.project-services.Services.session-workspace.withSessionWorktreeStatus": 18
+			"lib.domain.project-services.Services.session-workspace.withSessionWorktreeStatus": 10
 		},
 		"src/lib/domain/project-services/Services/session-worktree-deletion.ts": {
 			"lib.domain.project-services.Services.session-worktree-deletion.cleanupSessionWorktrees": 9,
@@ -770,7 +764,6 @@
 			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.move": 5,
 			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.openBranchRename": 6,
 			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.openWorktrees": 6,
-			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.recover": 7,
 			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.renameBranch": 6
 		},
 		"src/lib/frontend/stores/ws-debug.svelte.ts": {

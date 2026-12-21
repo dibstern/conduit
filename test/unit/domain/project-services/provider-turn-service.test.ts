@@ -72,7 +72,10 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "../../../../src/lib/domain/project-services/Services/services.js";
-import { SessionEventBusTag } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import {
+	SessionEventBusLive,
+	SessionEventBusTag,
+} from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import {
 	SessionInboxLive,
 	SessionInboxTag,
@@ -464,7 +467,13 @@ const serviceLayer = (input: {
 		),
 		PendingInteractionServiceLive,
 		makeOverridesStateLive(),
-		makePersistenceEffectLayer(":memory:", "test-project"),
+		makePersistenceEffectLayer(
+			":memory:",
+			"test-project",
+			undefined,
+			SessionEventBusLive,
+		),
+		SessionEventBusLive,
 		Layer.succeed(ClaudeEventPersistEffectTag)(
 			input.persist ?? makePersistService(() => Effect.void),
 		),

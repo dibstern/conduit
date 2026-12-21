@@ -1,4 +1,5 @@
-import { relative, resolve as resolvePath } from "node:path";
+import { lstat, stat } from "node:fs/promises";
+import { join, relative, resolve as resolvePath, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
 	Effect,
@@ -33,6 +34,7 @@ import {
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
+import { liveOwnership } from "../../../persistence/effect/session-worktree-ownership.js";
 import {
 	canonicalEvent,
 	type EventPayloadMap,
@@ -43,7 +45,10 @@ import {
 	isPreparing,
 	workspacePlacement,
 } from "../../../session/session-workspace.js";
-import { readWorkspaceFolders } from "../../../session/workspace-directories.js";
+import {
+	readWorkspaceFolders,
+	workspaceFolderPresent,
+} from "../../../session/workspace-directories.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { ProjectContext } from "../../daemon/Services/project-context.js";
 import { SessionGit } from "../../daemon/Services/session-git.js";
@@ -52,7 +57,6 @@ import { ConfigTag } from "../Services/services.js";
 import { SessionCommandError } from "../Services/session-command.js";
 import { SessionEventBusTag } from "../Services/session-event-bus.js";
 import {
-	inspectSessionWorktree,
 	type ResolvedWorkspaceTarget,
 	SessionGone,
 	type SessionWorkspace,
@@ -93,35 +97,52 @@ const readyRow = (sessionId: string) =>
 		}),
 	);
 
-/** Read the latest recorded folders in the caller's project without a launch permit. */
-const resolveSessionRequestFolders: SessionWorkspace["folders"] = (sessionId) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-		const roots = [config.projectDir, ...(config.extraFolders ?? [])];
-		// A request naming no session reads the project's own folders.
-		if (sessionId === undefined)
-			return yield* readWorkspaceFolders(roots, { _tag: "Main" });
-		const session = yield* readyRow(sessionId);
-		const state =
-			session.workspace == null
-				? null
-				: yield* Schema.decodeUnknownEffect(
-						Schema.fromJsonString(SessionWorkspaceSchema),
-					)(session.workspace);
-		const workspaceMissing = yield* inspectSessionWorktree(
-			{ id: sessionId, workspace: state },
-			config,
+const hasGitEntry = (directory: string) =>
+	lstat(join(directory, ".git")).then(
+		() => true,
+		() => false,
+	);
+
+/** The nearest directory at or above `directory` with a `.git` entry: its checkout's root. */
+const checkoutRoot = async (directory: string) => {
+	const ancestors = directory
+		.split(sep)
+		.map(
+			(_, index, parts) =>
+				parts.slice(0, parts.length - index).join(sep) || sep,
 		);
-		const missingPaths = new Set(
-			workspaceMissing?.folders?.map(({ path }) => path) ??
-				(workspaceMissing ? [workspaceMissing.path] : []),
-		);
-		return yield* readWorkspaceFolders(
-			roots,
-			workspacePlacement({ workspace: state }),
-			missingPaths,
+	const found = await Promise.all(ancestors.map(hasGitEntry));
+	return ancestors[found.indexOf(true)];
+};
+
+/**
+ * A mapped worktree is a checkout while Git's `.git` entry is at its folder, or at
+ * the root as far above it as the project folder sits below its own checkout's root.
+ * Removed folders, and folders recreated without a checkout, are gone.
+ */
+const checkoutPresent = (folder: string, path: string) =>
+	Effect.promise(async () => {
+		if (
+			!(await stat(path).then(
+				(entry) => entry.isDirectory(),
+				() => false,
+			))
+		)
+			return false;
+		if (await hasGitEntry(path)) return true;
+		const root = await checkoutRoot(folder);
+		return (
+			root !== undefined &&
+			root !== folder &&
+			hasGitEntry(resolvePath(path, relative(folder, root)))
 		);
 	});
+
+/** The project folders whose mapped worktree is gone. */
+const goneFolders = (workspace: RecordedWorkspace | null) =>
+	Effect.filter(Object.entries(workspace?.worktrees ?? {}), ([folder, path]) =>
+		Effect.map(checkoutPresent(folder, path), (present) => !present),
+	).pipe(Effect.map((gone) => gone.map(([folder]) => folder)));
 
 export const SessionWorkspaceLive = Layer.effect(
 	SessionWorkspaceTag,
@@ -286,6 +307,83 @@ export const SessionWorkspaceLive = Layer.effect(
 			WHERE session_id = ${sessionId} AND type = 'session.workspace_changed'
 			AND json_extract(data, '$.cause') != 'branch-rename'
 			ORDER BY sequence DESC LIMIT 1`;
+		// Re-checked under the lock, so concurrent lookups record one closure.
+		const closeGoneWorktrees = (sessionId: string) =>
+			Effect.gen(function* () {
+				const {
+					workspace,
+					project: { mainFolder },
+				} = yield* readWorkspace(sessionId);
+				const gone = yield* goneFolders(workspace);
+				if (!workspace || gone.length === 0) return workspace;
+				const closed: RecordedWorkspace = {
+					cause: "missing",
+					worktrees: Object.fromEntries(
+						Object.entries(workspace.worktrees).filter(
+							([folder]) => !gone.includes(folder),
+						),
+					),
+					origin: workspace.origin,
+				};
+				const directory = effectiveWorkingDirectory(
+					mainFolder,
+					workspacePlacement({ workspace: closed }),
+				);
+				if (!(yield* workspaceFolderPresent(directory)))
+					return yield* Effect.fail(
+						new ConduitError(
+							`Main project folder does not exist: ${directory}`,
+							{
+								code: "FILE_NOT_FOUND",
+							},
+						),
+					);
+				const path = yield* realWorkspacePath(directory).pipe(
+					Effect.orElseSucceed(() => directory),
+				);
+				yield* writeWorkspace({ sessionId, path, ...closed }).pipe(
+					Effect.mapError((cause) =>
+						cause instanceof SessionCommandError
+							? cause
+							: new SessionCommandError({
+									operation: "workspace.close",
+									cause,
+								}),
+					),
+				);
+				return closed;
+			});
+		const resolveSessionRequestFolders: SessionWorkspace["folders"] = (
+			sessionId,
+		) =>
+			Effect.gen(function* () {
+				const caller = yield* ConfigTag;
+				const roots = [caller.projectDir, ...(caller.extraFolders ?? [])];
+				// A request naming no session reads the project's own folders.
+				if (sessionId === undefined)
+					return yield* readWorkspaceFolders(roots, { _tag: "Main" });
+				const { workspace, launch_kind } = yield* readyRow(sessionId);
+				const recorded =
+					workspace == null
+						? null
+						: yield* Schema.decodeUnknownEffect(
+								Schema.fromJsonString(SessionWorkspaceSchema),
+							)(workspace);
+				const placed =
+					// A scratch session's folder is Conduit's, not a worktree: it never closes.
+					launch_kind === "scratch" ||
+					(yield* goneFolders(recorded)).length === 0
+						? recorded
+						: yield* withSessionLaunch(
+								sessionId,
+								closeGoneWorktrees(sessionId),
+								caller.slug,
+							);
+				return yield* readWorkspaceFolders(
+					roots,
+					workspacePlacement({ workspace: placed }),
+				);
+			});
 		const worktreesFor = (
 			target: ResolvedWorkspaceTarget,
 			previous: RecordedWorkspace | null,
@@ -303,6 +401,36 @@ export const SessionWorkspaceLive = Layer.effect(
 				target.projectFolder === mainFolder ? {} : { ...previous?.worktrees };
 			delete worktrees[target.projectFolder];
 			return worktrees;
+		};
+		/**
+		 * The workspace a declaration leaves. An agent declaring the folder it already
+		 * works in moves nothing, so its acknowledgement keeps every mapping and origin.
+		 */
+		const declaredWorkspace = (
+			target: ResolvedWorkspaceTarget,
+			previous: RecordedWorkspace | null,
+			cause: RecordedWorkspace["cause"],
+			mainFolder: string,
+		) => {
+			const current = effectiveWorkingDirectory(
+				mainFolder,
+				workspacePlacement({ workspace: previous }),
+			);
+			const kept =
+				cause === "agent" && current === target.path ? previous : null;
+			return kept
+				? {
+						current,
+						kept: true,
+						worktrees: kept.worktrees,
+						origin: kept.origin,
+					}
+				: {
+						current,
+						kept: false,
+						worktrees: worktreesFor(target, previous, cause, mainFolder),
+						origin: target.origin ?? "existing",
+					};
 		};
 		const resolve = (
 			sessionId: string | Account,
@@ -352,16 +480,9 @@ export const SessionWorkspaceLive = Layer.effect(
 							(PROVIDER_DRIVERS[driver].worktreeMoves ===
 								"server-declaration" &&
 								(cause === "agent" ||
-									(cause === "missing" &&
-										path === mainFolder &&
-										previous?.origin === "existing" &&
-										effectiveWorkingDirectory(
-											mainFolder,
-											workspacePlacement({ workspace: previous }),
-										) !== mainFolder) ||
 									(cause === "user" &&
 										(row.workspace_hint === path ||
-											// Recovery of an owned launch stays in its original repository.
+											// An owned launch may return to its original repository.
 											(previous?.origin === "conduit" &&
 												path === mainFolder)))))
 						))
@@ -467,14 +588,17 @@ export const SessionWorkspaceLive = Layer.effect(
 							path: target.path,
 							reason: "unsupported-provider",
 						});
-					const worktrees = worktreesFor(target, previous, cause, mainFolder);
+					const { current, kept, worktrees, origin } = declaredWorkspace(
+						target,
+						previous,
+						cause,
+						mainFolder,
+					);
 					if (
+						kept ||
 						(!target.reset &&
 							!(target.origin === "conduit" && cause === "launch") &&
-							effectiveWorkingDirectory(
-								mainFolder,
-								workspacePlacement({ workspace: previous }),
-							) === target.path) ||
+							current === target.path) ||
 						isDeepStrictEqual(worktrees, previous?.worktrees ?? {})
 					) {
 						// A successful declaration can acknowledge a user or missing move,
@@ -497,11 +621,7 @@ export const SessionWorkspaceLive = Layer.effect(
 					const directory = effectiveWorkingDirectory(
 						mainFolder,
 						workspacePlacement({
-							workspace: {
-								cause,
-								worktrees,
-								origin: target.origin ?? "existing",
-							},
+							workspace: { cause, worktrees, origin },
 						}),
 					);
 					const path = yield* realWorkspacePath(directory).pipe(
@@ -513,7 +633,7 @@ export const SessionWorkspaceLive = Layer.effect(
 							cause,
 							path,
 							worktrees,
-							origin: target.origin ?? "existing",
+							origin,
 							...(cause === "launch" &&
 							target.origin === "conduit" &&
 							target.ownership
@@ -605,10 +725,15 @@ export const SessionWorkspaceLive = Layer.effect(
 								workspace,
 								project: { mainFolder },
 							} = yield* readWorkspace(sessionId);
-							const ownership = yield* readSessionWorktreeOwnership(
-								sessionId,
-								false,
-								projectId,
+							// A closed or moved-away checkout keeps its claim for deletion, never for rename.
+							const directories = Object.values(workspace?.worktrees ?? {});
+							const ownership = liveOwnership(
+								yield* readSessionWorktreeOwnership(
+									sessionId,
+									false,
+									projectId,
+								),
+								directories,
 							);
 							if (ownership.length === 0)
 								return yield* new WorktreeBranchRenameError({
@@ -647,6 +772,10 @@ export const SessionWorkspaceLive = Layer.effect(
 													sessionId,
 													false,
 													projectId,
+												).pipe(
+													Effect.map((owned) =>
+														liveOwnership(owned, directories),
+													),
 												),
 											);
 											if (Result.isFailure(recorded))

@@ -12,7 +12,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Semaphore, Stream } from "effect";
+import { Effect, Layer, Semaphore, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -35,6 +35,7 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { SessionInboxTag } from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { makeOverridesStateLive } from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -76,6 +77,18 @@ afterEach(() => {
 });
 
 // Failure modes and agreed seams are recorded in the account-switch report.
+/** Persistence and the tested effect publish on one session event bus. */
+const persistenceWithBus = () =>
+	Layer.merge(
+		makePersistenceEffectLayer(
+			":memory:",
+			"test-project",
+			undefined,
+			SessionEventBusLive,
+		),
+		SessionEventBusLive,
+	);
+
 it("records one limit per user turn, closes only the cut-off on Dismiss, and clears recovery on a reply", async () => {
 	await Effect.runPromise(
 		Effect.scoped(
@@ -477,9 +490,7 @@ for (const scenario of [
 						sendNow: () => Effect.die("This fixture only admits continuations"),
 					}),
 					Effect.provide(makeOverridesStateLive()),
-					Effect.provide(
-						makePersistenceEffectLayer(":memory:", "test-project"),
-					),
+					Effect.provide(persistenceWithBus()),
 				),
 			),
 		);
@@ -599,7 +610,7 @@ for (const boundId of ["claude-sdk", "unknown-account", "opencode"] as const) {
 					publishGlobalSetting: () => Effect.void,
 				}),
 				Effect.provide(makeOverridesStateLive()),
-				Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+				Effect.provide(persistenceWithBus()),
 			),
 		);
 	});

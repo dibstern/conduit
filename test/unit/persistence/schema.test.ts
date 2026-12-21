@@ -89,6 +89,7 @@ describe("Schema Migration", () => {
 					[123, "tool_row_lost_backfill_off_head"],
 					[124, "sessions_drop_status"],
 					[125, "outbox_command_latest"],
+					[126, "sessions_worktree_markers"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -198,6 +199,7 @@ describe("Schema Migration", () => {
 					[123, "tool_row_lost_backfill_off_head"],
 					[124, "sessions_drop_status"],
 					[125, "outbox_command_latest"],
+					[126, "sessions_worktree_markers"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`

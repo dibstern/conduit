@@ -186,6 +186,18 @@ export const UNFINISHED_WORKSPACE_INTENT_SQL = `
 		WHERE later.session_id = reserved.session_id AND later.sequence > reserved.sequence
 			AND later.type IN ('session.workspace_changed', 'session.workspace_undone'))`;
 
+/** A claim is live while a folder still maps into its checkout; a closure or a move away retires it. */
+export const liveOwnership = (
+	ownership: readonly SessionWorktreeOwnership[],
+	directories: readonly string[],
+) =>
+	ownership.filter((owned) =>
+		directories.some(
+			(directory) =>
+				directory === owned.path || directory.startsWith(`${owned.path}${sep}`),
+		),
+	);
+
 // Several project folders can share one checkout and its single ownership row.
 export const recordedOwnershipForFolder = (
 	ownership: readonly SessionWorktreeOwnership[],

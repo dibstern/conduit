@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Effect, Result as Either, Semaphore, Stream } from "effect";
+import { Effect, Result as Either, Layer, Semaphore, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import {
@@ -37,6 +37,7 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -342,7 +343,15 @@ for (const scenario of [
 			),
 			Effect.provide(makeOverridesStateLive()),
 			Effect.provide(
-				makePersistenceEffectLayer(database, "effective-continuation"),
+				Layer.merge(
+					makePersistenceEffectLayer(
+						database,
+						"effective-continuation",
+						undefined,
+						SessionEventBusLive,
+					),
+					SessionEventBusLive,
+				),
 			),
 		);
 	});

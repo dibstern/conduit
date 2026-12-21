@@ -19,7 +19,10 @@ import {
 	type PublishedPage,
 	PublishedPageSchema,
 } from "../../contracts/page.js";
-import { SessionWorkspaceSchema } from "../../contracts/session-workspace.js";
+import {
+	SessionWorkspaceSchema,
+	WorktreeMarkerSchema,
+} from "../../contracts/session-workspace.js";
 import {
 	type InputRequest,
 	InputRequestSchema,
@@ -197,6 +200,9 @@ const decodeLimitRecovery = Schema.decodeUnknownSync(
 );
 const decodeResumes = Schema.decodeUnknownSync(
 	Schema.fromJsonString(Schema.Array(SessionResumeSchema)),
+);
+const decodeWorktreeMarkers = Schema.decodeUnknownSync(
+	Schema.fromJsonString(Schema.Array(WorktreeMarkerSchema)),
 );
 
 type BackgroundOf = (sessionId: string) => SessionBackground | undefined;
@@ -458,6 +464,10 @@ const lifecycleFields = (row: SessionRow) => ({
 	limitRecovery:
 		row.limit_recovery == null ? null : decodeLimitRecovery(row.limit_recovery),
 	resumes: row.resumes == null ? [] : decodeResumes(row.resumes),
+	worktreeMarkers:
+		row.worktree_markers == null
+			? []
+			: decodeWorktreeMarkers(row.worktree_markers),
 });
 
 const launchFields = (row: SessionRow) =>

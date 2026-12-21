@@ -1020,6 +1020,7 @@ export function makeTestHandlerLayer(
 				providerRuntimeIngestionLayer,
 				sessionTitleServiceLayer,
 				AlertsLive,
+				SessionEventBusLive,
 			),
 		),
 	);

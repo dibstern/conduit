@@ -28,23 +28,6 @@
  * - Generated branch namespaces conflict in another repository: choose one name free in all.
  * - Non-git folders are skipped; zero git folders cannot create a worktree session.
  * - Folders sharing a repository must map into one owned checkout on the new branch.
- * - A missing checkout is recreated from its existing, possibly renamed branch,
- *   preserving branch commits and the source checkout's edits.
- * - The recovery branch is deleted or its worktree registration was pruned:
- *   refuse recovery without guessing a branch or creating a replacement ref.
- * - A recovery target is occupied by a directory, file or symlink: preserve it.
- * - The recovery branch is checked out in another live worktree: refuse instead
- *   of forcing two live checkouts onto the same branch.
- * - Git fails before or after adding the recovered checkout: preserve the branch
- *   and main checkout, and leave no partially populated directory.
- * - Two recreations race for one target: only one owns it, the loser preserves it.
- * - A recorded path points outside the owned location: refuse recovery.
- * - The main checkout's project subfolder disappears while its isolated copy
- *   remains: keep that checkout usable and recover through the main Git root.
- * - Multi-folder list inspection calls Git for present checkouts, or skips a
- *   missing extra checkout. Inspect only the absent or unusable folders.
- * - The first missing folder can recover but a later branch is deleted:
- *   aggregate availability must refuse partial recreation.
  * - Branch rename preflight checks every repository before writing any ref.
  * - Same-name renames are no-ops; shared checkouts are renamed once.
  * - A failed or interrupted rename restores earlier refs, including a Git

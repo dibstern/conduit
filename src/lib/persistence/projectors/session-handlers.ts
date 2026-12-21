@@ -397,6 +397,22 @@ export const sessionHandlers = {
 			? []
 			: [
 					...launchWorkspace(event.data),
+					// A closure marks the folders its mapping drops, read before the mapping changes.
+					...(event.data.cause === "missing"
+						? [
+								{
+									sql: `UPDATE sessions SET worktree_markers = json_insert(worktree_markers, '$[#]',
+				json_object('kind', 'closed', 'at', ?, 'folders', json((SELECT json_group_array(key)
+					FROM json_each(sessions.workspace, '$.worktrees') WHERE key NOT IN (SELECT key FROM json_each(?))))))
+				WHERE id = ? AND workspace IS NOT NULL`,
+									params: [
+										event.createdAt,
+										JSON.stringify(event.data.worktrees),
+										event.data.sessionId,
+									],
+								},
+							]
+						: []),
 					{
 						sql: `UPDATE sessions SET workspace = ?,
 				workspace_hint = CASE WHEN workspace_hint = ? THEN NULL ELSE workspace_hint END,

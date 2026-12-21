@@ -58,7 +58,6 @@ import {
 	WorktreeCleanupReportSchema,
 	WorktreeCleanupSchema,
 	WorktreeCreationError,
-	WorktreeRecoveryError,
 } from "./worktree.js";
 
 // The single session type (ni8.5 T-1) is declared once, in shared-types, and
@@ -2324,25 +2323,6 @@ export const RenameSessionBranch = Rpc.make("RenameSessionBranch", {
 	error: Schema.Union([WsRpcError, WorktreeBranchRenameError]),
 });
 
-export const RecreateSessionWorktree = Rpc.make("RecreateSessionWorktree", {
-	payload: Schema.TaggedStruct("RecreateSessionWorktree", {
-		sessionId: NonEmptyString,
-	}),
-	success: Schema.Struct({ directory: Schema.String }),
-	error: Schema.Union([WsRpcError, WorktreeRecoveryError]),
-});
-
-export const ContinueSessionInMainFolder = Rpc.make(
-	"ContinueSessionInMainFolder",
-	{
-		payload: Schema.TaggedStruct("ContinueSessionInMainFolder", {
-			sessionId: NonEmptyString,
-		}),
-		success: Schema.Struct({ directory: Schema.String }),
-		error: Schema.Union([WsRpcError, WorkspaceMoveError]),
-	},
-);
-
 export const DismissWorkspaceHint = Rpc.make("DismissWorkspaceHint", {
 	payload: Schema.TaggedStruct("DismissWorkspaceHint", {
 		sessionId: NonEmptyString,
@@ -3949,8 +3929,6 @@ const wsRpcRequests = [
 	InspectSessionWorktrees,
 	RenameSessionBranch,
 	MoveSessionWorkspace,
-	RecreateSessionWorktree,
-	ContinueSessionInMainFolder,
 	DismissWorkspaceHint,
 	OpenCodeUseWorktree,
 	OpenCodePageTool,

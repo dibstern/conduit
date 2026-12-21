@@ -165,7 +165,8 @@ An optional settled-age rule removes checkouts after the configured number of
 days since settling, even with unmerged commits. Never disables it; Right away
 makes the next cleanup run eligible. This rule and the delete rule use the user's
 keep level. The settled-age rule takes precedence when due. Automatic cleanup
-keeps branches so a checkout can be recreated on the next message. Active
+keeps branches; a session whose checkout was removed continues in the main
+folder through Worktree Closure. Active
 sessions are never removed merely for inactivity, merging, or having no commits.
 
 Each project can use the global cleanup rules, turn cleanup Off, or supply a full
@@ -201,8 +202,7 @@ reported as shared; detaching a folder keeps its worktree on disk.
 Direct user moves require the session provider's `supportsWorktree` capability.
 Claude supports moves. OpenCode keeps that capability disabled: its native
 `moveSession` rejects a destination belonging to another repository. The narrower
-`supportsNewWorktree` capability permits Conduit-owned launches, recreation and
-recovery to the primary folder. Creating an OpenCode session makes no OpenCode
+`supportsNewWorktree` capability permits Conduit-owned launches. Creating an OpenCode session makes no OpenCode
 call: its first turn creates the native session with Conduit's id, in the
 session's folder.
 
@@ -243,12 +243,19 @@ metadata. A user move remains pending until a later startup cwd or successful
 worktree declaration acknowledges its effective working directory. Both states
 survive daemon restarts without additional session columns.
 
-At turn start, a missing recorded worktree with origin `existing` moves back to
-the main folder with cause `missing`, using the same pending Claude directive
-rules as a user move; a missing main folder still fails. Forks copy the parent's
-complete worktrees map and origin as a launch move before their first turn.
-Conduit-created worktrees never fall back automatically: a missing checkout is
-reported on read and requires explicit recreation or a user move to the main folder.
+**Worktree Closure**: a mapped worktree that is gone, its path missing or no
+longer a checkout, maps back to its main folder whatever its origin. The Session
+Workspace service's folder lookup records it as one `session.workspace_changed`
+with cause `missing`, under the workspace lock, so turns, files, diff and
+terminals all see it first, using the same pending Claude directive rules as a
+user move. Only the closed folders are remapped; a missing main folder still
+fails. The projector appends a `closed` marker to `sessions.worktree_markers`,
+and the transcript shows one "Worktree closed · moved to main folder" divider
+per marker, placed like resume dividers. A scratch session's folder is not a
+worktree and never closes. A closed worktree's ownership claim is
+no longer live: branch rename ignores it, while session deletion still
+processes every claim. Forks copy the parent's complete worktrees map and
+origin as a launch move before their first turn.
 
 ## Session Launch
 

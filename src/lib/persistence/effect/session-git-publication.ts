@@ -6,10 +6,6 @@ import {
 	type SessionWorkspace,
 	SessionWorkspaceSchema,
 } from "../../contracts/session-workspace.js";
-import {
-	type WorkspaceMissing,
-	WorkspaceMissingSchema,
-} from "../../contracts/worktree.js";
 import { ProjectRegistryTag } from "../../domain/daemon/Services/project-registry-service.js";
 import { labelProjectFolders } from "../../project-folders.js";
 import {
@@ -37,9 +33,6 @@ export {
 const decodeGit = Schema.decodeUnknownOption(
 	Schema.fromJsonString(SessionGitSchema),
 );
-const decodeMissing = Schema.decodeUnknownOption(
-	Schema.fromJsonString(WorkspaceMissingSchema),
-);
 
 const readPublications = (
 	directories: readonly string[],
@@ -59,9 +52,8 @@ const readPublications = (
 		const rows = yield* sql<{
 			directory: string;
 			git: string | null;
-			workspace_missing: string | null;
 			version: number;
-		}>`SELECT directory, git, workspace_missing, version FROM session_git_published
+		}>`SELECT directory, git, version FROM session_git_published
 			WHERE directory IN ${sql.in(keys)}`;
 		return new Map(
 			rows
@@ -83,12 +75,6 @@ const readPublications = (
 									row.git === null
 										? undefined
 										: Option.getOrUndefined(decodeGit(row.git)),
-								workspaceMissing:
-									row.workspace_missing === null
-										? undefined
-										: Option.getOrUndefined(
-												decodeMissing(row.workspace_missing),
-											),
 							},
 						] as const,
 				),
@@ -99,10 +85,7 @@ const decodeWorkspace = Schema.decodeUnknownOption(
 	Schema.fromJsonString(SessionWorkspaceSchema),
 );
 
-type Publication = {
-	git: SessionGit | undefined;
-	workspaceMissing: WorkspaceMissing | undefined;
-};
+type Publication = { git: SessionGit | undefined };
 
 /** The folders of the session's project, when the daemon's registry holds it. */
 const registeredFolders = (projectId: string) =>
@@ -152,29 +135,8 @@ const folderStatuses = (
 	});
 };
 
-/** The first missing folder's checkout, refused if any missing folder cannot be recreated. */
-const workspaceMissingOf = (
-	entries: readonly EffectiveFolder[],
-	publicationOf: (directory: string) => Publication | undefined,
-): WorkspaceMissing | undefined => {
-	const missing = entries.flatMap(({ root, directory }) => {
-		const state = publicationOf(directory)?.workspaceMissing;
-		return state ? [{ folder: root, ...state }] : [];
-	});
-	const [first] = missing;
-	if (!first) return undefined;
-	const reason =
-		missing.find((entry) => !entry.canRecreate)?.reason ?? first.reason;
-	return {
-		path: first.path,
-		...(first.branch ? { branch: first.branch } : {}),
-		canRecreate: missing.every((entry) => entry.canRecreate),
-		...(reason ? { reason } : {}),
-		...(entries.length > 1 ? { folders: missing } : {}),
-	};
-};
-
-const sessionPublication = (
+/** Read the committed publication in the caller's SQL snapshot. Never runs git. */
+export const readPublishedSessionGit = (
 	sessionId: string,
 	folders?: readonly [string, ...string[]],
 ) =>
@@ -216,28 +178,8 @@ const sessionPublication = (
 			publications.get(identities.workspaceDirectory(directory, workspace));
 		const statuses = folderStatuses(effectiveFolders, roots, publicationOf);
 		const git = publicationOf(workspaceRoot)?.git;
-		return {
-			git: git || statuses.length ? { ...git, folders: statuses } : undefined,
-			workspaceMissing: workspaceMissingOf(effectiveFolders, publicationOf),
-		};
+		return git || statuses.length ? { ...git, folders: statuses } : undefined;
 	});
-
-/** Read the committed publication in the caller's SQL snapshot. Never runs git. */
-export const readPublishedSessionGit = (
-	sessionId: string,
-	folders?: readonly [string, ...string[]],
-) =>
-	sessionPublication(sessionId, folders).pipe(
-		Effect.map((state): SessionGit | undefined => state?.git),
-	);
-
-export const readPublishedWorkspaceMissing = (
-	sessionId: string,
-	folders?: readonly [string, ...string[]],
-) =>
-	sessionPublication(sessionId, folders).pipe(
-		Effect.map((state) => state?.workspaceMissing),
-	);
 
 /** Project rows have folder identities, rather than a session id. */
 export const withPublishedProjectGit = <T extends ProjectInfo>(

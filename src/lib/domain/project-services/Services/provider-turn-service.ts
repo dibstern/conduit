@@ -55,6 +55,7 @@ import {
 } from "./provider-turn-session.js";
 import type { ConfigTag } from "./services.js";
 import { LoggerTag, OrchestrationEngineTag } from "./services.js";
+import type { SessionEventBusTag } from "./session-event-bus.js";
 import { SessionInboxTag } from "./session-inbox.js";
 import type { SessionManagerServiceTag } from "./session-manager-service.js";
 import type { OverridesStateTag } from "./session-overrides-state.js";
@@ -172,6 +173,7 @@ export type ProviderTurnParts =
 	| AccountDirectory
 	| OpenCodeInstancesTag
 	| SessionWorkspaceTag
+	| SessionEventBusTag
 	| LoggerTag
 	| ConfigTag
 	| SessionManagerServiceTag

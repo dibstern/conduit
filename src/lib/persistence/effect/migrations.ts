@@ -549,6 +549,7 @@ const appendedSessionColumns = [
 	"launch_started_at",
 	"launch_ready_at",
 	"launch_branch",
+	"worktree_markers",
 ] as const;
 
 function sameStrings(
@@ -2613,6 +2614,12 @@ export const effectMigrationEntries = {
 		CREATE INDEX IF NOT EXISTS idx_provider_command_outbox_command
 			ON provider_command_outbox (command_id, project_key, request_sequence);
 	`),
+	// c1sda.3: each Worktree Closure appends a marker, so the transcript divider outlives the mapping.
+	"0126_sessions_worktree_markers": runAddColumnMigrationIfMissing(
+		"sessions",
+		"worktree_markers",
+		"ALTER TABLE sessions ADD COLUMN worktree_markers TEXT NOT NULL DEFAULT '[]'",
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

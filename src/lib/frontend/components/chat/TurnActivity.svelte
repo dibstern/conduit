@@ -18,7 +18,6 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from "svelte";
 	import type { ComponentProps, Snippet } from "svelte";
-	import type { SessionResume } from "../../../contracts/limit-recovery.js";
 	import { assertNever } from "../../../utils.js";
 	import SurfacingAskContext, { type AskState } from "./SurfacingAskContext.svelte";
 	import type { CategorySet } from "../../../contracts/category-set.js";
@@ -65,6 +64,7 @@
 		stripLayout,
 		toolPreviewId,
 		type Segment,
+		type TranscriptMark,
 		type Turn,
 		type TurnLogEntry,
 		turnStats,
@@ -98,7 +98,7 @@
 		segment: Segment;
 		final: boolean;
 		entries?: readonly TurnLogEntry[];
-		renderResume?: Snippet<[SessionResume]>;
+		renderResume?: Snippet<[TranscriptMark]>;
 		/** The tasks this turn launched, read once by the turn card. */
 		tasks?: TurnTasks;
 		view?: TranscriptView;

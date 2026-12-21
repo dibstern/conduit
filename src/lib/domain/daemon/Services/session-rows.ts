@@ -182,11 +182,7 @@ export const makeSessionRows = (
 								projectSlug: project.slug,
 								accountId: accountIds.get(session.id) ?? null,
 							},
-							{
-								slug: project.slug,
-								projectDir: project.folders[0],
-								extraFolders: project.folders.slice(1),
-							},
+							project.slug,
 						).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 						return {
 							...session,

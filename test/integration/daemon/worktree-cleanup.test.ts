@@ -13,6 +13,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	symlinkSync,
@@ -289,7 +290,7 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 		}
 	});
 
-	it("removes settled merged work, preserves its branch and recreates it on the next message", async () => {
+	it("removes settled merged work, preserves its branch and continues the next message in the main folder", async () => {
 		const { fixture, socket, create, settle, enable, sweep } = await start();
 		const session = await create("merged recovery");
 		writeFileSync(join(session.path, "base.txt"), "feature commit\n");
@@ -320,20 +321,30 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 			],
 		).toBe(session.path);
 		const browser = await fixture.connect();
-		await browser.send(session.id, "Use the recreated checkout.", 120_000);
-		expect(existsSync(session.path)).toBe(true);
-		expect(git(session.path, "branch", "--show-current")).toBe(session.branch);
-		expect(git(session.path, "rev-parse", "HEAD")).toBe(head);
+		await browser.send(session.id, "Continue in the main folder.", 120_000);
+		const main = realpathSync(fixture.projectDir);
+		expect(existsSync(session.path)).toBe(false);
+		expect(
+			git(fixture.projectDir, "rev-parse", `refs/heads/${session.branch}`),
+		).toBe(head);
 		expect(
 			fixture
 				.claudeOptions()
 				.filter(({ prompt }) => prompt !== undefined)
 				.at(-1),
 		).toMatchObject({
-			prompt: "Use the recreated checkout.",
-			options: { cwd: session.path },
+			prompt: "Continue in the main folder.",
+			options: { cwd: main },
 		});
-		evidence["recovered"] = {
+		const closed = await sendRpcRequest(socket, {
+			_tag: "ListDaemonSessions",
+			projectSlug: "process-test",
+			scope: "process-test",
+		});
+		expect(
+			closed.sessions.find(({ id }) => id === session.id)?.workspace,
+		).toMatchObject({ cause: "missing", worktrees: {} });
+		evidence["closed"] = {
 			path: session.path,
 			branch: session.branch,
 			head,

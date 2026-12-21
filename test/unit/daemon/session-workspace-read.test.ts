@@ -1,9 +1,9 @@
 // Failure modes pinned before implementation:
-// - Files waits for its session's launch permit or changes a missing workspace.
+// - Files waits for its session's launch permit.
 // - A missing secondary folder blocks a healthy root or emits a launch warning.
 // - A path or symlink escapes its selected folder, with or without a root.
 // - Tree walking follows an escaping directory symlink.
-// - Turn start stops recovering a missing existing-origin worktree.
+// - A read leaves a missing existing-origin worktree mapped, or closes it twice.
 import "../../../src/lib/domain/project-services/Services/session-command.js";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,38 +53,6 @@ describe("read-only session workspace", () => {
 			data: string;
 		}>`SELECT type, data FROM events WHERE session_id = 'read-session' ORDER BY sequence`;
 	});
-
-	it.effect(
-		"refuses an owned checkout replaced by a symlink without changing the workspace",
-		() =>
-			Effect.gen(function* () {
-				yield* seed;
-				const created = yield* fixture.createEffect();
-				const path = created.worktrees[fixture.repository] ?? "";
-				yield* applySessionCommand({
-					type: "session.workspace_changed",
-					data: {
-						sessionId: "read-session",
-						cause: "launch",
-						path,
-						origin: "conduit",
-						worktrees: created.worktrees,
-						ownership: created.ownership,
-					},
-				});
-				rmSync(path, { recursive: true });
-				symlinkSync(fixture.repository, path);
-				const before = yield* events;
-				const result = yield* Effect.result(
-					filesHandlers.GetFileContent({
-						sessionId: "read-session",
-						path: "tracked.txt",
-					}),
-				);
-				expect(result._tag).toBe("Failure");
-				expect(yield* events).toEqual(before);
-			}).pipe(Effect.provide(handlers(), { local: true })),
-	);
 
 	it.effect(
 		"tree walking never reads through an escaping directory symlink",
@@ -146,7 +114,7 @@ describe("read-only session workspace", () => {
 	);
 
 	it.effect(
-		"reports a missing existing workspace without moving it or alerting; only turn start moves it",
+		"a read closes a missing existing workspace into the main folder once, without alerting",
 		() =>
 			Effect.gen(function* () {
 				yield* seed;
@@ -155,38 +123,26 @@ describe("read-only session workspace", () => {
 				const workspace = yield* SessionWorkspaceTag;
 				yield* workspace.move("read-session", path, "user");
 				rmSync(path, { recursive: true });
-				const before = yield* events;
+				const before = (yield* events).length;
 				const alerts = yield* AlertsTag;
 				yield* PubSub.subscribe(alerts);
-				const result = yield* Effect.result(
-					filesHandlers.GetFileContent({
-						sessionId: "read-session",
-						path: "tracked.txt",
-					}),
-				);
-				expect(result).toMatchObject({ _tag: "Failure" });
-				if (result._tag === "Failure")
-					expect(result.failure.message).toContain(path);
-				expect(yield* workspace.get("read-session")).toBe(path);
+				yield* filesHandlers.GetFileContent({
+					sessionId: "read-session",
+					path: "tracked.txt",
+				});
 				expect(
-					(yield* workspace.folders("read-session")).effectiveFolders,
-				).toMatchObject([
-					{ root: fixture.repository, directory: path, present: false },
-				]);
-				expect(yield* events).toEqual(before);
-				expect(yield* PubSub.size(alerts)).toBe(0);
-				expect(
-					(yield* resolveSessionFolders(
-						{ id: "read-session", workspace: null },
-						{ fallbackMissingWorktree: true },
-					)).workspaceRoot,
+					(yield* resolveSessionFolders({
+						id: "read-session",
+						workspace: null,
+					})).workspaceRoot,
 				).toBe(fixture.repository);
 				expect(yield* workspace.get("read-session")).toBe(fixture.repository);
 				expect(
-					(yield* events).filter(
-						(event) => event.type === "session.workspace_changed",
-					),
-				).toHaveLength(2);
+					(yield* events)
+						.slice(before)
+						.map(({ type, data }) => [type, JSON.parse(data).cause]),
+				).toEqual([["session.workspace_changed", "missing"]]);
+				expect(yield* PubSub.size(alerts)).toBe(0);
 			}).pipe(Effect.provide(handlers(), { local: true })),
 	);
 

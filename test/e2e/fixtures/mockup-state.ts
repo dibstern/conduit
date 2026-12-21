@@ -394,8 +394,8 @@ export const modelExecutionMockups = {
 								{
 									id: "part-worktree-error",
 									type: "error",
-									code: "WORKTREE_MISSING",
-									text: "Worktree missing: /Users/dev/.config/conduit/worktrees/conduit/ses_a40d9485fa0c4bf382a22c694c9643df/conduit-03dc58389647/src/lib/some/deep/path/that/never/breaks",
+									code: "SEND_FAILED",
+									text: "Folder not found: /Users/dev/.config/conduit/worktrees/conduit/ses_a40d9485fa0c4bf382a22c694c9643df/conduit-03dc58389647/src/lib/some/deep/path/that/never/breaks",
 								},
 							],
 						},

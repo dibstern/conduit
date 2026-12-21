@@ -26,7 +26,6 @@ import {
 	Effect,
 	Fiber,
 	Layer,
-	Option,
 	Queue,
 	Result,
 	Semaphore,
@@ -40,7 +39,6 @@ import type {
 	WorktreeIntent,
 } from "../../../contracts/session-workspace.js";
 import {
-	type WorkspaceMissing,
 	WorktreeBranchRenameError,
 	type WorktreeCleanup,
 	WorktreeCreationError,
@@ -1226,12 +1224,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						),
 					);
 				});
-			const readRecovery = (
-				folder: WorktreeFolder,
-				directory?: string,
-				workspaceFolders: readonly string[] = [folder.path],
-				recordedBranch?: string,
-			) =>
+			const readRecovery = (folder: WorktreeFolder, directory?: string) =>
 				Effect.gen(function* () {
 					const source = yield* filesystem(folder.path, async () =>
 						realPathWithMissingChildren(folder.path),
@@ -1273,16 +1266,13 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					// rather than inventing a checkout under the fork's id.
 					const isOwned = yield* Effect.try({
 						try: () =>
-							workspaceFolders.some((ownerFolder) =>
-								isOwnedWorktreePath(
-									configDir,
-									{
-										...folder,
-										path: ownerFolder,
-										sessionId: decodeURIComponent(basename(dirname(path))),
-									},
-									path,
-								),
+							isOwnedWorktreePath(
+								configDir,
+								{
+									...folder,
+									sessionId: decodeURIComponent(basename(dirname(path))),
+								},
+								path,
 							),
 						catch: (cause) =>
 							new WorktreeRecoveryError({
@@ -1295,8 +1285,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						return yield* new WorktreeRecoveryError({
 							path: mapped,
 							reason: "not-owned",
-							message:
-								"Could not recreate worktree: the recorded folder is not a Conduit-owned worktree.",
+							message: "The recorded folder is not a Conduit-owned worktree.",
 						});
 					const listed = yield* git(root, [
 						"worktree",
@@ -1304,214 +1293,14 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						"--porcelain",
 						"-z",
 					]);
-					const entries = listed.split("\0\0");
-					const entry = entries.find((entry) =>
-						entry.split("\0").includes(`worktree ${path}`),
-					);
-					const targetStat = yield* pathStat(path);
-					const markerStat = yield* pathStat(join(path, ".git"));
-					const directoryStat = yield* pathStat(mapped);
-					const usable = Boolean(
-						entry &&
-							targetStat?.isDirectory() &&
-							!targetStat.isSymbolicLink() &&
-							markerStat?.isFile() &&
-							directoryStat?.isDirectory() &&
-							(yield* filesystem(path, () => realpath(path))) === path &&
-							(yield* git(mapped, ["rev-parse", "--show-toplevel"])) === path,
-					);
-					const branch =
-						entry
-							?.split("\0")
-							.find((field) => field.startsWith("branch refs/heads/"))
-							?.slice(18) ?? recordedBranch;
-					const refs =
-						branch && !usable
-							? (yield* git(root, [
-									"for-each-ref",
-									"--format=%(refname)",
-									"refs/heads",
-								])).split("\n")
-							: [];
-					// --force is needed for this path's prunable registration, but must
-					// not bypass Git's protection of another checkout on this branch.
-					const branchInUse =
-						branch && !usable
-							? yield* Effect.findFirst(entries, (other) => {
-									const fields = other.split("\0");
-									const otherPath = fields
-										.find((field) => field.startsWith("worktree "))
-										?.slice(9);
-									return otherPath &&
-										otherPath !== path &&
-										fields.includes(`branch refs/heads/${branch}`)
-										? pathStat(otherPath).pipe(Effect.map(Boolean))
-										: Effect.succeed(false);
-								}).pipe(Effect.map(Option.isSome))
-							: false;
-					const reason = !branch
-						? ("branch-unknown" as const)
-						: !usable && !refs.includes(`refs/heads/${branch}`)
-							? ("branch-missing" as const)
-							: branchInUse
-								? ("branch-in-use" as const)
-								: undefined;
-					return {
-						source: root,
-						path,
-						directory: mapped,
-						usable,
-						branch,
-						reason,
-					};
+					const branch = listed
+						.split("\0\0")
+						.find((entry) => entry.split("\0").includes(`worktree ${path}`))
+						?.split("\0")
+						.find((field) => field.startsWith("branch refs/heads/"))
+						?.slice(18);
+					return { source: root, path, branch };
 				}).pipe(Effect.mapError(recoveryError));
-			const inspectMissing: WorktreeService["inspectMissing"] = (
-				folder,
-				directory,
-				workspaceFolders,
-				recordedBranch,
-			) =>
-				readRecovery(folder, directory, workspaceFolders, recordedBranch).pipe(
-					Effect.map((state): WorkspaceMissing | undefined =>
-						state.usable
-							? undefined
-							: {
-									path: state.directory,
-									...(state.branch ? { branch: state.branch } : {}),
-									canRecreate: state.reason === undefined,
-									...(state.reason ? { reason: state.reason } : {}),
-								},
-					),
-				);
-			const recreate: WorktreeService["recreate"] = (
-				folder,
-				directory,
-				workspaceFolders,
-				recordedBranch,
-			) =>
-				Effect.uninterruptibleMask((restore) =>
-					Effect.gen(function* () {
-						const state = yield* restore(
-							readRecovery(folder, directory, workspaceFolders, recordedBranch),
-						);
-						if (yield* pathStat(state.path))
-							return yield* new WorktreeRecoveryError({
-								path: state.path,
-								reason: "target-exists",
-								message: `Could not recreate worktree: the target is already occupied: ${state.path}`,
-							});
-						if (!state.branch || state.reason)
-							return yield* new WorktreeRecoveryError({
-								path: state.directory,
-								reason: state.reason ?? "branch-unknown",
-								message:
-									state.reason === "branch-missing"
-										? `Could not recreate worktree: branch "${state.branch}" no longer exists. Continue in main folder instead.`
-										: state.reason === "branch-in-use"
-											? `Could not recreate worktree: branch "${state.branch}" is checked out in another worktree. Continue in main folder instead.`
-											: "Could not recreate worktree: Git no longer records its branch. Continue in main folder instead.",
-							});
-						yield* filesystem(dirname(state.path), () =>
-							mkdir(dirname(state.path), { recursive: true }),
-						);
-						// Claim only an absent path, including refusing dangling symlinks.
-						yield* Effect.tryPromise({
-							try: () => mkdir(state.path),
-							catch: (cause) =>
-								new WorktreeRecoveryError({
-									path: state.path,
-									reason: hasCode(cause, "EEXIST")
-										? "target-exists"
-										: "git-failed",
-									message: `Could not recreate worktree: ${hasCode(cause, "EEXIST") ? "the target is already occupied" : String(cause)}`,
-								}),
-						});
-						// --force permits reusing this branch's prunable registration. It
-						// neither makes a new branch nor prunes unrelated worktrees.
-						return yield* git(state.source, [
-							"worktree",
-							"add",
-							"--force",
-							"--",
-							state.path,
-							state.branch,
-						]).pipe(
-							Effect.andThen(restore(Effect.succeed(state.directory))),
-							Effect.catchCause((cause) =>
-								// Keep the branch and registration available for another attempt.
-								filesystem(state.path, () =>
-									rm(state.path, { recursive: true, force: true }),
-								).pipe(Effect.andThen(Effect.failCause(cause))),
-							),
-						);
-					}),
-				).pipe(Effect.mapError(recoveryError));
-			const recreateAll: WorktreeService["recreateAll"] = (folders) =>
-				Effect.uninterruptibleMask((restore) => {
-					const recreated: { folder: string; path: string }[] = [];
-					const workspaceFolders = folders.map(({ folder }) => folder.path);
-					return Effect.forEach(
-						folders,
-						({ folder, directory, recordedBranch }) =>
-							Effect.gen(function* () {
-								const state = yield* restore(
-									readRecovery(
-										folder,
-										directory,
-										workspaceFolders,
-										recordedBranch,
-									),
-								);
-								if (state.usable) return;
-								yield* restore(
-									recreate(folder, directory, workspaceFolders, recordedBranch),
-								);
-								recreated.push({ folder: folder.path, path: state.path });
-							}).pipe(
-								Effect.mapError(
-									(error) =>
-										new WorktreeRecoveryError({
-											path: error.path,
-											reason: error.reason,
-											message: `Folder "${folder.path}": ${error.message}`,
-										}),
-								),
-							),
-						{ discard: true },
-					).pipe(
-						Effect.catchCause((cause) =>
-							Effect.gen(function* () {
-								// Retain prunable registrations and branch refs, just as single
-								// checkout recovery does on failure, so another attempt can retry.
-								const cleanup = yield* Effect.result(
-									Effect.validate(
-										[...recreated].reverse(),
-										({ folder, path }) =>
-											filesystem(path, () =>
-												rm(path, { recursive: true, force: true }),
-											).pipe(
-												Effect.mapError(
-													(error) => `Folder "${folder}": ${error.message}`,
-												),
-											),
-									),
-								);
-								if (Result.isFailure(cleanup)) {
-									const failure = Failure.firstFailure(cause);
-									return yield* new WorktreeRecoveryError({
-										path:
-											failure._tag === "Some"
-												? failure.value.path
-												: (recreated[0]?.path ?? ""),
-										reason: "git-failed",
-										message: `${failure._tag === "Some" ? failure.value.message : Failure.renderCause(cause)}. Worktree rollback failed: ${cleanup.failure.join("; ")}`,
-									});
-								}
-								return yield* Effect.failCause(cause);
-							}),
-						),
-					);
-				});
 			const creationBase = (source: string, branch: string) =>
 				git(source, [
 					"reflog",
@@ -2233,9 +2022,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				hold,
 				settle,
 				recoverHeld,
-				inspectMissing,
-				recreate,
-				recreateAll,
 				legacyOwnership,
 				inspectRemoval,
 				remove,

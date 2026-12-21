@@ -636,8 +636,6 @@ it("keeps daemon git and loop delay within idle, read and churn budgets", async 
 					expect(result.sessions).toHaveLength(
 						kind === "cold-sessions" ? 3 : kind === "missing-worktree" ? 1 : 27,
 					);
-					if (kind === "missing-worktree")
-						expect(result.sessions[0]?.workspaceMissing).toBeDefined();
 				}
 			});
 			// The control-file end acknowledgment can arrive after a deferred

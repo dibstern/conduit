@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Effect, Result as Either } from "effect";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { SessionWorktreeOwnership } from "../../../src/lib/contracts/session-workspace.js";
 import {
 	isConduitWorktreePath,
@@ -18,7 +18,6 @@ import {
 	worktreesRoot,
 } from "../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { WorktreeServiceTag } from "../../../src/lib/domain/daemon/Services/worktree-service.js";
-import { inspectSessionWorktree } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { worktreeFixture } from "./worktree-service-fixture.js";
 
 // Real git subprocesses: tests measured 3-9 s each under CPU contention.
@@ -28,7 +27,6 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 		actualGit,
 		git,
 		repositoryState,
-		secondGitFolder,
 		createEffect,
 		creationError,
 		gitWrapper,
@@ -36,33 +34,6 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 		assertUnchanged,
 		withSubmodule,
 	} = context;
-
-	const recreateEffect = (
-		directory?: string,
-		options?: { gitExecutable?: string; gitTimeoutMs?: number },
-	) =>
-		Effect.flatMap(WorktreeServiceTag, (service) =>
-			service.recreate(context.folder, directory),
-		).pipe(Effect.provide(makeWorktreeLive(context.configDir, options)));
-
-	const recoveryError = async (
-		directory?: string,
-		options?: { gitExecutable?: string; gitTimeoutMs?: number },
-	) => {
-		const result = await Effect.runPromise(
-			Effect.result(recreateEffect(directory, options)),
-		);
-		if (Either.isSuccess(result))
-			throw new Error("Expected recreation to fail");
-		return result.failure;
-	};
-
-	const inspectMissing = (directory?: string) =>
-		Effect.runPromise(
-			Effect.flatMap(WorktreeServiceTag, (service) =>
-				service.inspectMissing(context.folder, directory),
-			).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
-		);
 
 	it.each([
 		"main",
@@ -698,269 +669,6 @@ process.exit(result.status ?? 1);
 		expect(result.failure.message).toContain("refs/heads/owned");
 		expect(git("rev-parse", "owned")).toBe(newer);
 		expect(git("rev-parse", "main")).toBe(tip);
-	});
-
-	it("inspects every mapped folder while skipping Git for each present checkout", async () => {
-		const extra = secondGitFolder();
-		await Effect.runPromise(
-			Effect.gen(function* () {
-				const service = yield* WorktreeServiceTag;
-				const created = yield* service.create([context.folder, extra]);
-				const inspect = () =>
-					inspectSessionWorktree(
-						{
-							id: context.folder.sessionId,
-							workspace: {
-								origin: "conduit",
-								cause: "launch",
-								worktrees: created.worktrees,
-							},
-						},
-						{
-							projectDir: context.folder.path,
-							slug: context.folder.projectSlug,
-						},
-					);
-				const calls = vi.spyOn(service, "inspectMissing");
-				expect(yield* inspect()).toBeUndefined();
-				expect(calls).not.toHaveBeenCalled();
-				const path = created.worktrees[extra.path] ?? "";
-				rmSync(path, { recursive: true });
-				expect(yield* inspect()).toMatchObject({
-					path,
-					canRecreate: true,
-					folders: [{ folder: extra.path, path }],
-				});
-				expect(calls).toHaveBeenCalledTimes(1);
-				expect(calls).toHaveBeenCalledWith(
-					extra,
-					path,
-					[context.folder.path, extra.path],
-					undefined,
-				);
-			}).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
-		);
-	});
-
-	it("reports both missing folders and a deleted extra branch blocks the whole recovery", async () => {
-		const extra = secondGitFolder();
-		const created = await Effect.runPromise(
-			createEffect(undefined, undefined, [context.folder, extra]),
-		);
-		for (const path of Object.values(created.worktrees))
-			rmSync(path, { recursive: true });
-		git(
-			"-C",
-			extra.path,
-			"update-ref",
-			"-d",
-			`refs/heads/${created.branchName}`,
-		);
-		const state = await Effect.runPromise(
-			inspectSessionWorktree(
-				{
-					id: context.folder.sessionId,
-					workspace: {
-						origin: "conduit",
-						cause: "launch",
-						worktrees: created.worktrees,
-					},
-				},
-				{ projectDir: context.folder.path, slug: context.folder.projectSlug },
-			).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
-		);
-		expect(state?.folders?.map(({ folder }) => folder)).toEqual([
-			context.folder.path,
-			extra.path,
-		]);
-		expect(state).toMatchObject({
-			canRecreate: false,
-			reason: "branch-missing",
-		});
-	});
-
-	it("recreates a missing checkout from the registered renamed branch without changing its ref", async () => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		git("-C", path, "branch", "-m", "renamed-session");
-		writeFileSync(join(path, "tracked.txt"), "branch commit\n");
-		git("-C", path, "commit", "-qam", "Session commit");
-		const head = git("rev-parse", "renamed-session");
-		writeFileSync(join(context.repository, "tracked.txt"), "main edit\n");
-		const main = git("status", "--porcelain");
-		rmSync(path, { recursive: true });
-		expect(await inspectMissing()).toEqual({
-			path,
-			branch: "renamed-session",
-			canRecreate: true,
-		});
-		expect(await Effect.runPromise(recreateEffect())).toBe(path);
-		expect(await inspectMissing()).toBeUndefined();
-		expect(git("-C", path, "branch", "--show-current")).toBe("renamed-session");
-		expect(git("-C", path, "rev-parse", "HEAD")).toBe(head);
-		expect(readFileSync(join(path, "tracked.txt"), "utf8")).toBe(
-			"branch commit\n",
-		);
-		expect(git("status", "--porcelain")).toBe(main);
-	});
-
-	it("refuses a deleted branch and reports why recreation is unavailable", async () => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		rmSync(path, { recursive: true });
-		git("update-ref", "-d", `refs/heads/${created.branchName}`);
-		const before = repositoryState();
-		expect(await inspectMissing()).toEqual({
-			path,
-			branch: created.branchName,
-			canRecreate: false,
-			reason: "branch-missing",
-		});
-		expect((await recoveryError()).reason).toBe("branch-missing");
-		assertUnchanged(before);
-	});
-
-	it("does not guess a branch after the missing worktree registration was pruned", async () => {
-		const created = await Effect.runPromise(createEffect());
-		rmSync(created.worktrees[context.repository] ?? "", { recursive: true });
-		git("worktree", "prune");
-		const before = repositoryState();
-		expect((await inspectMissing())?.reason).toBe("branch-unknown");
-		expect((await recoveryError()).reason).toBe("branch-unknown");
-		assertUnchanged(before);
-	});
-
-	it("refuses a recovery branch checked out in another live worktree", async () => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		rmSync(path, { recursive: true });
-		const other = join(context.fixture, "other-checkout");
-		git("worktree", "add", "--force", other, created.branchName);
-		const before = repositoryState();
-		expect(await inspectMissing()).toEqual({
-			path,
-			branch: created.branchName,
-			canRecreate: false,
-			reason: "branch-in-use",
-		});
-		expect((await recoveryError()).reason).toBe("branch-in-use");
-		assertUnchanged(before);
-		expect(git("-C", other, "branch", "--show-current")).toBe(
-			created.branchName,
-		);
-	});
-
-	it.each([
-		"directory",
-		"file",
-		"symlink",
-	])("preserves an occupied recovery target: %s", async (kind) => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		rmSync(path, { recursive: true });
-		if (kind === "directory") {
-			mkdirSync(path);
-			writeFileSync(join(path, "keep.txt"), "keep\n");
-		} else if (kind === "file") writeFileSync(path, "keep\n");
-		else symlinkSync(context.repository, path);
-		const before = repositoryState();
-		expect((await inspectMissing())?.canRecreate).toBe(true);
-		expect((await recoveryError()).reason).toBe("target-exists");
-		expect(repositoryState()).toEqual(before);
-		expect(existsSync(path)).toBe(true);
-		if (kind !== "symlink")
-			expect(
-				readFileSync(
-					kind === "directory" ? join(path, "keep.txt") : path,
-					"utf8",
-				),
-			).toBe("keep\n");
-		expect(readFileSync(join(context.repository, "tracked.txt"), "utf8")).toBe(
-			"committed\n",
-		);
-	});
-
-	it.each([
-		false,
-		true,
-	])("preserves the branch when Git recreation fails, after add=%s", async (afterAdd) => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		const head = git("rev-parse", created.branchName);
-		rmSync(path, { recursive: true });
-		const executable = gitWrapper(
-			`if (args.includes("worktree") && args.includes("add")) { ${afterAdd ? runRealGit : ""} console.error("forced recreation failure"); process.exit(42); }\n${runRealGit}\nprocess.exit(result.status ?? 1);`,
-		);
-		const error = await recoveryError(undefined, { gitExecutable: executable });
-		expect(error.reason).toBe("git-failed");
-		expect(error.message).toContain("forced recreation failure");
-		expect(git("rev-parse", created.branchName)).toBe(head);
-		expect(git("status", "--porcelain")).toBe("");
-		expect(existsSync(path)).toBe(false);
-		expect((await inspectMissing())?.canRecreate).toBe(true);
-	});
-
-	it("preserves the winning checkout when two recreations race", async () => {
-		const created = await Effect.runPromise(createEffect());
-		const path = created.worktrees[context.repository] ?? "";
-		rmSync(path, { recursive: true });
-		const results = await Promise.all([
-			Effect.runPromise(Effect.result(recreateEffect())),
-			Effect.runPromise(Effect.result(recreateEffect())),
-		]);
-		expect(results.filter(Either.isSuccess)).toHaveLength(1);
-		expect(
-			results.filter(Either.isFailure).map(({ failure }) => failure.reason),
-		).toEqual(["target-exists"]);
-		expect(git("-C", path, "branch", "--show-current")).toBe(
-			created.branchName,
-		);
-	});
-
-	it("recreates a repository subdirectory at its original mapping", async () => {
-		context.folder = {
-			...context.folder,
-			path: join(context.repository, "app"),
-		};
-		const created = await Effect.runPromise(createEffect());
-		const directory = created.worktrees[context.folder.path] ?? "";
-		rmSync(ownedWorktreePath(context.configDir, context.folder), {
-			recursive: true,
-		});
-		expect(await Effect.runPromise(recreateEffect(directory))).toBe(directory);
-		expect(readFileSync(join(directory, "app.txt"), "utf8")).toBe(
-			"app committed\n",
-		);
-	});
-
-	it("keeps and recreates the isolated subfolder when its main copy is missing", async () => {
-		context.folder = {
-			...context.folder,
-			path: join(context.repository, "app"),
-		};
-		const created = await Effect.runPromise(createEffect());
-		const directory = created.worktrees[context.folder.path] ?? "";
-		rmSync(context.folder.path, { recursive: true });
-		expect(await inspectMissing(directory)).toBeUndefined();
-		const main = git("status", "--porcelain");
-		rmSync(ownedWorktreePath(context.configDir, context.folder), {
-			recursive: true,
-		});
-		expect((await inspectMissing(directory))?.canRecreate).toBe(true);
-		expect(await Effect.runPromise(recreateEffect(directory))).toBe(directory);
-		expect(readFileSync(join(directory, "app.txt"), "utf8")).toBe(
-			"app committed\n",
-		);
-		expect(git("status", "--porcelain")).toBe(main);
-		expect(existsSync(context.folder.path)).toBe(false);
-	});
-
-	it("refuses a path outside the owned location", async () => {
-		const before = repositoryState();
-		expect((await recoveryError(join(context.fixture, "unowned"))).reason).toBe(
-			"not-owned",
-		);
-		assertUnchanged(before);
 	});
 
 	it("rejects an empty folder list before doing any work", async () => {

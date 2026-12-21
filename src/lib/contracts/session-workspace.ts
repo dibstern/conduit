@@ -15,6 +15,14 @@ export const SessionWorkspaceSchema = Schema.Struct({
 });
 export type SessionWorkspace = typeof SessionWorkspaceSchema.Type;
 
+/** A Worktree Closure in the transcript: the project folders it moved to the main folder. */
+export const WorktreeMarkerSchema = Schema.Struct({
+	kind: Schema.Literal("closed"),
+	at: Schema.Number,
+	folders: Schema.Array(Schema.String),
+});
+export type WorktreeMarker = typeof WorktreeMarkerSchema.Type;
+
 /** Claude's native workspace and the latest unconfirmed user intent. */
 export const ClaudeWorktreeStateSchema = Schema.Struct({
 	entered: Schema.Boolean,

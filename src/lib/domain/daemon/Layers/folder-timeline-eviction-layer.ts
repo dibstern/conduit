@@ -40,13 +40,11 @@ const readableSize = (bytes: number) =>
 		? `${Math.ceil(bytes / 1024)} KB`
 		: `${Math.round(bytes / 1024 / 1024)} MB`;
 
-/** When the last worktree the session owns merged; undefined while one is unmerged or missing, or it owns none. */
+/** When the last worktree the session owns merged; undefined while one is unmerged, or it owns none. */
 const mergedAtOf = (folders: readonly SessionFolderGit[]) => {
 	const owned = folders.filter((folder) => folder.shared !== true);
 	const merged = owned.flatMap((folder) =>
-		folder.missing !== true && folder.mergedAt !== undefined
-			? [folder.mergedAt]
-			: [],
+		folder.mergedAt !== undefined ? [folder.mergedAt] : [],
 	);
 	return owned.length > 0 && merged.length === owned.length
 		? Math.max(...merged)

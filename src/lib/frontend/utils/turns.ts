@@ -9,6 +9,7 @@ import {
 } from "../../contracts/browser.js";
 import type { SessionResume } from "../../contracts/limit-recovery.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../contracts/page-constants.js";
+import type { WorktreeMarker } from "../../contracts/session-workspace.js";
 import { skillNameFromTool } from "../../skill-recognition.js";
 import type {
 	AssistantMessage,
@@ -58,9 +59,12 @@ export interface ClosedSegment {
 
 export type Segment = OpenSegment | ClosedSegment;
 
+/** A divider placed by time: a continuation, or a Worktree Closure. */
+export type TranscriptMark = SessionResume | WorktreeMarker;
+
 export type TurnLogEntry =
 	| { kind: "step"; uuid: string; index: number; part: ActivityPart }
-	| { kind: "resumed"; uuid: string; index: number; resume: SessionResume }
+	| { kind: "resumed"; uuid: string; index: number; resume: TranscriptMark }
 	| BrowserVisitEntry;
 
 /** One Page Visit's Browser Tool calls, shown as one row where the first one ran. */
@@ -146,7 +150,7 @@ function logPart(
  * stays outside the panel. Segment boundaries still own phase and timing. */
 export function turnLog(
 	turn: Turn,
-	resumes: ReadonlyMap<string, readonly SessionResume[]> = new Map(),
+	resumes: ReadonlyMap<string, readonly TranscriptMark[]> = new Map(),
 ): {
 	segment: Segment;
 	entries: TurnLogEntry[];

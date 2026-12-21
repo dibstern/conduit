@@ -18,12 +18,13 @@ import {
 	LaunchStepSchema,
 	SessionLaunchKindSchema,
 	SessionWorkspaceSchema,
+	WorktreeMarkerSchema,
 } from "./contracts/session-workspace.js";
-import { WorkspaceMissingSchema } from "./contracts/worktree.js";
 
 export type {
 	SessionWorkspace,
 	WorktreeInfo,
+	WorktreeMarker,
 } from "./contracts/session-workspace.js";
 
 import {
@@ -352,8 +353,6 @@ export const SessionFolderGitSchema = Schema.Struct({
 	label: Schema.String,
 	/** Derived from conduit workspace origin and an absent worktree mapping. */
 	shared: Schema.optionalKey(Schema.Boolean),
-	/** An unavailable recorded checkout has no healthy Git status fields. */
-	missing: Schema.optionalKey(Schema.Boolean),
 	...GitStatusSchema.fields,
 });
 export type SessionFolderGit = typeof SessionFolderGitSchema.Type;
@@ -525,7 +524,8 @@ export const SessionInfoSchema = Schema.Struct({
 	snoozedAt: Schema.optional(Schema.Number),
 	git: Schema.optional(SessionGitSchema),
 	workspace: Schema.optional(Schema.NullOr(SessionWorkspaceSchema)),
-	workspaceMissing: Schema.optional(WorkspaceMissingSchema),
+	/** Each Worktree Closure, oldest first; the transcript shows one divider per marker. */
+	worktreeMarkers: Schema.optional(Schema.Array(WorktreeMarkerSchema)),
 	/** Explicit Conduit launch ownership permits renaming its branches. */
 	canRenameBranch: Schema.optional(Schema.Boolean),
 	/** How Conduit launched the session; `preparing` until its workspace is ready. */

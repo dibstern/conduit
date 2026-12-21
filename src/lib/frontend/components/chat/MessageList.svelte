@@ -42,6 +42,7 @@
 		segmentPageIds,
 		segmentTurns,
 		turnLog,
+		type TranscriptMark,
 		type Turn,
 	} from "../../utils/turns.js";
 	import UserMessage from "./UserMessage.svelte";
@@ -66,8 +67,8 @@
 	import TextButton from "../ui/TextButton.svelte";
 	import TranscriptDivider from "../ui/TranscriptDivider.svelte";
 	import ContinuationDivider from "./ContinuationDivider.svelte";
+	import WorktreeClosureDivider from "./WorktreeClosureDivider.svelte";
 	import { getInstanceById } from "../../stores/instance.svelte.js";
-	import type { SessionResume } from "../../../contracts/limit-recovery.js";
 	import type { HeadFork } from "../../stores/head-moves.svelte.js";
 	import { cancelMessageMove, messageMove } from "../../stores/message-move.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
@@ -483,11 +484,11 @@
 	const currentTurns = $derived(
 		projectCurrentTurns([...(forkSplit?.current ?? []), ...rowNotices], windowProcessing),
 	);
-	// A continuation belongs before the next reply-side part, inside the log
-	// when that part is activity, or at the transcript end until work arrives.
+	// A continuation or Worktree Closure belongs before the next reply-side part,
+	// inside the log when that part is activity, or at the transcript end until work arrives.
 	const resumeDividers = $derived.by(() => {
-		const dividers = new Map<string, SessionResume[]>();
-		const resumes = activeSession?.resumes ?? [];
+		const dividers = new Map<string, TranscriptMark[]>();
+		const resumes: TranscriptMark[] = [...(activeSession?.resumes ?? []), ...(activeSession?.worktreeMarkers ?? [])].sort((a, b) => a.at - b.at);
 		if (resumes.length === 0) return dividers;
 		const slots = (forkSplit ? [...inheritedTurns, ...currentTurns] : turns).flatMap((turn) => {
 			const { segment } = turnLog(turn);
@@ -734,8 +735,10 @@
 		{/each}
 	{/snippet}
 
-	{#snippet resumeDivider(resume: SessionResume)}
-		{#if resume.from !== undefined && resume.from !== resume.instanceId && activeSession}
+	{#snippet resumeDivider(resume: TranscriptMark)}
+		{#if "kind" in resume}
+			<WorktreeClosureDivider />
+		{:else if resume.from !== undefined && resume.from !== resume.instanceId && activeSession}
 			<ContinuationDivider {resume} sessionId={activeSession.id} />
 		{:else}
 			<TranscriptDivider data-testid="transcript-divider" class="max-w-[760px] mx-auto px-5">

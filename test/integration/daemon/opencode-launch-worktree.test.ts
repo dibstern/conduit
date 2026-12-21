@@ -1,5 +1,5 @@
 // Failure cases: unsupported moves are offered, a tool ignores its launch cwd,
-// or recreation, restart and recovery lose history or restore the wrong cwd.
+// or a restart or worktree closure loses history or picks the wrong cwd.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -80,7 +80,7 @@ describe("Managed real OpenCode launch workspace execution", () => {
 		"secondary-existing",
 		"new",
 		"multi-folder-new",
-	] as const)("enforces %s launch support and observes owned-worktree cwd through recreation, restart and recovery", async (mode) => {
+	] as const)("enforces %s launch support and observes owned-worktree cwd through restart and worktree closure", async (mode) => {
 		scenario = mode;
 		evidence = { provider: "opencode", mode, paidModel: false };
 		for (const key of [
@@ -424,13 +424,6 @@ describe("Managed real OpenCode launch workspace execution", () => {
 			expect(existsSync(other)).toBe(false);
 		}
 		await observe(browser, "launch", worktree);
-		rmSync(worktree, { recursive: true, force: true });
-		const recreated = await sendRpcRequest(socket, {
-			_tag: "RecreateSessionWorktree",
-			sessionId,
-		});
-		expect(recreated.directory).toBe(worktree);
-		await observe(browser, "recreated", worktree);
 		await expect(
 			sendRpcRequest(socket, {
 				_tag: "MoveSessionWorkspace",
@@ -443,18 +436,14 @@ describe("Managed real OpenCode launch workspace execution", () => {
 		});
 		expect(
 			(await browser.history(sessionId)).filter(({ role }) => role === "user"),
-		).toHaveLength(2);
+		).toHaveLength(1);
 		await fixture.shutdown();
 		await fixture.restart();
 		const restarted = await fixture.connect();
 		await observe(restarted, "resumed", worktree);
+		// A closed worktree continues in the main folder.
 		rmSync(worktree, { recursive: true, force: true });
-		const recovered = await sendRpcRequest(socket, {
-			_tag: "ContinueSessionInMainFolder",
-			sessionId,
-		});
-		expect(recovered.directory).toBe(fixture.projectDir);
-		await observe(restarted, "recovered", fixture.projectDir);
-		expect(calls.filter(({ tool }) => tool)).toHaveLength(4);
+		await observe(restarted, "closed", fixture.projectDir);
+		expect(calls.filter(({ tool }) => tool)).toHaveLength(3);
 	}, 300_000);
 });

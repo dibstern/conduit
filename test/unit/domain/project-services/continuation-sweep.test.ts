@@ -177,6 +177,18 @@ const config = {
 };
 
 // Policies can switch; the sweep only resumes the limited account.
+/** Persistence and the tested effect publish on one session event bus. */
+const persistenceWithBus = () =>
+	Layer.merge(
+		makePersistenceEffectLayer(
+			":memory:",
+			"test-project",
+			undefined,
+			SessionEventBusLive,
+		),
+		SessionEventBusLive,
+	);
+
 const withSwitchServices = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
 	const registry = new ProviderRegistry([
 		{
@@ -335,7 +347,7 @@ it("sweeps due continuations only for its own project", async () => {
 				withSwitchServices,
 				withContinuationAdmission,
 				Effect.provide(makeOverridesStateLive()),
-				Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+				Effect.provide(persistenceWithBus()),
 			),
 		),
 	);
@@ -1252,9 +1264,7 @@ for (const scenario of [
 					withSwitchServices,
 					withContinuationAdmission,
 					Effect.provide(makeOverridesStateLive()),
-					Effect.provide(
-						makePersistenceEffectLayer(":memory:", "test-project"),
-					),
+					Effect.provide(persistenceWithBus()),
 				),
 			),
 		);
@@ -1596,9 +1606,7 @@ for (const scenario of [
 					withSwitchServices,
 					withContinuationAdmission,
 					Effect.provide(makeOverridesStateLive()),
-					Effect.provide(
-						makePersistenceEffectLayer(":memory:", "test-project"),
-					),
+					Effect.provide(persistenceWithBus()),
 				),
 			);
 		} finally {
@@ -1667,7 +1675,7 @@ it("a cancelled invalid due row does not prevent another due row from resuming",
 				withSwitchServices,
 				withContinuationAdmission,
 				Effect.provide(makeOverridesStateLive()),
-				Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+				Effect.provide(persistenceWithBus()),
 			),
 		),
 	);

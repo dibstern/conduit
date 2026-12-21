@@ -3,7 +3,7 @@
 // F1 archiving refreshes an open search twice, or never refreshes it;
 // F2 an archived session remains in the searching tab;
 // F3 cleanup removes a worktree without a Git refresh advance for its session;
-// F4 the browser's sidebar row or visible checkout notice misses workspaceMissing.
+// F4 the removed worktree's Git publication still describes its old checkout.
 // F5 compaction starts or clears without waking the listed row and browser sidebar;
 // F6 a compaction overlay changes the row's recency.
 // F7 removing a project publishes zero or multiple advances, omits departing ids or the approvals tag;
@@ -471,7 +471,7 @@ function git(directory: string, ...args: string[]) {
 }
 
 worktreeTest(
-	"worktree cleanup announces the missing workspace",
+	"worktree cleanup announces the removed worktree",
 	async ({ page, harness, projectDir }, testInfo) => {
 		if (!projectDir) throw new Error("Missing isolated git project");
 		const log = await recordAnnouncements(harness);
@@ -481,7 +481,7 @@ worktreeTest(
 		let sessionId: string | undefined;
 		let browser: ReturnType<typeof observeSidebar> | undefined;
 		let sweepAt: number | undefined;
-		let publication: { version: number; workspace_missing: string } | undefined;
+		let publication: { version: number; git: string | null } | undefined;
 		try {
 			const rules = {
 				onSettle: "keep",
@@ -572,7 +572,6 @@ worktreeTest(
 					browser,
 				),
 			);
-			expect(snapshots.at(-1)?.row?.workspaceMissing).toBeUndefined();
 			sweepAt = log.time();
 			const report = await Effect.runPromise(
 				rpc.client("CleanUpWorktreesNow", { projectSlug: "e2e-replay" }),
@@ -583,26 +582,21 @@ worktreeTest(
 				expect.objectContaining({ sessionId, path: worktree }),
 			);
 			expect(existsSync(worktree)).toBe(false);
-			// F4: the already-open tab receives missing state from its real sidebar subscription/search.
-			await expect
-				.poll(() => browser?.rows.at(-1)?.row["workspaceMissing"], {
-					timeout: 20_000,
-				})
-				.toMatchObject({ path: worktree, branch, canRecreate: true });
-			const db = new Database(harness.eventsDbPath, { readonly: true });
-			try {
-				publication = db
-					.prepare(
-						"SELECT version, workspace_missing FROM session_git_published WHERE directory = ?",
-					)
-					.get(worktree) as typeof publication;
-			} finally {
-				db.close();
-			}
-			expect(publication).toBeDefined();
-			expect(
-				JSON.parse(publication?.workspace_missing ?? "null"),
-			).toMatchObject({ path: worktree });
+			const published = () => {
+				const db = new Database(harness.eventsDbPath, { readonly: true });
+				try {
+					return db
+						.prepare(
+							"SELECT version, git FROM session_git_published WHERE directory = ?",
+						)
+						.get(worktree) as typeof publication;
+				} finally {
+					db.close();
+				}
+			};
+			// F4: the removed checkout publishes no Git state.
+			await expect.poll(() => published()?.git, { timeout: 20_000 }).toBeNull();
+			publication = published();
 			// F3: this is Git's committed publication, not merely an unrelated session advance.
 			expect(log.advances).toContainEqual(
 				expect.objectContaining({
@@ -627,27 +621,6 @@ worktreeTest(
 					rpc,
 					sessionId,
 					"worktree-removed",
-					browser,
-				),
-			);
-			expect(snapshots.at(-1)?.row?.workspaceMissing).toMatchObject({
-				path: worktree,
-				branch,
-				canRecreate: true,
-			});
-			await new SidebarPage(page).clickSession(sessionId);
-			const notice = page.locator(
-				'[data-testid="workspace-notice-indicator"]:visible',
-			);
-			await expect(notice).toBeVisible();
-			await expect(notice).toHaveAttribute("aria-label", /worktree missing/);
-			snapshots.push(
-				await snapshot(
-					page,
-					testInfo,
-					rpc,
-					sessionId,
-					"missing-checkout-notice",
 					browser,
 				),
 			);

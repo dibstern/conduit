@@ -119,8 +119,8 @@ native filesystem requests. Directory and session membership use `OwnerScopes`;
 commands use the shared Subprocess owner at background priority.
 
 Readers consume `session_git_published` in the same SQL snapshot as the session
-row. Git, missing-workspace recovery state and session/sidebar versions commit
-together. RPC list reads serve the publication, including absence, and leave
+row. Git and session/sidebar versions commit together. RPC list reads serve
+the publication, including absence, and leave
 membership and refresh scheduling to the daemon coordinator. A first non-RPC
 read may await publication. Canonical folder identities are memoized; the owner
 forgets them on presence changes. Project rows have folder identities rather than
