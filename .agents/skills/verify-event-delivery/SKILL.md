@@ -111,7 +111,7 @@ Any other result means the model or the code changed.
 
 ## Coverage record
 
-Sync commit: `943eeaa8d`.
+Sync commit: `64731b8cc`.
 
 Covered files:
 
@@ -129,7 +129,7 @@ Covered files:
 - `src/lib/domain/project-services/Services/session-event-bus.ts`
 - `src/lib/domain/project-services/Services/handoff-receipts.ts`
 
-Proven on a scratch break: replacing `Stream.forever(attempt)` with `attempt` in `supervise` makes the guard replay (now run by `check.sh`) fail, exit 1: the guard's feed is asked for once, never again. The model equivalent, `FeedGrants-norestart.cfg`, breaks `SelectedFeedSettles`. After the revert the check exits 0. Re-run at `943eeaa8d`: same result.
+Proven on a scratch break: replacing `Stream.forever(attempt)` with `attempt` in `supervise` makes the guard replay (now run by `check.sh`) fail, exit 1: the guard's feed is asked for once, never again. The model equivalent, `FeedGrants-norestart.cfg`, breaks `SelectedFeedSettles`. After the revert the check exits 0. Re-run at `943eeaa8d`: same result. At `64731b8cc`, making the bus `PubSub.unbounded` in `session-event-bus.ts` turns both F4 replays into `MISMATCH`, exit 2; passing an empty run-end set from `commit-and-signal.ts`'s `publish` call is not caught (see Not covered).
 
 | Model element | Code |
 |---|---|
@@ -151,6 +151,7 @@ Replays: `replays/feed-grants-guard.test.ts` runs real `supervise` over real `de
 ## Not covered
 
 - The live socket and network: F2's reorder is shown at the server seam only.
+- `commit-and-signal.ts` itself: the replays call `SessionEventBus.publish` directly, so a change to which events it stamps as `runEnded` (`endedRunEvents`) or whether it publishes passes `check.sh`. Re-read that call by hand when the file changes.
 - Other `runEnded` consumers (`recap-service.ts`, `daemon-orchestration-layer.ts`), which fork per event and stall less; `session-git-layer.ts`, which awaits `attach` per event; `mcp-webhooks-layer.ts`, a sliding-bus subscriber that awaits SQL per chunk and documents its webhooks as hints the bus may drop; the advance bus, ordinals and `dropped` resync; the read-model subscription; `resumeStream` and subscription-state; unary RPCs.
 - The stream socket (`SubscribeSessionDetail`, PromptIndex, Ptys) grants; several tabs or pages; reconnect.
 - Bounds: two sessions plus one child, up to two switches; two pages and one removal; two runs, capacity 2, two other events.
