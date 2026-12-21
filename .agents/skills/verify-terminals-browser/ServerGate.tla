@@ -81,7 +81,10 @@ ConnReadsLedger ==
     /\ connSaw' = [connSaw EXCEPT !.listed = listed]
     /\ UNCHANGED <<port, listed, req, saw, peer>>
 
-\* liveServerOn: `listenerOn(port)` (lsof or /proc): one snapshot of the listener.
+\* liveServerOn: `listenerOn(port)`: the host process table's `listening()`,
+\* then `identify` of those pids. One snapshot of the listener: a pid read as
+\* listening keeps its startedAt, and a pid gone or unreadable by `identify`
+\* reads as no listener (a refusal).
 ConnScans ==
     /\ conn = "scan"
     /\ conn' = "decide"
