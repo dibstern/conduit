@@ -1,13 +1,13 @@
 ---
 name: verify-daemon-lifecycle
-description: Model-check the foreground server's shutdown latch (SIGTERM, `conduit stop`, teardown, exit code 75 vs 0), the Keeper and its link to a Daemon Generation (fixed endpoints, held connections, warmed/takeOver/serving/listening, the server lease, a second Keeper), and the detached-project wake path (OpenCodeProjectStreams wakes, the ProjectServices wake loop and its global generation lock) with TLA+. Use when changing daemon-foreground.ts teardown or serverLease, ShutdownSignalTag or the Shutdown RPC, requestManagedOpenCodeShutdown or the managed OpenCode release, serverExitCode, src/lib/keeper or keeper-link.ts, opencode-project-streams.ts deliver/attach/wakes, or project-services-layer.ts generation/open/close/wake loop. Also use when asked whether `conduit stop` can be undone by the supervisor, whether two Daemon Generations can hold the store, whether a connection can be refused while the server serves, or whether a project with no tab can miss its wake.
+description: Model-check how the server stops under its Keeper (a signal to the Keeper, `conduit stop` relayed as ask{stop}, a second Ctrl-C, the step-down request's keepChildren, exit code 75 vs 0), the Keeper and its link to a Daemon Generation (fixed endpoints, held connections, warmed/takeOver/serving/listening, the server lease, a second Keeper), and the detached-project wake path (OpenCodeProjectStreams wakes, the ProjectServices wake loop and its global generation lock) with TLA+. Use when changing daemon-foreground.ts step-down or serverLease, ShutdownSignalTag or the Shutdown RPC, childrenOutlive or the managed OpenCode release, the Keeper's exit codes, src/lib/keeper or keeper-link.ts, opencode-project-streams.ts deliver/attach/wakes, or project-services-layer.ts generation/open/close/wake loop. Also use when asked whether `conduit stop` can be undone by the supervisor, whether two Daemon Generations can hold the store, whether a connection can be refused while the server serves, or whether a project with no tab can miss its wake.
 ---
 
 # Verify daemon lifecycle
 
 Three TLA+ models of real code, a script that checks every rule against the record below, and a /statechart view module per model.
 
-- `ForegroundShutdown.tla`: one SIGTERM, one `conduit stop` (Shutdown RPC), and teardown until the process exits.
+- `ForegroundShutdown.tla`: one signal to the Keeper, one `conduit stop` (the Shutdown RPC, relayed as ask{stop}), a second Ctrl-C, and the step-down until the Keeper exits.
 - `KeeperLink.tla`: the Keeper binding the CLI socket and main port, its Daemon Generation going warmed, takeOver, serving, listening, held connections, the server lease, and a second Keeper started while the first runs or after it was killed.
 - `ProjectWakes.tla`: OpenCode events reaching a project with no pipeline attached, the wake loop that opens it, and browser RPCs routed through the generation lock.
 
@@ -39,10 +39,10 @@ A bug path that does not occur in real code means the model is wrong until shown
 
 ForegroundShutdown:
 
-- `RestartKeepsChildren`: exit 75 (supervised restart) means no runner, PTY host or managed OpenCode was killed.
-- `AnsweredStopStays`: once `conduit stop` printed "Server stopped.", the process exits 0.
-- `EarlyStopIsFull`: a stop recorded before teardown reads the intent exits 0 and stops every child.
-- `SignalAloneKeeps`: with no `conduit stop`, a signal shutdown keeps every child.
+- `RestartKeepsChildren`: exit 75 (restart) means no runner, PTY host or managed OpenCode was killed.
+- `AnsweredStopStays`: once `conduit stop` printed "Server stopped.", the Keeper exits 0.
+- `StopIsFull`: exit 0 stops every child, unless a second Ctrl-C SIGKILLed the daemon first.
+- `SignalAloneKeeps`: with no `conduit stop`, a signal exits 75 and keeps every child.
 
 KeeperLink:
 
@@ -58,14 +58,7 @@ ProjectWakes:
 
 ## Known findings (open at the sync commit)
 
-**F1, `RestartKeepsChildren` and `AnsweredStopStays`.** `conduit stop` that lands during a signal shutdown kills every child and still exits 75, so the supervisor starts the server again.
-1. SIGTERM: `SignalHandlerLayer` completes `ShutdownSignalTag` with "restart".
-2. `teardown("restart")` reads `fullStopRequested`: false.
-3. The Shutdown handler runs `requestManagedOpenCodeShutdown` (flag true) and replies `{ ok: true }`.
-4. `onSuccessfulShutdownResponse` calls `Deferred.succeed(..., "stop")`: a no-op, the Deferred is already done.
-5. `dispose()`: the managed OpenCode release and the `serverLease` finalizer re-read the flag and kill OpenCode, runners and the PTY host.
-6. `settleStopped.resolve(shutdownMode)` gives "restart"; `serverExitCode` returns 75 under a supervisor.
-Replayed at the sync commit: a unit test emitted SIGTERM and sent Shutdown 10 ms later, with a scratch 50 ms pause after the re-read. Result: RPC `{ok:true}`, `stopPtyHost({force:true})` called, `stopped` = "restart" (3 of 3 runs). Without the pause the window is a few event-loop turns: the RPC was either cut off or landed before the read in 40 runs.
+F1 (`conduit stop` during a signal shutdown killed every child and still exited 75) was fixed in conduit-test-sxfe9.7: the Keeper makes the one stop-or-keep decision, and the Shutdown handler answers from it.
 
 **F2, `WakeNotLost`.** A wake open that fails before the pipeline attaches leaves `entry.waking` true, so no later event wakes that project. Its events pile up in `held` (capped at 1000) until a browser opens it.
 1. An event arrives with no pipeline: `deliver` sets `waking` and offers the slug.
@@ -81,14 +74,13 @@ Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
 
 | Model element | Code |
 |---|---|
-| `signal`, `Sigterm` | `src/lib/domain/daemon/Layers/daemon-layers.ts` `ShutdownSignalTag`, `SignalHandlerLayer` onShutdown |
-| `RpcSetsFlag`, `RpcAnswers` | `src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts` handler `Shutdown`; `src/bin/cli-command-handlers.ts` `handleStop` |
-| `RpcSignals` | `src/lib/daemon/daemon-rpc-server.ts` `onSuccessfulShutdownResponse` (forkDetach); `daemon-layers.ts` `DaemonRpcServerLive`; `src/lib/domain/server/Layers/ws-routing-layer.ts` same Deferred |
-| `flag` | `src/lib/domain/daemon/Services/instance-manager-service.ts` `requestManagedOpenCodeShutdown`, `stopManagedProcesses` |
-| `mode`, `TeardownBegins`..`TeardownRequests`, `Exits` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` `teardown`, `fullStopRequested`, `settleStopped`; `src/lib/server/build-update.ts` `serverExitCode` |
+| `decided`, `StepDown`, `Signal`, `KeeperReadsAsk`, `SecondInterrupt`, `Exits` | `src/lib/keeper/keeper.ts` `stepDown`, `exitCode`, signal listeners, `answer`, `runGeneration` |
+| `msgs`, `request`, `DaemonHears` | `src/lib/domain/daemon/Services/keeper-link.ts` `ShutdownSignalTag`, `fromKeeper` `receive`; `selfListen` decides in process |
+| `RpcAsks`, `RpcAnswers` | `src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts` handler `Shutdown`; `src/bin/cli-command-handlers.ts` `handleStop` |
+| `StepDownBegins` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` the step-down after `Deferred.await(ShutdownSignalTag)` |
 | `DisposeClosesRpc` | RPC server layers released first by `ManagedRuntime.dispose` (assumed order, see bounds) |
-| `DisposeInstanceManager` | `instance-manager-service.ts` managed OpenCode release finalizer (`stopRecordedManagedOpenCode`) |
-| `DisposeServerLease` | `daemon-foreground.ts` `serverLease` release: `stopRegisteredRunners`, `stopPtyHost({ force: true })` |
+| `DisposeInstanceManager` | `src/lib/domain/daemon/Services/instance-manager-service.ts` managed OpenCode release (`childrenOutlive`, `stopRecordedManagedOpenCode`) |
+| `DisposeServerLease` | `daemon-foreground.ts` `serverLease` release: unless `childrenOutlive`, `stopRegisteredRunners`, `stopPtyHost({ force: true })` |
 | KeeperLink `keeper`, `owner`, `held`, `KeeperStarts`, `TakesOver`, `Listens`, `Connects`, `Flushes`, `KeeperExits` | `src/lib/keeper/keeper.ts` |
 | KeeperLink `Warms`, `Serves`, `heard`, `StepsDown` on a closed channel | `src/lib/domain/daemon/Services/keeper-link.ts` `fromKeeper`; `selfListen` is the in-process stand-in |
 | KeeperLink `TakesLease`, `store`, `Exits` | `daemon-foreground.ts` `serverLease` (lease file `server.lock.sqlite`, `timeout: 0`) |
@@ -97,11 +89,11 @@ Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
 | `loop`, `LoopTakes`, `OpenFailsEarly`, `BuildFails` | `src/lib/domain/daemon/Layers/project-services-layer.ts` wake loop (`Stream.runForEach` over `wakes` and `unserved`), `open`, `refuse` |
 | `lock`, `built`, `LoopEntersGeneration`, `BuildFinishes`, `RpcArrives`, `RpcServed` | `project-services-layer.ts` `generation` (`lock.withPermits(1)`), `generations`, `forProject` |
 
-Switches that model one code line each: `ReRead` (the `fullStopRequested` re-read in `teardown`), `LeaseChecks` (the `if (yield* fullStopRequested)` in `serverLease`), `ResetOnFail` (not in code; a candidate fix for F2). In KeeperLink: `LeaseGuards` (the lease's `BEGIN IMMEDIATE`), `ListenFirst` (the Keeper answers `listening` before it passes held connections), `ProbeSocket` (the Keeper's live-socket check before it unlinks the CLI socket), `KeeperDies` (lets the first Keeper be SIGKILLed).
+Switches that model one code line each: `FirstWins` (`stepDown` returns once `exitCode` is set), `AnswerAfterDecision` (the Shutdown handler awaits the request before it answers), `ReadsRequest` (the `childrenOutlive` checks in both releases), `ResetOnFail` (not in code; a candidate fix for F2). In KeeperLink: `LeaseGuards` (the lease's `BEGIN IMMEDIATE`), `ListenFirst` (the Keeper answers `listening` before it passes held connections), `ProbeSocket` (the Keeper's live-socket check before it unlinks the CLI socket), `KeeperDies` (lets the first Keeper be SIGKILLed).
 
 ## Bounds and assumptions
 
-- ForegroundShutdown: one signal, one Shutdown RPC, one teardown. `handle.stop()` and a second SIGINT (which exits with the stale mode too) are left out. Assumes the RPC servers close before the instance manager and `serverLease` release; if they close later, F1 has a wider window.
-- KeeperLink: two Keepers with one Daemon Generation each, one abstract connection at a time per endpoint, and the interim stop paths (the daemon keeps its own signal handling, so a signal, a failure and a closed IPC channel are all one `StepsDown`). A port change, the onboarding port (bound with the main port) and the Replace are left out; the Replace adds a second generation under one Keeper.
+- ForegroundShutdown: one signal, one Shutdown RPC, one second Ctrl-C and one step-down, with the Keeper alive throughout (a killed Keeper is KeeperLink's `StepsDown`). `handle.stop()` asks for a stop the same way the RPC does. Assumes the RPC servers close before the instance manager and `serverLease` release. A Shutdown answer can lose the race with that close; the CLI then reports a failure, never a wrong "Server stopped.".
+- KeeperLink: two Keepers with one Daemon Generation each, one abstract connection at a time per endpoint, and the stop paths as one `StepsDown` (a stepDown, a failure or a closed IPC channel; ForegroundShutdown covers which children survive). A port change, the onboarding port (bound with the main port) and the Replace are left out; the Replace adds a second generation under one Keeper.
 - ProjectWakes: two projects, wake queue of 2 (1 for the overflow variant), events abstracted to "something held". `unserved` (held sends) wakes, `close()` racing `open`, and start-scope details are left out.
 - Not modeled: OpenCode instance stop racing an in-flight `use` (`opencode-instances-layer.ts` `ensureStream` does not check `stopping`), overlapping account-switch holds (`provider-turn-service.ts` `holdUserTurnsForAccountSwitch`), project registry, subprocess and session git.

@@ -1,12 +1,12 @@
 ------------------------------- MODULE KeeperLink -------------------------------
 (* The Keeper and its link to the Daemon Generation it spawns: the CLI socket bound
    at start, the main port bound on the first serving, connections held until
-   `listening`, the server lease at takeover, and the interim stop paths (the daemon
-   keeps its own signal handling; the Keeper waits for its child, then exits).
+   `listening`, the server lease at takeover, and the stop paths (the Keeper sends
+   stepDown; it waits for its child, then exits).
    A second Keeper starts either while the first runs (it must exit 1) or after the
    first was killed (the service manager's restart). That gives two Daemon
    Generations around one store: the first steps down when its IPC channel closes.
-   Code: src/lib/keeper/keeper.ts, src/lib/domain/daemon/Layers/keeper-link.ts. *)
+   Code: src/lib/keeper/keeper.ts, src/lib/domain/daemon/Services/keeper-link.ts. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -53,7 +53,7 @@ Init ==
 Live(k) == keeper[k] = "running"
 Serving(k) == Live(k) /\ heard[k] /\ gen[k] = "serving"
 \* The Keeper passes connections on once the generation has heard `listening`, and keeps
-\* doing so while it steps down (the interim: SIGINT reaches the daemon, not the Keeper).
+\* doing so while it steps down, until its daemon exits.
 Routes(k) ==
     \/ heard[k] /\ gen[k] \in {"serving", "down"}
     \/ ~ListenFirst /\ gen[k] = "serving"
@@ -132,8 +132,8 @@ Flushes(k) ==
     /\ early' = (early \/ ~heard[k])
     /\ UNCHANGED <<keeper, gen, heard, store, owner, refused>>
 
-\* The daemon steps down: its own SIGINT/SIGTERM handling (the Keeper forwards SIGTERM),
-\* a failure, or keeper-link.ts seeing the IPC channel close.
+\* The daemon steps down: the Keeper's stepDown (a signal to the Keeper, or ask{stop}),
+\* a failure, or keeper-link.ts seeing the IPC channel close (it keeps its children).
 StepsDown(k) ==
     /\ gen[k] \in {"warming", "warmed", "takingOver", "holding", "serving"}
     /\ gen' = [gen EXCEPT ![k] = "down"]

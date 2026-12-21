@@ -1,149 +1,178 @@
 ---------------------------- MODULE ForegroundShutdown ----------------------------
-(* The foreground server's shutdown latch: one OS signal, one `conduit stop`
-   (Shutdown RPC), and the teardown that settles the process exit code.
-   Code: src/lib/domain/daemon/Layers/daemon-foreground.ts (startForegroundDaemon). *)
-EXTENDS TLC
+(* How a Daemon Generation stops under its Keeper (ADR-0020): one OS signal to the
+   Keeper, one `conduit stop` (the Shutdown RPC, relayed as ask{stop}), a second Ctrl-C,
+   and the step-down that releases the server's services until the process exits.
+   The Keeper makes the one stop-or-keep decision and owns the exit code; the daemon's
+   step-down request carries keepChildren.
+   Code: src/lib/keeper/keeper.ts, src/lib/domain/daemon/Services/keeper-link.ts,
+   src/lib/domain/daemon/Layers/daemon-foreground.ts. *)
+EXTENDS Naturals, Sequences
 
 CONSTANTS
-    Supervised,    \* isServerSupervised() (src/lib/server/build-update.ts)
-    ReRead,        \* teardown re-reads fullStopRequested (daemon-foreground.ts teardown). TRUE on HEAD
-    LeaseChecks    \* serverLease finalizer gates on fullStopRequested. TRUE on HEAD
+    FirstWins,            \* the Keeper decides once: a later signal or ask is not sent on. TRUE on HEAD
+    AnswerAfterDecision,  \* the Shutdown handler answers once the step-down request is complete. TRUE on HEAD
+    ReadsRequest          \* the release finalizers read keepChildren from the request. TRUE on HEAD
 
 VARIABLES
-    signal,     \* ShutdownSignalTag Deferred: "none" | "restart" | "stop" (daemon-layers.ts)
-    flag,       \* InstanceManagerState.stopManagedProcesses (instance-manager-service.ts requestManagedOpenCodeShutdown)
-    mode,       \* teardown's shutdownMode (daemon-foreground.ts)
-    phase,      \* where teardown stands
-    rpc,        \* the one `conduit stop` Shutdown RPC
-    early,      \* ghost: the RPC set the flag before teardown read it
-    ocKilled,   \* managed OpenCode stopped by the instance-manager release finalizer
-    kidsKilled, \* runners and PTY host stopped by the serverLease finalizer
-    exit        \* "none" | "0" | "75"
+    decided,    \* the Keeper's exit code: "none" | "keep" (75) | "stop" (0)
+    msgs,       \* stepDown messages the Keeper sent and the daemon has not read
+    request,    \* the daemon's step-down request (ShutdownSignalTag): "none" | "keep" | "stop"
+    asking,     \* ask{stop} sent to the Keeper and not yet read
+    signalled,  \* ghost: the one OS signal reached the Keeper
+    phase,      \* where the step-down stands
+    rpc,        \* the one `conduit stop`
+    ocKilled,   \* managed OpenCode stopped by the instance-manager release
+    kidsKilled, \* runners and PTY host stopped by the serverLease release
+    killed,     \* a second Ctrl-C made the Keeper SIGKILL the daemon
+    exit        \* the Keeper's exit: "none" | "0" | "75"
 
-vars == <<signal, flag, mode, phase, rpc, early, ocKilled, kidsKilled, exit>>
+vars == <<decided, msgs, request, asking, signalled, phase, rpc, ocKilled, kidsKilled, killed, exit>>
 
-Phases == {"running", "begun", "read", "requested", "rpcClosed", "ocFinal", "disposed", "exited"}
+Decisions == {"keep", "stop"}
+Phases == {"serving", "steppingDown", "rpcClosed", "ocFinal", "disposed", "exited"}
 \* Phases in which the RPC servers still accept requests: dispose closes them first.
-RpcOpen == {"running", "begun", "read", "requested"}
+RpcOpen == {"serving", "steppingDown"}
+Code(d) == IF d = "keep" THEN "75" ELSE "0"
+\* What a release finalizer does: stop its children only on a full stop.
+Kills == IF ReadsRequest THEN request = "stop" ELSE TRUE
 
 TypeOK ==
-    /\ signal \in {"none", "restart", "stop"}
-    /\ flag \in BOOLEAN
-    /\ mode \in {"restart", "stop"}
+    /\ decided \in {"none"} \cup Decisions
+    /\ msgs \in Seq(Decisions) /\ Len(msgs) <= 2
+    /\ request \in {"none"} \cup Decisions
+    /\ asking \in BOOLEAN /\ signalled \in BOOLEAN
     /\ phase \in Phases
-    /\ rpc \in {"idle", "flagSet", "answered", "interrupted", "refused"}
-    /\ early \in BOOLEAN
-    /\ ocKilled \in BOOLEAN /\ kidsKilled \in BOOLEAN
+    /\ rpc \in {"idle", "awaiting", "answered", "failed", "interrupted", "refused"}
+    /\ ocKilled \in BOOLEAN /\ kidsKilled \in BOOLEAN /\ killed \in BOOLEAN
     /\ exit \in {"none", "0", "75"}
 
 Init ==
-    /\ signal = "none" /\ flag = FALSE /\ mode = "restart" /\ phase = "running"
-    /\ rpc = "idle" /\ early = FALSE /\ ocKilled = FALSE /\ kidsKilled = FALSE
+    /\ decided = "none" /\ msgs = <<>> /\ request = "none"
+    /\ asking = FALSE /\ signalled = FALSE
+    /\ phase = "serving" /\ rpc = "idle"
+    /\ ocKilled = FALSE /\ kidsKilled = FALSE /\ killed = FALSE
     /\ exit = "none"
 
-\* SIGTERM: daemon-layers.ts SignalHandlerLayer onShutdown, Deferred.doneUnsafe(succeed("restart")).
-Sigterm ==
-    /\ signal = "none"
-    /\ signal' = "restart"
-    /\ UNCHANGED <<flag, mode, phase, rpc, early, ocKilled, kidsKilled, exit>>
+\* keeper.ts stepDown: record the exit code and send stepDown{keepChildren}; once decided, no-op.
+StepDown(d) ==
+    IF decided = "none" \/ ~FirstWins
+    THEN /\ decided' = d
+         /\ msgs' = Append(msgs, d)
+    ELSE UNCHANGED <<decided, msgs>>
 
-\* Shutdown handler (daemon-ws-rpc-layer.ts Shutdown): requestManagedOpenCodeShutdown is one Ref.update.
-RpcSetsFlag ==
+\* SIGINT or SIGTERM to the Keeper (keeper.ts): step down keeping the children. A SIGINT
+\* after the decision is SecondInterrupt.
+Signal ==
+    /\ ~signalled /\ exit = "none"
+    /\ decided = "none" \/ ~FirstWins
+    /\ signalled' = TRUE
+    /\ StepDown("keep")
+    /\ UNCHANGED <<request, asking, phase, rpc, ocKilled, kidsKilled, killed, exit>>
+
+\* daemon-ws-rpc-layer.ts Shutdown: KeeperLink.ask("stop"), then await the request and answer
+\* from its keepChildren. Without the await it would answer { ok: true } at once.
+RpcAsks ==
     /\ rpc = "idle" /\ phase \in RpcOpen
-    /\ flag' = TRUE /\ rpc' = "flagSet"
-    /\ early' = (phase \in {"running", "begun"})
-    /\ UNCHANGED <<signal, mode, phase, ocKilled, kidsKilled, exit>>
+    /\ asking' = TRUE
+    /\ rpc' = IF AnswerAfterDecision THEN "awaiting" ELSE "answered"
+    /\ UNCHANGED <<decided, msgs, request, signalled, phase, ocKilled, kidsKilled, killed, exit>>
 
-\* settings.update then { ok: true }; the CLI prints "Server stopped." (cli-command-handlers.ts handleStop).
+\* keeper.ts answer: ask{stop} steps down for good. A Keeper that has exited reads nothing.
+KeeperReadsAsk ==
+    /\ asking /\ exit = "none"
+    /\ asking' = FALSE
+    /\ StepDown("stop")
+    /\ UNCHANGED <<request, signalled, phase, rpc, ocKilled, kidsKilled, killed, exit>>
+
+\* keeper-link.ts receive: stepDown completes the request; a Deferred keeps its first value.
+DaemonHears ==
+    /\ msgs # <<>> /\ phase # "exited"
+    /\ request' = IF request = "none" THEN Head(msgs) ELSE request
+    /\ msgs' = Tail(msgs)
+    /\ UNCHANGED <<decided, asking, signalled, phase, rpc, ocKilled, kidsKilled, killed, exit>>
+
+\* The handler wakes on the request: { ok: true } for a full stop, an error for a restart.
+\* handleStop prints "Server stopped." only on { ok: true }.
 RpcAnswers ==
-    /\ rpc = "flagSet" /\ phase \in RpcOpen
-    /\ rpc' = "answered"
-    /\ UNCHANGED <<signal, flag, mode, phase, early, ocKilled, kidsKilled, exit>>
-
-\* daemon-rpc-server.ts forkDetach(onSuccessfulShutdownResponse): Deferred.succeed is a no-op once done.
-RpcSignals ==
-    /\ rpc = "answered" /\ signal = "none"
-    /\ signal' = "stop"
-    /\ UNCHANGED <<flag, mode, phase, rpc, early, ocKilled, kidsKilled, exit>>
+    /\ rpc = "awaiting" /\ request # "none" /\ phase \in RpcOpen
+    /\ rpc' = IF request = "stop" THEN "answered" ELSE "failed"
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, phase, ocKilled, kidsKilled, killed, exit>>
 
 \* A request after the RPC servers closed is refused; the CLI reports failure.
 RpcRefused ==
     /\ rpc = "idle" /\ phase \notin RpcOpen
     /\ rpc' = "refused"
-    /\ UNCHANGED <<signal, flag, mode, phase, early, ocKilled, kidsKilled, exit>>
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, phase, ocKilled, kidsKilled, killed, exit>>
 
-\* daemon-foreground.ts: Deferred.await(ShutdownSignalTag).then(teardown); teardown sets stopped and shutdownMode = mode.
-TeardownBegins ==
-    /\ phase = "running" /\ signal # "none"
-    /\ phase' = "begun" /\ mode' = signal
-    /\ UNCHANGED <<signal, flag, rpc, early, ocKilled, kidsKilled, exit>>
+\* daemon-foreground.ts: Deferred.await(ShutdownSignalTag), then settings.update(shuttingDown).
+StepDownBegins ==
+    /\ phase = "serving" /\ request # "none"
+    /\ phase' = "steppingDown"
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, rpc, ocKilled, kidsKilled, killed, exit>>
 
-\* teardown: `if (await runRuntimeEffect(currentRuntime, fullStopRequested)) shutdownMode = "stop"`.
-TeardownReads ==
-    /\ phase = "begun"
-    /\ mode' = IF ReRead /\ flag THEN "stop" ELSE mode
-    /\ phase' = "read"
-    /\ UNCHANGED <<signal, flag, rpc, early, ocKilled, kidsKilled, exit>>
-
-\* teardown: requestManagedOpenCodeShutdown when shutdownMode is "stop", then settings.update.
-TeardownRequests ==
-    /\ phase = "read"
-    /\ flag' = (flag \/ mode = "stop")
-    /\ phase' = "requested"
-    /\ UNCHANGED <<signal, mode, rpc, early, ocKilled, kidsKilled, exit>>
-
-\* currentRuntime.dispose(): the RPC servers (built last) close first; an in-flight handler is interrupted.
+\* runtime.dispose(): the RPC servers (built last) close first; an in-flight handler is interrupted.
 DisposeClosesRpc ==
-    /\ phase = "requested"
+    /\ phase = "steppingDown"
     /\ phase' = "rpcClosed"
-    /\ rpc' = IF rpc = "flagSet" THEN "interrupted" ELSE rpc
-    /\ UNCHANGED <<signal, flag, mode, early, ocKilled, kidsKilled, exit>>
+    /\ rpc' = IF rpc = "awaiting" THEN "interrupted" ELSE rpc
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, ocKilled, kidsKilled, killed, exit>>
 
-\* instance-manager-service.ts managed OpenCode release: stopRecordedManagedOpenCode unless kept.
+\* instance-manager-service.ts managed OpenCode release: keep it while childrenOutlive.
 DisposeInstanceManager ==
     /\ phase = "rpcClosed"
-    /\ ocKilled' = flag
+    /\ ocKilled' = Kills
     /\ phase' = "ocFinal"
-    /\ UNCHANGED <<signal, flag, mode, rpc, early, kidsKilled, exit>>
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, rpc, kidsKilled, killed, exit>>
 
 \* daemon-foreground.ts serverLease release (provided below makeDaemonLive, so it runs last):
-\* `if (yield* fullStopRequested)` stopRegisteredRunners + stopPtyHost({ force: true }).
+\* unless childrenOutlive, stopRegisteredRunners + stopPtyHost({ force: true }).
 DisposeServerLease ==
     /\ phase = "ocFinal"
-    /\ kidsKilled' = (IF LeaseChecks THEN flag ELSE TRUE)
+    /\ kidsKilled' = Kills
     /\ phase' = "disposed"
-    /\ UNCHANGED <<signal, flag, mode, rpc, early, ocKilled, exit>>
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, rpc, ocKilled, killed, exit>>
 
-\* teardown: settleStopped.resolve(shutdownMode); cli-command-handlers.ts exit(serverExitCode(await daemon.stopped)).
+\* The daemon exits; keeper.ts runGeneration resolves the Keeper's exit code.
 Exits ==
     /\ phase = "disposed"
-    /\ exit' = IF mode = "restart" /\ Supervised THEN "75" ELSE "0"
     /\ phase' = "exited"
-    /\ UNCHANGED <<signal, flag, mode, rpc, early, ocKilled, kidsKilled>>
+    /\ exit' = Code(decided)
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, rpc, ocKilled, kidsKilled, killed>>
+
+\* keeper.ts: a SIGINT once the Keeper has decided SIGKILLs the daemon; the Keeper exits at
+\* once with the decided code. Releases that have not run never run.
+SecondInterrupt ==
+    /\ decided # "none" /\ ~killed /\ exit = "none"
+    /\ killed' = TRUE
+    /\ phase' = "exited"
+    /\ exit' = Code(decided)
+    /\ rpc' = IF rpc = "awaiting" THEN "interrupted" ELSE rpc
+    /\ UNCHANGED <<decided, msgs, request, asking, signalled, ocKilled, kidsKilled>>
 
 Done ==
-    /\ phase = "exited" /\ rpc \notin {"idle", "flagSet"}
-    /\ (rpc = "answered" => signal # "none")
+    /\ exit # "none"
     /\ UNCHANGED vars
 
 Next ==
-    \/ Sigterm \/ RpcSetsFlag \/ RpcAnswers \/ RpcSignals \/ RpcRefused
-    \/ TeardownBegins \/ TeardownReads \/ TeardownRequests
-    \/ DisposeClosesRpc \/ DisposeInstanceManager \/ DisposeServerLease \/ Exits \/ Done
+    \/ Signal \/ RpcAsks \/ KeeperReadsAsk \/ DaemonHears \/ RpcAnswers \/ RpcRefused
+    \/ StepDownBegins \/ DisposeClosesRpc \/ DisposeInstanceManager \/ DisposeServerLease
+    \/ Exits \/ SecondInterrupt \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
-\* A supervised restart (exit 75) promises the next server adopts the live
-\* runners, PTY host and OpenCode, so none of them may have been killed.
+\* Exit 75 promises the next server adopts the live runners, PTY host and OpenCode, so
+\* none of them may have been killed.
 RestartKeepsChildren == exit = "75" => ~ocKilled /\ ~kidsKilled
 
 \* `conduit stop` printed "Server stopped.", so the supervisor must not bring it back.
 AnsweredStopStays == (rpc = "answered" /\ exit # "none") => exit = "0"
 
-\* A stop requested before teardown read the intent is a full stop.
-EarlyStopIsFull == (early /\ exit # "none") => exit = "0" /\ ocKilled /\ kidsKilled
+\* Exit 0 stays stopped, so it must take every child with it, unless a second Ctrl-C cut
+\* the step-down short.
+StopIsFull == (exit = "0" /\ ~killed) => ocKilled /\ kidsKilled
 
-\* With no `conduit stop` at all, a signal restart keeps every child.
-SignalAloneKeeps == (rpc \in {"idle", "refused"} /\ exit # "none") => ~ocKilled /\ ~kidsKilled
+\* With no `conduit stop` at all, a signal restarts and keeps every child.
+SignalAloneKeeps ==
+    (rpc \in {"idle", "refused"} /\ exit # "none") => exit = "75" /\ ~ocKilled /\ ~kidsKilled
 =============================================================================

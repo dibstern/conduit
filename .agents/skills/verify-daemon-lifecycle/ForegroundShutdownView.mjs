@@ -1,26 +1,30 @@
-// Plain-words view of the foreground server's shutdown: what the server is
-// doing, where one `conduit stop` stands, and whether the child processes live.
+// Plain-words view of how a server stops under its Keeper: what the Keeper
+// decided, what the server is doing, where one `conduit stop` stands, and
+// whether the child processes live.
+const keeper = (v) =>
+	v.exit !== "none"
+		? v.exit === "75"
+			? "Exited 75, supervisor starts it again"
+			: "Exited 0, stays stopped"
+		: {
+				none: "Serving",
+				keep: "Restarting, keeping children",
+				stop: "Stopping for good",
+			}[v.decided];
+
 const server = (v) => {
+	if (v.killed) return "Killed by a second Ctrl-C";
 	switch (v.phase) {
-		case "running":
-			return v.signal === "none" ? "Serving" : "Asked to shut down";
-		case "begun":
-			return "Shutting down, intent not read";
-		case "read":
-		case "requested":
-			return v.mode === "stop"
-				? "Shutting down to stop"
-				: "Shutting down to restart";
+		case "serving":
+			return v.request === "none" ? "Serving" : "Told to step down";
+		case "steppingDown":
+			return "Stepping down";
 		case "rpcClosed":
 		case "ocFinal":
 		case "disposed":
-			return v.mode === "stop"
-				? "Releasing services to stop"
-				: "Releasing services to restart";
+			return "Releasing services";
 		case "exited":
-			return v.exit === "75"
-				? "Exited 75, supervisor starts it again"
-				: "Exited 0, stays stopped";
+			return "Exited";
 	}
 	return v.phase;
 };
@@ -28,8 +32,9 @@ const server = (v) => {
 const request = (v) =>
 	({
 		idle: "Not sent",
-		flagSet: "Stop recorded, no reply yet",
+		awaiting: "Asked the Keeper, no reply yet",
 		answered: "Told: Server stopped",
+		failed: "Told: the server is restarting",
 		interrupted: "Cut off before the reply",
 		refused: "Refused, server already closing",
 	})[v.rpc];
@@ -41,9 +46,10 @@ const children = (v) =>
 			? "OpenCode killed"
 			: "Running";
 
-export const title = "Foreground server shutdown with one conduit stop";
+export const title = "Server stop under its Keeper with one conduit stop";
 
 export const state = (v) => ({
+	Keeper: keeper(v),
 	Server: server(v),
 	"conduit stop": request(v),
 	Children: children(v),
@@ -51,24 +57,24 @@ export const state = (v) => ({
 
 export const step = (action, from, to) => {
 	switch (action) {
-		case "Sigterm":
-			return "the OS sends SIGTERM";
-		case "RpcSetsFlag":
-			return "conduit stop records a full stop";
+		case "Signal":
+			return "the OS signals the Keeper";
+		case "RpcAsks":
+			return "conduit stop asks the Keeper to stop";
+		case "KeeperReadsAsk":
+			return to.decided === from.decided
+				? "the Keeper has already decided"
+				: "the Keeper decides to stop for good";
+		case "DaemonHears":
+			return to.request === "stop"
+				? "the server is told to stop for good"
+				: "the server is told to keep its children";
 		case "RpcAnswers":
 			return "conduit stop gets its reply";
-		case "RpcSignals":
-			return "the reply wakes shutdown as a stop";
 		case "RpcRefused":
 			return "conduit stop is refused";
-		case "TeardownBegins":
-			return "shutdown starts";
-		case "TeardownReads":
-			return to.mode === "stop"
-				? "shutdown sees a full stop"
-				: "shutdown sees no full stop";
-		case "TeardownRequests":
-			return "shutdown saves its settings";
+		case "StepDownBegins":
+			return "step-down starts";
 		case "DisposeClosesRpc":
 			return "the RPC sockets close";
 		case "DisposeInstanceManager":
@@ -79,8 +85,10 @@ export const step = (action, from, to) => {
 				: "runners and PTY host are kept";
 		case "Exits":
 			return to.exit === "75"
-				? "the process exits for a restart"
-				: "the process exits for good";
+				? "the server exits and the Keeper exits for a restart"
+				: "the server exits and the Keeper exits for good";
+		case "SecondInterrupt":
+			return "a second Ctrl-C kills the server";
 		case "Done":
 			return "nothing more happens";
 	}
