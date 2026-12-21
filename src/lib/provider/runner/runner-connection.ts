@@ -38,6 +38,11 @@ import type {
 type ReceiptStore = Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>;
 
 const REPLAY_INACTIVITY_TIMEOUT_MS = 30_000;
+/**
+ * A surviving runner answers hello only once the restarted daemon gets to it. Restarts are
+ * CPU-heavy, and missing this deadline retires (stops) a live session, so err long.
+ */
+const SURVIVOR_HELLO_TIMEOUT_MS = 10_000;
 
 /** Verify a discovered runner's identity and protocol before attaching. */
 /** `true` when a runner starting now declares a switched set of conduit tools; its hello omits the flag otherwise. */
@@ -200,7 +205,7 @@ export const connectRunner = (options: {
 					),
 				);
 				connection.destroy();
-			}, options.helloTimeoutMs ?? 2000);
+			}, options.helloTimeoutMs ?? SURVIVOR_HELLO_TIMEOUT_MS);
 			const connection = new RunnerSocket(
 				socket,
 				(message) => {

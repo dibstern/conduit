@@ -794,7 +794,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								},
 							}
 						: {}),
-					helloTimeoutMs: entry.child ? startupTimeoutMs : 2000,
+					...(entry.child ? { helloTimeoutMs: startupTimeoutMs } : {}),
 					...(identityOnly ? { identityOnly: true as const } : {}),
 					deps: {
 						workspaceRoot,
