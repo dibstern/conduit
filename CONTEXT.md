@@ -850,3 +850,36 @@ account exists. The adoption marker fixes which owner may use the daemon's
 launch key. Changing the default or deleting that account never transfers the
 key to another account. The daemon selects the backend and passes it explicitly
 to runners; a runner reporting another backend is retired for upgrade.
+
+## Keeper
+
+The **Keeper** is the long-lived parent process `conduit serve` starts. It is
+the only process that accepts connections, on the HTTP port and the CLI socket,
+and it hands each one, unread, to the serving Daemon Generation. It never reads
+requests, carries agent output or opens the store (ADR-0020).
+_Avoid_: supervisor, proxy, relay.
+
+A **Daemon Generation** is one daemon process under a Keeper, from spawn to
+exit. At most one generation serves. During a replace, the next generation's
+Warm-up runs while the current one keeps serving. This is distinct from an
+Owner Scope's owner generation.
+_Avoid_: instance, worker.
+
+**Warm-up** is a Daemon Generation loading its code and building everything
+that doesn't need the store, and it ends with `warmed`. The types keep warm-up
+layers from reaching the store, and Daemon Settings are not loaded yet.
+
+**Step-down** is the serving Daemon Generation finishing in-flight requests,
+closing the store (which frees the server lease), and exiting. It keeps or
+stops its runners, PTY host and OpenCode as `stepDown.keepChildren` says, and
+that flag is the only place this is decided.
+_Avoid_: shutdown, which means a full stop.
+
+**Takeover** is the next Daemon Generation, once the old one has exited, taking
+the server lease, opening the store, loading Daemon Settings and finishing its
+boot. It ends with `serving`, which is the daemon's single ready signal.
+_Avoid_: handoff, which is taken by context handoff.
+
+A **Held Connection** is one the Keeper accepted while no Daemon Generation was
+serving. It stays unread until it can be passed to the next serving generation,
+and it is closed if that takes longer than 30s.
