@@ -72,7 +72,7 @@ DaemonRefuses(i) ==
   /\ UNCHANGED <<daemon, rows, browser>>
 
 \* The commit that opens the Run re-sends S's row (commit-and-signal: the run.requested
-\* projection and the input projector each name S). Break noRowSignal drops S from every
+\* projection, the input projector and the Run Ledger arm each name S). Break noRowSignal drops S from every
 \* signal of that commit: the row moves only on a later write.
 StartPublish ==
   IF Break = "noRowSignal" THEN UNCHANGED rows ELSE Publish("open", retrying)
