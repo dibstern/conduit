@@ -23,7 +23,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
-import { makeDaemonLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { makeDaemonGenerationLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import {
 	DaemonEventBusLive,
 	DaemonEventBusTag,
@@ -88,7 +88,7 @@ describe("daemon-wide committed session signals", () => {
 		const configDir = join(root, "config");
 		mkdirSync(configDir);
 		const daemon = ManagedRuntime.make(
-			makeDaemonLive({
+			makeDaemonGenerationLive({
 				configDir,
 				socketPath: join(configDir, "relay.sock"),
 				staticDir: root,

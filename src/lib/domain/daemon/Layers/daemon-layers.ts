@@ -370,17 +370,24 @@ const onboardingServer = (staticDir: string) =>
 		return onboarding;
 	});
 
-/** A port the link couldn't get fails the start; the served ones go to ctx and the config. */
+/**
+ * A port the link couldn't get fails the start, and one it couldn't move is
+ * logged and kept; the served ones go to ctx and the config.
+ */
 const recordBindings = (bindings: Partial<Record<PortEndpoint, PortBinding>>) =>
 	Effect.gen(function* () {
 		const ctx = yield* DaemonLifecycleContextTag;
 		const settings = yield* DaemonSettings;
 		for (const [endpoint, binding] of Object.entries(bindings)) {
-			if ("bindError" in binding)
+			if (!("port" in binding))
 				return yield* new DaemonLifecycleLayerError({
 					operation: `listen on the ${endpoint} port`,
 					cause: new Error(binding.bindError),
 				});
+			if (binding.bindError)
+				yield* Effect.logError(
+					`Could not move the ${endpoint} port: ${binding.bindError}; it stays on ${binding.port}`,
+				);
 		}
 		ctx.mainPort =
 			bindings.main && "port" in bindings.main ? bindings.main.port : 0;
@@ -408,7 +415,7 @@ export const HttpServersLive = (staticDir: string) =>
 				...(onboarding && {
 					onboarding: {
 						server: onboarding,
-						// 0 follows an ephemeral main port (bindTarget).
+						// bindTarget moves it to the port after the one main got.
 						port: port === 0 ? 0 : port + 1,
 						host,
 					},
@@ -479,6 +486,11 @@ export interface DaemonLiveOptions {
 	persistedConfig?: DaemonConfig;
 	/** Computed while loading that snapshot, before normalization discards the old values. */
 	persistedConfigNeedsMigration?: boolean;
+	/** Reads those three again at Takeover: the serving generation can save settings during Warm-up. */
+	readConfig?: () => Pick<
+		DaemonLiveOptions,
+		"initialConfig" | "persistedConfig" | "persistedConfigNeedsMigration"
+	>;
 	/** Taken first at Takeover, before the store opens. In-process test daemons share no lease. */
 	serverLease?: Layer.Layer<never, unknown, ShutdownSignalTag>;
 	/** How the daemon reaches its fixed endpoints: fromKeeper under a Keeper; selfListen by default. */
@@ -539,6 +551,18 @@ const makeDaemonWarmUpLive = ({
 	) satisfies Layer.Layer<never, unknown, never>;
 
 /**
+ * A Daemon Generation: Warm-up's layers, then Takeover's once the Keeper says to
+ * take over (without a Keeper, at once), on the config read at that moment.
+ */
+export const makeDaemonGenerationLive = (options: DaemonLiveOptions) =>
+	Layer.unwrap(
+		Effect.gen(function* () {
+			yield* (yield* KeeperLink).takeOver;
+			return makeDaemonLive({ ...options, ...options.readConfig?.() });
+		}),
+	).pipe(Layer.provideMerge(makeDaemonWarmUpLive(options)));
+
+/**
  * Compose all daemon lifecycle Layers into a single Layer using tiered
  * `Layer.provideMerge` composition.
  *
@@ -553,9 +577,9 @@ const makeDaemonWarmUpLive = ({
  * Each tier uses `Layer.provideMerge` so downstream tiers can access
  * upstream Tags without re-providing them. Scope finalizers run in
  * reverse order on shutdown. These tiers are Takeover, built on Warm-up's
- * layers; without a Keeper the two run back to back.
+ * layers.
  */
-export const makeDaemonLive = (options: DaemonLiveOptions) => {
+const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const { configDir } = options;
 	const launchLogin =
 		options.launchLogin ?? captureClaudeLaunchLogin(process.env);
@@ -578,18 +602,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		options.persistedConfig ?? defaultDaemonConfig(),
 	).pipe(
 		Layer.provideMerge(configMigration),
-		// The lease is taken once the Keeper says to take over; without one, at once.
-		Layer.provide(
-			(options.serverLease ?? Layer.empty).pipe(
-				Layer.provide(
-					Layer.effectDiscard(
-						Effect.gen(function* () {
-							yield* (yield* KeeperLink).takeOver;
-						}),
-					),
-				),
-			),
-		),
+		Layer.provide(options.serverLease ?? Layer.empty),
 	);
 
 	// Tier 0: Foundation (no inter-dependencies)
@@ -612,7 +625,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(Layer.mergeAll(configFile, TailscaleCliLive, keepAwake)),
 	);
 	const foundation = Layer.mergeAll(
-		// Its warnings reach daemon.log, a file the serving generation shares.
+		// Its warnings reach stdout until the server lease opens daemon.log.
 		EventLoopBlockMonitorLive,
 		SubprocessLive,
 		Layer.effectDiscard(
@@ -1062,5 +1075,5 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		makePreviewGateLive(configDir),
 	).pipe(Layer.provideMerge(withWsProjectRouter));
 
-	return scopedFibers.pipe(Layer.provideMerge(makeDaemonWarmUpLive(options)));
+	return scopedFibers;
 };

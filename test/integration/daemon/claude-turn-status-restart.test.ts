@@ -146,14 +146,11 @@ describe("running Claude turn status across restart", () => {
 		const runner = harness.marks.find((mark) => mark.kind === "runner-started");
 		if (runner?.kind !== "runner-started")
 			throw new Error("Missing runner PID");
-		if (restart === "SIGINT") await harness.signal("SIGINT");
-		else {
-			await browser.restartServer();
-			await harness.waitForExit();
-		}
+		if (restart === "RestartWithConfig") await harness.replaceServer();
+		else await harness.signal("SIGINT");
 		expect(() => process.kill(runner.pid, 0)).not.toThrow();
 		const stopped = persisted(harness, sessionId);
-		await harness.restart();
+		if (restart === "SIGINT") await harness.restart();
 		const reconnected = await harness.connect(sessionId);
 		const initSnapshot = await sessionSnapshot(reconnected, sessionId);
 		await reconnected.view(sessionId);

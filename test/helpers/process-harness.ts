@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -2101,6 +2101,53 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		} finally {
 			clearTimeout(timer);
 		}
+	}
+
+	/**
+	 * Asks for a Replace (RestartWithConfig over the CLI socket by default) and
+	 * waits until the next Daemon Generation serves under the same Keeper.
+	 */
+	async replaceServer(
+		ask: () => Promise<unknown> = () =>
+			this.requestRpc({ _tag: "RestartWithConfig" }),
+	): Promise<{ previous: number; next: number }> {
+		const keeper = this.child;
+		const stdout = keeper?.stdout;
+		if (!this.foregroundCli || keeper?.pid === undefined || !stdout)
+			throw new Error("A Replace needs the foreground CLI's Keeper");
+		// The Keeper's one child is the Daemon Generation it serves.
+		const daemon = () =>
+			Number(
+				execFileSync("pgrep", ["-P", String(keeper.pid)], {
+					encoding: "utf8",
+					timeout: 2000,
+					maxBuffer: 4096,
+				}).trim(),
+			);
+		const previous = daemon();
+		let printed = "";
+		const record = (data: Buffer) => {
+			printed += data.toString();
+		};
+		stdout.on("data", record);
+		const signal = AbortSignal.timeout(
+			remainingTimeout(
+				this.deadline,
+				this.deadline === undefined ? STARTUP_TIMEOUT_MS : undefined,
+			),
+		);
+		try {
+			await ask();
+			// A generation prints Ready. once it serves, which in a Replace is
+			// after the one it replaced has exited.
+			while (!printed.includes("Ready."))
+				await once(stdout, "data", { signal });
+		} catch (cause) {
+			throw new Error(`Server was not replaced\n${this.logs}`, { cause });
+		} finally {
+			stdout.off("data", record);
+		}
+		return { previous, next: daemon() };
 	}
 
 	async disconnectParent(): Promise<void> {

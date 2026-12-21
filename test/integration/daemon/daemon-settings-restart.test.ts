@@ -154,16 +154,18 @@ describe("daemon settings across restarts", () => {
 				runnable: true,
 			});
 		await browser.close();
-		// RestartWithConfig must also leave the next generation usable.
-		await sendRpcRequest(socket, { _tag: "RestartWithConfig" });
-		await current.waitForExit();
-		await start(["serve", "--port", "0"]);
+		// RestartWithConfig replaces the Daemon Generation under the same Keeper,
+		// which must leave the next generation usable on the same port.
+		const replaced = await current.replaceServer();
 		const third = await boot();
-		expect(third.status.port).not.toBe(second.status.port);
+		expect(third.pid).toBe(second.pid);
+		expect(replaced.next).not.toBe(replaced.previous);
+		expect(third.status.port).toBe(second.status.port);
+		expect(third.status.keepAwake).toBe(true);
 		await sendRpcRequest(socket, { _tag: "Shutdown" });
 		await current.waitForExit();
-		// ADR-0012: SIGTERM and RestartWithConfig keep children (75); Shutdown exits 0.
-		expect(current.generations.map((g) => g.exitCode)).toEqual([75, 75, 0]);
+		// ADR-0012: SIGTERM keeps children (75); Shutdown exits 0.
+		expect(current.generations.map((g) => g.exitCode)).toEqual([75, 0]);
 		mkdirSync("test-results/daemon-settings-restart", { recursive: true });
 		writeFileSync(
 			REPORT,
@@ -171,6 +173,7 @@ describe("daemon settings across restarts", () => {
 				{
 					first,
 					second,
+					replaced,
 					third,
 					firstChild,
 					secondChild,

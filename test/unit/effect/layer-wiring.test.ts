@@ -1,4 +1,4 @@
-// Verify that makeDaemonLive correctly composes all Layers and that each
+// Verify that makeDaemonGenerationLive correctly composes all Layers and that each
 // service Tag is resolvable. These tests catch wiring bugs: if a Layer is
 // missing, in the wrong tier, or has unsatisfied dependencies, the build
 // fails or the Tag can't be resolved.
@@ -24,7 +24,7 @@ import { expect, vi } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	type DaemonLiveOptions,
-	makeDaemonLive,
+	makeDaemonGenerationLive,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { StorageMonitorTag } from "../../../src/lib/domain/daemon/Layers/storage-monitor-layer.js";
@@ -115,9 +115,11 @@ const waitForTraceRecord = (
 		catch: (cause) => cause,
 	});
 
-describe("makeDaemonLive wiring", () => {
+describe("makeDaemonGenerationLive wiring", () => {
 	const makeDaemonLayer = (options: DaemonLiveOptions = makeMockOptions()) =>
-		Layer.fresh(makeDaemonLive(options).pipe(Layer.provide(NodePath.layer)));
+		Layer.fresh(
+			makeDaemonGenerationLive(options).pipe(Layer.provide(NodePath.layer)),
+		);
 
 	it.effect("provides DaemonEventBusTag (Tier 0)", () =>
 		Effect.gen(function* () {
@@ -141,7 +143,7 @@ describe("makeDaemonLive wiring", () => {
 	);
 
 	it.effect(
-		"makeDaemonLive seeds DaemonSettings from the full initial config",
+		"makeDaemonGenerationLive seeds DaemonSettings from the full initial config",
 		() => {
 			const options = {
 				...makeMockOptions(),

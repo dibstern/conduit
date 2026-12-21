@@ -1085,7 +1085,7 @@
 		"timeout-override": 16
 	},
 	"test/integration/daemon/server-update.test.ts": {
-		"polling": 4,
+		"polling": 3,
 		"timeout-override": 5
 	},
 	"test/integration/daemon/service-stored-config.test.ts": {

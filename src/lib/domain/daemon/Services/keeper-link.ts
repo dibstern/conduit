@@ -58,7 +58,10 @@ export class KeeperLink extends Context.Service<
 			never,
 			Scope.Scope
 		>;
-		/** Asks to stop for good, or to restart keeping the children; the answer is the step-down request. */
+		/**
+		 * Asks to stop for good, or for a Replace by the next generation, which
+		 * steps this one down keeping the children once it has warmed up.
+		 */
 		readonly ask: (ask: "replace" | "stop") => Effect.Effect<void>;
 	}
 >()("KeeperLink") {}
@@ -225,8 +228,14 @@ const receive = (link: LinkState) => (message: unknown, handle: unknown) => {
 /** Listens to the Keeper for the layer's life. */
 const listenTo = (channel: KeeperChannel, link: LinkState) => {
 	const onMessage = receive(link);
-	// Without its Keeper nothing reaches this daemon, so it steps down as on a signal.
-	const orphaned = () => requestStepDown(link.request, true);
+	// Without its Keeper nothing reaches this daemon, so it steps down as on a
+	// signal, and a start still waiting on the Keeper fails.
+	const orphaned = () => {
+		requestStepDown(link.request, true);
+		const gone = Exit.die(new Error("The Keeper is gone"));
+		Deferred.doneUnsafe(link.takenOver, gone);
+		Deferred.doneUnsafe(link.listening, gone);
+	};
 	return Effect.acquireRelease(
 		Effect.sync(() => {
 			channel.on("message", onMessage);

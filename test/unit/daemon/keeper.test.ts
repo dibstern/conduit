@@ -25,6 +25,8 @@ import type { PortBinding } from "../../../src/lib/keeper/protocol.js";
 interface TimelineEvent {
 	readonly at: number;
 	readonly pid: number;
+	/** Its place in spawn order, from 1. */
+	readonly generation: number;
 	readonly event: string;
 	readonly code?: number;
 	readonly keepChildren?: boolean;
@@ -48,6 +50,17 @@ const configDir = () => {
 const startKeeper = (dir: string, env: Record<string, string> = {}) => {
 	const marks: TimelineEvent[] = [];
 	const waiting: Array<() => void> = [];
+	const wake = () => {
+		for (const resolve of waiting.splice(0)) resolve();
+	};
+	/** Resolves once `find` finds something, checked after each mark or stderr write. */
+	const until = async <T>(find: () => T | undefined): Promise<T> => {
+		for (;;) {
+			const found = find();
+			if (found !== undefined) return found;
+			await new Promise<void>((resolve) => waiting.push(resolve));
+		}
+	};
 	const signals = new EventEmitter();
 	let stderr = "";
 	const exited = runKeeper({
@@ -60,28 +73,29 @@ const startKeeper = (dir: string, env: Record<string, string> = {}) => {
 		stderr: {
 			write: (text) => {
 				stderr += text;
+				wake();
 			},
 		},
 		relay: (message) => {
 			marks.push((message as { mark: TimelineEvent }).mark);
-			for (const wake of waiting.splice(0)) wake();
+			wake();
 		},
 		signals,
 	});
-	/** The daemon's first mark of this event, relayed by the Keeper. */
-	const mark = async (event: string): Promise<TimelineEvent> => {
-		for (;;) {
-			const found = marks.find((m) => m.event === event);
-			if (found) return found;
-			await new Promise<void>((wake) => waiting.push(wake));
-		}
-	};
+	/** A generation's mark of this event, relayed by the Keeper. */
+	const mark = (event: string, generation = 1): Promise<TimelineEvent> =>
+		until(() =>
+			marks.find((m) => m.event === event && m.generation === generation),
+		);
+	/** Resolves once the Keeper has written `text` to its stderr. */
+	const logged = (text: string) =>
+		until(() => stderr.includes(text) || undefined);
 	// A failed test still stops its daemon before the directory goes.
 	cleanups.push(() => {
 		signals.emit("SIGTERM");
 		return exited;
 	});
-	return { exited, mark, signals, stderr: () => stderr };
+	return { exited, mark, logged, signals, stderr: () => stderr };
 };
 
 const timeline = (dir: string): TimelineEvent[] => {
@@ -98,15 +112,17 @@ const portOf = (binding: PortBinding | undefined) => {
 	return binding.port;
 };
 
+/** Each event with its generation, in timeline order. */
+const steps = (events: readonly TimelineEvent[]) =>
+	events.map(({ event, generation }) => `${event}:${generation}`);
+
+/**
+ * The fake takes the real server lease at takeover and records leaseBusy if
+ * another generation still holds it: a SIGKILLed one too, which records no exit.
+ */
 const expectOneStoreHolder = (events: readonly TimelineEvent[]) => {
-	const holding = new Set<number>();
-	let most = 0;
-	for (const { event, pid } of events) {
-		if (event === "holds") holding.add(pid);
-		if (event === "exit") holding.delete(pid);
-		most = Math.max(most, holding.size);
-	}
-	expect(most).toBe(1);
+	expect(events.filter((e) => e.event === "leaseBusy")).toEqual([]);
+	expect(events.some((e) => e.event === "holds")).toBe(true);
 };
 
 /** Requests the port every 10ms until stopped, counting refused connections. */
@@ -129,9 +145,10 @@ const pollPort = (port: number) => {
 	};
 };
 
-const httpBody = (port: number) =>
+/** The answer to a GET; /replace and /stop also ask the Keeper for it. */
+const httpBody = (port: number, path = "/") =>
 	new Promise<string>((resolve, reject) => {
-		get({ host: "127.0.0.1", port, path: "/", agent: false }, (response) => {
+		get({ host: "127.0.0.1", port, path, agent: false }, (response) => {
 			let body = "";
 			response.on("data", (chunk: Buffer) => {
 				body += chunk.toString();
@@ -176,7 +193,7 @@ describe("Keeper", () => {
 		expect(held.text).toBe(`${pid}\n`);
 		// The build record names the generation's build and the Keeper, not the daemon.
 		expect(JSON.parse(readFileSync(`${socketPath}.build`, "utf8"))).toEqual({
-			buildId: "fake",
+			buildId: "fake-1",
 			pid: process.pid,
 		});
 		expect(held.at).toBeGreaterThanOrEqual(at);
@@ -219,16 +236,16 @@ describe("Keeper", () => {
 		expect(keeper.signals.listenerCount("SIGINT")).toBe(0);
 	});
 
-	it.each([
-		["Shutdown", { CONDUIT_FAKE_DAEMON_ASK: "stop" }, false, 0],
-		["restart", { CONDUIT_FAKE_DAEMON_ASK: "replace" }, true, 75],
-	] as const)("steps the daemon down on its ask for a %s", async (_, env, keepChildren, code) => {
+	it("steps the daemon down for good on its ask for a Shutdown, and exits 0", async () => {
 		const dir = configDir();
-		const keeper = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0", ...env });
+		const keeper = startKeeper(dir, {
+			CONDUIT_FAKE_DAEMON_PORT: "0",
+			CONDUIT_FAKE_DAEMON_ASK: "stop",
+		});
 
-		expect(await keeper.exited).toBe(code);
+		expect(await keeper.exited).toBe(0);
 		expect(timeline(dir).filter((e) => e.event === "stepDown")).toEqual([
-			expect.objectContaining({ keepChildren }),
+			expect.objectContaining({ keepChildren: false }),
 		]);
 	});
 
@@ -321,5 +338,273 @@ describe("Keeper", () => {
 			`Could not bind ${join(dir, "relay.sock")}`,
 		);
 		expect(timeline(dir)).toEqual([]);
+	});
+});
+
+// Each Replace below is asked for by the first generation once it listens. Every
+// test checks both invariants: the server lease never found busy, and no request
+// to the main port refused while a generation serves.
+describe("Replace", () => {
+	const replacing = async (env: Record<string, string>) => {
+		const dir = configDir();
+		const keeper = startKeeper(dir, {
+			CONDUIT_FAKE_DAEMON_PORT: "0",
+			CONDUIT_FAKE_DAEMON_ASK: "replace,",
+			...env,
+		});
+		const first = await keeper.mark("listening");
+		const main = portOf(first.endpoints?.["main"]);
+		return { dir, keeper, first, main, poller: pollPort(main) };
+	};
+
+	const expectNoRefusal = (polled: { answered: number; refused: number }) => {
+		expect(polled.refused).toBe(0);
+		expect(polled.answered).toBeGreaterThan(0);
+	};
+
+	const keptChildren = (dir: string) =>
+		timeline(dir)
+			.filter((e) => e.event === "stepDown")
+			.every((e) => e.keepChildren);
+
+	it("keeps the serving generation serving through Warm-up, then hands every endpoint over", async () => {
+		const { dir, keeper, first, main, poller } = await replacing({
+			CONDUIT_FAKE_DAEMON_WARM_MS: "0,500",
+		});
+		const socketPath = join(dir, "relay.sock");
+		await keeper.mark("warming", 2);
+		expect(await httpBody(main)).toBe(`${first.pid} ${main}`);
+		expect((await cliAnswer(socketPath)).text).toBe(`${first.pid}\n`);
+
+		const second = await keeper.mark("listening", 2);
+		expect(second.endpoints).toEqual({ main: { port: main } });
+		expect(await httpBody(main)).toBe(`${second.pid} ${main}`);
+		expect((await cliAnswer(socketPath)).text).toBe(`${second.pid}\n`);
+		expect(JSON.parse(readFileSync(`${socketPath}.build`, "utf8"))).toEqual({
+			buildId: "fake-2",
+			pid: process.pid,
+		});
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			"stepDown:1",
+			"exit:1",
+			"holds:2",
+			"listening:2",
+			"stepDown:2",
+			"exit:2",
+		]);
+		expect(keptChildren(dir)).toBe(true);
+		expectOneStoreHolder(events);
+	});
+
+	it.each([
+		[
+			"crashes",
+			{ CONDUIT_FAKE_DAEMON_WARM_MS: "0,crash" },
+			"exited during Warm-up",
+			["exit:2"],
+		],
+		[
+			"hangs",
+			{ CONDUIT_FAKE_DAEMON_WARM_MS: "0,60000", CONDUIT_WARM_UP_MS: "300" },
+			"did not warm up within 300ms, so it was killed",
+			[],
+		],
+	] as const)("leaves the serving generation serving when the next one %s in Warm-up", async (_, env, logged, candidateExit) => {
+		const { dir, keeper, first, main, poller } = await replacing(env);
+		await keeper.logged(logged);
+		expect(await httpBody(main)).toBe(`${first.pid} ${main}`);
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		// The candidate never held the store; a killed one records no exit.
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			...candidateExit,
+			"stepDown:1",
+			"exit:1",
+		]);
+		expectOneStoreHolder(events);
+	});
+
+	it("kills a generation that does not step down in time, and the next one takes over", async () => {
+		const { dir, keeper, first, main, poller } = await replacing({
+			CONDUIT_FAKE_DAEMON_STEP_DOWN_MS: "60000,0",
+			CONDUIT_STEP_DOWN_MS: "300",
+		});
+		const second = await keeper.mark("listening", 2);
+		expect(keeper.stderr()).toContain(
+			`Daemon Generation ${first.pid} did not step down within 300ms, so it was killed.`,
+		);
+		expect(await httpBody(main)).toBe(`${second.pid} ${main}`);
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			"stepDown:1",
+			"holds:2",
+			"listening:2",
+			"stepDown:2",
+			"exit:2",
+		]);
+		expectOneStoreHolder(events);
+	});
+
+	it("keeps the old port, with the error, when the next generation's port is busy", async () => {
+		const blocker = createServer((_, response) => response.end("blocker"));
+		await new Promise<void>((resolve) =>
+			blocker.listen(0, "127.0.0.1", resolve),
+		);
+		cleanups.push(() => blocker.close());
+		const address = blocker.address();
+		if (!address || typeof address === "string") throw new Error("no port");
+		const { dir, keeper, main, poller } = await replacing({
+			CONDUIT_FAKE_DAEMON_PORT: `0,${address.port}`,
+			CONDUIT_FAKE_DAEMON_ONBOARDING_PORT: `0,${address.port + 1}`,
+		});
+
+		const second = await keeper.mark("listening", 2);
+		// Onboarding stays on the port after main's, where setup URLs look.
+		expect(second.endpoints).toEqual({
+			main: {
+				port: main,
+				bindError: `port ${address.port} is already in use (127.0.0.1)`,
+			},
+			onboarding: { port: main + 1 },
+		});
+		expect(await httpBody(main)).toBe(`${second.pid} ${main}`);
+		expect(await httpBody(main + 1)).toBe(`${second.pid} ${main + 1}`);
+		expect(await httpBody(address.port)).toBe("blocker");
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		expectOneStoreHolder(timeline(dir));
+	});
+
+	it("runs the replaces asked for during one Replace as one more", async () => {
+		const { dir, keeper, first, main, poller } = await replacing({
+			CONDUIT_FAKE_DAEMON_WARM_MS: "0,500,0",
+		});
+		await keeper.mark("warming", 2);
+		const asked = await Promise.all(
+			[1, 2, 3].map(() => httpBody(main, "/replace")),
+		);
+		expect(asked).toEqual(Array(3).fill(`${first.pid} ${main}`));
+		const third = await keeper.mark("listening", 3);
+		expect(await httpBody(main)).toBe(`${third.pid} ${main}`);
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		// One candidate at a time: the third warms only once the second listens.
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			"stepDown:1",
+			"exit:1",
+			"holds:2",
+			"listening:2",
+			"warming:3",
+			"stepDown:2",
+			"exit:2",
+			"holds:3",
+			"listening:3",
+			"stepDown:3",
+			"exit:3",
+		]);
+		expect(keptChildren(dir)).toBe(true);
+		expectOneStoreHolder(events);
+	});
+
+	it.each([
+		[
+			"SIGTERM in Warm-up kills the candidate and steps the serving generation down",
+			{ CONDUIT_FAKE_DAEMON_WARM_MS: "0,60000" },
+			"warming",
+			["stepDown:1", "exit:1"],
+		],
+		[
+			"SIGTERM in the serving generation's step-down kills the candidate",
+			{ CONDUIT_FAKE_DAEMON_STEP_DOWN_MS: "1000,0" },
+			"stepDown",
+			["stepDown:1", "exit:1"],
+		],
+		[
+			"SIGTERM in Takeover steps the candidate down once it listens",
+			{ CONDUIT_FAKE_DAEMON_SERVE_MS: "0,1000" },
+			"holds",
+			[
+				"stepDown:1",
+				"exit:1",
+				"holds:2",
+				"stepDown:2",
+				"listening:2",
+				"exit:2",
+			],
+		],
+	] as const)("%s, keeping the children", async (_, env, during, after) => {
+		const { dir, keeper, poller } = await replacing(env);
+		await keeper.mark(during, during === "stepDown" ? 1 : 2);
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			...after,
+		]);
+		expect(keptChildren(dir)).toBe(true);
+		expectOneStoreHolder(events);
+	});
+
+	it("a Shutdown asked in Warm-up kills the candidate and stops for good", async () => {
+		const { dir, keeper, first, main, poller } = await replacing({
+			CONDUIT_FAKE_DAEMON_WARM_MS: "0,60000",
+		});
+		await keeper.mark("warming", 2);
+		expectNoRefusal(poller.stop());
+		expect(await httpBody(main, "/stop")).toBe(`${first.pid} ${main}`);
+
+		expect(await keeper.exited).toBe(0);
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			"stepDown:1",
+			"exit:1",
+		]);
+		expect(events.find((e) => e.event === "stepDown")).toMatchObject({
+			keepChildren: false,
+		});
+		expectOneStoreHolder(events);
 	});
 });

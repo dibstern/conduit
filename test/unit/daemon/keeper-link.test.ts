@@ -154,7 +154,7 @@ describe("fromKeeper", () => {
 		expect(channel.listenerCount("disconnect")).toBe(0);
 	});
 
-	it("steps down on the Keeper's word, keeps children when orphaned, and leaves signals to the Keeper", async () => {
+	it("steps down on the Keeper's word, keeps children and fails a waiting start when orphaned, and leaves signals to the Keeper", async () => {
 		const before = signalListeners();
 		const { channel, sent } = scriptedKeeper(0);
 		const linked = () => Layer.fresh(fromKeeper("/unused.sock", channel));
@@ -180,6 +180,16 @@ describe("fromKeeper", () => {
 			}).pipe(Effect.provide(linked())),
 		);
 		expect(orphaned).toEqual({ keepChildren: true });
+		// A start still waiting on its Keeper fails rather than waiting forever.
+		const silent = Object.assign(new EventEmitter(), { send: () => {} });
+		const waiting = await Effect.runPromiseExit(
+			Effect.gen(function* () {
+				const link = yield* KeeperLink;
+				queueMicrotask(() => silent.emit("disconnect"));
+				yield* link.takeOver;
+			}).pipe(Effect.provide(Layer.fresh(fromKeeper("/unused.sock", silent)))),
+		);
+		expect(Exit.isFailure(waiting)).toBe(true);
 		expect(signalListeners()).toEqual(before);
 	});
 });

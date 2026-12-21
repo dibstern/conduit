@@ -26,9 +26,12 @@ export type PortEndpoint = Exclude<KeeperEndpoint, "cli">;
 
 export type PortRequest = { readonly port: number; readonly host: string };
 
-/** The port an endpoint is really bound to, or why it could not be bound. */
+/**
+ * The port an endpoint is really bound to, or why it could not be bound. A
+ * Replace that can't move an endpoint keeps it on its old port, with the error.
+ */
 export type PortBinding =
-	| { readonly port: number }
+	| { readonly port: number; readonly bindError?: string }
 	| { readonly bindError: string };
 
 export type DaemonMessage =
@@ -51,17 +54,15 @@ export type KeeperMessage =
 
 /**
  * Where an endpoint binds, given the ports bound before it. Setup URLs look for
- * onboarding on the port after main's, so an ephemeral request takes that one.
+ * onboarding on the port after main's, so onboarding takes that one, also when
+ * main is ephemeral or kept its old port.
  */
 export const bindTarget = (
 	endpoint: PortEndpoint,
 	request: PortRequest,
 	bound: Partial<Record<PortEndpoint, PortBinding>>,
 ): PortRequest =>
-	endpoint === "onboarding" &&
-	request.port === 0 &&
-	bound.main &&
-	"port" in bound.main
+	endpoint === "onboarding" && bound.main && "port" in bound.main
 		? { ...request, port: bound.main.port + 1 }
 		: request;
 

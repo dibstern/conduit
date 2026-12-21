@@ -67,7 +67,10 @@ import {
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
 import { ProviderAdapters } from "../Services/provider-adapters.js";
-import { type DaemonLiveOptions, makeDaemonLive } from "./daemon-layers.js";
+import {
+	type DaemonLiveOptions,
+	makeDaemonGenerationLive,
+} from "./daemon-layers.js";
 
 export { OpenCodeUnavailableError };
 
@@ -228,15 +231,23 @@ export async function startForegroundDaemon(
 		process.env,
 		options.claudeConfigDir,
 	);
-	const loaded = loadDaemonConfigStartupResult(configDir);
-	if (Result.isFailure(loaded) && loaded.failure._tag !== "NotFound") {
-		throw loaded.failure;
-	}
-	const persisted = Result.isSuccess(loaded) ? loaded.success.config : null;
-	const initialConfig = buildInitialRuntimeConfig(options, persisted);
+	const readConfig = () => {
+		const loaded = loadDaemonConfigStartupResult(configDir);
+		if (Result.isFailure(loaded) && loaded.failure._tag !== "NotFound") {
+			throw loaded.failure;
+		}
+		const persisted = Result.isSuccess(loaded) ? loaded.success.config : null;
+		return {
+			initialConfig: buildInitialRuntimeConfig(options, persisted),
+			persistedConfig: persisted ?? defaultDaemonConfig(),
+			persistedConfigNeedsMigration:
+				Result.isFailure(loaded) || loaded.success.needsMigration,
+		};
+	};
+	// Read now too, so a config that can't load fails Warm-up, not Takeover.
+	const config = readConfig();
 	const socketPath = options.socketPath ?? join(configDir, "relay.sock");
 	mkdirSync(configDir, { recursive: true });
-	setLogFile(join(configDir, "daemon.log"));
 
 	let runtime: ManagedRuntime.ManagedRuntime<
 		ForegroundRuntimeRequirements,
@@ -299,7 +310,8 @@ export async function startForegroundDaemon(
 		configDir,
 		socketPath,
 		staticDir: options.staticDir ?? resolveDefaultStaticDir(),
-		initialConfig,
+		...config,
+		readConfig,
 		...(options.opencodeUrl !== undefined && {
 			defaultOpencodeUrl: options.opencodeUrl,
 		}),
@@ -307,9 +319,6 @@ export async function startForegroundDaemon(
 		...(options.smartDefaultUrl !== undefined && {
 			smartDefaultUrl: options.smartDefaultUrl,
 		}),
-		persistedConfig: persisted ?? defaultDaemonConfig(),
-		persistedConfigNeedsMigration:
-			Result.isFailure(loaded) || loaded.success.needsMigration,
 	};
 
 	// A native file lock excludes concurrent owners even across a stale RPC socket.
@@ -326,6 +335,8 @@ export async function startForegroundDaemon(
 					);
 					try {
 						lease.exec("BEGIN IMMEDIATE");
+						// Only the lease holder writes daemon.log: two writers would each rotate it.
+						setLogFile(join(configDir, "daemon.log"));
 						return lease;
 					} catch (cause) {
 						lease.close();
@@ -370,7 +381,7 @@ export async function startForegroundDaemon(
 		),
 	);
 	runtime = ManagedRuntime.make(
-		makeDaemonLive({
+		makeDaemonGenerationLive({
 			...liveOptions,
 			serverLease,
 			keeperLink: keeperLink(socketPath),
