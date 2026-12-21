@@ -47,7 +47,7 @@ Each must fail. If one passes, the model no longer reaches that code path: fix t
 
 ## Coverage record
 
-Sync commit: **943eeaa8d**. Move it forward only after you have confirmed the model still describes the code at the new commit: re-read each row below and rerun `check.sh --breaks`.
+Sync commit: **64731b8cc**. Move it forward only after you have confirmed the model still describes the code at the new commit: re-read each row below and rerun `check.sh --breaks`.
 
 Covered files: `src/lib/frontend/stores/turn.svelte.ts`, `src/lib/frontend/transport/session-subscription.svelte.ts`, `src/lib/domain/project-services/Services/session-inbox.ts`, `src/lib/persistence/effect/projectors-effect.ts`, `src/lib/provider/project-event-sink.ts`, `src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts`, `src/lib/session/session-retries.ts`, `src/lib/provider/session-run-settlement.ts`, `src/lib/domain/project-services/Services/session-status-poller.ts`, `src/lib/domain/project-services/Layers/status-poller-layer.ts`, `src/lib/domain/daemon/Services/session-rows.ts`, `src/lib/domain/daemon/Services/session-activity.ts`, `src/lib/session/session-activity-view.ts`, `src/lib/session-busy.ts`.
 
