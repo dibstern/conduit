@@ -302,7 +302,8 @@ export async function createReplayHarness(
 
 	const appPort = project.port;
 	// Daemon startup makes no OpenCode requests, so create the replay session
-	// explicitly. For OpenCode this replays the recording's POST /session.
+	// explicitly. It stays Untitled: OpenCode's native session, and the
+	// recording's POST /session, wait for the first turn.
 	const sessionId = await createSession(
 		appPort,
 		claudeReplayer ? "claude" : "opencode",

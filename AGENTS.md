@@ -106,7 +106,7 @@ In Claude Code, create worktrees only with `EnterWorktree` or the Agent tool's `
       `curl -s -u "opencode:$OPENCODE_SERVER_PASSWORD" "$OPENCODE_URL/<DESIRED-PATH>" 2>&1 | python3 -m json.tool`.
     - Claude: use Claude Agent SDK logs/events and conduit's persisted event stream; there usually is no separate
       localhost provider endpoint to curl.
-- Check the daemon logs in `~/.config/conduit/daemon.log` for errors or unexpected behavior. The per-project durable event store lives at `<configDir>/projects/<slug>/events.db`.
+- Check the daemon logs in `~/.config/conduit/daemon.log` for errors or unexpected behavior. Every project's durable events live in the one daemon store at `<configDir>/events.db`.
 - You can use `playwright-cli console` (see the playwright-cli skill) to inspect the console logs to help debug the frontend.
 - Don't remove temporary debug logging until you're confident you've fixed the issue.
 
@@ -303,4 +303,4 @@ Every session claims as the same user, so the assignee can't tell sessions apart
 bd update <id> --claim ${CONDUIT_SESSION_ID:+--set-metadata=conduit_session=$CONDUIT_SESSION_ID}
 ```
 
-`bd show <id> --long` then answers "which session is working on this?", and `bd list --metadata-field conduit_session=<session id>` answers the reverse. The session's title is one indexed lookup: `sqlite3 -readonly ~/.config/conduit/projects/<slug>/events.db "select title, status from sessions where id='<session id>'"`.
+`bd show <id> --long` then answers "which session is working on this?", and `bd list --metadata-field conduit_session=<session id>` answers the reverse. The session's title is one indexed lookup: `sqlite3 -readonly ~/.config/conduit/events.db "select title from sessions where id='<session id>'"`.
