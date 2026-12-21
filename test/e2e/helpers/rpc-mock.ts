@@ -513,13 +513,15 @@ export class RpcMockControl {
 		this.sendChunk("SubscribeAlerts", [alert]);
 	}
 
-	/** Persist and publish a draft as another tab's SyncInputDraft would. */
+	/** Persist and publish a draft as another tab's SyncInputDraft would, or, with
+	 *  `restored`, as the server does when it returns a message to the composer. */
 	sendInputDraft(
 		key: DraftKey | string,
 		draft: {
 			readonly text: string;
 			readonly from?: string;
 			readonly projectId?: string;
+			readonly restored?: string;
 		},
 	): void {
 		const typedKey = typeof key === "string" ? { session: key } : key;
@@ -542,6 +544,7 @@ export class RpcMockControl {
 		this.publishInputDraft(id, {
 			...stored,
 			...(draft.from !== undefined && { from: draft.from }),
+			...(draft.restored !== undefined && { restored: draft.restored }),
 		});
 	}
 
@@ -552,6 +555,7 @@ export class RpcMockControl {
 			readonly from?: string;
 			readonly projectId?: string;
 			readonly launchError?: string;
+			readonly restored?: string;
 		},
 	): void {
 		if (this.hasStream("SubscribeInputDraft", id))

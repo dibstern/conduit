@@ -41,6 +41,14 @@ Scenario: recover a failed file-only send without losing attachments
   Then the composer retries both files with their original bytes and names
   And the composer file chips are cleared
 
+Scenario: an attachment-only message returned mid-edit leaves the typed text as it is
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the daemon has not yet saved the composer's edits
+  When I type Keep this text into the composer
+  And the daemon returns an attachment-only message to the composer
+  Then the composer still reads Keep this text
+
 Scenario: remove a file before sending
   Given the conduit app is served with the connected mockup
   And a session already exists on the Claude harness

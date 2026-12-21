@@ -16,6 +16,47 @@ const files = [
 
 export const composerFilesHandlers: StepHandler[] = [
 	{
+		name: "hold composer draft saves",
+		match: /^the daemon has not yet saved the composer's edits$/,
+		run: ({ world }) => {
+			requireRpcControl(world.page).setStubs({
+				SyncInputDraft: () => new Promise<never>(() => {}),
+			});
+		},
+	},
+	{
+		name: "return an attachment-only message to the composer",
+		match: /^the daemon returns an attachment-only message to the composer$/,
+		run: async ({ world }) => {
+			const session = new URL(world.page.url()).pathname.split("/")[2];
+			if (!session) throw new Error("No session is open");
+			const control = requireRpcControl(world.page);
+			const [file] = files;
+			if (!file) throw new Error("No attachment fixture");
+			control.addDraftAttachment(
+				{ session },
+				"returned-file",
+				file.name,
+				file.mimeType,
+				`data:${file.mimeType};base64,${file.buffer.toString("base64")}`,
+			);
+			// The server never saw the edit, so its text is still empty; the message had none.
+			control.sendInputDraft({ session }, { text: "", restored: "" });
+			await expect(
+				world.page
+					.getByTestId("file-attachment-chip")
+					.filter({ hasText: file.name }),
+			).toBeVisible();
+		},
+	},
+	{
+		name: "assert composer text",
+		match: /^the composer still reads (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.locator("#input")).toHaveValue(match[1] ?? "");
+		},
+	},
+	{
 		name: "fail the first file-only submission",
 		match: /^the next composer submission fails$/,
 		run: async ({ world }) => {

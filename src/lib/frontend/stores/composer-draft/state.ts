@@ -606,9 +606,8 @@ export function step(
 			) {
 				next = {
 					...state,
-					text: state.text
-						? `${event.restored}\n\n${state.text}`
-						: event.restored,
+					// An attachment-only message restores no text, so the edit stays as typed.
+					text: [event.restored, state.text].filter(Boolean).join("\n\n"),
 					acked: incoming,
 					pending: true,
 					throttled: true,

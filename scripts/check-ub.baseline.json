@@ -569,7 +569,7 @@
 		},
 		"src/lib/frontend/stores/composer-draft/state.ts": {
 			"lib.frontend.stores.composer-draft.state.clear": 7,
-			"lib.frontend.stores.composer-draft.state.step": 242
+			"lib.frontend.stores.composer-draft.state.step": 241
 		},
 		"src/lib/frontend/stores/composer-preferences.svelte.ts": {
 			"lib.frontend.stores.composer-preferences.svelte.readPreferences": 14
