@@ -68,6 +68,12 @@ anchor delete-only src/lib/provider/project-event-sink.ts "deps.pendingInteracti
 anchor delete-only src/lib/domain/project-services/Services/pending-interaction-service.ts "Deferred.succeed(handle.waiter, response)"
 anchor runner-late-answer src/lib/provider/runner/runner-sink-bindings.ts "binding.permissions.has(requestId)"
 anchor finding-F1 src/lib/persistence/effect/projectors-effect.ts "WHERE id = \${event.data.id} AND session_id = \${event.sessionId} AND type = 'permission'"
+# F1 also needs the resolve UPDATE to lack a status guard; the anchor above survives one appended to its line.
+if grep -F -A3 "SET status = 'resolved', decision = \${event.data.decision}" \
+	"$root/src/lib/persistence/effect/projectors-effect.ts" | grep -q "status = 'pending'"; then
+	echo "ANCHOR GONE [finding-F1] projectors-effect.ts: the permission.resolved UPDATE now checks status = 'pending'"
+	fail=1
+fi
 if [ "$fail" = 1 ]; then
 	echo "A guard or finding anchor is gone. Read the diff at that spot, then run: check.sh break NAME"
 	echo "for the bracketed name (or update the model and this list if the change is intended)."
