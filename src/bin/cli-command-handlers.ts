@@ -15,7 +15,6 @@ import type { SendRPC } from "../lib/daemon/daemon-rpc-client.js";
 import { ENV } from "../lib/env.js";
 import { formatErrorDetail } from "../lib/errors.js";
 import { KEEPER_DAEMON_ENV } from "../lib/keeper/protocol.js";
-import { serverExitCode } from "../lib/server/build-update.js";
 import type { CLIOptions } from "./cli-core.js";
 import {
 	DEFAULT_PORT,
@@ -127,7 +126,9 @@ export async function handleServe(
 		stdout.write("  Ready.\n\n");
 		await onReady?.();
 
-		exit(serverExitCode(await daemon.stopped));
+		// Exit codes belong to the Keeper; a stepped-down daemon has none to report.
+		await daemon.stopped;
+		exit(0);
 	} catch (err) {
 		stderr.write(`Server failed: ${formatErrorDetail(err)}\n`);
 		exit(1);

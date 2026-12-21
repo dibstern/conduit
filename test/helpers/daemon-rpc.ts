@@ -1,11 +1,10 @@
 import { join } from "node:path";
-import { Deferred, Effect, Layer, Ref } from "effect";
+import { Effect, Layer, Ref } from "effect";
 import type { AccountsState } from "../../src/lib/account-directory.js";
 import { AccountPictureNone } from "../../src/lib/domain/daemon/Layers/account-picture-layer.js";
 import { makeAccountResourceScopesLive } from "../../src/lib/domain/daemon/Layers/account-resource-scopes-layer.js";
 import { CategorySetLive } from "../../src/lib/domain/daemon/Layers/category-set-layer.js";
 import { DaemonConfigFileLive } from "../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
-import { ShutdownSignalTag } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonWsRpcHandlersLive } from "../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import {
@@ -21,7 +20,6 @@ import {
 	tailscaleServePrepare,
 } from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { UserAvatarLive } from "../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
-
 import { DaemonConfigFile } from "../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonHandleLive } from "../../src/lib/domain/daemon/Services/daemon-handle.js";
 import { DaemonLifecycleContextLive } from "../../src/lib/domain/daemon/Services/daemon-lifecycle-context.js";
@@ -30,7 +28,6 @@ import {
 	type DaemonSettings,
 	makeDaemonConfigFromOptions,
 } from "../../src/lib/domain/daemon/Services/daemon-settings.js";
-
 import {
 	type DaemonInstanceConfig,
 	type DaemonState,
@@ -38,6 +35,7 @@ import {
 } from "../../src/lib/domain/daemon/Services/daemon-state.js";
 import { InstanceHealthCheckLive } from "../../src/lib/domain/daemon/Services/instance-health-service.js";
 import { makeInstanceManagerStateLive } from "../../src/lib/domain/daemon/Services/instance-manager-service.js";
+import { selfListen } from "../../src/lib/domain/daemon/Services/keeper-link.js";
 import {
 	McpAccess,
 	makeMcpAccess,
@@ -200,7 +198,7 @@ export const makeDaemonRpcTestLayer = (
 			socketPath: "/tmp/daemon-rpc-fixture/relay.sock",
 		} satisfies Partial<DaemonState>),
 		DaemonLifecycleContextLive("/tmp/daemon-rpc-fixture/relay.sock"),
-		Layer.effect(ShutdownSignalTag, Deferred.make<"restart" | "stop">()),
+		selfListen("/tmp/daemon-rpc-fixture/relay.sock"),
 		makeInstanceManagerStateLive(undefined, options.instances ?? [], {
 			...(options.accountsState !== undefined && {
 				accountsState: options.accountsState,

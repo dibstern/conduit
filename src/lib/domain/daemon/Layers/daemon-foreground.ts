@@ -48,12 +48,15 @@ import {
 import { resolveDefaultStaticDir } from "../Services/daemon-static-dir.js";
 import {
 	type InstanceConfigWriteLockTag,
-	type InstanceManagerState,
-	InstanceManagerStateTag,
+	type InstanceManagerStateTag,
 	persistInstanceState,
-	requestManagedOpenCodeShutdown,
 } from "../Services/instance-manager-service.js";
-import { type KeeperLink, selfListen } from "../Services/keeper-link.js";
+import {
+	childrenOutlive,
+	KeeperLink,
+	ShutdownSignalTag,
+	selfListen,
+} from "../Services/keeper-link.js";
 import { OpenCodeUnavailableError } from "../Services/opencode-smart-default.js";
 import {
 	normalizeProjectDirectory,
@@ -64,11 +67,7 @@ import {
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
 import { ProviderAdapters } from "../Services/provider-adapters.js";
-import {
-	type DaemonLiveOptions,
-	makeDaemonLive,
-	ShutdownSignalTag,
-} from "./daemon-layers.js";
+import { type DaemonLiveOptions, makeDaemonLive } from "./daemon-layers.js";
 
 export { OpenCodeUnavailableError };
 
@@ -91,8 +90,8 @@ export interface ForegroundDaemonHandle {
 	getInstances(): Promise<ReadonlyArray<Readonly<OpenCodeInstance>>>;
 	removeProject(slug: string): Promise<void>;
 	stop(): Promise<void>;
-	/** Settles after teardown with the effective mode; a full stop overrides a concurrent restart. */
-	readonly stopped: Promise<"restart" | "stop">;
+	/** Settles once the daemon has stepped down. */
+	readonly stopped: Promise<void>;
 }
 
 class ForegroundRuntimeUnavailableError extends Error {
@@ -208,6 +207,7 @@ type ForegroundRuntimeRequirements =
 	| AccountDirectory
 	| DaemonConfigFile
 	| ProjectServices
+	| KeeperLink
 	| ShutdownSignalTag
 	| ProviderAdapters
 	| DaemonOrchestration
@@ -216,7 +216,9 @@ type ForegroundRuntimeRequirements =
 export async function startForegroundDaemon(
 	options: DaemonOptions,
 	/** Under a Keeper, fromKeeper; an in-process daemon listens for itself. */
-	keeperLink: (socketPath: string) => Layer.Layer<KeeperLink> = selfListen,
+	keeperLink: (
+		socketPath: string,
+	) => Layer.Layer<KeeperLink | ShutdownSignalTag> = selfListen,
 ): Promise<ForegroundDaemonHandle> {
 	if (options.logLevel) setLogLevel(options.logLevel);
 	if (options.logFormat) setLogFormat(options.logFormat);
@@ -244,22 +246,12 @@ export async function startForegroundDaemon(
 	let startupStatus: DaemonStatus;
 	let onboardingPort: number | null = null;
 	let stopped = false;
-	let stopInFlight: Promise<void> | null = null;
-	let shutdownMode: "restart" | "stop" = "restart";
-	let instanceState: Ref.Ref<InstanceManagerState> | undefined;
 	let projectState: Ref.Ref<ProjectRegistryState> | undefined;
-	const fullStopRequested = Effect.suspend(() =>
-		instanceState === undefined
-			? Effect.succeed(shutdownMode === "stop")
-			: Ref.get(instanceState).pipe(
-					Effect.map((state) => state.stopManagedProcesses === true),
-				),
-	);
 	let settleStopped!: {
-		resolve: (mode: "restart" | "stop") => void;
+		resolve: () => void;
 		reject: (error: unknown) => void;
 	};
-	const stopSettled = new Promise<"restart" | "stop">((resolve, reject) => {
+	const stopSettled = new Promise<void>((resolve, reject) => {
 		settleStopped = { resolve, reject };
 	});
 	// A failed stop is reported through `stopped`; don't also surface it as an unhandled rejection.
@@ -279,49 +271,27 @@ export async function startForegroundDaemon(
 		return runRuntimeEffect(current.runtime, effect(current.handle));
 	};
 
-	const teardown = async (mode: "restart" | "stop") => {
-		if (stopInFlight != null) return stopInFlight;
-		const currentRuntime = runtime;
-		if (currentRuntime == null || stopped) return;
+	// Step-down: the one path that stops the daemon, run once the request is decided.
+	const stepDown = async (current: NonNullable<typeof runtime>) => {
 		stopped = true;
-		stopInFlight = (async () => {
-			shutdownMode = mode;
-			// The Deferred wakes shutdown once; a committed full stop remains authoritative.
-			if (await runRuntimeEffect(currentRuntime, fullStopRequested)) {
-				shutdownMode = "stop";
-			}
-			try {
-				if (shutdownMode === "stop") {
-					await runRuntimeEffect(
-						currentRuntime,
-						requestManagedOpenCodeShutdown,
-					);
-				}
-				await runRuntimeEffect(
-					currentRuntime,
-					Effect.gen(function* () {
-						const settings = yield* DaemonSettings;
-						yield* settings.update((config) => ({
-							...config,
-							shuttingDown: true,
-						}));
-					}),
-				).catch((error: unknown) => {
-					throw new ForegroundDaemonStopError(error);
-				});
-			} finally {
-				await currentRuntime.dispose();
-				runtime = null;
-				handle = null;
-			}
-		})().finally(() => {
-			stopInFlight = null;
-		});
-		stopInFlight.then(
-			() => settleStopped.resolve(shutdownMode),
-			settleStopped.reject,
-		);
-		return stopInFlight;
+		try {
+			await runRuntimeEffect(
+				current,
+				Effect.gen(function* () {
+					const settings = yield* DaemonSettings;
+					yield* settings.update((config) => ({
+						...config,
+						shuttingDown: true,
+					}));
+				}),
+			).catch((error: unknown) => {
+				throw new ForegroundDaemonStopError(error);
+			});
+		} finally {
+			await current.dispose();
+			runtime = null;
+			handle = null;
+		}
 	};
 
 	const liveOptions: DaemonLiveOptions = {
@@ -378,7 +348,7 @@ export async function startForegroundDaemon(
 			}),
 			(lease) =>
 				Effect.gen(function* () {
-					if (yield* fullStopRequested) {
+					if (!(yield* childrenOutlive)) {
 						// Read intent after request and project scopes have drained.
 						const registered = projectState
 							? Array.from(HashMap.values(yield* Ref.get(projectState)))
@@ -408,7 +378,6 @@ export async function startForegroundDaemon(
 	);
 	try {
 		handle = await runRuntimeEffect(runtime, DaemonHandleTag);
-		instanceState = await runRuntimeEffect(runtime, InstanceManagerStateTag);
 		projectState = await runRuntimeEffect(runtime, ProjectRegistryTag);
 		await runRuntimeEffect(
 			runtime,
@@ -466,12 +435,11 @@ export async function startForegroundDaemon(
 		handle = null;
 		throw error;
 	}
-	// Signals preserve durable children; explicit RPC shutdown performs a full stop.
-	runRuntimeEffect(runtime, Effect.flatMap(ShutdownSignalTag, Deferred.await))
-		.then((mode) => teardown(mode))
-		.catch(() => {
-			// Runtime disposed before a signal arrived, or stop failed (reported via `stopped`).
-		});
+	// A signal, a closed Keeper channel and a Shutdown all decide this one request.
+	const serving = runtime;
+	runRuntimeEffect(serving, Effect.flatMap(ShutdownSignalTag, Deferred.await))
+		.then(() => stepDown(serving))
+		.then(settleStopped.resolve, settleStopped.reject);
 
 	return {
 		get port() {
@@ -507,7 +475,16 @@ export async function startForegroundDaemon(
 		getProjects: () => runHandleEffect((h) => h.getProjects()),
 		getInstances: () => runHandleEffect((h) => h.getInstances()),
 		removeProject: (slug) => runHandleEffect((h) => h.removeProject(slug)),
-		stop: () => teardown("stop"),
+		// A stop asks as `conduit stop` does, so a Keeper decides it.
+		stop: async () => {
+			if (!stopped) {
+				await runRuntimeEffect(
+					requireRuntime().runtime,
+					Effect.flatMap(KeeperLink, (link) => link.ask("stop")),
+				);
+			}
+			return stopSettled;
+		},
 		stopped: stopSettled,
 	};
 }

@@ -13,11 +13,13 @@ import {
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Exit, Layer, Scope } from "effect";
+import { Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+	childrenOutlive,
 	fromKeeper,
 	KeeperLink,
+	ShutdownSignalTag,
 	selfListen,
 } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import type {
@@ -74,6 +76,13 @@ const received = (client: NetSocket, request = "") =>
 		client.on("close", () => resolve(text));
 		client.end(request);
 	});
+
+/** This process's SIGINT, SIGTERM and SIGHUP listener counts. */
+const signalListeners = (): [number, number, number] => [
+	process.listenerCount("SIGINT"),
+	process.listenerCount("SIGTERM"),
+	process.listenerCount("SIGHUP"),
+];
 
 describe("fromKeeper", () => {
 	it("takes over, serves and answers on the Keeper's word, and drops what nothing serves", async () => {
@@ -144,6 +153,35 @@ describe("fromKeeper", () => {
 		expect(channel.listenerCount("message")).toBe(0);
 		expect(channel.listenerCount("disconnect")).toBe(0);
 	});
+
+	it("steps down on the Keeper's word, keeps children when orphaned, and leaves signals to the Keeper", async () => {
+		const before = signalListeners();
+		const { channel, sent } = scriptedKeeper(0);
+		const linked = () => Layer.fresh(fromKeeper("/unused.sock", channel));
+		const stopped = await Effect.runPromise(
+			Effect.gen(function* () {
+				expect(signalListeners()).toEqual(before.map((count) => count + 1));
+				process.emit("SIGTERM");
+				const request = yield* ShutdownSignalTag;
+				expect(yield* Deferred.isDone(request)).toBe(false);
+				yield* (yield* KeeperLink).ask("stop");
+				expect(sent).toContainEqual({ keeper: "ask", ask: "stop" });
+				channel.emit("message", { keeper: "stepDown", keepChildren: false });
+				// The first request decides; the channel closing after it changes nothing.
+				channel.emit("disconnect");
+				return yield* childrenOutlive;
+			}).pipe(Effect.provide(linked())),
+		);
+		expect(stopped).toBe(false);
+		const orphaned = await Effect.runPromise(
+			Effect.gen(function* () {
+				channel.emit("disconnect");
+				return yield* Deferred.await(yield* ShutdownSignalTag);
+			}).pipe(Effect.provide(linked())),
+		);
+		expect(orphaned).toEqual({ keepChildren: true });
+		expect(signalListeners()).toEqual(before);
+	});
 });
 
 describe("selfListen", () => {
@@ -175,5 +213,35 @@ describe("selfListen", () => {
 		} finally {
 			await rm(directory, { recursive: true, force: true });
 		}
+	});
+
+	it("steps down keeping children on SIGINT or SIGTERM, and answers its own asks", async () => {
+		const [sigint, sigterm, sighup] = signalListeners();
+		const decided = (act: Effect.Effect<unknown, never, KeeperLink>) =>
+			Effect.runPromise(
+				Effect.gen(function* () {
+					yield* act;
+					return yield* Deferred.await(yield* ShutdownSignalTag);
+				}).pipe(Effect.provide(selfListen("/unused.sock"))),
+			);
+		const ask = (request: "replace" | "stop") =>
+			Effect.flatMap(KeeperLink, (link) => link.ask(request));
+		const signal = (name: NodeJS.Signals) =>
+			Effect.sync(() => process.emit(name));
+
+		expect(
+			await decided(
+				Effect.sync(() => {
+					expect(signalListeners()).toEqual([sigint + 1, sigterm + 1, sighup]);
+				}).pipe(Effect.andThen(signal("SIGINT"))),
+			),
+		).toEqual({ keepChildren: true });
+		expect(await decided(signal("SIGTERM"))).toEqual({ keepChildren: true });
+		expect(await decided(ask("replace"))).toEqual({ keepChildren: true });
+		// A stop asked first stays a stop when a signal follows.
+		expect(
+			await decided(ask("stop").pipe(Effect.andThen(signal("SIGTERM")))),
+		).toEqual({ keepChildren: false });
+		expect(signalListeners()).toEqual([sigint, sigterm, sighup]);
 	});
 });

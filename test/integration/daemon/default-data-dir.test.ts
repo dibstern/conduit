@@ -210,7 +210,7 @@ Object.assign(ClaudeDriver, { create: deps => create({ ...deps,
 					if (child.exitCode === null && child.signalCode === null) {
 						child.kill("SIGTERM");
 						try {
-							await vi.waitFor(() => expect(child?.exitCode).toBe(0), {
+							await vi.waitFor(() => expect(child?.exitCode).toBe(75), {
 								timeout: 5000,
 							});
 						} finally {
@@ -219,7 +219,7 @@ Object.assign(ClaudeDriver, { create: deps => create({ ...deps,
 							await exited;
 						}
 					}
-					expect(child.exitCode, output).toBe(0);
+					expect(child.exitCode, output).toBe(75);
 				}
 				cleanupPassed = true;
 			} finally {

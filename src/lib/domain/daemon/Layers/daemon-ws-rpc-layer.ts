@@ -121,10 +121,10 @@ import {
 	type InstanceManagerStateTag,
 	type PollerFibersTag,
 	removeInstance,
-	requestManagedOpenCodeShutdown,
 	startHealthPoller,
 	updateInstance,
 } from "../Services/instance-manager-service.js";
+import { KeeperLink, ShutdownSignalTag } from "../Services/keeper-link.js";
 import { McpAccess, type McpAccessError } from "../Services/mcp-access.js";
 import {
 	isSurfacingLoopback,
@@ -219,6 +219,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const bus = yield* DaemonEventBusTag;
 		const watcher = yield* PortWatcher;
 		const handle = yield* DaemonHandleTag;
+		const link = yield* KeeperLink;
+		const stepDown = yield* ShutdownSignalTag;
 		const openCodeInstances = yield* OpenCodeInstancesTag;
 		const projects = yield* ProjectServices;
 		const usage = yield* Usage;
@@ -874,16 +876,18 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							(error) => new WsRpcError({ message: error.message }),
 						),
 					),
+			// Answered once the step-down request is decided: a signal that came
+			// first keeps the children, and the server restarts.
 			Shutdown: () =>
-				run(
-					Effect.gen(function* () {
-						yield* requestManagedOpenCodeShutdown;
-						yield* settings.update((config) => ({
-							...config,
-							shuttingDown: true,
-						}));
-						return { ok: true as const };
-					}),
+				link.ask("stop").pipe(
+					Effect.andThen(Deferred.await(stepDown)),
+					Effect.flatMap(({ keepChildren }) =>
+						keepChildren
+							? new WsRpcError({
+									message: "The server is restarting, not stopping.",
+								})
+							: Effect.succeed({ ok: true as const }),
+					),
 				),
 			SetAgent: (request) =>
 				run(
@@ -896,15 +900,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}),
 				),
 			RestartWithConfig: () =>
-				run(
-					Effect.gen(function* () {
-						yield* settings.update((config) => ({
-							...config,
-							shuttingDown: true,
-						}));
-						return { ok: true as const };
-					}),
-				),
+				link.ask("replace").pipe(Effect.as({ ok: true as const })),
 			GetInstances: () =>
 				run(
 					discoverInstances.pipe(

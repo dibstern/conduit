@@ -6,10 +6,14 @@
 // also marked to the test, through the Keeper's relay.
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 
 const configDir = process.env.CONDUIT_CONFIG_DIR;
 if (!configDir) throw new Error("Fake daemon requires CONDUIT_CONFIG_DIR");
+// The test sees this connection close when the daemon dies, however it dies.
+const lifeline = process.env.CONDUIT_FAKE_DAEMON_LIFELINE;
+if (lifeline) createConnection(lifeline);
 const record = (event, detail = {}) => {
 	const entry = { at: Date.now(), pid: process.pid, event, ...detail };
 	appendFileSync(
@@ -44,19 +48,29 @@ process.on("message", (message, socket) => {
 		// Like the real daemon, a port it could not get fails its start.
 		if (Object.values(message.endpoints).some((b) => b.bindError))
 			process.exit(1);
+		// A Shutdown or a restart is asked of the Keeper, as the real daemon does.
+		const ask = process.env.CONDUIT_FAKE_DAEMON_ASK;
+		if (ask) process.send({ keeper: "ask", ask });
 	} else if (message?.keeper === "connection") {
 		// A probe may hang up before its answer is written.
 		socket.on("error", () => socket.destroy());
 		if (message.endpoint === "cli") socket.end(`${process.pid}\n`);
 		else http.emit("connection", socket);
+	} else if (message?.keeper === "stepDown") {
+		process.send({
+			mark: record("stepDown", { keepChildren: message.keepChildren }),
+		});
+		setTimeout(
+			() => process.exit(0),
+			Number(process.env.CONDUIT_FAKE_DAEMON_STEP_DOWN_MS ?? 0),
+		);
 	}
 });
-// The interim daemon keeps its own signal handling: SIGTERM restarts.
-process.on("SIGTERM", () => {
-	record("sigterm");
-	process.exit(75);
-});
-process.on("SIGINT", () => record("sigint"));
+// Like the real daemon, it stops only when its Keeper says so.
+for (const signal of ["SIGINT", "SIGTERM"])
+	process.on(signal, () =>
+		process.send({ mark: record(signal.toLowerCase()) }),
+	);
 process.on("exit", (code) => record("exit", { code }));
 process.send({ mark: record("warming") });
 setTimeout(

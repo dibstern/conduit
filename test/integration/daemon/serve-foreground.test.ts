@@ -221,10 +221,10 @@ describe("foreground conduit serve", () => {
 				{
 					ticket: "conduit-test-85kb.16",
 					dist: DIST,
-					expectedScenarios: 19,
+					expectedScenarios: 20,
 					passed:
-						scenarios.length === 19 &&
-						cleanup.length === 19 &&
+						scenarios.length === 20 &&
+						cleanup.length === 20 &&
 						cleanup.every((entry) => entry["passed"] && entry["verified"]),
 					scenarios,
 					cleanup,
@@ -269,7 +269,7 @@ describe("foreground conduit serve", () => {
 		noPidArtifacts();
 
 		await harness.signal(signal);
-		expect(initial.exitCode).toBe(0);
+		expect(initial.exitCode).toBe(75);
 		expect(initial.signal).toBeNull();
 		expect(alive(initial.pid)).toBe(false);
 		for (const pid of [
@@ -338,6 +338,50 @@ describe("foreground conduit serve", () => {
 		});
 	}, 60_000);
 
+	it("steps the daemon down keeping its runner when the Keeper is killed", async () => {
+		harness = await ProcessHarness.start({
+			dist: DIST,
+			foregroundCli: true,
+			restartProof: true,
+		});
+		const keeper = harness.generations[0];
+		if (!keeper) throw new Error("Initial server generation missing");
+		pids.add(keeper.pid);
+		const browser = await harness.connect();
+		const sessionId = await browser.createSession("keeper-killed");
+		await browser.send(sessionId, "before-kill");
+		const runner = harness.marks.find((mark) => mark.kind === "runner-started");
+		if (runner?.kind !== "runner-started")
+			throw new Error("Claude runner identity missing");
+		pids.add(runner.pid);
+		const daemons = execFileSync("pgrep", ["-P", String(keeper.pid)], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number);
+		for (const pid of daemons) pids.add(pid);
+		expect(daemons).toHaveLength(1);
+
+		process.kill(keeper.pid, "SIGKILL");
+		await harness.waitForExit();
+		// The daemon holds the server lease until it has stepped down.
+		const lease = new Database(join(harness.configDir, "server.lock.sqlite"), {
+			timeout: 15_000,
+		});
+		lease.exec("BEGIN IMMEDIATE");
+		lease.close();
+		expect(alive(runner.pid)).toBe(true);
+
+		await harness.restart();
+		const reconnected = await harness.connect(sessionId);
+		expect(
+			(await reconnected.send(sessionId, "after-kill")).chunks.join(""),
+		).toContain("Echo(after-kill)");
+		expect(harness.runnerPids()).toEqual([runner.pid]);
+		scenarios.push({ keeperKilled: true, keeper, daemons, runner });
+	});
+
 	// Recovery failures must be local to one project. Signals cannot weaken a
 	// later explicit stop or an ordinary project removal while recovery waits.
 	it("keeps healthy projects usable when one persisted project cannot be recovered", async () => {
@@ -394,7 +438,7 @@ describe("foreground conduit serve", () => {
 		}
 	}, 60_000);
 
-	it("lets explicit Shutdown override SIGINT while eager recovery is pending", async () => {
+	it("keeps every child when Shutdown follows SIGINT while eager recovery is pending", async () => {
 		harness = await ProcessHarness.start({
 			dist: DIST,
 			foregroundCli: true,
@@ -429,20 +473,19 @@ describe("foreground conduit serve", () => {
 			// Ctrl-C reaches the Keeper's whole process group.
 			process.kill(-replacement.pid, "SIGINT");
 			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true));
+			// The signal decided first, so the stop can't be answered as one.
 			const response = await sendRpcRequest(
 				join(harness.configDir, "relay.sock"),
 				{ _tag: "Shutdown" },
-			);
-			expect(response).toEqual({ ok: true });
+			).catch((cause: unknown) => String(cause));
+			expect(response).not.toEqual({ ok: true });
 			writeFileSync(release, "finish recovery");
 			await harness.waitForExit();
-			expect(replacement.exitCode).toBe(0);
+			expect(replacement.exitCode).toBe(75);
 			const children = [...pids];
-			await vi.waitFor(() => expect(children.filter(alive)).toEqual([]), {
-				timeout: 5000,
-			});
+			expect(children.filter(alive)).toEqual(children);
 			scenarios.push({
-				explicitStopOverridesRestart: true,
+				firstStepDownRequestDecides: true,
 				response,
 				children,
 				replacement,
@@ -705,7 +748,7 @@ describe("foreground conduit serve", () => {
 				);
 				if (command === "signal") {
 					await harness.signal("SIGINT");
-					expect(harness.generations.at(-1)?.exitCode).toBe(0);
+					expect(harness.generations.at(-1)?.exitCode).toBe(75);
 					expect(alive(failed.runner.pid)).toBe(true);
 					attempts.push({ command, status, runnerPreserved: true });
 				} else {
@@ -1186,7 +1229,7 @@ describe("foreground conduit serve", () => {
 				).not.toContain(removed.projectSlug);
 			}
 			// Shutdown may interrupt the response; either way, removal must reach disk.
-			expect(harness.generations.at(-1)?.exitCode).toBe(0);
+			expect(harness.generations.at(-1)?.exitCode).toBe(75);
 			const persisted = Either.getOrThrowWith(
 				loadDaemonConfigResult(harness.configDir),
 				(error) => error,
@@ -1511,7 +1554,7 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		const interruptMarker = join(harness.root, "sigint-observed");
 		const shutdown = harness.signal("SIGINT");
 		try {
-			// The daemon's SIGINT handlers ran, so graceful disposal has begun.
+			// The group's SIGINT reached the daemon, so its step-down has been asked for.
 			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true), {
 				interval: 10,
 				timeout: 2000,
@@ -1521,7 +1564,7 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 			process.kill(-server.pid, "SIGINT");
 			await shutdown;
 			const elapsedMs = performance.now() - secondAt;
-			expect(server.exitCode).toBe(0);
+			expect(server.exitCode).toBe(75);
 			expect(server.signal).toBeNull();
 			expect(elapsedMs).toBeLessThan(1500);
 			scenarios.push({ secondInterrupt: true, server, elapsedMs });

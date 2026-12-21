@@ -162,7 +162,8 @@ describe("daemon settings across restarts", () => {
 		expect(third.status.port).not.toBe(second.status.port);
 		await sendRpcRequest(socket, { _tag: "Shutdown" });
 		await current.waitForExit();
-		expect(current.generations.every((g) => g.exitCode === 0)).toBe(true);
+		// ADR-0012: SIGTERM and RestartWithConfig keep children (75); Shutdown exits 0.
+		expect(current.generations.map((g) => g.exitCode)).toEqual([75, 75, 0]);
 		mkdirSync("test-results/daemon-settings-restart", { recursive: true });
 		writeFileSync(
 			REPORT,

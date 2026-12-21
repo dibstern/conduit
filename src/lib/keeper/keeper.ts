@@ -34,6 +34,7 @@ import {
 	type PortBinding,
 	type PortEndpoint,
 	type PortRequest,
+	SUPERVISED_RESTART_EXIT_CODE,
 } from "./protocol.js";
 
 export interface KeeperOptions {
@@ -61,6 +62,8 @@ interface Keeper {
 	readonly held: Array<{ endpoint: KeeperEndpoint; socket: Socket }>;
 	/** Set once the daemon serves; connections then go straight to it. */
 	routeTo?: ChildProcess;
+	/** The one Step-down sent to the daemon; it decides the Keeper's exit code. */
+	stepDown?: { readonly keepChildren: boolean };
 }
 
 const socketAnswers = (path: string) =>
@@ -189,6 +192,24 @@ const serve = async (
 		pass(daemon, endpoint, socket);
 };
 
+/** Asks the daemon to step down, once: the first request decides. */
+const stepDown = (
+	keeper: Keeper,
+	daemon: ChildProcess,
+	keepChildren: boolean,
+) => {
+	if (keeper.stepDown) return;
+	keeper.stepDown = { keepChildren };
+	send(daemon, { keeper: "stepDown", keepChildren });
+};
+
+/**
+ * ADR-0012: 0 is a full stop and stays stopped, 75 a signal or restart and is
+ * restarted, and 1 a daemon that exited unasked, as a failed start.
+ */
+const exitCode = ({ stepDown }: Keeper): number =>
+	!stepDown ? 1 : stepDown.keepChildren ? SUPERVISED_RESTART_EXIT_CODE : 0;
+
 /** Answers the daemon on the link; anything else is for whoever started the Keeper. */
 const answer =
 	(keeper: Keeper, daemon: ChildProcess, relay: (message: unknown) => void) =>
@@ -199,27 +220,16 @@ const answer =
 			send(daemon, { keeper: "takeOver" });
 		} else if (message.keeper === "serving")
 			void serve(keeper, daemon, message.endpoints);
+		// Until the Replace (conduit-test-sxfe9.8), a replace restarts as a signal does.
+		else stepDown(keeper, daemon, message.ask === "replace");
 	};
 
 /**
- * Until Step-down, SIGTERM goes to the daemon and SIGINT is ignored, as the
- * terminal already delivers it to the whole process group. Returns the undo.
+ * Forks the Daemon Generation and serves it until it exits, with the Keeper's
+ * exit code. SIGTERM and SIGINT step it down keeping its children; the terminal
+ * sends SIGINT to the whole group, so the daemon ignores its own copy. A second
+ * SIGINT kills the daemon and exits at once.
  */
-const forwardSignals = (
-	signals: NonNullable<KeeperOptions["signals"]>,
-	daemon: ChildProcess,
-) => {
-	const forwardTerm = () => daemon.kill("SIGTERM");
-	const ignoreInterrupt = () => {};
-	signals.on("SIGTERM", forwardTerm);
-	signals.on("SIGINT", ignoreInterrupt);
-	return () => {
-		signals.off("SIGTERM", forwardTerm);
-		signals.off("SIGINT", ignoreInterrupt);
-	};
-};
-
-/** Forks the Daemon Generation and serves it until it exits, with its exit code. */
 const runGeneration = async (
 	keeper: Keeper,
 	{
@@ -231,18 +241,29 @@ const runGeneration = async (
 	const daemon = fork(modulePath, args, {
 		env: { ...env, [KEEPER_DAEMON_ENV]: "1" },
 	});
-	const restoreSignals = forwardSignals(signals, daemon);
 	daemon.on("message", answer(keeper, daemon, relay));
+	let exit: (code: number) => void = () => {};
+	const exited = new Promise<number>((resolve) => {
+		exit = resolve;
+	});
+	const terminate = () => stepDown(keeper, daemon, true);
+	const interrupt = () => {
+		if (!keeper.stepDown) return terminate();
+		daemon.kill("SIGKILL");
+		exit(exitCode(keeper));
+	};
+	signals.on("SIGTERM", terminate);
+	signals.on("SIGINT", interrupt);
+	daemon.once("exit", () => exit(exitCode(keeper)));
+	daemon.once("error", (error) => {
+		keeper.stderr.write(`Could not start the daemon: ${error.message}\n`);
+		exit(1);
+	});
 	try {
-		return await new Promise<number>((resolve) => {
-			daemon.once("exit", (code) => resolve(code ?? 1));
-			daemon.once("error", (error) => {
-				keeper.stderr.write(`Could not start the daemon: ${error.message}\n`);
-				resolve(1);
-			});
-		});
+		return await exited;
 	} finally {
-		restoreSignals();
+		signals.off("SIGTERM", terminate);
+		signals.off("SIGINT", interrupt);
 	}
 };
 
@@ -254,9 +275,9 @@ const release = (keeper: Keeper) => {
 };
 
 /**
- * Serves one Daemon Generation and resolves the Keeper's exit code: the
- * daemon's own (1 when a port can't be bound), or 1 when a server is already
- * running or the CLI socket can't be bound.
+ * Serves one Daemon Generation and resolves the Keeper's exit code: its
+ * Step-down's (1 when the daemon exits unasked, as when a port can't be bound),
+ * or 1 when a server is already running or the CLI socket can't be bound.
  */
 export async function runKeeper(options: KeeperOptions): Promise<number> {
 	const { socketPath, stderr } = options;

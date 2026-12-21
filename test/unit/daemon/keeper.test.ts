@@ -3,7 +3,7 @@
 // marks the daemon sends through the Keeper's relay, reads the daemon's
 // timeline and polls the main port: no two generations ever hold the store, and
 // no connection is ever refused.
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -14,7 +14,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer, get } from "node:http";
-import { createConnection } from "node:net";
+import { createConnection, Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,7 @@ interface TimelineEvent {
 	readonly pid: number;
 	readonly event: string;
 	readonly code?: number;
+	readonly keepChildren?: boolean;
 	readonly endpoints?: Record<string, PortBinding>;
 }
 
@@ -181,9 +182,6 @@ describe("Keeper", () => {
 		expect(held.at).toBeGreaterThanOrEqual(at);
 		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 		expect(await httpBody(onboarding)).toBe(`${pid} ${onboarding}`);
-		// SIGINT reaches the whole process group from a terminal; the Keeper ignores its copy.
-		keeper.signals.emit("SIGINT");
-		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 
 		expect(poller.stop()).toMatchObject({ refused: 0 });
 		keeper.signals.emit("SIGTERM");
@@ -193,13 +191,74 @@ describe("Keeper", () => {
 			"warming",
 			"holds",
 			"listening",
-			"sigterm",
+			"stepDown",
 			"exit",
 		]);
+		expect(events[3]).toMatchObject({ keepChildren: true });
 		expectOneStoreHolder(events);
 		expect(existsSync(socketPath)).toBe(false);
 		expect(existsSync(`${socketPath}.build`)).toBe(false);
 		expect(keeper.signals.listenerCount("SIGTERM")).toBe(0);
+	});
+
+	it("steps the daemon down once on Ctrl-C, keeping its children, and exits 75", async () => {
+		const dir = configDir();
+		const keeper = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0" });
+		const { pid } = await keeper.mark("listening");
+		// The terminal sends SIGINT to the whole group; the daemon ignores its copy.
+		process.kill(pid, "SIGINT");
+		await keeper.mark("sigint");
+		keeper.signals.emit("SIGINT");
+
+		expect(await keeper.exited).toBe(75);
+		const events = timeline(dir);
+		expect(events.filter((e) => e.event === "stepDown")).toEqual([
+			expect.objectContaining({ keepChildren: true }),
+		]);
+		expect(events.at(-1)).toMatchObject({ event: "exit", code: 0 });
+		expect(keeper.signals.listenerCount("SIGINT")).toBe(0);
+	});
+
+	it.each([
+		["Shutdown", { CONDUIT_FAKE_DAEMON_ASK: "stop" }, false, 0],
+		["restart", { CONDUIT_FAKE_DAEMON_ASK: "replace" }, true, 75],
+	] as const)("steps the daemon down on its ask for a %s", async (_, env, keepChildren, code) => {
+		const dir = configDir();
+		const keeper = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0", ...env });
+
+		expect(await keeper.exited).toBe(code);
+		expect(timeline(dir).filter((e) => e.event === "stepDown")).toEqual([
+			expect.objectContaining({ keepChildren }),
+		]);
+	});
+
+	it.each([
+		["Ctrl-C", {}, 75],
+		["Shutdown", { CONDUIT_FAKE_DAEMON_ASK: "stop" }, 0],
+	] as const)("kills a daemon stepping down for a %s on the next Ctrl-C and exits at once", async (_, env, code) => {
+		const dir = configDir();
+		const lifelinePath = join(dir, "lifeline.sock");
+		const lifeline = new Server();
+		await once(lifeline.listen(lifelinePath), "listening");
+		cleanups.push(() => lifeline.close());
+		const held = once(lifeline, "connection");
+		const keeper = startKeeper(dir, {
+			CONDUIT_FAKE_DAEMON_PORT: "0",
+			// Longer than the test's timeout: only the kill ends this step-down.
+			CONDUIT_FAKE_DAEMON_STEP_DOWN_MS: "60000",
+			CONDUIT_FAKE_DAEMON_LIFELINE: lifelinePath,
+			...env,
+		});
+		const daemon: Socket = (await held)[0];
+		await keeper.mark("listening");
+		if (!("CONDUIT_FAKE_DAEMON_ASK" in env)) keeper.signals.emit("SIGINT");
+		await keeper.mark("stepDown");
+		keeper.signals.emit("SIGINT");
+
+		expect(await keeper.exited).toBe(code);
+		// The daemon dies without running its own exit.
+		await once(daemon.resume(), "close");
+		expect(timeline(dir).map((e) => e.event)).not.toContain("exit");
 	});
 
 	it("exits 1 as a second Keeper and leaves the first serving", async () => {

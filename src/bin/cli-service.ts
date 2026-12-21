@@ -17,7 +17,7 @@ import {
 	isDaemonRunning,
 	readDaemonBuild,
 } from "../lib/daemon/daemon-utils.js";
-import { SUPERVISED_RESTART_EXIT_CODE } from "../lib/server/build-update.js";
+import { SUPERVISED_RESTART_EXIT_CODE } from "../lib/keeper/protocol.js";
 import { getVersion } from "../lib/version.js";
 import type { CommandContext } from "./cli-command-handlers.js";
 import { DEFAULT_CONFIG_DIR, type ParsedArgs } from "./cli-utils.js";

@@ -6,6 +6,11 @@
 /** Set in a Daemon Generation's environment: it serves through its Keeper. */
 export const KEEPER_DAEMON_ENV = "CONDUIT_KEEPER_DAEMON";
 
+// The Keeper's exit after a signal or restart. The generated units restart only
+// on failure; 75 is the one "failure" systemd still counts as clean, so
+// `systemctl stop` doesn't mark the unit failed.
+export const SUPERVISED_RESTART_EXIT_CODE = 75;
+
 /**
  * The build record: plain JSON beside the CLI socket, written by the Keeper
  * with the serving build and its own pid, so a client learns the build without RPC.

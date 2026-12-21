@@ -25,7 +25,6 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import {
 	type DaemonLiveOptions,
 	makeDaemonLive,
-	ShutdownSignalTag,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { StorageMonitorTag } from "../../../src/lib/domain/daemon/Layers/storage-monitor-layer.js";
@@ -48,6 +47,7 @@ import {
 	PollerFibersTag,
 	persistInstanceState,
 } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
+import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import {
 	addWithoutOpening,
 	ProjectRegistryTag,

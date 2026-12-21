@@ -17,7 +17,7 @@ const { mockRegisterProject, mockStartForegroundDaemon, mockEnv } = vi.hoisted(
 			.mockImplementation((opts: { port?: number }) =>
 				Promise.resolve({
 					addProject: mockRegisterProject,
-					stopped: Promise.resolve("stop" as const),
+					stopped: Promise.resolve(),
 					stop: vi.fn().mockResolvedValue(undefined),
 					startupStatus: { tlsEnabled: true, host: "0.0.0.0" },
 					port: opts?.port ?? 2633,
@@ -121,7 +121,7 @@ describe("serve handler", () => {
 		const url = "https://machine.example.ts.net:2633";
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
-			stopped: Promise.resolve("stop" as const),
+			stopped: Promise.resolve(),
 			startupStatus: {
 				tlsEnabled: false,
 				host: "127.0.0.1",
@@ -142,7 +142,7 @@ describe("serve handler", () => {
 			"HTTPS certificates are disabled. Enable them in the tailnet DNS page.";
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
-			stopped: Promise.resolve("stop" as const),
+			stopped: Promise.resolve(),
 			startupStatus: {
 				tlsEnabled: false,
 				host: "127.0.0.1",
@@ -169,7 +169,7 @@ describe("serve handler", () => {
 	] as const)("suggests Serve with host=%s, TLS=%s, tailnet reachable=%s", async (host, tlsEnabled, reachable) => {
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
-			stopped: Promise.resolve("stop" as const),
+			stopped: Promise.resolve(),
 			startupStatus: { tlsEnabled, host },
 		});
 		const io = { ...createMockIO(), getTailscaleIP: () => "100.64.1.5" };
@@ -257,18 +257,11 @@ describe("serve handler", () => {
 		expect(joined).not.toContain("  Tailscale:");
 	});
 
-	it.each([
-		["stop", "0", 0],
-		["stop", "1", 0],
-		["restart", "0", 0],
-		["restart", "1", 75],
-	] as const)("awaits %s with CONDUIT_SERVICE=%s before exiting %s", async (mode, supervised, code) => {
-		vi.stubEnv("CONDUIT_SERVICE", supervised);
-		vi.stubEnv("XPC_SERVICE_NAME", "");
+	it("awaits the step-down before exiting 0", async () => {
 		const io = createMockIO("/test");
 		let stop: () => void = () => {};
-		const stopped = new Promise<"stop" | "restart">((resolve) => {
-			stop = () => resolve(mode);
+		const stopped = new Promise<void>((resolve) => {
+			stop = resolve;
 		});
 		mockStartForegroundDaemon.mockImplementationOnce(() =>
 			Promise.resolve({
@@ -289,7 +282,7 @@ describe("serve handler", () => {
 
 		stop();
 		await running;
-		expect(io.exit).toHaveBeenCalledExactlyOnceWith(code);
+		expect(io.exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
 	it("leaves saved port and TLS resolution to the daemon", async () => {

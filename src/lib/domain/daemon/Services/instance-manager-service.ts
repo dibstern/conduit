@@ -92,6 +92,7 @@ import {
 import { DaemonSettings } from "./daemon-settings.js";
 import { type DaemonInstanceConfig, DaemonStateTag } from "./daemon-state.js";
 import { InstanceHealthCheckTag } from "./instance-health-service.js";
+import { childrenOutlive, type ShutdownSignalTag } from "./keeper-link.js";
 import {
 	defaultInstanceForUrl,
 	resolveSmartDefaultInstance,
@@ -148,7 +149,6 @@ export interface InstanceManagerState {
 	externalUrls: HashMap.HashMap<string, string>;
 	restartTimestamps: HashMap.HashMap<string, ReadonlyArray<number>>;
 	config: InstanceManagerConfig;
-	stopManagedProcesses?: boolean;
 	/** Recovery identities and credentials never enter the browser read model. */
 	managedProcesses?: HashMap.HashMap<string, ManagedOpenCodeRecord>;
 	/** The process last seen behind each external OpenCode URL. */
@@ -170,7 +170,6 @@ export const emptyInstanceManagerState = (
 	externalUrls: HashMap.empty(),
 	restartTimestamps: HashMap.empty(),
 	config: { ...DEFAULT_CONFIG, ...config },
-	stopManagedProcesses: false,
 	managedProcesses: HashMap.empty(),
 });
 
@@ -233,7 +232,6 @@ const buildInstanceManagerState = (
 		),
 		restartTimestamps: HashMap.empty(),
 		config: { ...DEFAULT_CONFIG, ...config },
-		stopManagedProcesses: false,
 		managedProcesses: HashMap.fromIterable(
 			initialInstances
 				.filter(
@@ -1575,7 +1573,7 @@ const startManagedOpenCodeServer = (
 					current.value.processIdentity?.token ===
 						record.processIdentity?.token;
 				if (
-					!state.stopManagedProcesses &&
+					(yield* childrenOutlive) &&
 					Option.isSome(registered) &&
 					registered.value.managed &&
 					getProviderDriver(registered.value.driver ?? "opencode")
@@ -1622,11 +1620,6 @@ const startManagedOpenCodeServer = (
 			),
 	);
 
-export const requestManagedOpenCodeShutdown = Effect.gen(function* () {
-	const ref = yield* InstanceManagerStateTag;
-	yield* Ref.update(ref, (state) => ({ ...state, stopManagedProcesses: true }));
-});
-
 export const ManagedOpenCodeLifecycleLive = (configDir: string) =>
 	Layer.effect(
 		ManagedOpenCodeLifecycleTag,
@@ -1642,6 +1635,7 @@ export const ManagedOpenCodeLifecycleLive = (configDir: string) =>
 				| InstanceConfigWriteLockTag
 				| DaemonConfigFile
 				| DaemonEventBusTag
+				| ShutdownSignalTag
 			>();
 			const semaphore = yield* Semaphore.make(1);
 			const start = (instance: OpenCodeInstance, adoptOnly: boolean) =>

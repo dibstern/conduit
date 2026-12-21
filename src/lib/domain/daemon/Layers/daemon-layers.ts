@@ -1,20 +1,10 @@
-// Scoped layers for daemon process lifecycle: signal handling, error handling,
+// Scoped layers for daemon process lifecycle: error handling
 // and leaf drainable services (KeepAwake, VersionChecker, StorageMonitor, PortScanner).
 // Finalizers remove process listeners / drain services to prevent leaks in tests.
 
 import * as NodeCommandExecutor from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import {
-	Context,
-	Data,
-	Deferred,
-	Effect,
-	HashMap,
-	Layer,
-	PubSub,
-	Ref,
-	Stream,
-} from "effect";
+import { Data, Effect, HashMap, Layer, PubSub, Ref, Stream } from "effect";
 import { accountsStateFromConfig } from "../../../account-directory.js";
 import type { TlsCerts } from "../../../cli/tls.js";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../contracts/provider-instance.js";
@@ -49,10 +39,7 @@ import { CodexAccountResourcesLive } from "../../../provider/codex/codex-account
 import { readCodexSessionIdentity } from "../../../provider/codex/codex-session-store.js";
 import { CursorAccountResourcesLive } from "../../../provider/cursor/cursor-account-resources.js";
 import type { ProjectShellEnvResolver } from "../../../provider/project-shell-env.js";
-import {
-	ServerBuildUpdateLive,
-	serverExitCode,
-} from "../../../server/build-update.js";
+import { ServerBuildUpdateLive } from "../../../server/build-update.js";
 import {
 	BrowserRpcConnectionsLive,
 	makeRoutedWsRpcServerLayer,
@@ -116,7 +103,11 @@ import {
 	ManagedOpenCodeLifecycleLive,
 	makeInstanceManagerStateLive,
 } from "../Services/instance-manager-service.js";
-import { KeeperLink, selfListen } from "../Services/keeper-link.js";
+import {
+	KeeperLink,
+	type ShutdownSignalTag,
+	selfListen,
+} from "../Services/keeper-link.js";
 import { McpAccessLive } from "../Services/mcp-access.js";
 import {
 	type OpenCodeInstances,
@@ -209,12 +200,6 @@ import {
 import { WorktreeCleanupLive } from "./worktree-cleanup-layer.js";
 import { makeWorktreeLive } from "./worktree-layer.js";
 
-/** Shutdown signal — Deferred that completes when SIGTERM/SIGINT received. */
-export class ShutdownSignalTag extends Context.Service<
-	ShutdownSignalTag,
-	Deferred.Deferred<"restart" | "stop">
->()("ShutdownSignal") {}
-
 export class DaemonLifecycleLayerError extends Data.TaggedError(
 	"DaemonLifecycleLayerError",
 )<{
@@ -249,53 +234,6 @@ const loggedFinalizerPromise = (operation: string, run: () => Promise<void>) =>
 
 const closeLifecycleServer = (operation: string, close: () => Promise<void>) =>
 	loggedFinalizerPromise(operation, close);
-
-/**
- * Installs SIGTERM/SIGINT handlers. Completes a Deferred on signal.
- * Finalizer removes handlers to prevent leaks in tests.
- */
-export const SignalHandlerLayer = Layer.effect(
-	ShutdownSignalTag,
-	Effect.gen(function* () {
-		const deferred = yield* Deferred.make<"restart" | "stop">();
-		let shutdownMode: "restart" | "stop" | undefined;
-		yield* Deferred.await(deferred).pipe(
-			Effect.tap((mode) =>
-				Effect.sync(() => {
-					shutdownMode = mode;
-				}),
-			),
-			Effect.forkScoped,
-		);
-
-		const onShutdown = () => {
-			shutdownMode ??= "restart";
-			Deferred.doneUnsafe(deferred, Effect.succeed("restart"));
-		};
-		const onInterrupt = () => {
-			// A second interrupt during shutdown exits now, keeping the stop/restart exit policy.
-			if (shutdownMode) process.exit(serverExitCode(shutdownMode));
-			onShutdown();
-		};
-		const onReload = () => {
-			// SIGHUP — config reload placeholder
-		};
-
-		process.on("SIGTERM", onShutdown);
-		process.on("SIGINT", onInterrupt);
-		process.on("SIGHUP", onReload);
-
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				process.removeListener("SIGTERM", onShutdown);
-				process.removeListener("SIGINT", onInterrupt);
-				process.removeListener("SIGHUP", onReload);
-			}),
-		);
-
-		return deferred;
-	}),
-);
 
 /**
  * Attaches unhandledRejection/uncaughtException handlers.
@@ -487,18 +425,12 @@ export const DaemonRpcServerLive = Layer.effectDiscard(
 		const handlers = yield* DaemonWsRpcHandlersTag;
 		const directory = yield* SessionDirectory;
 		const resolveRpcContext = yield* ProjectRpcContextsTag;
-		const shutdownSignal = yield* ShutdownSignalTag;
 		const server = makeDaemonRpcSocketLayer(
 			ctx.socketPath,
 			makeRoutedWsRpcServerLayer(resolveRpcContext, handlers).pipe(
 				Layer.provide(Layer.succeed(SessionDirectory, directory)),
 			),
 			{
-				onSuccessfulShutdownResponse: (tag) =>
-					Deferred.succeed(
-						shutdownSignal,
-						tag === "Shutdown" ? "stop" : "restart",
-					).pipe(Effect.asVoid),
 				onClientCountChange: (count) => {
 					ctx.clientCount = count;
 				},
@@ -548,9 +480,9 @@ export interface DaemonLiveOptions {
 	/** Computed while loading that snapshot, before normalization discards the old values. */
 	persistedConfigNeedsMigration?: boolean;
 	/** Taken first at Takeover, before the store opens. In-process test daemons share no lease. */
-	serverLease?: Layer.Layer<never, unknown>;
+	serverLease?: Layer.Layer<never, unknown, ShutdownSignalTag>;
 	/** How the daemon reaches its fixed endpoints: fromKeeper under a Keeper; selfListen by default. */
-	keeperLink?: Layer.Layer<KeeperLink>;
+	keeperLink?: Layer.Layer<KeeperLink | ShutdownSignalTag>;
 	/** Test seam: an in-process Claude SDK for the provider adapters and every project. */
 	claudeSdk?: ClaudeSdkSeam;
 	/** Test seam: stands in for every OpenCode server the daemon reaches. */
@@ -697,7 +629,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		makeDaemonTracingLive(resolveTraceConfig(configDir)),
 		settings,
 		InstanceHealthCheckLive,
-		SignalHandlerLayer,
 		ProcessErrorHandlerLayer,
 		configFile,
 	).pipe(Layer.provideMerge(storageStartup));

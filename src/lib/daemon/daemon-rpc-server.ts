@@ -9,52 +9,6 @@ import { withReadRequestContext } from "../domain/daemon/Services/read-request.j
 import type { WsRpcServerLayer } from "../server/ws-rpc.js";
 import { RpcCaller } from "../server/ws-rpc.js";
 
-type ShutdownTag = "Shutdown" | "RestartWithConfig";
-
-export type OnSuccessfulShutdownResponse = (
-	tag: ShutdownTag,
-) => Effect.Effect<void>;
-
-/** Share the response boundary between the Unix and browser RPC transports. */
-export const withRpcShutdownResponse = (
-	protocol: RpcServer.Protocol["Service"],
-	onSuccessfulShutdownResponse: OnSuccessfulShutdownResponse,
-): RpcServer.Protocol["Service"] => {
-	const shutdownRequests = new Map<string, ShutdownTag>();
-	const key = (clientId: number, requestId: string | number) =>
-		`${clientId}:${typeof requestId}:${requestId}`;
-	return {
-		...protocol,
-		run: (handle) =>
-			protocol.run((clientId, message) => {
-				if (
-					message._tag === "Request" &&
-					(message.tag === "Shutdown" || message.tag === "RestartWithConfig")
-				) {
-					shutdownRequests.set(key(clientId, message.id), message.tag);
-				}
-				return handle(clientId, message);
-			}),
-		send: (clientId, response, transferables) =>
-			protocol.send(clientId, response, transferables).pipe(
-				// A committed shutdown must finish even if its reply cannot be written.
-				Effect.ensuring(
-					Effect.suspend(() => {
-						if (response._tag !== "Exit") return Effect.void;
-						const requestKey = key(clientId, response.requestId);
-						const tag = shutdownRequests.get(requestKey);
-						shutdownRequests.delete(requestKey);
-						return tag && response.exit._tag === "Success"
-							? Effect.forkDetach(onSuccessfulShutdownResponse(tag)).pipe(
-									Effect.asVoid,
-								)
-							: Effect.void;
-					}),
-				),
-			),
-	};
-};
-
 /**
  * A write to a destroyed net.Socket returns false and never emits 'drain',
  * 'error' or 'close' again, so NodeSocket's writer waits on it for good.
@@ -100,7 +54,6 @@ export const makeDaemonRpcSocketLayer = <R>(
 	socketPath: string,
 	handlerLayer: Layer.Layer<Layer.Success<typeof WsRpcServerLayer>, never, R>,
 	options: {
-		readonly onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse;
 		readonly onClientCountChange?: (count: number) => void;
 	} = {},
 ): Layer.Layer<
@@ -162,14 +115,7 @@ export const makeDaemonRpcSocketLayer = <R>(
 			}).pipe(
 				Effect.provideService(
 					RpcServer.Protocol,
-					withReadRequestContext(
-						options.onSuccessfulShutdownResponse
-							? withRpcShutdownResponse(
-									protocol,
-									options.onSuccessfulShutdownResponse,
-								)
-							: protocol,
-					),
+					withReadRequestContext(protocol),
 				),
 				Effect.provide(handlerLayer),
 				Effect.provideService(RpcCaller, { kind: "cli" }),

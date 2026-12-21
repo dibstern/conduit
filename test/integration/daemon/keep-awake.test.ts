@@ -197,7 +197,7 @@ describe("daemon keep-awake", () => {
 				await sendRpcRequest(socket, { _tag: "SetKeepAwake", enabled: true });
 				const beforeRestart = await nextChild();
 				await harness.signal("SIGTERM");
-				expect(initial.exitCode).toBe(0);
+				expect(initial.exitCode).toBe(75);
 				expect(initial.signal).toBeNull();
 				await vi.waitFor(() => expect(alive(beforeRestart.pid)).toBe(false), {
 					timeout: 5000,

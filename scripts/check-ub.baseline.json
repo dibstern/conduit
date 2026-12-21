@@ -102,7 +102,7 @@
 			"lib.daemon.config-persistence.sanitizeRestartMetadata": 28
 		},
 		"src/lib/daemon/daemon-rpc-server.ts": {
-			"lib.daemon.daemon-rpc-server.makeDaemonRpcSocketLayer": 8
+			"lib.daemon.daemon-rpc-server.makeDaemonRpcSocketLayer": 7
 		},
 		"src/lib/daemon/daemon-utils.ts": {
 			"lib.daemon.daemon-utils.readDaemonBuild": 6
@@ -128,7 +128,7 @@
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
 			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 52,
-			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 34
+			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 29
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
 			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 26
@@ -1832,7 +1832,7 @@
 			"lib.server.static-files.serveStaticFile": 10
 		},
 		"src/lib/server/ws-rpc-handler.ts": {
-			"lib.server.ws-rpc-handler.runRpcWebSocketConnection": 18,
+			"lib.server.ws-rpc-handler.runRpcWebSocketConnection": 17,
 			"lib.server.ws-rpc-handler.withSlowRpcLogging": 31,
 			"lib.server.ws-rpc-handler.WsRpcWebSocketHandler.onConnection": 16
 		},

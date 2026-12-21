@@ -2,7 +2,7 @@
 
 import type http from "node:http";
 import type net from "node:net";
-import { Context, Data, Deferred, Effect, Exit, Layer, Ref } from "effect";
+import { Context, Data, Effect, Exit, Layer, Ref } from "effect";
 import { BROWSER_STREAM_PATH } from "../../../contracts/browser.js";
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
@@ -22,7 +22,6 @@ import type {
 	WsRpcServerLayer,
 } from "../../../server/ws-rpc.js";
 import { makeRoutedWsRpcWebSocketHandler } from "../../../server/ws-rpc-handler.js";
-import { ShutdownSignalTag } from "../../daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../daemon/Layers/daemon-ws-rpc-layer.js";
 import { DaemonConfigFile } from "../../daemon/Services/daemon-config-file.js";
 import { DaemonOrchestration } from "../../daemon/Services/daemon-orchestration.js";
@@ -353,7 +352,6 @@ export const WebSocketRoutingLive: Layer.Layer<
 	| DaemonWsRpcHandlersTag
 	| ProjectRegistryTag
 	| DaemonStateTag
-	| ShutdownSignalTag
 	| SessionDirectory
 > = Layer.effectDiscard(
 	Effect.gen(function* () {
@@ -362,7 +360,6 @@ export const WebSocketRoutingLive: Layer.Layer<
 		const auth = yield* AuthManagerTag;
 		const resolveRpcContext = yield* ProjectRpcContextsTag;
 		const daemonHandlers = yield* DaemonWsRpcHandlersTag;
-		const shutdownSignal = yield* ShutdownSignalTag;
 		const context = yield* Effect.context<never>();
 		const server = yield* Ref.get(httpServerRef);
 
@@ -375,11 +372,6 @@ export const WebSocketRoutingLive: Layer.Layer<
 		const rpcHandler = yield* makeRoutedWsRpcWebSocketHandler(
 			resolveRpcContext,
 			daemonHandlers,
-			(tag) =>
-				Deferred.succeed(
-					shutdownSignal,
-					tag === "Shutdown" ? "stop" : "restart",
-				).pipe(Effect.asVoid),
 		);
 
 		// The RPC socket, and each Browser Tab viewer's stream socket.

@@ -22,13 +22,12 @@ import {
 	DaemonRpcSocketTag,
 	failWritesAfterClose,
 	makeDaemonRpcSocketLayer,
-	withRpcShutdownResponse,
 } from "../../../src/lib/daemon/daemon-rpc-server.js";
-import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
-import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
-
-import { selfListen } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
+import {
+	ShutdownSignalTag,
+	selfListen,
+} from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { ReadRequest } from "../../../src/lib/domain/daemon/Services/read-request.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
@@ -76,15 +75,7 @@ describe("committed daemon shutdown replies", () => {
 							codecFor: RpcSerialization.json.codecFor,
 						});
 						yield* RpcServer.make(WsRpcGroup).pipe(
-							Effect.provideService(
-								RpcServer.Protocol,
-								withRpcShutdownResponse(protocol, (tag) =>
-									Deferred.succeed(
-										signal,
-										tag === "Shutdown" ? "stop" : "restart",
-									).pipe(Effect.asVoid),
-								),
-							),
+							Effect.provideService(RpcServer.Protocol, protocol),
 							Effect.provide(
 								makeRoutedWsRpcServerLayer(
 									() => Effect.die("Unexpected project routing"),
@@ -97,15 +88,9 @@ describe("committed daemon shutdown replies", () => {
 						yield* Deferred.await(replyAttempted).pipe(
 							Effect.timeout("1 second"),
 						);
-						expect((yield* (yield* DaemonSettings).get).shuttingDown).toBe(
-							true,
-						);
-						expect((yield* (yield* DaemonSettings).get).shuttingDown).toBe(
-							true,
-						);
 						expect(
 							yield* Deferred.await(signal).pipe(Effect.timeout("250 millis")),
-						).toBe(command === "Shutdown" ? "stop" : "restart");
+						).toEqual({ keepChildren: command === "RestartWithConfig" });
 					}),
 				).pipe(Effect.provide(makeDaemonRpcTestLayer())),
 			);
@@ -236,9 +221,7 @@ describe("daemon Unix RPC transport", () => {
 
 	it("serves the shared RPC group, preserves typed errors, and removes its 0600 socket", async () => {
 		const path = join(directory, "rpc.sock");
-		const shutdownCallbacks: string[] = [];
 		const readMarkers: Array<string | undefined> = [];
-		let shutdownDrain: Effect.Effect<void> = Effect.void;
 		const daemonHandlers = {
 			GetProjects: (request: typeof GetProjects.payloadSchema.Type) =>
 				ReadRequest.pipe(
@@ -276,7 +259,6 @@ describe("daemon Unix RPC transport", () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const service = yield* DaemonRpcSocketTag;
-					shutdownDrain = service.drain;
 					expect(service.socketPath).toBe(path);
 					const metadata = yield* Effect.promise(() => stat(path));
 					expect(metadata.mode & 0o777).toBe(0o600);
@@ -302,7 +284,6 @@ describe("daemon Unix RPC transport", () => {
 							sendRpcRequest(path, { _tag: "RestartWithConfig" }),
 						).rejects.toMatchObject({ message: "restart rejected" }),
 					);
-					expect(shutdownCallbacks).toEqual([]);
 					const shutdown = yield* Effect.promise(() =>
 						sendRpcRequest(path, { _tag: "Shutdown" }),
 					);
@@ -312,8 +293,6 @@ describe("daemon Unix RPC transport", () => {
 						"GetProjects",
 						undefined,
 					]);
-					yield* Effect.sleep("20 millis");
-					expect(shutdownCallbacks).toEqual(["Shutdown"]);
 					const idleClient = yield* Effect.promise(
 						() =>
 							new Promise<Socket>((resolve, reject) => {
@@ -332,12 +311,9 @@ describe("daemon Unix RPC transport", () => {
 				}),
 			).pipe(
 				Effect.provide(
-					makeDaemonRpcSocketLayer(path, handlers, {
-						onSuccessfulShutdownResponse: (tag) =>
-							Effect.sync(() => {
-								shutdownCallbacks.push(tag);
-							}).pipe(Effect.andThen(shutdownDrain)),
-					}).pipe(Layer.provide(selfListen(path))),
+					makeDaemonRpcSocketLayer(path, handlers).pipe(
+						Layer.provide(selfListen(path)),
+					),
 				),
 			),
 		);

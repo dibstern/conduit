@@ -1,6 +1,7 @@
 // The daemon's side of the Keeper link (ADR-0020). Under a Keeper, fromKeeper
-// serves the connections the Keeper accepts and hands over. selfListen binds
-// the fixed endpoints itself, for an in-process daemon that has no Keeper.
+// serves the connections the Keeper accepts and hands over, and steps down when
+// the Keeper says so. selfListen binds the fixed endpoints itself and hears the
+// signals itself, for an in-process daemon that has no Keeper.
 
 import { lstatSync, rmSync, type Stats } from "node:fs";
 import { chmod, lstat } from "node:fs/promises";
@@ -14,6 +15,7 @@ import {
 	Exit,
 	FiberSet,
 	Layer,
+	Option,
 	pipe,
 	type Scope,
 } from "effect";
@@ -56,8 +58,57 @@ export class KeeperLink extends Context.Service<
 			never,
 			Scope.Scope
 		>;
+		/** Asks to stop for good, or to restart keeping the children; the answer is the step-down request. */
+		readonly ask: (ask: "replace" | "stop") => Effect.Effect<void>;
 	}
 >()("KeeperLink") {}
+
+/** The one step-down request: whether the daemon's children outlive it. */
+export interface StepDown {
+	readonly keepChildren: boolean;
+}
+
+/** Completed once, by the first step-down request; the daemon steps down on it. */
+export class ShutdownSignalTag extends Context.Service<
+	ShutdownSignalTag,
+	Deferred.Deferred<StepDown>
+>()("ShutdownSignal") {}
+
+const stepDownRequest = Layer.effect(
+	ShutdownSignalTag,
+	Deferred.make<StepDown>(),
+);
+
+const requestStepDown = (
+	request: Deferred.Deferred<StepDown>,
+	keepChildren: boolean,
+) => Deferred.doneUnsafe(request, Exit.succeed({ keepChildren }));
+
+/** Whether the children outlive this step-down: yes unless it was asked to stop them. */
+export const childrenOutlive = ShutdownSignalTag.pipe(
+	Effect.flatMap(Deferred.poll),
+	Effect.flatMap(
+		Option.match({
+			onNone: () => Effect.succeed(true),
+			onSome: Effect.map(({ keepChildren }: StepDown) => keepChildren),
+		}),
+	),
+);
+
+/** Calls `handler` on each of these process signals for the layer's life. */
+const onSignals = (
+	signals: ReadonlyArray<NodeJS.Signals>,
+	handler: () => void,
+) =>
+	Effect.acquireRelease(
+		Effect.sync(() => {
+			for (const signal of signals) process.on(signal, handler);
+		}),
+		() =>
+			Effect.sync(() => {
+				for (const signal of signals) process.off(signal, handler);
+			}),
+	);
 
 const servedEntries = (
 	endpoints: Partial<Record<PortEndpoint, ServedEndpoint>>,
@@ -144,6 +195,7 @@ interface LinkState {
 		Partial<Record<PortEndpoint, PortBinding>>
 	>;
 	readonly routes: Map<KeeperEndpoint, (socket: NetSocket) => void>;
+	readonly request: Deferred.Deferred<StepDown>;
 }
 
 /** Gives a handed connection to its endpoint's server; one nothing serves is dropped. */
@@ -167,16 +219,14 @@ const receive = (link: LinkState) => (message: unknown, handle: unknown) => {
 		Deferred.doneUnsafe(link.listening, Exit.succeed(message.endpoints));
 	else if (message.keeper === "connection")
 		route(link.routes, message.endpoint, handle as NetSocket);
-	// stepDown is conduit-test-sxfe9.7.
+	else requestStepDown(link.request, message.keepChildren);
 };
 
 /** Listens to the Keeper for the layer's life. */
-const listenTo = (
-	channel: KeeperChannel,
-	onMessage: (message: unknown, handle: unknown) => void,
-) => {
-	// Without its Keeper nothing reaches this daemon, so it shuts down as on SIGTERM.
-	const orphaned = () => process.kill(process.pid, "SIGTERM");
+const listenTo = (channel: KeeperChannel, link: LinkState) => {
+	const onMessage = receive(link);
+	// Without its Keeper nothing reaches this daemon, so it steps down as on a signal.
+	const orphaned = () => requestStepDown(link.request, true);
 	return Effect.acquireRelease(
 		Effect.sync(() => {
 			channel.on("message", onMessage);
@@ -214,7 +264,10 @@ const routeServers = (
 			}),
 	);
 
-/** Serves through the Keeper that forked this daemon, over its IPC channel. */
+/**
+ * Serves through the Keeper that forked this daemon, over its IPC channel. The
+ * Keeper hears the signals, so the daemon ignores its own copies.
+ */
 export const fromKeeper = (
 	socketPath: string,
 	channel: KeeperChannel = process,
@@ -228,11 +281,15 @@ export const fromKeeper = (
 				listening:
 					yield* Deferred.make<Partial<Record<PortEndpoint, PortBinding>>>(),
 				routes: new Map([["cli", cli.accept]]),
+				request: yield* ShutdownSignalTag,
 			};
-			yield* listenTo(channel, receive(link));
+			yield* listenTo(channel, link);
+			// SIGHUP too: a closed terminal kills the Keeper, and the daemon steps down on its channel closing.
+			yield* onSignals(["SIGINT", "SIGTERM", "SIGHUP"], () => {});
 			const send = (message: DaemonMessage) =>
 				Effect.sync(() => channel.send?.(message));
 			return KeeperLink.of({
+				ask: (ask) => send({ keeper: "ask", ask }),
 				takeOver: send({ keeper: "warmed", buildId: SERVER_BUILD_ID }).pipe(
 					Effect.andThen(Deferred.await(link.takenOver)),
 				),
@@ -254,7 +311,7 @@ export const fromKeeper = (
 					),
 			});
 		}),
-	);
+	).pipe(Layer.provideMerge(stepDownRequest));
 
 /** The CLI socket file left at this path, if any. */
 const socketFile = (socketPath: string) =>
@@ -308,27 +365,41 @@ const listenOn = (server: Server, target: PortRequest) =>
 		);
 	});
 
-/** Binds the fixed endpoints in this process, for a daemon with no Keeper. */
+/**
+ * Binds the fixed endpoints in this process, for a daemon with no Keeper. It
+ * answers its own asks, and steps down keeping its children on SIGINT or SIGTERM.
+ */
 export const selfListen = (socketPath: string) =>
-	Layer.succeed(KeeperLink)({
-		takeOver: Effect.void,
-		cliServer: claimSocket(socketPath).pipe(
-			// Closing the acquired net.Server removes its own Unix socket.
-			Effect.andThen(NodeSocketServer.make({ path: socketPath })),
-			Effect.tap(() =>
-				Effect.tryPromise({
-					try: () => chmod(socketPath, 0o600),
-					catch: (cause) => cause,
-				}),
-			),
-		),
-		serve: (endpoints) =>
-			Effect.reduce(
-				servedEntries(endpoints),
-				(): Partial<Record<PortEndpoint, PortBinding>> => ({}),
-				(bound, [endpoint, { server, ...request }]) =>
-					listenOn(server, bindTarget(endpoint, request, bound)).pipe(
-						Effect.map((binding) => ({ ...bound, [endpoint]: binding })),
+	Layer.effect(
+		KeeperLink,
+		Effect.gen(function* () {
+			const stepDown = yield* ShutdownSignalTag;
+			yield* onSignals(["SIGINT", "SIGTERM"], () =>
+				requestStepDown(stepDown, true),
+			);
+			return KeeperLink.of({
+				takeOver: Effect.void,
+				cliServer: claimSocket(socketPath).pipe(
+					// Closing the acquired net.Server removes its own Unix socket.
+					Effect.andThen(NodeSocketServer.make({ path: socketPath })),
+					Effect.tap(() =>
+						Effect.tryPromise({
+							try: () => chmod(socketPath, 0o600),
+							catch: (cause) => cause,
+						}),
 					),
-			),
-	});
+				),
+				serve: (endpoints) =>
+					Effect.reduce(
+						servedEntries(endpoints),
+						(): Partial<Record<PortEndpoint, PortBinding>> => ({}),
+						(bound, [endpoint, { server, ...request }]) =>
+							listenOn(server, bindTarget(endpoint, request, bound)).pipe(
+								Effect.map((binding) => ({ ...bound, [endpoint]: binding })),
+							),
+					),
+				ask: (ask) =>
+					Effect.sync(() => requestStepDown(stepDown, ask === "replace")),
+			});
+		}),
+	).pipe(Layer.provideMerge(stepDownRequest));
