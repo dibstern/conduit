@@ -798,6 +798,14 @@ export const makeProviderAdaptersLive = (
 					),
 				recoveryProjects,
 				recover: Fiber.join(recovery),
+				upgradeRunners: Effect.forEach(
+					registry
+						.listProviders()
+						.map((providerId) => registry.getInstance(providerId))
+						.filter((adapter) => adapter instanceof RunnerProviderInstance),
+					(adapter) => adapter.startUpgradesEffect,
+					{ discard: true },
+				),
 				projectFailed,
 				recoverDetachedSession: (sessionId) =>
 					projectBorrows.withPermits(1)(

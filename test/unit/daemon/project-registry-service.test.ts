@@ -199,6 +199,7 @@ describe("projectInfos", () => {
 					Effect.provideService(SessionGit, {
 						read: () => Effect.die("Project reads must use published git"),
 						changes: Stream.empty,
+						runReads: Effect.void,
 						invalidate: () => Effect.die("Project reads must not refresh git"),
 					}),
 				);

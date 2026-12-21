@@ -13,7 +13,15 @@
  */
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Clock, Config, Context, Data, Effect, Layer } from "effect";
+import {
+	Clock,
+	Config,
+	Context,
+	Data,
+	Effect,
+	Layer,
+	type Scope,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import type { EventPayloadMap } from "../../../contracts/stored-event.js";
 import * as Failure from "../../../effect/failure-classification.js";
@@ -67,6 +75,8 @@ export class PortWatcher extends Context.Service<
 		) => Effect.Effect<MarkOutcome, unknown>;
 		/** Readiness (8.7): true once a successful scan and one hold have passed. */
 		readonly known: () => boolean;
+		/** Scans every interval until interrupted; Background starts it once the daemon is serving. */
+		readonly watch: Effect.Effect<never, never, Scope.Scope>;
 	}
 >()("PortWatcher") {}
 
@@ -1000,7 +1010,8 @@ export const makePortWatcherLive = (
 			const held = new Map<number, { key: string; since: number }>();
 			let firstScanAt: number | undefined;
 			let known = false;
-			const startedAt = yield* Clock.currentTimeMillis;
+			// When watch began, which a hold of failed scans counts from.
+			let startedAt = 0;
 			// Warn once per run of failures: a host without lsof fails every scan.
 			let failing = false;
 
@@ -1215,11 +1226,14 @@ export const makePortWatcherLive = (
 					),
 				),
 			);
-			yield* Effect.forkScoped(Effect.forever(step));
 			return {
 				mark: (request: MarkRequest) =>
 					mark(request).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
 				known: () => known,
+				watch: Effect.gen(function* () {
+					startedAt = yield* Clock.currentTimeMillis;
+					return yield* Effect.forever(step);
+				}).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
 			};
 		}),
 	);

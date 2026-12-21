@@ -136,13 +136,11 @@ interface RunnerStarterOptions {
 		| "grantOf"
 		| "guarded"
 		| "identityFor"
-		| "inRecovery"
 		| "observe"
 		| "pidAlive"
 		| "processTable"
 		| "records"
 		| "recover"
-		| "recovering"
 		| "register"
 		| "release"
 		| "requestStop"
@@ -1845,9 +1843,11 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 				yield* stops.adoptEntry(entry, "starting");
 				return entry;
 			});
+		// Replacements launch helpers, so none starts before startUpgrades.
+		let upgrading = false;
 		const eligible = (sessionId: string, entry: RunnerChild) =>
+			upgrading &&
 			!stops.closing &&
-			!stops.inRecovery &&
 			stops.currentEntry(sessionId) === entry &&
 			Entry.canUpgrade(entry.lifecycle) &&
 			entry.buildId !== undefined &&
@@ -2061,7 +2061,20 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 			cancelled: (sessionId, old, replacement) =>
 				upgradeMark(sessionId, old, "cancelled", replacement),
 		});
-		/** Whole-manager recovery holds upgrades back through Retirement's window; owner sends recover inside it. */
+		/**
+		 * Background calls this once the daemon is serving, after whole-manager
+		 * recovery has discovered every surviving runner.
+		 */
+		const upgradeActive = (sessionIds?: ReadonlySet<string>) => {
+			for (const entry of activeEntries())
+				if (!sessionIds || sessionIds.has(entry.sessionId))
+					upgrade(entry.sessionId, entry);
+		};
+		const startUpgrades = Effect.sync(() => {
+			upgrading = true;
+			upgradeActive();
+		});
+		/** Owner sends recover inside it. */
 		const recover = (
 			sessionIds: ReadonlySet<string> | undefined,
 			ownerSends: Effect.Effect<void, SessionFailure>,
@@ -2072,297 +2085,290 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 					for (const entry of activeEntries())
 						if (!sessionIds || sessionIds.has(entry.sessionId))
 							Entry.ownPendingSends(entry, ownsPendingSend);
-				// Discover every surviving candidate before scheduling replacements.
-				return yield* stops.recovering(
-					sessionIds,
-					Effect.gen(function* () {
-						if (stops.closing)
-							return yield* Effect.fail(
-								runnerFailure("recover runner", "Runners are shutting down"),
-							);
-						const recoveryIngestion = yield* Effect.serviceOption(
-							ProviderRuntimeIngestionTag,
+				return yield* Effect.gen(function* () {
+					if (stops.closing)
+						return yield* Effect.fail(
+							runnerFailure("recover runner", "Runners are shutting down"),
 						);
-						const recoveryPending = yield* Effect.serviceOption(
-							PendingInteractionServiceTag,
-						);
-						const discovered = discoverAllRunners(
-							configDir,
-							stops.processTable,
-						).filter(
-							(registration) =>
-								(registration.driverKind ?? "claude") === driver.driverKind &&
-								(!sessionIds || sessionIds.has(registration.sessionId)),
-						);
-						// Each recovery reads its caller's project scope; a per-session
-						// recovery owner scopes its own sessions.
-						const projectScope = deps.recoveryForSession
-							? Option.none()
-							: yield* Effect.serviceOption(PersistenceProjectTag);
-						const recovered = yield* stops
-							.recover((row) =>
-								Effect.gen(function* () {
-									if (
-										row.driverKind !== driver.driverKind ||
-										(sessionIds && !sessionIds.has(row.sessionId))
-									)
-										return false;
-									if (!sql || Option.isNone(projectScope)) return true;
-									const [session] = yield* sql<{
-										project_id: string;
-									}>`SELECT project_id FROM sessions WHERE id = ${row.sessionId}`.pipe(
-										Effect.mapError((cause) =>
-											runnerFailure("scope recovered runner", cause),
-										),
-									);
-									return (
-										!session ||
-										session.project_id === projectScope.value.projectId
-									);
-								}),
-							)
-							.pipe(
-								Effect.mapError((cause) =>
-									runnerFailure("recover runners", cause),
-								),
-							);
-						for (const row of recovered.rows) {
-							if (
-								row.driverKind !== driver.driverKind ||
-								row.role !== "serving" ||
-								row.retiredAt !== null ||
-								(sessionIds && !sessionIds.has(row.sessionId)) ||
-								discovered.some(
-									(registration) => registration.runnerId === row.runnerId,
-								) ||
-								row.identity.pid === undefined
-							)
-								continue;
-							const root = yield* deps.projectRootForSession(row.sessionId);
-							if (!root) continue;
-							// The row owns the slot; registry files only locate identity.
-							// Hello still verifies this deterministic transport's peer.
-							discovered.push({
-								runnerId: row.runnerId,
-								sessionId: row.sessionId,
-								driverKind: row.driverKind,
-								pid: row.identity.pid,
-								...(row.identity.tag === "Verified"
-									? {
-											startTime: row.identity.startTime,
-											...(row.identity.startKey === undefined
-												? {}
-												: { startKey: row.identity.startKey }),
-										}
-									: {}),
-								socketPath: join(
-									runnerDirectory(root, configDir),
-									row.runnerId,
-								),
-								buildId: "recovered",
-								registeredAt: row.sequence,
-							});
-						}
-						const foreignSessions = new Set(
-							sql && Option.isSome(projectScope)
-								? (yield* sql<{
-										id: string;
-									}>`SELECT id FROM sessions WHERE id IN ${sql.in(discovered.map((registration) => registration.sessionId))} AND project_id <> ${projectScope.value.projectId}`.pipe(
-										Effect.mapError((cause) =>
-											runnerFailure("scope recovered runners", cause),
-										),
-									)).map((row) => row.id)
-								: [],
-						);
-						// A registration locates a host, but cannot grant a serving slot.
-						// Hosts missed by the listening -> cursor commit window are attached
-						// for identity verification and abandoned cleanup only.
-						const unregistered = new Set(
-							discovered
-								.filter(
-									(registration) =>
-										!recovered.rows.some(
-											(row) => row.runnerId === registration.runnerId,
-										) &&
-										!recovered.rejected.some(
-											(error) => error.runnerId === registration.runnerId,
-										),
+					const recoveryIngestion = yield* Effect.serviceOption(
+						ProviderRuntimeIngestionTag,
+					);
+					const recoveryPending = yield* Effect.serviceOption(
+						PendingInteractionServiceTag,
+					);
+					const discovered = discoverAllRunners(
+						configDir,
+						stops.processTable,
+					).filter(
+						(registration) =>
+							(registration.driverKind ?? "claude") === driver.driverKind &&
+							(!sessionIds || sessionIds.has(registration.sessionId)),
+					);
+					// Each recovery reads its caller's project scope; a per-session
+					// recovery owner scopes its own sessions.
+					const projectScope = deps.recoveryForSession
+						? Option.none()
+						: yield* Effect.serviceOption(PersistenceProjectTag);
+					const recovered = yield* stops
+						.recover((row) =>
+							Effect.gen(function* () {
+								if (
+									row.driverKind !== driver.driverKind ||
+									(sessionIds && !sessionIds.has(row.sessionId))
 								)
-								.map((registration) => registration.runnerId),
+									return false;
+								if (!sql || Option.isNone(projectScope)) return true;
+								const [session] = yield* sql<{
+									project_id: string;
+								}>`SELECT project_id FROM sessions WHERE id = ${row.sessionId}`.pipe(
+									Effect.mapError((cause) =>
+										runnerFailure("scope recovered runner", cause),
+									),
+								);
+								return (
+									!session ||
+									session.project_id === projectScope.value.projectId
+								);
+							}),
+						)
+						.pipe(
+							Effect.mapError((cause) =>
+								runnerFailure("recover runners", cause),
+							),
 						);
-						const registrations = discovered.filter(
-							(registration) =>
-								!foreignSessions.has(registration.sessionId) &&
-								(unregistered.has(registration.runnerId) ||
-									recovered.rows.some(
-										(row) =>
-											row.runnerId === registration.runnerId &&
-											row.role === "serving" &&
-											row.retiredAt === null &&
-											// recover registered a Stop for it without waiting.
-											stops.state(row.runnerId)._tag === "Running",
-									)) &&
-								!recovered.rejected.some(
-									(error) => error.runnerId === registration.runnerId,
-								),
-						);
-						const identities = registrations.map((registration) => ({
-							...registration,
-							entry: undefined as RunnerChild | undefined,
-						}));
-						// Only durable serving rows restore process authority. Other hosts
-						// get a Starting grant solely to verify hello and retire the host.
-						const active = yield* stops
-							.adopt(
-								identities.filter(
-									(identity) => !unregistered.has(identity.runnerId),
-								),
+					for (const row of recovered.rows) {
+						if (
+							row.driverKind !== driver.driverKind ||
+							row.role !== "serving" ||
+							row.retiredAt !== null ||
+							(sessionIds && !sessionIds.has(row.sessionId)) ||
+							discovered.some(
+								(registration) => registration.runnerId === row.runnerId,
+							) ||
+							row.identity.pid === undefined
+						)
+							continue;
+						const root = yield* deps.projectRootForSession(row.sessionId);
+						if (!root) continue;
+						// The row owns the slot; registry files only locate identity.
+						// Hello still verifies this deterministic transport's peer.
+						discovered.push({
+							runnerId: row.runnerId,
+							sessionId: row.sessionId,
+							driverKind: row.driverKind,
+							pid: row.identity.pid,
+							...(row.identity.tag === "Verified"
+								? {
+										startTime: row.identity.startTime,
+										...(row.identity.startKey === undefined
+											? {}
+											: { startKey: row.identity.startKey }),
+									}
+								: {}),
+							socketPath: join(runnerDirectory(root, configDir), row.runnerId),
+							buildId: "recovered",
+							registeredAt: row.sequence,
+						});
+					}
+					const foreignSessions = new Set(
+						sql && Option.isSome(projectScope)
+							? (yield* sql<{
+									id: string;
+								}>`SELECT id FROM sessions WHERE id IN ${sql.in(discovered.map((registration) => registration.sessionId))} AND project_id <> ${projectScope.value.projectId}`.pipe(
+									Effect.mapError((cause) =>
+										runnerFailure("scope recovered runners", cause),
+									),
+								)).map((row) => row.id)
+							: [],
+					);
+					// A registration locates a host, but cannot grant a serving slot.
+					// Hosts missed by the listening -> cursor commit window are attached
+					// for identity verification and abandoned cleanup only.
+					const unregistered = new Set(
+						discovered
+							.filter(
+								(registration) =>
+									!recovered.rows.some(
+										(row) => row.runnerId === registration.runnerId,
+									) &&
+									!recovered.rejected.some(
+										(error) => error.runnerId === registration.runnerId,
+									),
 							)
-							.pipe(
-								Effect.mapError((cause) =>
-									runnerFailure("recover runner authority", cause),
-								),
-							);
-						// Recover, and so queue upgrades, in the sidebar's shape: pinned, then
-						// most recent activity, with settled and snoozed sessions last.
-						const ranked =
-							sql && registrations.length > 0
-								? yield* sql<{ id: string }>`SELECT s.id FROM sessions s
+							.map((registration) => registration.runnerId),
+					);
+					const registrations = discovered.filter(
+						(registration) =>
+							!foreignSessions.has(registration.sessionId) &&
+							(unregistered.has(registration.runnerId) ||
+								recovered.rows.some(
+									(row) =>
+										row.runnerId === registration.runnerId &&
+										row.role === "serving" &&
+										row.retiredAt === null &&
+										// recover registered a Stop for it without waiting.
+										stops.state(row.runnerId)._tag === "Running",
+								)) &&
+							!recovered.rejected.some(
+								(error) => error.runnerId === registration.runnerId,
+							),
+					);
+					const identities = registrations.map((registration) => ({
+						...registration,
+						entry: undefined as RunnerChild | undefined,
+					}));
+					// Only durable serving rows restore process authority. Other hosts
+					// get a Starting grant solely to verify hello and retire the host.
+					const active = yield* stops
+						.adopt(
+							identities.filter(
+								(identity) => !unregistered.has(identity.runnerId),
+							),
+						)
+						.pipe(
+							Effect.mapError((cause) =>
+								runnerFailure("recover runner authority", cause),
+							),
+						);
+					// Recover, and so queue upgrades, in the sidebar's shape: pinned, then
+					// most recent activity, with settled and snoozed sessions last.
+					const ranked =
+						sql && registrations.length > 0
+							? yield* sql<{ id: string }>`SELECT s.id FROM sessions s
 										LEFT JOIN sessions r ON r.id = COALESCE(s.root_id, s.id)
 										WHERE s.id IN ${sql.in(registrations.map((r) => r.sessionId))}
 										ORDER BY r.pinned_at IS NULL, r.pinned_at,
 											r.settled_at IS NOT NULL OR (r.snoozed_at IS NOT NULL
 												AND (r.snoozed_until IS NULL OR r.snoozed_until > ${Date.now()})),
 											r.updated_at DESC`.pipe(
-										Effect.catch(() => Effect.succeed([])),
-									)
-								: [];
-						const rank = new Map(ranked.map((row, index) => [row.id, index]));
-						const byRank = (sessionId: string) =>
-							rank.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
-						for (const registration of [...registrations].sort(
-							(a, b) => byRank(a.sessionId) - byRank(b.sessionId),
-						)) {
-							const missingCursor = unregistered.has(registration.runnerId);
-							if (!missingCursor && !active.has(registration.runnerId))
-								continue;
-							if (
-								sessionIds &&
-								(!sessionIds.has(registration.sessionId) ||
-									(stops.currentEntry(registration.sessionId)?.runnerId ===
-										registration.runnerId &&
-										!Entry.isAwaitingProject(
-											stops.currentEntry(registration.sessionId)?.lifecycle,
-										)))
-							)
-								continue;
-							const persisted = sql
+									Effect.catch(() => Effect.succeed([])),
+								)
+							: [];
+					const rank = new Map(ranked.map((row, index) => [row.id, index]));
+					const byRank = (sessionId: string) =>
+						rank.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
+					for (const registration of [...registrations].sort(
+						(a, b) => byRank(a.sessionId) - byRank(b.sessionId),
+					)) {
+						const missingCursor = unregistered.has(registration.runnerId);
+						if (!missingCursor && !active.has(registration.runnerId)) continue;
+						if (
+							sessionIds &&
+							(!sessionIds.has(registration.sessionId) ||
+								(stops.currentEntry(registration.sessionId)?.runnerId ===
+									registration.runnerId &&
+									!Entry.isAwaitingProject(
+										stops.currentEntry(registration.sessionId)?.lifecycle,
+									)))
+						)
+							continue;
+						const persisted = sql
+							? (yield* sql<{
+									project_id: string;
+								}>`SELECT project_id FROM sessions WHERE id = ${registration.sessionId} LIMIT 1`.pipe(
+									Effect.mapError((cause) =>
+										runnerFailure("recover runner session", cause),
+									),
+								))[0]
+							: undefined;
+						const outstandingEnd =
+							sql && !persisted
 								? (yield* sql<{
-										project_id: string;
-									}>`SELECT project_id FROM sessions WHERE id = ${registration.sessionId} LIMIT 1`.pipe(
-										Effect.mapError((cause) =>
-											runnerFailure("recover runner session", cause),
-										),
-									))[0]
-								: undefined;
-							const outstandingEnd =
-								sql && !persisted
-									? (yield* sql<{
-											command_id: string;
-											project_key: string;
-										}>`SELECT command_id, project_key FROM provider_command_outbox
+										command_id: string;
+										project_key: string;
+									}>`SELECT command_id, project_key FROM provider_command_outbox
 									WHERE session_id = ${registration.sessionId}
 										AND provider_process_id = ${registration.runnerId}
 										AND effect_type = 'end_session'
 										AND status IN ('pending', 'running', 'retryable_failed')
 									ORDER BY request_sequence LIMIT 1`.pipe(
-											Effect.mapError((cause) =>
-												runnerFailure("recover runner cleanup", cause),
-											),
-										))[0]
-									: undefined;
-							const cleanupRoot = outstandingEnd
-								? yield* deps.projectRootForSession(
-										registration.sessionId,
-										outstandingEnd.project_key,
-									)
+										Effect.mapError((cause) =>
+											runnerFailure("recover runner cleanup", cause),
+										),
+									))[0]
 								: undefined;
-							const recovery = yield* deps.recoveryForSession?.(
-								registration.sessionId,
-							) ?? Effect.succeed(undefined);
-							// Recovery also owns runners whose project cannot currently ingest.
-							// Reattach their spool once the project's services become available.
-							if (
-								Entry.isAwaitingProject(
-									stops.currentEntry(registration.sessionId)?.lifecycle,
-								) &&
-								recovery
-							)
-								yield* detachSession(registration.sessionId);
-							const ingestion =
-								recovery?.ingestion ??
-								(deps.recoveryForSession
-									? undefined
-									: recoveryIngestion._tag === "Some"
-										? recoveryIngestion.value
-										: yield* ingestionForSession(registration.sessionId));
-							// A committed End still owns its exact runner after session deletion.
-							// Other orphaned warms need only an identity hello before stopping.
-							let abandoned =
-								missingCursor ||
-								(sql !== undefined && !persisted && !outstandingEnd) ||
-								Boolean(stops.currentEntry(registration.sessionId));
-							const entry: RunnerChild = {
-								...registration,
-								recoveringCommands: !abandoned,
-								ownsPendingSend,
-								...(outstandingEnd
-									? { registrationRoot: cleanupRoot ?? configDir }
-									: {}),
-								lifecycle: Entry.initialRunnerLifecycle({
-									awaitingProject:
-										!!deps.recoveryForSession && !!persisted && !recovery,
-									candidate: abandoned,
-								}),
-								ingestion,
-								pendingInteractions:
-									recovery?.pending ??
-									(recoveryPending._tag === "Some"
-										? recoveryPending.value
-										: undefined),
-								upgrade: {
-									activity: 0,
-									inFlight: false,
-									failures: 0,
-									retryAt: 0,
-								},
-								outputs: yield* Semaphore.make(1),
-								...(yield* Entry.open(instanceScope)),
-							};
-							yield* Entry.own(entry, closeSends);
-							yield* lock.withPermits(1)(
-								Effect.gen(function* () {
-									if (stops.closing)
-										return yield* Effect.fail(
-											runnerFailure(
-												"recover runner",
-												"Runners are shutting down",
-											),
-										);
-									abandoned ||= Boolean(
-										stops.currentEntry(registration.sessionId),
+						const cleanupRoot = outstandingEnd
+							? yield* deps.projectRootForSession(
+									registration.sessionId,
+									outstandingEnd.project_key,
+								)
+							: undefined;
+						const recovery = yield* deps.recoveryForSession?.(
+							registration.sessionId,
+						) ?? Effect.succeed(undefined);
+						// Recovery also owns runners whose project cannot currently ingest.
+						// Reattach their spool once the project's services become available.
+						if (
+							Entry.isAwaitingProject(
+								stops.currentEntry(registration.sessionId)?.lifecycle,
+							) &&
+							recovery
+						)
+							yield* detachSession(registration.sessionId);
+						const ingestion =
+							recovery?.ingestion ??
+							(deps.recoveryForSession
+								? undefined
+								: recoveryIngestion._tag === "Some"
+									? recoveryIngestion.value
+									: yield* ingestionForSession(registration.sessionId));
+						// A committed End still owns its exact runner after session deletion.
+						// Other orphaned warms need only an identity hello before stopping.
+						let abandoned =
+							missingCursor ||
+							(sql !== undefined && !persisted && !outstandingEnd) ||
+							Boolean(stops.currentEntry(registration.sessionId));
+						const entry: RunnerChild = {
+							...registration,
+							recoveringCommands: !abandoned,
+							ownsPendingSend,
+							...(outstandingEnd
+								? { registrationRoot: cleanupRoot ?? configDir }
+								: {}),
+							lifecycle: Entry.initialRunnerLifecycle({
+								awaitingProject:
+									!!deps.recoveryForSession && !!persisted && !recovery,
+								candidate: abandoned,
+							}),
+							ingestion,
+							pendingInteractions:
+								recovery?.pending ??
+								(recoveryPending._tag === "Some"
+									? recoveryPending.value
+									: undefined),
+							upgrade: {
+								activity: 0,
+								inFlight: false,
+								failures: 0,
+								retryAt: 0,
+							},
+							outputs: yield* Semaphore.make(1),
+							...(yield* Entry.open(instanceScope)),
+						};
+						yield* Entry.own(entry, closeSends);
+						yield* lock.withPermits(1)(
+							Effect.gen(function* () {
+								if (stops.closing)
+									return yield* Effect.fail(
+										runnerFailure(
+											"recover runner",
+											"Runners are shutting down",
+										),
 									);
-									if (abandoned)
-										Entry.transition(entry, { _tag: "MakeCandidate" });
-									yield* stops.adoptEntry(
-										entry,
-										missingCursor ? "starting" : "live",
-									);
-								}),
-							);
-							if (sql && outstandingEnd && !abandoned)
-								runFork(
-									sql<{ pending: number }>`SELECT EXISTS (
+								abandoned ||= Boolean(
+									stops.currentEntry(registration.sessionId),
+								);
+								if (abandoned)
+									Entry.transition(entry, { _tag: "MakeCandidate" });
+								yield* stops.adoptEntry(
+									entry,
+									missingCursor ? "starting" : "live",
+								);
+							}),
+						);
+						if (sql && outstandingEnd && !abandoned)
+							runFork(
+								sql<{ pending: number }>`SELECT EXISTS (
 								SELECT 1 FROM provider_command_outbox
 								WHERE command_id = ${outstandingEnd.command_id}
 									AND project_key = ${outstandingEnd.project_key}
@@ -2371,207 +2377,197 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 									AND effect_type = 'end_session'
 									AND status IN ('pending', 'running', 'retryable_failed')
 							) AS pending`.pipe(
-										Effect.map(([row]) => row?.pending === 1),
-										// A failed read provides no terminal proof. The grace still bounds it.
-										Effect.catch(() => Effect.succeed(true)),
-										Effect.repeat({
-											while: (pending) => pending,
-											schedule: runnerRetrySchedule,
-										}),
-										// Give the captured End the same grace as native control delivery.
-										Effect.timeoutOption(STOP_ABORT_WAIT_MS),
-										Effect.andThen(retireOrphan(entry)),
-										Effect.catchCause((cause) =>
-											Effect.logError("Orphan runner cleanup failed", cause),
-										),
+									Effect.map(([row]) => row?.pending === 1),
+									// A failed read provides no terminal proof. The grace still bounds it.
+									Effect.catch(() => Effect.succeed(true)),
+									Effect.repeat({
+										while: (pending) => pending,
+										schedule: runnerRetrySchedule,
+									}),
+									// Give the captured End the same grace as native control delivery.
+									Effect.timeoutOption(STOP_ABORT_WAIT_MS),
+									Effect.andThen(retireOrphan(entry)),
+									Effect.catchCause((cause) =>
+										Effect.logError("Orphan runner cleanup failed", cause),
 									),
-								);
-							const ensureRecovering = Effect.suspend(() =>
-								!stops.closing &&
-								Entry.canControl(entry.lifecycle) &&
-								(entry.lifecycle.candidate
-									? tracked(entry)
-									: stops.currentEntry(registration.sessionId) === entry)
-									? Effect.void
-									: Effect.fail(
-											runnerFailure(
-												"recover runner",
-												"Runner recovery is no longer active",
-											),
-										),
+								),
 							);
-							// Startup never waits on a Stop commit. The reconciler retries it,
-							// and the entry's waiters settle once the stop finishes or fails.
-							const stopUnawaited = (
-								stop: Effect.Effect<void, SessionFailure>,
-							) =>
-								runFork(
-									stop.pipe(
-										// A rejected stop never reaches its post-commit closer (gap G5).
-										Effect.catchCause((cause) =>
-											Entry.close(entry, cause).pipe(
-												// Shutdown interrupts a Stop still committing; that is not an error.
-												Effect.andThen(
-													Failure.isInterruptedOnly(cause)
-														? Effect.void
-														: Effect.logError(
-																"Runner recovery stop failed",
-																cause,
-															),
-												),
+						const ensureRecovering = Effect.suspend(() =>
+							!stops.closing &&
+							Entry.canControl(entry.lifecycle) &&
+							(entry.lifecycle.candidate
+								? tracked(entry)
+								: stops.currentEntry(registration.sessionId) === entry)
+								? Effect.void
+								: Effect.fail(
+										runnerFailure(
+											"recover runner",
+											"Runner recovery is no longer active",
+										),
+									),
+						);
+						// Startup never waits on a Stop commit. The reconciler retries it,
+						// and the entry's waiters settle once the stop finishes or fails.
+						const stopUnawaited = (stop: Effect.Effect<void, SessionFailure>) =>
+							runFork(
+								stop.pipe(
+									// A rejected stop never reaches its post-commit closer (gap G5).
+									Effect.catchCause((cause) =>
+										Entry.close(entry, cause).pipe(
+											// Shutdown interrupts a Stop still committing; that is not an error.
+											Effect.andThen(
+												Failure.isInterruptedOnly(cause)
+													? Effect.void
+													: Effect.logError(
+															"Runner recovery stop failed",
+															cause,
+														),
 											),
 										),
 									),
-								);
-							const attachAndRecover = Effect.gen(function* () {
+								),
+							);
+						const attachAndRecover = Effect.gen(function* () {
+							yield* ensureRecovering;
+							const reconnectDelay =
+								yield* Schedule.toStepWithSleep(runnerRetrySchedule);
+							let connected = yield* Effect.result(
+								attach(registration.sessionId, entry, abandoned),
+							);
+							yield* ensureRecovering;
+							// A previous server may still own the socket while its shutdown
+							// drains. Rejected hellos do not prove that the runner is dead.
+							for (
+								let retry = 0;
+								(connected._tag === "Failure"
+									? connected.failure.code !== "runner_incompatible"
+									: connected.success.closed) &&
+								stops.pidAlive(registration.pid, registration) &&
+								retry < 4;
+								retry++
+							) {
+								yield* reconnectDelay(undefined).pipe(Effect.orDie);
 								yield* ensureRecovering;
-								const reconnectDelay =
-									yield* Schedule.toStepWithSleep(runnerRetrySchedule);
-								let connected = yield* Effect.result(
+								connected = yield* Effect.result(
 									attach(registration.sessionId, entry, abandoned),
 								);
 								yield* ensureRecovering;
-								// A previous server may still own the socket while its shutdown
-								// drains. Rejected hellos do not prove that the runner is dead.
-								for (
-									let retry = 0;
-									(connected._tag === "Failure"
-										? connected.failure.code !== "runner_incompatible"
-										: connected.success.closed) &&
-									stops.pidAlive(registration.pid, registration) &&
-									retry < 4;
-									retry++
-								) {
-									yield* reconnectDelay(undefined).pipe(Effect.orDie);
-									yield* ensureRecovering;
-									connected = yield* Effect.result(
-										attach(registration.sessionId, entry, abandoned),
-									);
-									yield* ensureRecovering;
-								}
-								if (
-									connected._tag === "Failure" &&
-									connected.failure.code === "runner_incompatible" &&
-									runnerPidMatchesRegistration(registration, stops.processTable)
-								) {
-									const failure = connected.failure;
-									log.warn(failure.message);
-									// A failed hello needs independent process identity before signalling.
-									Entry.transition(entry, { _tag: "Verify" });
-									// Fail, not a user Stop: Settle ends its uncertain sends as
-									// delivery_indeterminate (CONTRACT 4.9, 7.3).
-									Entry.transition(entry, { _tag: "Fail", failure });
-									yield* Deferred.fail(entry.ready, failure);
-									stopUnawaited(
-										Effect.gen(function* () {
-											yield* stops.stopRunner(entry, undefined, "failure");
-											if (stops.pidAlive(registration.pid, registration))
-												return yield* retireSurvivor(entry, failure);
-											Entry.transition(entry, { _tag: "Recovered" });
-											Entry.transition(entry, { _tag: "Fail", failure });
-											yield* stops.stopRunner(entry);
-										}),
-									);
-									return;
-								}
-								if (connected._tag === "Failure" || connected.success.closed) {
-									const failure =
-										connected._tag === "Failure"
-											? connected.failure
-											: runnerFailure(
-													"recover runner",
-													"Runner disconnected during recovery",
-												);
-									if (!stops.pidAlive(registration.pid, registration)) {
-										Entry.transition(entry, { _tag: "Recovered" });
-										const abandonedFailure: SessionFailure = {
-											...failure,
-											code: "runner_recovery_abandoned",
-											retryable: true,
-										};
-										Entry.transition(entry, {
-											_tag: "Fail",
-											failure: abandonedFailure,
-										});
-										stopUnawaited(
-											stops.stopRunner(entry, undefined, "failure"),
-										);
-										return;
-									}
-									// Detach this registration so admission can create its replacement.
-									stopUnawaited(retireSurvivor(entry, failure));
-									return;
-								}
-								if (abandoned) {
-									Entry.transition(entry, { _tag: "Recovered" });
-									yield* Deferred.succeed(entry.ready, connected.success);
-									// The orphan stop's commit closes the entry scope; shutdown closes it otherwise.
-									stopUnawaited(retireOrphan(entry));
-									return;
-								}
-								yield* lock.withPermits(1)(
+							}
+							if (
+								connected._tag === "Failure" &&
+								connected.failure.code === "runner_incompatible" &&
+								runnerPidMatchesRegistration(registration, stops.processTable)
+							) {
+								const failure = connected.failure;
+								log.warn(failure.message);
+								// A failed hello needs independent process identity before signalling.
+								Entry.transition(entry, { _tag: "Verify" });
+								// Fail, not a user Stop: Settle ends its uncertain sends as
+								// delivery_indeterminate (CONTRACT 4.9, 7.3).
+								Entry.transition(entry, { _tag: "Fail", failure });
+								yield* Deferred.fail(entry.ready, failure);
+								stopUnawaited(
 									Effect.gen(function* () {
-										yield* ensureRecovering;
+										yield* stops.stopRunner(entry, undefined, "failure");
+										if (stops.pidAlive(registration.pid, registration))
+											return yield* retireSurvivor(entry, failure);
 										Entry.transition(entry, { _tag: "Recovered" });
-										yield* Deferred.succeed(entry.ready, connected.success);
-										if (connected.success.closed)
-											failed(
-												registration.sessionId,
-												entry,
-												runnerFailure(
-													"recover runner",
-													"Runner disconnected during recovery",
-												),
-											);
-										else upgrade(registration.sessionId, entry);
+										Entry.transition(entry, { _tag: "Fail", failure });
+										yield* stops.stopRunner(entry);
 									}),
 								);
-							}).pipe(
-								Effect.onExit((exit) => {
-									if (exit._tag === "Success" || stops.closing)
-										return Effect.void;
-									// Interruption is no stop reason (6.3) and reaches no
-									// post-commit closer, but its waiters must settle (gap G5).
-									if (Failure.isInterruptedOnly(exit.cause))
-										return Entry.close(entry, exit.cause);
-									return Effect.sync(() => {
-										Entry.transition(entry, { _tag: "Recovered" });
-										Entry.transition(entry, {
-											_tag: "Fail",
-											failure: runnerFailure(
+								return;
+							}
+							if (connected._tag === "Failure" || connected.success.closed) {
+								const failure =
+									connected._tag === "Failure"
+										? connected.failure
+										: runnerFailure(
 												"recover runner",
-												Failure.squashCause(exit.cause),
-											),
-										});
-										entry.connection?.destroy();
-										stopUnawaited(stops.stopRunner(entry));
+												"Runner disconnected during recovery",
+											);
+								if (!stops.pidAlive(registration.pid, registration)) {
+									Entry.transition(entry, { _tag: "Recovered" });
+									const abandonedFailure: SessionFailure = {
+										...failure,
+										code: "runner_recovery_abandoned",
+										retryable: true,
+									};
+									Entry.transition(entry, {
+										_tag: "Fail",
+										failure: abandonedFailure,
 									});
+									stopUnawaited(stops.stopRunner(entry, undefined, "failure"));
+									return;
+								}
+								// Detach this registration so admission can create its replacement.
+								stopUnawaited(retireSurvivor(entry, failure));
+								return;
+							}
+							if (abandoned) {
+								Entry.transition(entry, { _tag: "Recovered" });
+								yield* Deferred.succeed(entry.ready, connected.success);
+								// The orphan stop's commit closes the entry scope; shutdown closes it otherwise.
+								stopUnawaited(retireOrphan(entry));
+								return;
+							}
+							yield* lock.withPermits(1)(
+								Effect.gen(function* () {
+									yield* ensureRecovering;
+									Entry.transition(entry, { _tag: "Recovered" });
+									yield* Deferred.succeed(entry.ready, connected.success);
+									if (connected.success.closed)
+										failed(
+											registration.sessionId,
+											entry,
+											runnerFailure(
+												"recover runner",
+												"Runner disconnected during recovery",
+											),
+										);
+									else upgrade(registration.sessionId, entry);
 								}),
 							);
-							if (missingCursor)
-								runFork(
-									attachAndRecover.pipe(
-										Effect.catch((failure) =>
-											Effect.logWarning(
-												"Runner attachment recovery failed",
-												failure,
-											),
+						}).pipe(
+							Effect.onExit((exit) => {
+								if (exit._tag === "Success" || stops.closing)
+									return Effect.void;
+								// Interruption is no stop reason (6.3) and reaches no
+								// post-commit closer, but its waiters must settle (gap G5).
+								if (Failure.isInterruptedOnly(exit.cause))
+									return Entry.close(entry, exit.cause);
+								return Effect.sync(() => {
+									Entry.transition(entry, { _tag: "Recovered" });
+									Entry.transition(entry, {
+										_tag: "Fail",
+										failure: runnerFailure(
+											"recover runner",
+											Failure.squashCause(exit.cause),
+										),
+									});
+									entry.connection?.destroy();
+									stopUnawaited(stops.stopRunner(entry));
+								});
+							}),
+						);
+						if (missingCursor)
+							runFork(
+								attachAndRecover.pipe(
+									Effect.catch((failure) =>
+										Effect.logWarning(
+											"Runner attachment recovery failed",
+											failure,
 										),
 									),
-								);
-							else yield* attachAndRecover;
-						}
-					}).pipe(Effect.tap(() => ownerSends)),
-				);
+								),
+							);
+						else yield* attachAndRecover;
+					}
+				}).pipe(Effect.tap(() => ownerSends));
 			}).pipe(
 				Effect.onExit((exit) =>
 					Effect.sync(() => {
-						if (Exit.isSuccess(exit))
-							for (const entry of activeEntries()) {
-								const sessionId = entry.sessionId;
-								if (!sessionIds || sessionIds.has(sessionId))
-									upgrade(sessionId, entry);
-							}
+						if (Exit.isSuccess(exit)) upgradeActive(sessionIds);
 					}),
 				),
 			);
@@ -2657,6 +2653,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 			start,
 			createEntry,
 			upgrade,
+			startUpgrades,
 			recover,
 			startStored,
 			retireSurvivor,

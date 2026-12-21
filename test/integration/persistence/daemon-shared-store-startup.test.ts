@@ -194,6 +194,7 @@ function startup(root: string, projects: readonly StoredProject[]) {
 					Layer.succeed(PortWatcher)({
 						mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 						known: () => true,
+						watch: Effect.never,
 					}),
 					Layer.succeed(PageTool)({
 						publish: () => Effect.die("This fixture publishes no pages"),

@@ -1769,7 +1769,7 @@
 		"src/lib/provider/runner/runner-retirement.ts": {
 			"lib.provider.runner.runner-retirement.decideRunnerKill": 39,
 			"lib.provider.runner.runner-retirement.decideRunnerStop": 28,
-			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 108,
+			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 107,
 			"lib.provider.runner.runner-retirement.makeRunnerRunLifecycle": 60,
 			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 239,
 			"lib.provider.runner.runner-retirement.runRunnerKill": 13,

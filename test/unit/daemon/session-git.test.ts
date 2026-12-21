@@ -200,6 +200,7 @@ const fixture = (extraFolders = false, linked = false) =>
 			SessionGitLive.pipe(Layer.provide(Layer.succeedContext(context))),
 		);
 		const service = Context.get(module, SessionGit);
+		yield* Effect.forkScoped(service.runReads);
 		const owner = Context.get(context, Subprocess);
 		const sql = Context.get(context, SqlClient.SqlClient);
 		return {

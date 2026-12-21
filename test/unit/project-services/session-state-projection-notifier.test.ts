@@ -11,6 +11,7 @@ const notifierWithGit = (invalidate: SessionGit["Service"]["invalidate"]) =>
 			Layer.succeed(SessionGit, {
 				read: () => Effect.succeed(undefined),
 				changes: Stream.empty,
+				runReads: Effect.void,
 				invalidate,
 			}),
 		),

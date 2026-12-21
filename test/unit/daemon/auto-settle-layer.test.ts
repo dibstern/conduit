@@ -80,6 +80,7 @@ const sessionManagers = (
 const knownWatcher = Layer.succeed(PortWatcher)({
 	mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 	known: () => true,
+	watch: Effect.never,
 });
 
 describe("daemon automatic settlement layer", () => {
@@ -243,6 +244,7 @@ describe("daemon automatic settlement layer", () => {
 							Layer.succeed(SessionGit)({
 								read: () => Effect.succeed(undefined),
 								changes: Stream.fromPubSub(changes),
+								runReads: Effect.void,
 								invalidate: () => Effect.void,
 							}),
 							DaemonEventBusLive,
@@ -370,6 +372,7 @@ describe("daemon automatic settlement layer", () => {
 						Layer.succeed(PortWatcher)({
 							mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 							known: () => false,
+							watch: Effect.never,
 						}),
 					),
 					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),

@@ -171,6 +171,7 @@ describe("session git publication through daemon RPC reads", () => {
 						const service = Option.getOrThrow(
 							yield* Effect.serviceOption(SessionGit),
 						);
+						yield* Effect.forkScoped(service.runReads);
 						for (const id of [
 							"main-session",
 							"cold-session",

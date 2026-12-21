@@ -1864,7 +1864,6 @@ export const makeRunnerRetirement = (
 		const holdKey = (
 			run: Pick<OwnerSend, "sessionId" | "runId" | "commandId">,
 		) => JSON.stringify([run.sessionId, run.runId, run.commandId]);
-		let recovering = false;
 		let closing = false;
 		const retirementOf = (runnerId: string): RunnerRetirement | undefined => {
 			const state = stops.state(runnerId);
@@ -2391,26 +2390,6 @@ export const makeRunnerRetirement = (
 						}),
 					),
 				),
-			/** A whole-manager recovery holds back upgrades until it exits. */
-			recovering: <A, E, R>(
-				sessionIds: ReadonlySet<string> | undefined,
-				body: Effect.Effect<A, E, R>,
-			): Effect.Effect<A, E, R> =>
-				sessionIds
-					? body
-					: Effect.suspend(() => {
-							recovering = true;
-							return body;
-						}).pipe(
-							Effect.ensuring(
-								Effect.sync(() => {
-									recovering = false;
-								}),
-							),
-						),
-			get inRecovery() {
-				return recovering;
-			},
 			get closing() {
 				return closing;
 			},

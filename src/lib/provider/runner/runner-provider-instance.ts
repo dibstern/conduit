@@ -614,6 +614,10 @@ export class RunnerProviderInstance implements ProviderInstance {
 		this.providerId = driver.driverKind;
 	}
 
+	get startUpgradesEffect(): Effect.Effect<void> {
+		return this.runner.startUpgradesEffect ?? Effect.void;
+	}
+
 	recoverProjectContextsEffect(
 		recoveryForSession: NonNullable<
 			RunnerProviderInstanceDeps["recoveryForSession"]

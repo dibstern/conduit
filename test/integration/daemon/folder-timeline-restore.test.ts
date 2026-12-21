@@ -95,6 +95,7 @@ const run = <A, E>(
 						Layer.succeed(SessionGit, {
 							read: () => Effect.succeed(undefined),
 							changes: Stream.never,
+							runReads: Effect.void,
 							invalidate: () => Effect.void,
 						}),
 					),

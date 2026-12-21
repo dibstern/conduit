@@ -779,10 +779,6 @@ export const makeSessionGit = Effect.gen(function* () {
 				}).pipe(Effect.andThen(Deferred.succeed(entry.first, undefined))),
 			),
 		);
-	for (let worker = 0; worker < 4; worker++)
-		yield* Effect.forever(Effect.flatMap(Queue.take(queue), refresh)).pipe(
-			Effect.forkScoped,
-		);
 	const enqueue = (entry: DirectoryState) =>
 		Effect.gen(function* () {
 			if (entry.queued) return;
@@ -1001,6 +997,12 @@ export const makeSessionGit = Effect.gen(function* () {
 				),
 			),
 		changes: Stream.fromPubSub(changes),
+		runReads: Effect.all(
+			Array.from({ length: 4 }, () =>
+				Effect.forever(Effect.flatMap(Queue.take(queue), refresh)),
+			),
+			{ concurrency: "unbounded", discard: true },
+		),
 		invalidate: (target) =>
 			Effect.sync(() => {
 				if ("directory" in target) {

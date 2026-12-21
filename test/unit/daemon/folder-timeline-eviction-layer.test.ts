@@ -132,6 +132,7 @@ const harness = (git: Record<string, GitState>) => {
 		Layer.succeed(SessionGit)({
 			read: (sessionId) => Effect.succeed(git[sessionId]),
 			changes: Stream.empty,
+			runReads: Effect.void,
 			invalidate: () => Effect.void,
 		}),
 		Layer.effectDiscard(

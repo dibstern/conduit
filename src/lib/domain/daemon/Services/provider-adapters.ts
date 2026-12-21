@@ -89,5 +89,7 @@ export class ProviderAdapters extends Context.Service<
 		readonly recoverDetachedSession: (sessionId: string) => Effect.Effect<void>;
 		/** All callers share one daemon-owned recovery fiber and its result. */
 		readonly recover: Effect.Effect<void, ProviderAdapterRecoveryError>;
+		/** Lets runner upgrades start; Background runs it after recover, once the daemon is serving. */
+		readonly upgradeRunners: Effect.Effect<void>;
 	}
 >()("ProviderAdapters") {}

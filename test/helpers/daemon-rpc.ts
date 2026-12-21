@@ -223,6 +223,7 @@ export const makeDaemonRpcTestLayer = (
 		Layer.succeed(PortWatcher)({
 			mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 			known: () => true,
+			watch: Effect.never,
 		}),
 		Layer.succeed(PortScannerTag)({
 			getKnownPorts: () => Effect.succeed(new Set<number>()),

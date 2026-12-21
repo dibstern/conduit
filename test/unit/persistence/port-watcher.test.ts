@@ -75,7 +75,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { ConfigProvider, Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { beforeEach, expect } from "vitest";
 import {
@@ -367,6 +367,7 @@ const open = <A, E>(
 					),
 				),
 			);
+			yield* Effect.forkScoped(Context.get(watcher, PortWatcher).watch);
 			return yield* body(commit).pipe(Effect.provideContext(watcher));
 		}),
 	).pipe(

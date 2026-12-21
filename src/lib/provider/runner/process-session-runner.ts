@@ -472,6 +472,7 @@ export const makeProcessSessionRunner = (
 			start,
 			createEntry,
 			upgrade,
+			startUpgrades,
 			recover,
 			startStored,
 			retireSurvivor,
@@ -617,6 +618,7 @@ export const makeProcessSessionRunner = (
 				undefined,
 				Effect.suspend(() => gate.recover()),
 			);
+			readonly startUpgradesEffect = startUpgrades;
 
 			attachSessionsEffect(sessionIds: readonly string[]) {
 				const ids = new Set(sessionIds);
@@ -852,6 +854,7 @@ export const makeProcessSessionRunner = (
 
 		const sessionRunner: SessionRunner & {
 			readonly recoverEffect: Effect.Effect<void, SessionFailure>;
+			readonly startUpgradesEffect: Effect.Effect<void>;
 			readonly withTurnEffect: NonNullable<SessionRunner["withTurnEffect"]>;
 		} = runner;
 		return sessionRunner;

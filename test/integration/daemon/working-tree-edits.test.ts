@@ -169,6 +169,7 @@ const run = <A, E>(
 						Layer.succeed(SessionGit, {
 							read: () => Effect.succeed(undefined),
 							changes: Stream.never,
+							runReads: Effect.void,
 							invalidate: (target) =>
 								Effect.sync(() => {
 									invalidated.push(JSON.stringify(target));

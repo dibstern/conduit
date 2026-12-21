@@ -483,6 +483,8 @@ const stopIntentFixture = Effect.gen(function* () {
 // Gates expose the prepare/commit race without duplicating its state machine.
 const swapFixture = Effect.gen(function* () {
 	const f = yield* setup;
+	// A serving daemon: Background has opened upgrades.
+	yield* f.manager.startUpgradesEffect;
 	const ingestion = yield* ProviderRuntimeIngestionTag;
 	f.output.mockImplementation((output) =>
 		output.type === "event"
