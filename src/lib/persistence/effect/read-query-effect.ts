@@ -42,7 +42,11 @@ import {
 } from "../../session/claude-worktree-state.js";
 import {
 	type ActivityOf,
+	type Running,
 	rollUpActivity,
+	rowAttention,
+	rowStatus,
+	runningAttention,
 } from "../../session/session-activity-view.js";
 import type { SessionSkillMessage } from "../../session/session-skills.js";
 import {
@@ -196,7 +200,6 @@ const decodeResumes = Schema.decodeUnknownSync(
 );
 
 type BackgroundOf = (sessionId: string) => SessionBackground | undefined;
-type Running = ReturnType<typeof rollUpActivity>;
 type Member = { activity: SessionActivityView; backgroundChild: boolean };
 type Pending = {
 	readonly questions?: number | undefined;
@@ -375,36 +378,6 @@ const viewActivity = (
 	};
 };
 
-// 8.1 (2734), 5dwwx.35: busy while the session has an open Run, never its row's stored status.
-const viewStatus = (
-	activity: SessionActivityView | undefined,
-): SessionInfo["status"] =>
-	activity?.foreground === "working" ? "busy" : "idle";
-
-const runningAttention = (
-	running: Running,
-	unread: boolean,
-): SessionAttention =>
-	running === "working"
-		? "working"
-		: running === "background"
-			? "monitoring"
-			: unread
-				? "done-unread"
-				: "idle";
-
-const rowAttention = (
-	pending: Pending,
-	lastTurnErrorAt: number | null,
-	running: Running,
-	unread: boolean,
-): SessionAttention => {
-	if ((pending.permissions ?? 0) > 0) return "needs-approval";
-	if ((pending.questions ?? 0) > 0) return "needs-reply";
-	if (lastTurnErrorAt !== null) return "error";
-	return runningAttention(running, unread);
-};
-
 const activityFields = (
 	activity: SessionActivityView | undefined,
 	running: Running,
@@ -533,7 +506,7 @@ const sessionInfo = (
 	return {
 		id: row.id,
 		title: row.title,
-		status: viewStatus(activity),
+		status: rowStatus(activity),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 		...(row.last_user_message_at == null
@@ -554,10 +527,13 @@ const sessionInfo = (
 		...launchFields(row),
 		...deriveSessionSnooze(row, opts.now),
 		attention: rowAttention(
-			rollup,
-			row.last_turn_error_at,
+			{
+				approvals: rollup.permissions ?? 0,
+				questions: rollup.questions ?? 0,
+				errored: row.last_turn_error_at !== null,
+				unread: rollup.unread,
+			},
 			running,
-			rollup.unread,
 		),
 	};
 };
@@ -620,7 +596,7 @@ const sidebarItem = (
 	return {
 		...session,
 		// 8.1 (2734): stored rows hold no busy (the projector reads no view); the view says it now.
-		status: viewStatus(activity),
+		status: rowStatus(activity),
 		updatedAt: row.lastActivity,
 		...activityFields(activity, running),
 		...backgroundFields(backgroundOf?.(row.session.id)),

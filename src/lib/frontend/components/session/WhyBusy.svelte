@@ -3,7 +3,8 @@
   answer with the open tool calls under it. A popover on desktop, a sheet on a phone.
 -->
 <script lang="ts">
-	import type { WhyBusy, WhyBusyReason } from "../../../session/why-busy.js";
+	import type { WhyBusyReason } from "../../../session/session-activity-view.js";
+	import type { WhyBusy } from "../../../session/why-busy.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import type { SessionAttention } from "../../types.js";
 	import Button from "../ui/Button.svelte";

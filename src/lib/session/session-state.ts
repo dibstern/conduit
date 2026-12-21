@@ -97,7 +97,7 @@ const readFamilyState = (
 				base: sessionStateOf(
 					deriveSessionActivity({
 						...(active ? { run: { origin: active.origin } } : {}),
-						tasks: { tag: "none" },
+						runs: [],
 						servers: [],
 						prompts: {
 							approvals: prompts.length - questions.length,

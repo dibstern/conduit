@@ -14,6 +14,7 @@ import type { SessionStatus } from "../../../instance/sdk-types.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
+import { runningOf } from "../../../session/session-activity-view.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { ProjectStatusSnapshotTag } from "../Services/project-status-snapshot.js";
 import { ConfigTag, LoggerTag, StatusPollerTag } from "../Services/services.js";
@@ -49,13 +50,15 @@ export const makeStatusPollerCore = (interval: Duration.Duration) =>
 				id: string;
 			}>`SELECT id FROM sessions WHERE project_id = ${projectId}`.pipe(
 				Effect.map((rows) =>
-					rows.some(({ id }) => {
-						const { foreground, background } = activity.background.activityOf(
-							id,
-							{ approvals: 0, questions: 0 },
-						);
-						return foreground === "working" || background === "work";
-					}),
+					rows.some(
+						({ id }) =>
+							runningOf(
+								activity.background.activityOf(id, {
+									approvals: 0,
+									questions: 0,
+								}),
+							) === "working",
+					),
 				),
 				Effect.catch((cause) =>
 					Effect.as(

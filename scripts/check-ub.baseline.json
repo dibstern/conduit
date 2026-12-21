@@ -285,7 +285,7 @@
 			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
 		},
 		"src/lib/domain/daemon/Services/session-activity.ts": {
-			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 84
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 67
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
 			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
@@ -1903,8 +1903,7 @@
 			"lib.session.stop-settled-agents.stopQuiescentSettledAgents": 8
 		},
 		"src/lib/session/why-busy.ts": {
-			"lib.session.why-busy.openToolsOf": 8,
-			"lib.session.why-busy.whyBusy": 20
+			"lib.session.why-busy.openToolsOf": 8
 		},
 		"src/lib/session/workspace-directories.ts": {
 			"lib.session.workspace-directories.makeWorkspaceDirectories": 14

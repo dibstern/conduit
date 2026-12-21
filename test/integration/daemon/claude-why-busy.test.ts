@@ -22,7 +22,8 @@ import {
 import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type WhyBusyRow, whyBusy } from "../../../src/lib/session/why-busy.js";
+import type { BusyRow } from "../../../src/lib/session/session-activity-view.js";
+import { whyBusy } from "../../../src/lib/session/why-busy.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import {
 	type ProcessBrowser,
@@ -131,8 +132,8 @@ describe("Why busy over a Claude background shell and its wake", () => {
 			return {
 				activity: rows["family"]?.["activity"] ?? null,
 				attention: rows["family"]?.["attention"] ?? null,
-				shell: whyBusy((rows["shell"] ?? {}) as WhyBusyRow, detail) ?? null,
-				family: whyBusy((rows["family"] ?? {}) as WhyBusyRow, detail) ?? null,
+				shell: whyBusy((rows["shell"] ?? {}) as BusyRow, detail) ?? null,
+				family: whyBusy((rows["family"] ?? {}) as BusyRow, detail) ?? null,
 			};
 		};
 		/** Records what the view reads once both feeds settle on `expected`. */

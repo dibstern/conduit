@@ -10,6 +10,7 @@ import {
 } from "../../../persistence/effect/read-query-effect.js";
 import { readPublishedSessionGit } from "../../../persistence/effect/session-git-publication.js";
 import { sessionRunOwnersQuery } from "../../../provider/session-run-settlement.js";
+import { rowStatus } from "../../../session/session-activity-view.js";
 import type { SessionInfo } from "../../../shared-types.js";
 import { withSessionWorktreeStatus } from "../../project-services/Services/session-workspace.js";
 import { AccountDirectory } from "./account-directory.js";
@@ -47,15 +48,6 @@ type SessionListOptions = Omit<
 	NonNullable<Parameters<ReadQueryEffect["listSessionInfos"]>[1]>,
 	"backgroundOf" | "activityOf" | "hintDismissals"
 >;
-
-/** 5dwwx.35: a working session the provider is retrying reads 'retry'. */
-const statusOf = (
-	session: Pick<SessionInfo, "status" | "activity">,
-	retrying: boolean,
-): SessionInfo["status"] =>
-	retrying && session.activity?.foreground === "working"
-		? "retry"
-		: session.status;
 
 /** The common read path for full lists and versioned sidebar/family windows. */
 export const makeSessionRows = (
@@ -199,7 +191,10 @@ export const makeSessionRows = (
 						return {
 							...session,
 							...enriched,
-							status: statusOf(session, overlay.retrying !== undefined),
+							status: rowStatus(
+								session.activity,
+								overlay.retrying !== undefined,
+							),
 							...(stop === undefined
 								? {}
 								: {

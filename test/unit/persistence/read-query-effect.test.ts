@@ -514,58 +514,44 @@ describe("typed session row derivations", () => {
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
-	it.effect(
-		"rolls live background work into root attention without changing status",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				yield* seedSession("root");
-				yield* seedSession("child", { parentId: "root" });
-				const sql = yield* SqlClient.SqlClient;
-				const rows = yield* sql<SessionRow>`SELECT * FROM sessions ORDER BY id`;
-				const tasks = [
-					{
-						id: "agent-1",
-						type: "local_agent",
-						description: "Audit auth",
-						firstSeenAt: 100,
-					},
-				];
-				const converted = sessionRowsToSessionInfoList(rows, {
-					parentMap: new Map([["child", "root"]]),
-					backgroundOf: (id) =>
-						id === "child" ? { work: "working", tasks } : undefined,
-					activityOf: activityFrom({ background: { child: "work" } }),
-				});
-				for (const item of converted) {
-					expect(item).toMatchObject({
-						status: "idle",
-						processing: true,
-						attention: "working",
-					});
-				}
-				expect(converted.find((item) => item.id === "child")).toMatchObject({
-					backgroundWork: "working",
-					backgroundTasks: tasks,
-				});
-				expect(converted.find((item) => item.id === "root")).not.toHaveProperty(
-					"backgroundTasks",
-				);
-				expect(sessionRowsToSessionInfoList(rows)[0]).not.toHaveProperty(
-					"backgroundTasks",
-				);
-				const priority = sessionRowsToSessionInfoList(rows, {
-					backgroundOf: () => ({ work: "working", tasks }),
-					activityOf: activityFrom({
-						background: { root: "work", child: "work" },
-					}),
-					pendingPermissionCounts: new Map([["child", 1]]),
-				});
-				expect(priority.find((item) => item.id === "child")).toMatchObject({
-					attention: "needs-approval",
+	it.effect("rolls live background work into root attention", () =>
+		Effect.gen(function* () {
+			yield* makeEffectSqlMigrator();
+			yield* seedSession("root");
+			yield* seedSession("child", { parentId: "root" });
+			const sql = yield* SqlClient.SqlClient;
+			const rows = yield* sql<SessionRow>`SELECT * FROM sessions ORDER BY id`;
+			const tasks = [
+				{
+					id: "agent-1",
+					type: "local_agent",
+					description: "Audit auth",
+					firstSeenAt: 100,
+				},
+			];
+			const converted = sessionRowsToSessionInfoList(rows, {
+				parentMap: new Map([["child", "root"]]),
+				backgroundOf: (id) =>
+					id === "child" ? { work: "working", tasks } : undefined,
+				activityOf: activityFrom({ background: { child: "work" } }),
+			});
+			for (const item of converted) {
+				expect(item).toMatchObject({
 					processing: true,
+					attention: "working",
 				});
-			}).pipe(Effect.provide(testLayer, { local: true })),
+			}
+			expect(converted.find((item) => item.id === "child")).toMatchObject({
+				backgroundWork: "working",
+				backgroundTasks: tasks,
+			});
+			expect(converted.find((item) => item.id === "root")).not.toHaveProperty(
+				"backgroundTasks",
+			);
+			expect(sessionRowsToSessionInfoList(rows)[0]).not.toHaveProperty(
+				"backgroundTasks",
+			);
+		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
 	it.effect(
@@ -687,60 +673,41 @@ describe("typed session row derivations", () => {
 			}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
-	it.effect(
-		"derives approval, reply, error, working, unread and idle in priority order",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				yield* seedSession("priority");
-				const sql = yield* SqlClient.SqlClient;
-				const rows =
-					yield* sql<SessionRow>`SELECT * FROM sessions WHERE id = 'priority'`;
-				const row = rows[0];
-				if (!row) throw new Error("expected session");
-				const unread = { ...row, unread: 1 };
-				const attention = (
-					value: SessionRow,
-					options: Parameters<typeof sessionRowsToSessionInfoList>[1] = {},
-				) => sessionRowsToSessionInfoList([value], options)[0]?.attention;
-				expect(attention(unread)).toBe("done-unread");
-				expect(attention({ ...unread, unread: 0 })).toBe("idle");
-				// Working is the activity view's answer (82tn.32.30).
-				const running = activityFrom({ running: ["priority"] });
-				expect(attention(unread, { activityOf: running })).toBe("working");
-				expect(
-					attention(
-						{ ...unread, last_turn_error_at: 5 },
-						{ activityOf: running },
-					),
-				).toBe("error");
-				expect(
-					attention(
-						{ ...unread, last_turn_error_at: 5 },
-						{ pendingQuestionCounts: new Map([["priority", 1]]) },
-					),
-				).toBe("needs-reply");
-				expect(
-					attention(
-						{ ...unread, last_turn_error_at: 5 },
-						{
-							pendingQuestionCounts: new Map([["priority", 1]]),
-							pendingPermissionCounts: new Map([["priority", 1]]),
-						},
-					),
-				).toBe("needs-approval");
-				const counts = sessionRowsToSessionInfoList([row], {
-					pendingQuestionCounts: new Map([["priority", 2]]),
-					pendingPermissionCounts: new Map([["priority", 3]]),
-				})[0];
-				expect(counts).toMatchObject({
-					pendingQuestionCount: 2,
-					pendingPermissionCount: 3,
-				});
-				expect(sessionRowsToSessionInfoList([row])[0]).not.toHaveProperty(
-					"pendingQuestionCount",
-				);
-			}).pipe(Effect.provide(testLayer, { local: true })),
+	// Session Activity orders attention (session-activity-view.test.ts); the row hands it these facts.
+	it.effect("hands the row's error and prompt counts to its attention", () =>
+		Effect.gen(function* () {
+			yield* makeEffectSqlMigrator();
+			yield* seedSession("priority");
+			const sql = yield* SqlClient.SqlClient;
+			const rows =
+				yield* sql<SessionRow>`SELECT * FROM sessions WHERE id = 'priority'`;
+			const row = rows[0];
+			if (!row) throw new Error("expected session");
+			const attention = (
+				value: SessionRow,
+				options: Parameters<typeof sessionRowsToSessionInfoList>[1] = {},
+			) => sessionRowsToSessionInfoList([value], options)[0]?.attention;
+			expect(attention({ ...row, last_turn_error_at: 5 })).toBe("error");
+			expect(
+				attention(row, { pendingQuestionCounts: new Map([["priority", 1]]) }),
+			).toBe("needs-reply");
+			expect(
+				attention(row, {
+					pendingPermissionCounts: new Map([["priority", 1]]),
+				}),
+			).toBe("needs-approval");
+			const counts = sessionRowsToSessionInfoList([row], {
+				pendingQuestionCounts: new Map([["priority", 2]]),
+				pendingPermissionCounts: new Map([["priority", 3]]),
+			})[0];
+			expect(counts).toMatchObject({
+				pendingQuestionCount: 2,
+				pendingPermissionCount: 3,
+			});
+			expect(sessionRowsToSessionInfoList([row])[0]).not.toHaveProperty(
+				"pendingQuestionCount",
+			);
+		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
 	it.effect(

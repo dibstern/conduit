@@ -77,22 +77,22 @@ export const activityFrom =
 		const cls = background[sessionId];
 		return deriveSessionActivity({
 			...(running.includes(sessionId) ? { run: { origin: "input" } } : {}),
-			tasks: cls
-				? {
-						tag: "live",
-						label: `${sessionId}-runner:1`,
-						tasks: [
-							{
-								key: { taskId: `${sessionId}-task` },
-								taskType: "local_bash",
-								description: "task",
-								ambient: false,
-								kind: "shell",
-								class: cls,
-							},
-						],
-					}
-				: { tag: "none" },
+			runs: cls
+				? [
+						{
+							key: { taskId: `${sessionId}-task` },
+							taskType: cls === "monitoring" ? "monitor" : "local_bash",
+							kind: cls === "monitoring" ? "monitor" : "shell",
+							description: "task",
+							state: "open",
+							checking: false,
+							paused: false,
+							backgrounded: true,
+							ambient: false,
+							openedAt: 0,
+						},
+					]
+				: [],
 			servers: [],
 			prompts,
 		});

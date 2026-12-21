@@ -313,6 +313,43 @@ describe("Session Activity", () => {
 	);
 
 	it.effect(
+		"names a wake Run by its task's last description while the task stays listed without one",
+		() =>
+			Effect.gen(function* () {
+				const activity = yield* makeSessionActivity;
+				const listed = (description: string) =>
+					({
+						tag: "live",
+						label: "s-runner:1",
+						tasks: [
+							{
+								key: { taskId: "t1" },
+								taskType: "local_agent",
+								description,
+								ambient: false,
+								kind: "subagent",
+								class: "work",
+							},
+						],
+					}) as const;
+				const wake = {
+					active: {
+						runId: "wake",
+						inputs: [],
+						origin: "wake",
+						wakeTask: { taskId: "t1" },
+						tag: "Running",
+					},
+				} as const;
+				activity.background.publish("s", listed("Build"), undefined, wake);
+				activity.background.publish("s", listed(""), undefined, wake);
+				expect(activity.background.backgroundOf("s")?.wakeRun).toEqual({
+					task: "Build",
+				});
+			}),
+	);
+
+	it.effect(
 		"keeps separate daemon instances isolated without a project store",
 		() =>
 			Effect.gen(function* () {
