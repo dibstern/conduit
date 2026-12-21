@@ -28,6 +28,7 @@ import {
 	makeSubprocess,
 	Subprocess,
 } from "../../../src/lib/domain/daemon/Services/subprocess.js";
+import { UserAvatar } from "../../../src/lib/domain/daemon/Services/user-avatar.js";
 import { makePersistenceDaemonLayer } from "../../../src/lib/persistence/effect/live.js";
 import { refreshSidebar } from "../../../src/lib/persistence/effect/sidebar-projection.js";
 import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
@@ -162,6 +163,10 @@ describe("session git publication through daemon RPC reads", () => {
 						71,
 						["main", "cold"],
 					);
+					// The fixture's UserAvatar reads the git user name when its layer
+					// starts (g43i.27). Wait for that, or it lands in whichever read
+					// is running when it spawns.
+					yield* (yield* UserAvatar).get;
 					if (initialRead === "module") {
 						const service = Option.getOrThrow(
 							yield* Effect.serviceOption(SessionGit),
