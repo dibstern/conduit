@@ -62,7 +62,6 @@ describe("built daemon default data directory", () => {
 				writeFileSync(
 					join(home, ".conduit/daemon.json"),
 					JSON.stringify({
-						pid: 0,
 						port: 2633,
 						pinHash: null,
 						tls: false,

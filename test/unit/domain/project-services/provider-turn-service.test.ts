@@ -2478,7 +2478,6 @@ describe("ProviderTurnService", () => {
 		"applies Claude turn policy to a named Claude instance binding",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,
@@ -2544,7 +2543,6 @@ describe("ProviderTurnService", () => {
 		"surfaces SEND_FAILED without dispatch when the bound instance has no default route",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,
@@ -2609,7 +2607,6 @@ describe("ProviderTurnService", () => {
 		"dispatches a later Claude turn without starting title generation",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,

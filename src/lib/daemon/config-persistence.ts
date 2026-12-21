@@ -195,7 +195,6 @@ const DaemonConfigFields = {
 			),
 		),
 	),
-	pid: Schema.Number,
 	port: Schema.Number,
 	pinHash: Schema.NullOr(Schema.String),
 	tls: Schema.Boolean,
@@ -479,7 +478,6 @@ export function resolveClaudeLaunchConfigFromAccounts(
 export function defaultDaemonConfig(): DaemonConfig {
 	return normalizeAccountConfig({
 		configVersion: CURRENT_CONFIG_VERSION,
-		pid: process.pid,
 		port: 2633,
 		pinHash: null,
 		tls: false,

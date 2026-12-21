@@ -18,6 +18,7 @@ describe("DaemonConfigSchema", () => {
 		expect(Either.isSuccess(result)).toBe(true);
 		if (Either.isSuccess(result)) {
 			expect(result.success.projects).toHaveLength(1);
+			expect(result.success).not.toHaveProperty("pid");
 			expect(result.success).not.toHaveProperty("dismissedPaths");
 			expect(result.success.projects[0]).not.toHaveProperty("sessionCount");
 		}
@@ -25,7 +26,6 @@ describe("DaemonConfigSchema", () => {
 
 	it("validates a minimal config", () => {
 		const raw = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,
@@ -39,7 +39,6 @@ describe("DaemonConfigSchema", () => {
 
 	it("validates config with all optional fields", () => {
 		const raw = {
-			pid: 42,
 			port: 8080,
 			pinHash: "abc123",
 			tls: true,
@@ -73,7 +72,6 @@ describe("DaemonConfigSchema", () => {
 
 	it("rejects config with projects as a non-array", () => {
 		const raw = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,
@@ -91,23 +89,8 @@ describe("DaemonConfigSchema", () => {
 		expect(Either.isFailure(result)).toBe(true);
 	});
 
-	it("rejects config with wrong type for pid", () => {
-		const raw = {
-			pid: "not a number",
-			port: 2633,
-			pinHash: null,
-			tls: false,
-			debug: false,
-			keepAwake: false,
-			projects: [],
-		};
-		const result = Schema.decodeUnknownResult(DaemonConfigSchema)(raw);
-		expect(Either.isFailure(result)).toBe(true);
-	});
-
 	it("migrates a legacy config without instances to one ordinary Claude default", () => {
 		const raw = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,
@@ -137,7 +120,6 @@ describe("DaemonConfigSchema", () => {
 
 	it("rejects project with missing slug", () => {
 		const raw = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,
@@ -151,7 +133,6 @@ describe("DaemonConfigSchema", () => {
 
 	it("rejects instance with missing managed field", () => {
 		const raw = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,

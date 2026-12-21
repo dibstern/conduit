@@ -539,7 +539,6 @@ describe("Daemon Effect OpenCode runtime ingress", () => {
 		writeFileSync(
 			join(configDir, "daemon.json"),
 			JSON.stringify({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,

@@ -4,7 +4,15 @@
 // never opens the store, so it stays free of Effect.
 
 import { type ChildProcess, fork } from "node:child_process";
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import {
+	chmodSync,
+	lstatSync,
+	mkdirSync,
+	renameSync,
+	rmSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import {
 	type AddressInfo,
 	createConnection,
@@ -13,8 +21,10 @@ import {
 	type Server,
 	type Socket,
 } from "node:net";
+import { dirname } from "node:path";
 import {
 	type DaemonMessage,
+	daemonBuildPath,
 	describeBindError,
 	isLinkMessage,
 	KEEPER_DAEMON_ENV,
@@ -45,6 +55,18 @@ const socketAnswers = (path: string) =>
 		});
 		probe.once("error", () => resolve(false));
 	});
+
+/**
+ * Names the generation's build for the CLI, which refuses a mismatched one
+ * before any RPC, and this Keeper's pid, which `conduit service` sees.
+ */
+const recordBuild = (socketPath: string, buildId: string) => {
+	const path = daemonBuildPath(socketPath);
+	writeFileSync(`${path}.tmp`, JSON.stringify({ buildId, pid: process.pid }), {
+		mode: 0o600,
+	});
+	renameSync(`${path}.tmp`, path);
+};
 
 const listen = (
 	target: ListenOptions,
@@ -109,6 +131,8 @@ export async function runKeeper({
 	};
 
 	try {
+		// A first start finds no config directory; the daemon would create it too late.
+		mkdirSync(dirname(socketPath), { recursive: true });
 		await bind("cli", { path: socketPath });
 		chmodSync(socketPath, 0o600);
 	} catch (error) {
@@ -158,8 +182,10 @@ export async function runKeeper({
 				process.send?.(message);
 				return;
 			}
-			if (message.keeper === "warmed") send({ keeper: "takeOver" });
-			else if (message.keeper === "serving") void serve(message.endpoints);
+			if (message.keeper === "warmed") {
+				recordBuild(socketPath, message.buildId);
+				send({ keeper: "takeOver" });
+			} else if (message.keeper === "serving") void serve(message.endpoints);
 		});
 		return await new Promise<number>((resolve) => {
 			child.once("exit", (code) => resolve(code ?? 1));
@@ -174,5 +200,6 @@ export async function runKeeper({
 		// Closing removes the CLI socket file; the callback would wait on connections.
 		for (const server of listeners) server.close();
 		for (const { socket } of held.splice(0)) socket.destroy();
+		rmSync(daemonBuildPath(socketPath), { force: true });
 	}
 }

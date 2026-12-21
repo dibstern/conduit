@@ -1,4 +1,3 @@
-import { rename, rm, writeFile } from "node:fs/promises";
 import type { Socket as NetSocket } from "node:net";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { Context, Effect, Layer, Option } from "effect";
@@ -7,10 +6,8 @@ import { Socket, SocketServer } from "effect/socket";
 import { WsRpcGroup } from "../contracts/ws-rpc.js";
 import { KeeperLink } from "../domain/daemon/Services/keeper-link.js";
 import { withReadRequestContext } from "../domain/daemon/Services/read-request.js";
-import { SERVER_BUILD_ID } from "../server/build-update.js";
 import type { WsRpcServerLayer } from "../server/ws-rpc.js";
 import { RpcCaller } from "../server/ws-rpc.js";
-import { daemonBuildPath } from "./daemon-utils.js";
 
 type ShutdownTag = "Shutdown" | "RestartWithConfig";
 
@@ -114,24 +111,6 @@ export const makeDaemonRpcSocketLayer = <R>(
 	Layer.effect(
 		DaemonRpcSocketTag,
 		Effect.gen(function* () {
-			// The CLI reads this before any RPC to refuse a mismatched build, so it
-			// lands atomically before the socket listens; the pid covers a crash.
-			const buildPath = daemonBuildPath(socketPath);
-			const buildTmpPath = `${buildPath}.${process.pid}.tmp`;
-			yield* Effect.tryPromise({
-				try: async () => {
-					await writeFile(
-						buildTmpPath,
-						JSON.stringify({ buildId: SERVER_BUILD_ID, pid: process.pid }),
-						{ mode: 0o600 },
-					);
-					await rename(buildTmpPath, buildPath);
-				},
-				catch: (cause) => cause,
-			});
-			yield* Effect.addFinalizer(() =>
-				Effect.promise(() => rm(buildPath, { force: true }).catch(() => {})),
-			);
 			const server = yield* (yield* KeeperLink).cliServer;
 			const clients = new Set<NetSocket>();
 			const drain = Effect.sync(() => {

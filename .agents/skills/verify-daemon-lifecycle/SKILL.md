@@ -90,7 +90,7 @@ Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
 | `DisposeInstanceManager` | `instance-manager-service.ts` managed OpenCode release finalizer (`stopRecordedManagedOpenCode`) |
 | `DisposeServerLease` | `daemon-foreground.ts` `serverLease` release: `stopRegisteredRunners`, `stopPtyHost({ force: true })` |
 | KeeperLink `keeper`, `owner`, `held`, `KeeperStarts`, `TakesOver`, `Listens`, `Connects`, `Flushes`, `KeeperExits` | `src/lib/keeper/keeper.ts` |
-| KeeperLink `Warms`, `Serves`, `heard`, `StepsDown` on a closed channel | `src/lib/domain/daemon/Layers/keeper-link.ts` `fromKeeper` |
+| KeeperLink `Warms`, `Serves`, `heard`, `StepsDown` on a closed channel | `src/lib/domain/daemon/Services/keeper-link.ts` `fromKeeper`; `selfListen` is the in-process stand-in |
 | KeeperLink `TakesLease`, `store`, `Exits` | `daemon-foreground.ts` `serverLease` (lease file `server.lock.sqlite`, `timeout: 0`) |
 | ProjectWakes `queue`, `waking`, `held`, `EventArrives`, `Offer` | `src/lib/domain/daemon/Services/opencode-project-streams.ts` `wakes` (`Queue.sliding(64)`), `deliver`, `BUFFER_LIMIT` |
 | `StartAttaches`, `Detaches` | `opencode-project-streams.ts` `attach` and its detach; `src/lib/domain/project-services/Services/sse-stream-service.ts` `connectEffect`/`disconnectEffect`; `src/lib/domain/daemon/Layers/project-startup.ts` connect in `startProject` |

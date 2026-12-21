@@ -157,6 +157,11 @@ describe("Keeper", () => {
 
 		const held = await early;
 		expect(held.text).toBe(`${pid}\n`);
+		// The build record names the generation's build and the Keeper, not the daemon.
+		expect(JSON.parse(readFileSync(`${socketPath}.build`, "utf8"))).toEqual({
+			buildId: "fake",
+			pid: keeper.child.pid,
+		});
 		expect(held.at).toBeGreaterThanOrEqual(at);
 		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 		expect(await httpBody(onboarding)).toBe(`${pid} ${onboarding}`);
@@ -177,6 +182,7 @@ describe("Keeper", () => {
 		]);
 		expectOneStoreHolder(events);
 		expect(existsSync(socketPath)).toBe(false);
+		expect(existsSync(`${socketPath}.build`)).toBe(false);
 	});
 
 	it("exits 1 as a second Keeper and leaves the first serving", async () => {

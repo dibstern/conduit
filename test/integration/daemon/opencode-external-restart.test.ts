@@ -153,7 +153,6 @@ describe("an external OpenCode", () => {
 			join(fixture.configDir, "daemon.json"),
 			JSON.stringify({
 				avatar: { kind: "initial" },
-				pid: 0,
 				port: 0,
 				pinHash: null,
 				tls: false,

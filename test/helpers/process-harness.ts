@@ -416,7 +416,6 @@ export class ProcessHarness {
 		// dialog stays shut over the specs that are not about it.
 		const config: DaemonConfig = {
 			avatar: { kind: "initial" },
-			pid: 0,
 			port: 0,
 			pinHash: null,
 			tls: false,

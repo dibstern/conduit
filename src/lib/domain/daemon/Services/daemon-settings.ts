@@ -169,7 +169,6 @@ export const DaemonSettings = Context.Service<
 /** Explicit settings ownership; undefined removes an unset optional key. */
 export const daemonSettingsSection = (settings: DaemonSettings) =>
 	({
-		pid: process.pid,
 		port: settings.port,
 		pinHash: settings.pinHash,
 		tls: settings.tlsEnabled,

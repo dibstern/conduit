@@ -653,7 +653,6 @@ describe("WsRpcServerLayer GetModels", () => {
 				yield* Effect.tryPromise(() =>
 					saveDaemonConfig(
 						{
-							pid: process.pid,
 							port: 2633,
 							pinHash: null,
 							tls: false,

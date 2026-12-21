@@ -6,6 +6,13 @@
 /** Set in a Daemon Generation's environment: it serves through its Keeper. */
 export const KEEPER_DAEMON_ENV = "CONDUIT_KEEPER_DAEMON";
 
+/**
+ * The build record: plain JSON beside the CLI socket, written by the Keeper
+ * with the serving build and its own pid, so a client learns the build without RPC.
+ */
+export const daemonBuildPath = (socketPath: string): string =>
+	`${socketPath}.build`;
+
 /** A fixed endpoint, accepted only by the Keeper. */
 export type KeeperEndpoint = "main" | "onboarding" | "cli";
 

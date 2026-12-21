@@ -13,7 +13,10 @@ import {
 	saveDaemonConfig,
 } from "../lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../lib/daemon/daemon-rpc-client.js";
-import { isDaemonRunning } from "../lib/daemon/daemon-utils.js";
+import {
+	isDaemonRunning,
+	readDaemonBuild,
+} from "../lib/daemon/daemon-utils.js";
 import { SUPERVISED_RESTART_EXIT_CODE } from "../lib/server/build-update.js";
 import { getVersion } from "../lib/version.js";
 import type { CommandContext } from "./cli-command-handlers.js";
@@ -63,6 +66,7 @@ export interface ServiceRunner {
 	writeFile(path: string, content: string): Promise<void>;
 	removeFile(path: string): Promise<void>;
 	loadConfig: typeof loadDaemonConfigResult;
+	readDaemonBuild: typeof readDaemonBuild;
 	writeDaemonConfig: typeof saveDaemonConfig;
 	checkDaemon(): Promise<boolean>;
 	stopDaemon(configDir: string, pid: number): Promise<void>;
@@ -410,9 +414,10 @@ export async function runServiceCommand(
 		if (state.pid !== undefined) {
 			if (!state.installed) {
 				// With no unit to locate its config, require the invocation to match.
-				const config = runner.loadConfig(paths.configDir);
-				if (config._tag === "Failure") throw config.failure;
-				if (config.success.pid !== state.pid) {
+				const build = runner.readDaemonBuild(
+					join(paths.configDir, "relay.sock"),
+				);
+				if (build?.pid !== state.pid) {
 					throw new Error(
 						`Conduit server ${state.pid} does not match ${paths.configDir}. Set CONDUIT_CONFIG_DIR to the installed service's config directory before uninstalling.`,
 					);
@@ -464,7 +469,6 @@ export async function runServiceCommand(
 	const config: DaemonConfig = {
 		...(persisted ?? {
 			...defaultDaemonConfig(),
-			pid: 0,
 			port: options.port,
 			pinHash: null,
 			tls: true,
@@ -612,6 +616,7 @@ export function createServiceRunner(
 		},
 		removeFile: (path) => unlink(path),
 		loadConfig: loadDaemonConfigResult,
+		readDaemonBuild,
 		writeDaemonConfig: saveDaemonConfig,
 		checkDaemon,
 		waitForExit,

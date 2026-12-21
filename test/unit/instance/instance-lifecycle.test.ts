@@ -60,7 +60,6 @@ describe("instance lifecycle integration", () => {
 
 	it("persists instances in config via saveDaemonConfig", async () => {
 		const config: DaemonConfig = {
-			pid: 1,
 			port: 2633,
 			pinHash: null,
 			tls: false,

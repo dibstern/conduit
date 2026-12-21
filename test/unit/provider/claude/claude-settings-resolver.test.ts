@@ -146,7 +146,6 @@ describe("resolveClaudeSettingsFromDisk", () => {
 		const stateForFolder = (folder: string) =>
 			accountsStateFromConfig(
 				{
-					pid: 123,
 					port: 2633,
 					pinHash: null,
 					tls: false,

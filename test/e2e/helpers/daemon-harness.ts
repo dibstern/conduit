@@ -95,7 +95,6 @@ export async function createDaemonHarness(
 	writeFileSync(
 		join(tmpDir, "daemon.json"),
 		JSON.stringify({
-			pid: 0,
 			port: 0,
 			pinHash: null,
 			tls: false,

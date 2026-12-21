@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeSubprocessRunner } from "../domain/daemon/Services/subprocess.js";
 import { DEFAULT_CONFIG_DIR, ENV } from "../env.js";
 import { isProcessAlive } from "../instance/managed-opencode-process.js";
+import { daemonBuildPath } from "../keeper/protocol.js";
 import { isRecord } from "../utils.js";
 
 /**
@@ -133,11 +134,7 @@ export async function isDaemonRunning(socketPath?: string): Promise<boolean> {
 	});
 }
 
-/** Plain JSON beside the RPC socket, so a client learns the build without RPC. */
-export const daemonBuildPath = (socketPath: string): string =>
-	`${socketPath}.build`;
-
-/** The listening daemon's build, or undefined for an older or vanished one. */
+/** The serving build and its Keeper's pid, or undefined for an older or vanished server. */
 export function readDaemonBuild(
 	socketPath: string,
 ): { buildId: string; pid: number } | undefined {

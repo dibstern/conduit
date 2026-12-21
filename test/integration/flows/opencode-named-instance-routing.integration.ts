@@ -58,7 +58,6 @@ describe("Integration: named OpenCode instance routing", () => {
 		await defaultMock.start();
 
 		const daemonConfig: DaemonConfig = {
-			pid: 1234,
 			port: 2633,
 			pinHash: null,
 			tls: false,

@@ -116,7 +116,6 @@ describe("WsRpcServerLayer GetAgents", () => {
 			return Effect.tryPromise(() =>
 				saveDaemonConfig(
 					{
-						pid: process.pid,
 						port: 2633,
 						pinHash: null,
 						tls: false,
