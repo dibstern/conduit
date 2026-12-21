@@ -854,20 +854,27 @@ to runners; a runner reporting another backend is retired for upgrade.
 ## Keeper
 
 The **Keeper** is the long-lived parent process `conduit serve` starts. It is
-the only process that accepts connections, on the HTTP port and the CLI socket,
-and it hands each one, unread, to the serving Daemon Generation. It never reads
+the only process that accepts connections on the server's fixed endpoints (the
+main port, the onboarding port and the CLI socket), and it hands each one, unread, to the serving Daemon Generation. It never reads
 requests, carries agent output or opens the store (ADR-0020).
 _Avoid_: supervisor, proxy, relay.
 
 A **Daemon Generation** is one daemon process under a Keeper, from spawn to
-exit. At most one generation serves. During a replace, the next generation's
+exit. At most one generation serves. During a Replace, the next generation's
 Warm-up runs while the current one keeps serving. This is distinct from an
 Owner Scope's owner generation.
 _Avoid_: instance, worker.
 
-**Warm-up** is a Daemon Generation loading its code and building everything
-that doesn't need the store, and it ends with `warmed`. The types keep warm-up
-layers from reaching the store, and Daemon Settings are not loaded yet.
+A **Replace** moves service from the serving Daemon Generation to a new one: the
+new one warms up, the Keeper holds new connections, the old one steps down, the
+new one takes over, and the Held Connections pass to it. It is the only sequence
+the Keeper runs; on first boot the step-down is skipped.
+_Avoid_: restart, which also covers a cold start of the Keeper; reload.
+
+**Warm-up** is a Daemon Generation loading its code and building only layers
+that stay inside its own process, and it ends with `warmed`. The types keep the
+Warm-up layer group from requiring anything outside it, so it can't reach the
+store, Daemon Settings or a child process the serving generation owns.
 
 **Step-down** is the serving Daemon Generation finishing in-flight requests,
 closing the store (which frees the server lease), and exiting. It keeps or
@@ -877,7 +884,8 @@ _Avoid_: shutdown, which means a full stop.
 
 **Takeover** is the next Daemon Generation, once the old one has exited, taking
 the server lease, opening the store, loading Daemon Settings and finishing its
-boot. It ends with `serving`, which is the daemon's single ready signal.
+boot. It ends with `serving`, the point where the daemon is ready and its
+background work starts.
 _Avoid_: handoff, which is taken by context handoff.
 
 A **Held Connection** is one the Keeper accepted while no Daemon Generation was

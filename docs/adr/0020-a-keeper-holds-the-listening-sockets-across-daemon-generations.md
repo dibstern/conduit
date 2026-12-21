@@ -30,10 +30,12 @@ retry quickly.
 **`conduit serve` runs a Keeper**: a tiny, Effect-free, long-lived parent
 of the daemon.
 
-**The Keeper is the only acceptor** on the HTTP port and the CLI socket.
-It hands each accepted connection, unread, to the serving daemon
-generation, and it holds connections while no generation is serving.
-Daemons under a Keeper never listen.
+**The Keeper is the only acceptor** on the server's fixed endpoints: the
+main port (with TLS on, the plain-HTTP redirect shares it), the onboarding
+port and the CLI socket. It hands each accepted connection, unread, to the
+serving daemon generation, and it holds connections while no generation is
+serving. Daemons under a Keeper never listen on these. Their short-lived
+loopback listeners (the public proxy, the preview gate) stay in the daemon.
 
 **The Keeper never reads request bytes**, never carries agent output or
 terminal bytes, and never opens the store.
@@ -92,5 +94,8 @@ Rejected:
 - dev.mjs's own crash-restart goes away. Restarts go through
   `RestartWithConfig`, and the Keeper restarts crashed generations with
   backoff.
-- In-process tests keep listening directly, through a self-listen
-  connection source.
+- In-process tests keep listening directly, through a self-listen adapter
+  that stands in for the Keeper.
+- The build record holds the Keeper's pid and is the only record of the
+  server's pid. daemon.json drops `pid`, and `conduit service uninstall`
+  reads the build record.
