@@ -9,6 +9,12 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import {
+	get as httpGet,
+	type IncomingHttpHeaders,
+	type IncomingMessage,
+} from "node:http";
+import { get as httpsGet } from "node:https";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -29,6 +35,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
+import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 
 // Run after building: CONDUIT_TEST_DIST=dist npx --no-install vitest run
 // --config vitest.integration.config.ts test/integration/daemon/serve-foreground.test.ts
@@ -213,10 +220,10 @@ describe("foreground conduit serve", () => {
 				{
 					ticket: "conduit-test-85kb.16",
 					dist: DIST,
-					expectedScenarios: 18,
+					expectedScenarios: 19,
 					passed:
-						scenarios.length === 18 &&
-						cleanup.length === 18 &&
+						scenarios.length === 19 &&
+						cleanup.length === 19 &&
 						cleanup.every((entry) => entry["passed"] && entry["verified"]),
 					scenarios,
 					cleanup,
@@ -1606,4 +1613,84 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 			autoServedProjects: autoServed.projects.map((project) => project.slug),
 		});
 	}, 45_000);
+
+	it("serves TLS on the main port and the onboarding page on the next through the Keeper", async () => {
+		harness = ProcessHarness.create({ dist: DIST, foregroundCli: true });
+		// The harness persists tls: false, which outranks serve's HTTPS default.
+		const configPath = join(harness.configDir, "daemon.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(configPath, "utf8")),
+				tls: true,
+			}),
+		);
+		const certs = makeTestTlsCerts();
+		const certDir = join(harness.configDir, "certs");
+		mkdirSync(certDir, { recursive: true });
+		writeFileSync(join(certDir, "key.pem"), certs.key);
+		writeFileSync(join(certDir, "cert.pem"), certs.cert);
+		// The CA download falls back to this when mkcert has no CA root.
+		writeFileSync(join(certDir, "rootCA.pem"), certs.cert);
+		await harness.restart({
+			cliArgs: ["serve", "--port", "0", "--host", "127.0.0.1"],
+			exactCliArgs: true,
+			skipBrowserProbe: true,
+		});
+		const status = await harness.requestRpc({ _tag: "GetStatus" });
+		expect(status.tlsEnabled).toBe(true);
+		// An ephemeral main port puts onboarding on the port after it.
+		const port = status.port;
+		expect(port).toBeGreaterThan(0);
+		const health = await get(`https://127.0.0.1:${port}/health`);
+		expect(health.status).toBe(200);
+		expect(JSON.parse(health.body)).toMatchObject({ tlsEnabled: true });
+		const plain = await get(`http://127.0.0.1:${port}/plain`);
+		expect(plain.status).toBe(301);
+		expect(plain.headers.location).toBe(`https://127.0.0.1:${port}/plain`);
+		const setupInfo = await get(`http://127.0.0.1:${port + 1}/api/setup-info`);
+		expect(setupInfo.status).toBe(200);
+		expect(JSON.parse(setupInfo.body)).toMatchObject({
+			httpsUrl: `https://127.0.0.1:${port}`,
+			httpUrl: `http://127.0.0.1:${port + 1}`,
+		});
+		const ca = await get(`http://127.0.0.1:${port + 1}/ca/download`);
+		expect(ca.status).toBe(200);
+		expect(ca.headers["content-type"]).toBe("application/x-x509-ca-cert");
+		expect((await harness.runCli(["stop"])).code).toBe(0);
+		await harness.waitForExit();
+		expect(existsSync(join(harness.configDir, "relay.sock"))).toBe(false);
+		scenarios.push({
+			tlsThroughKeeper: true,
+			port,
+			status: { port: status.port, tlsEnabled: status.tlsEnabled },
+			responses: {
+				health: health.status,
+				plainRedirect: plain.headers.location,
+				setupInfo: JSON.parse(setupInfo.body),
+				caDownload: ca.status,
+			},
+		});
+	});
 });
+
+function get(
+	url: string,
+): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+	return new Promise((resolve, reject) => {
+		const answer = (res: IncomingMessage) => {
+			let body = "";
+			res.setEncoding("latin1");
+			res.on("data", (chunk: string) => {
+				body += chunk;
+			});
+			res.on("end", () =>
+				resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+			);
+		};
+		const request = url.startsWith("https:")
+			? httpsGet(url, { rejectUnauthorized: false }, answer)
+			: httpGet(url, answer);
+		request.on("error", reject);
+	});
+}
