@@ -32,6 +32,8 @@ export interface LedgerImplementation<State, Entry> {
 		ctx: DecideContext,
 	): Decision<Entry>;
 	evolve(state: State, entry: Entry): State;
+	/** evolve over a log in one pass; without it a refold reduces evolve, entry by entry. */
+	replay?(state: State, entries: readonly Entry[]): State;
 	viewLedger(state: State): LedgerView;
 }
 
@@ -118,7 +120,9 @@ export function driver<State, Entry>(
 			"trace-session",
 			provider,
 		);
-		return entries.reduce(implementation.evolve, initial);
+		return implementation.replay
+			? implementation.replay(initial, entries)
+			: entries.reduce(implementation.evolve, initial);
 	};
 	const replay = () => implementation.viewLedger(refold());
 	return {
