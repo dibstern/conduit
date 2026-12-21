@@ -1,11 +1,12 @@
 // One viewer's side of a tab's stream: a slot per message tag, so whatever the
 // viewer has not taken yet is replaced by the newest of its tag. A viewer that
 // stops reading holds one frame, never a backlog, and never slows the others.
-// Frames on the way are capped by what the link carries, since a socket takes
-// frames faster than a slow link does and they would queue on the way. The
-// viewer acks each probe and frame it gets; a probe sent just ahead of a frame
-// times the frame's crossing as the gap between their acks. A link that carries
-// frames within a frame interval gets several on the way, any other gets one.
+// The bytes on the way are capped by what the link carries in a round trip and
+// one frame interval, since a socket takes frames faster than a slow link does
+// and they would queue on the way. The viewer acks each probe and frame it
+// gets; a probe sent just ahead of a frame times the link's round trip by its
+// own ack, and the link's rate by the gap to the frame's ack, which is how long
+// the frame's bytes took to cross.
 
 import { Clock, Effect, Queue, Stream } from "effect";
 import type {
@@ -44,27 +45,29 @@ export interface ViewerSlots {
 
 const STATS_EVERY = "1 second";
 
-const QUICK_LINK_FRAMES = 6;
-const QUICK_CROSSING_MS = 1000 / BROWSER_STREAM_MAX_FPS;
-// One odd crossing is noise; this many in a row change the link's standing.
-const CROSSINGS_TO_SWITCH = 2;
+// One odd crossing is noise, so the link's rate is the slower of its last this many.
+const CROSSINGS_TO_TRUST = 2;
+// The shortest round trip stands this long unless a shorter one comes, so a route that lengthens shows.
+const ROUND_TRIP_KEEP_MS = 10_000;
 // An ack this late means the link lost what is on the way.
 const ACK_TIMEOUT_MS = 1000;
 
 const framesPerSecond = (kind: BrowserViewerKind) =>
 	kind === "thumbnail" ? BROWSER_THUMBNAIL_FPS : BROWSER_STREAM_MAX_FPS;
 
-/** What a viewer's link has on the way, and how quickly it carries frames. */
+/** What a viewer's link has on the way, and what it was measured to carry. */
 interface Link {
-	// Probes and frames sent and not yet acked, oldest first.
+	// Probes and frames sent and not yet acked, oldest first; a probe's bytes don't count.
 	readonly unacked: ReadonlyArray<{
 		readonly seq: number;
 		readonly probe: boolean;
 		readonly sentAt: number;
+		readonly bytes: number;
 	}>;
-	readonly quick: boolean;
-	// Crossings in a row that disagree with `quick`.
-	readonly contrary: number;
+	// The last crossings' rates in bytes per ms, newest first.
+	readonly rates: readonly number[];
+	// The shortest round trip lately, and when it came.
+	readonly roundTrip: { readonly ms: number; readonly at: number } | undefined;
 	// The frame being timed, and when its probe's ack came.
 	readonly timing:
 		| { readonly seq: number; readonly probeAckedAt: number | undefined }
@@ -73,8 +76,8 @@ interface Link {
 
 const UNTRIED: Link = {
 	unacked: [],
-	quick: false,
-	contrary: 0,
+	rates: [],
+	roundTrip: undefined,
 	timing: undefined,
 };
 
@@ -82,21 +85,42 @@ const UNTRIED: Link = {
 const expire = (link: Link, now: number): Link =>
 	now < (link.unacked[0]?.sentAt ?? now) + ACK_TIMEOUT_MS ? link : UNTRIED;
 
-/** How many more frames may go on the way. */
-const room = (link: Link) =>
-	(link.quick ? QUICK_LINK_FRAMES : 1) -
-	link.unacked.filter((sent) => !sent.probe).length;
+/** The link's shortest recent round trip and, once enough crossings timed it, its rate and the bytes it may have on the way: what it carries in a round trip and one frame `interval`. */
+const measure = (link: Link, interval: number) => {
+	if (link.roundTrip === undefined) return {};
+	const roundTripMs = link.roundTrip.ms;
+	if (link.rates.length < CROSSINGS_TO_TRUST) return { roundTripMs };
+	const bytesPerMs = Math.min(...link.rates);
+	return {
+		roundTripMs,
+		bytesPerMs,
+		budgetBytes: bytesPerMs * (roundTripMs + interval),
+	};
+};
+
+/** A frame may go while the bytes on the way are under the link's budget, and always when none are. */
+const hasRoom = (link: Link, interval: number) => {
+	const bytes = link.unacked.reduce((sum, sent) => sum + sent.bytes, 0);
+	return bytes === 0 || bytes < (measure(link, interval).budgetBytes ?? 0);
+};
 
 /** When a waiting frame may go: after `nextFrameAt`, once there is room or the oldest on the way is given up on. */
-const wakeAt = (link: Link, nextFrameAt: number) =>
+const wakeAt = (link: Link, nextFrameAt: number, interval: number) =>
 	Math.max(
 		nextFrameAt,
-		room(link) > 0 ? 0 : (link.unacked[0]?.sentAt ?? 0) + ACK_TIMEOUT_MS,
+		hasRoom(link, interval)
+			? 0
+			: (link.unacked[0]?.sentAt ?? 0) + ACK_TIMEOUT_MS,
 	);
 
 /** Sends `frame`, led by a probe that times it when no other frame is being timed. */
 const send = (link: Link, frame: BrowserFrame, now: number) => {
-	const sent = { seq: frame.seq, probe: false, sentAt: now };
+	const sent = {
+		seq: frame.seq,
+		probe: false,
+		sentAt: now,
+		bytes: frame.data.length,
+	};
 	if (link.timing !== undefined)
 		return {
 			link: { ...link, unacked: [...link.unacked, sent] },
@@ -105,21 +129,18 @@ const send = (link: Link, frame: BrowserFrame, now: number) => {
 	return {
 		link: {
 			...link,
-			unacked: [...link.unacked, { ...sent, probe: true }, sent],
+			unacked: [...link.unacked, { ...sent, probe: true, bytes: 0 }, sent],
 			timing: { seq: frame.seq, probeAckedAt: undefined },
 		},
 		messages: [{ _tag: "probe", seq: frame.seq } as const, frame],
 	};
 };
 
-/** A frame took `ms` to cross; this many in a row against the link's standing switch it. */
-const crossed = (link: Link, ms: number): Link => {
-	const contrary =
-		ms <= QUICK_CROSSING_MS === link.quick ? 0 : link.contrary + 1;
-	return contrary < CROSSINGS_TO_SWITCH
-		? { ...link, contrary }
-		: { ...link, quick: !link.quick, contrary: 0 };
-};
+/** A round trip of `ms` at `now` is the link's shortest unless a shorter one came in the last ROUND_TRIP_KEEP_MS. */
+const shortest = (kept: Link["roundTrip"], ms: number, now: number) =>
+	kept !== undefined && kept.ms < ms && now - kept.at < ROUND_TRIP_KEEP_MS
+		? kept
+		: { ms, at: now };
 
 /** The viewer got `seq` at `now`, and everything sent before it. */
 const acked = (link: Link, seq: number, now: number): Link => {
@@ -129,10 +150,18 @@ const acked = (link: Link, seq: number, now: number): Link => {
 	const unacked = link.unacked.slice(index + 1);
 	if (link.timing?.seq !== seq) return { ...link, unacked };
 	if (sent.probe)
-		return { ...link, unacked, timing: { seq, probeAckedAt: now } };
+		return {
+			...link,
+			unacked,
+			roundTrip: shortest(link.roundTrip, now - sent.sentAt, now),
+			timing: { seq, probeAckedAt: now },
+		};
+	// The frame's bytes crossed between its probe's ack and its own; a gap under a ms reads as one.
+	const crossing = Math.max(1, now - (link.timing.probeAckedAt ?? now));
 	return {
-		...crossed(link, now - (link.timing.probeAckedAt ?? now)),
+		...link,
 		unacked,
+		rates: [sent.bytes / crossing, ...link.rates].slice(0, CROSSINGS_TO_TRUST),
 		timing: undefined,
 	};
 };
@@ -169,7 +198,7 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		const take = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
 			link = expire(link, now);
-			const due = now >= nextFrameAt && room(link) > 0;
+			const due = now >= nextFrameAt && hasRoom(link, interval);
 			const batch: BrowserStreamDown[] = [];
 			for (const message of slots.values()) {
 				if (message._tag !== "frame") batch.push(message);
@@ -186,7 +215,7 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 			if (slots.has("frame")) {
 				if (batch.length === 0)
 					yield* Effect.race(
-						Effect.sleep(wakeAt(link, nextFrameAt) - now),
+						Effect.sleep(wakeAt(link, nextFrameAt, interval) - now),
 						Queue.take(kicks),
 					);
 				Queue.offerUnsafe(kicks, undefined);
@@ -208,7 +237,12 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				Stream.mapEffect(() => take),
 				Stream.merge(
 					Stream.tick(STATS_EVERY).pipe(
-						Stream.map(() => stats.report(clock.currentTimeMillisUnsafe())),
+						Stream.map(() =>
+							stats.report(
+								clock.currentTimeMillisUnsafe(),
+								measure(link, interval),
+							),
+						),
 					),
 				),
 				Stream.flattenIterable,
@@ -226,7 +260,12 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				Queue.offerUnsafe(kicks, undefined);
 			},
 			drawn: (seq, heldMs) =>
-				stats.drawn(seq, heldMs, clock.currentTimeMillisUnsafe()),
+				stats.drawn(
+					seq,
+					heldMs,
+					clock.currentTimeMillisUnsafe(),
+					link.roundTrip?.ms,
+				),
 			wantStats: (on) => stats.want(on),
 		} satisfies ViewerSlots;
 	});

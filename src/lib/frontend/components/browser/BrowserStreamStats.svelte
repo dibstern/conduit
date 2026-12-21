@@ -2,7 +2,8 @@
 	import type { BrowserStreamStats } from "../../../contracts/browser.js";
 
 	// The last second's stream stats: frames drawn, how far behind Chromium's paint
-	// they reached the screen, and where that time went, in ms.
+	// they reached the screen, and where that time went, in ms; then what the link
+	// is measured to carry.
 	let { stats }: { stats: BrowserStreamStats } = $props();
 
 	const at = (values: readonly number[], share: number) => {
@@ -19,4 +20,5 @@
 
 <div data-testid="browser-stream-stats" aria-hidden="true" class="pointer-events-none absolute top-1.5 left-1.5 z-[var(--z-popover)] rounded-md bg-black/70 px-2 py-1 font-mono text-[11px] leading-4 whitespace-pre text-white">{stats.drawn.length} fps · lag {at(lags, 0.5)}/{at(lags, 0.9)}
 page {median((d) => d.page)} wait {median((d) => d.wait)} link {median((d) => d.link)} phone {median((d) => d.phone)}
-paints {at(intervals, 0.5)}/{at(intervals, 0.9)} · {kilobytes} KB · {stats.onTheWay} on the way{stats.roundTripMs === undefined ? "" : ` · rtt ${Math.round(stats.roundTripMs)}`}</div>
+paints {at(intervals, 0.5)}/{at(intervals, 0.9)} · {kilobytes} KB
+{stats.onTheWay} on the way{stats.roundTripMs === undefined ? "" : ` · rtt ${Math.round(stats.roundTripMs)}`}{stats.bytesPerMs === undefined ? "" : ` · ${Math.round(stats.bytesPerMs)} KB/s`}{stats.budgetBytes === undefined ? "" : ` · budget ${Math.round(stats.budgetBytes / 1000)} KB`}</div>

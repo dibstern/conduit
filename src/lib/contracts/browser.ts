@@ -285,7 +285,10 @@ export const BrowserStreamDown = Schema.Union([
 	 * (a panel's region read included), `wait` until pacing let it go, `link`
 	 * crossing to the viewer, `phone` until it was drawn. `paints` are
 	 * when Chromium painted each frame since the last, and `onTheWay` the frames
-	 * sent but not yet acked. Times are the daemon's epoch ms.
+	 * sent but not yet acked. `roundTripMs` is the link's shortest recent round
+	 * trip; once its crossings were timed, `bytesPerMs` is its rate and
+	 * `budgetBytes` the bytes it may have on the way. Times are the daemon's
+	 * epoch ms.
 	 */
 	Schema.TaggedStruct("stats", {
 		drawn: Schema.Array(
@@ -301,6 +304,8 @@ export const BrowserStreamDown = Schema.Union([
 		paints: Schema.Array(Schema.Finite),
 		onTheWay: NonNegativeInt,
 		roundTripMs: Schema.optionalKey(Schema.Finite),
+		bytesPerMs: Schema.optionalKey(Schema.Finite),
+		budgetBytes: Schema.optionalKey(Schema.Finite),
 	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {

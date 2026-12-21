@@ -4,13 +4,19 @@
 // losing what arrived before the viewer started reading, or miscounting the
 // frames it could have taken and took, which say whether it keeps up, or
 // counting a burst it rightly coalesced as falling behind. On the link they can
-// fail by: sending a second frame on a slow link before the first is acked, so
-// frames queue on the way; never sending more than one on a fast link, so each
-// waits a round trip; switching on one odd crossing; never timing a frame
-// because no probe leads it; counting a probe against the frames on the way;
-// sending anything but the newest waiting frame; holding other tags back while
-// a frame waits; stalling for good on an ack that never comes, or still trusting
-// the link after one; or letting a late ack release a frame it never acked.
+// fail by: sending a second frame before the link's rate and round trip are
+// timed, so frames queue on a link it knows nothing of; counting frames, or a
+// probe's bytes, against the window rather than frame bytes; holding a slow link
+// with a short round trip to one frame when its budget carries more; capping a
+// fast link with a long round trip below its budget, so each frame waits a round
+// trip; taking one odd crossing as the link's rate, or a crossing inside a ms
+// as infinitely fast; keeping a fast rate after a crossing slows; taking a probe
+// that queued behind frames as the round trip, or never letting a short round
+// trip go; never timing a frame because no probe leads it; sending anything but
+// the newest waiting frame; holding other tags back while a frame waits;
+// stalling for good on an ack that never comes, or still trusting the link's
+// measure after one; or letting a late ack release a frame it never acked. The
+// 8 MB disconnect is the socket's (browser-stream-socket.test.ts).
 // Stream stats can fail by: reporting to a viewer that never asked, or after it
 // stopped asking; putting a frame's time in the wrong stage, as when a frame
 // that waited for room on the link shows the wait as link time, or the whole
@@ -34,7 +40,7 @@ import {
 	type ViewerSlots,
 } from "../../../../src/lib/domain/daemon/Layers/browser-tab-viewer.js";
 
-const frame = (n: number): BrowserFrame => ({
+const frame = (n: number, bytes = 1): BrowserFrame => ({
 	_tag: "frame",
 	seq: n,
 	width: 800,
@@ -44,7 +50,7 @@ const frame = (n: number): BrowserFrame => ({
 	scrollY: 0,
 	epoch: 0,
 	tier: "sharp",
-	data: new Uint8Array([n]),
+	data: new Uint8Array(bytes).fill(n),
 });
 
 const navigation = (url: string): BrowserStreamDown => ({
@@ -56,20 +62,25 @@ const navigation = (url: string): BrowserStreamDown => ({
 	canGoForward: false,
 });
 
-/** How long the test's link takes to ack a probe and a frame after they go; a stalled link acks nothing. */
+/** The test's link: it carries `bytesPerMs` one message after another and takes `roundTripMs` there and back, and the viewer acks each probe and frame as it lands; a stalled link acks nothing. */
 interface Link {
-	probeMs: number;
-	frameMs: number;
+	bytesPerMs: number;
+	roundTripMs: number;
 	stalled: boolean;
+	freeAt: number;
 }
 
-/** A link whose frames cross well within a frame interval. */
-const quickLink = (): Link => ({ probeMs: 10, frameMs: 20, stalled: false });
+const linkOf = (bytesPerMs: number, roundTripMs: number): Link => ({
+	bytesPerMs,
+	roundTripMs,
+	stalled: false,
+	freeAt: 0,
+});
 
 /** Starts reading, then returns the viewer and what arrived. By default the link acks everything at once. */
 const reading = (
 	kind: BrowserViewerKind,
-	link: Link = { probeMs: 0, frameMs: 0, stalled: false },
+	link: Link = linkOf(Number.POSITIVE_INFINITY, 0),
 ) =>
 	Effect.gen(function* () {
 		const viewer = yield* makeViewerSlots(kind);
@@ -80,7 +91,10 @@ const reading = (
 					seen.push({ ...message, at: yield* Clock.currentTimeMillis });
 					if (link.stalled) return;
 					if (message._tag !== "frame" && message._tag !== "probe") return;
-					const ms = message._tag === "probe" ? link.probeMs : link.frameMs;
+					const now = yield* Clock.currentTimeMillis;
+					const bytes = message._tag === "frame" ? message.data.length : 0;
+					link.freeAt = Math.max(link.freeAt, now) + bytes / link.bytesPerMs;
+					const ms = link.freeAt - now + link.roundTripMs;
 					const ack = Effect.sync(() => viewer.ack(message.seq));
 					yield* ms === 0
 						? ack
@@ -95,33 +109,37 @@ const reading = (
 
 const settle = TestClock.adjust("1 millis");
 
+const range = (from: number, to: number) =>
+	Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
 const framesIn = <M extends BrowserStreamDown>(seen: ReadonlyArray<M>) =>
 	seen.filter(
 		(message): message is Extract<M, { _tag: "frame" }> =>
 			message._tag === "frame",
 	);
 
-/** Frames far enough apart that each crosses the link alone, so each is timed. */
-const crossings = (viewer: ViewerSlots, seqs: readonly number[]) =>
+/** Frames of `bytes` far enough apart that each crosses the link alone, so each is timed. */
+const crossings = (viewer: ViewerSlots, seqs: readonly number[], bytes = 1) =>
 	Effect.forEach(
 		seqs,
 		(n) =>
 			Effect.andThen(
-				Effect.sync(() => viewer.deliver(frame(n))),
+				Effect.sync(() => viewer.deliver(frame(n, bytes))),
 				TestClock.adjust("300 millis"),
 			),
 		{ discard: true },
 	);
 
-/** Delivers frames at the full rate and returns how many the viewer sent meanwhile. */
+/** Delivers frames of `bytes` at the full rate and returns how many the viewer sent meanwhile. */
 const onTheWay = (
 	{ viewer, seen }: { viewer: ViewerSlots; seen: readonly BrowserStreamDown[] },
 	seqs: readonly number[],
+	bytes = 1,
 ) =>
 	Effect.gen(function* () {
 		const before = framesIn(seen).length;
 		for (const n of seqs) {
-			viewer.deliver(frame(n));
+			viewer.deliver(frame(n, bytes));
 			yield* TestClock.adjust("40 millis");
 		}
 		return framesIn(seen).length - before;
@@ -232,7 +250,7 @@ describe("viewer slots", () => {
 		() =>
 			Effect.gen(function* () {
 				const { viewer, seen } = yield* reading("full", {
-					...quickLink(),
+					...linkOf(100, 50),
 					stalled: true,
 				});
 				viewer.deliver(frame(1));
@@ -262,18 +280,20 @@ describe("viewer slots", () => {
 	);
 
 	it.effect(
-		"sends six frames on the way once two crossed quickly in a row, probing one at a time",
+		"fills the link's byte budget once two crossings timed it, probing one at a time",
 		() =>
 			Effect.gen(function* () {
-				const once = yield* reading("full", quickLink());
-				yield* crossings(once.viewer, [1]);
+				const once = yield* reading("full", linkOf(100, 50));
+				yield* crossings(once.viewer, [1], 1000);
 				once.link.stalled = true;
-				expect(yield* onTheWay(once, [2, 3, 4])).toBe(1);
+				expect(yield* onTheWay(once, [2, 3, 4], 1000)).toBe(1);
 
-				const twice = yield* reading("full", quickLink());
-				yield* crossings(twice.viewer, [1, 2]);
+				const twice = yield* reading("full", linkOf(100, 50));
+				yield* crossings(twice.viewer, [1, 2], 1000);
 				twice.link.stalled = true;
-				expect(yield* onTheWay(twice, [3, 4, 5, 6, 7, 8, 9, 10])).toBe(6);
+				// 100 bytes a ms over a 50 ms round trip and a 33 ms frame interval
+				// is 8.3 kB: eight 1 kB frames under it, and a ninth.
+				expect(yield* onTheWay(twice, range(3, 20), 1000)).toBe(9);
 				expect(
 					twice.seen.flatMap((message) =>
 						message._tag === "probe" ? [message.seq] : [],
@@ -282,40 +302,55 @@ describe("viewer slots", () => {
 			}),
 	);
 
-	it.effect("sends one again once two frames crossed slowly in a row", () =>
-		Effect.gen(function* () {
-			const once = yield* reading("full", quickLink());
-			yield* crossings(once.viewer, [1, 2]);
-			once.link.frameMs = 110;
-			yield* crossings(once.viewer, [3]);
-			once.link.stalled = true;
-			expect(yield* onTheWay(once, [4, 5, 6, 7, 8, 9, 10, 11])).toBe(6);
+	it.effect(
+		"carries several small frames on a slow link with a short round trip, and fewer big ones",
+		() =>
+			Effect.gen(function* () {
+				// 250 bytes a ms over 43 ms and a frame interval: a 19 kB budget.
+				const small = yield* reading("full", linkOf(250, 43));
+				yield* crossings(small.viewer, [1, 2], 4000);
+				small.link.stalled = true;
+				expect(yield* onTheWay(small, range(3, 12), 4000)).toBe(5);
 
-			const twice = yield* reading("full", quickLink());
-			yield* crossings(twice.viewer, [1, 2]);
-			twice.link.frameMs = 110;
-			yield* crossings(twice.viewer, [3, 4]);
-			twice.link.stalled = true;
-			expect(yield* onTheWay(twice, [5, 6, 7])).toBe(1);
-		}),
+				const big = yield* reading("full", linkOf(250, 43));
+				yield* crossings(big.viewer, [1, 2], 12_000);
+				big.link.stalled = true;
+				expect(yield* onTheWay(big, range(3, 12), 12_000)).toBe(2);
+			}),
+	);
+
+	it.effect(
+		"shrinks the window on one slow crossing, and grows it only after two fast",
+		() =>
+			Effect.gen(function* () {
+				const slowed = yield* reading("full", linkOf(100, 50));
+				yield* crossings(slowed.viewer, [1, 2], 1000);
+				slowed.link.bytesPerMs = 25;
+				yield* crossings(slowed.viewer, [3], 1000);
+				slowed.link.bytesPerMs = 100;
+				yield* crossings(slowed.viewer, [4], 1000);
+				slowed.link.stalled = true;
+				// 25 bytes a ms over 83 ms is 2.1 kB: two 1 kB frames under it, and a third.
+				expect(yield* onTheWay(slowed, range(5, 12), 1000)).toBe(3);
+			}),
 	);
 
 	it.effect(
 		"gives up on frames a second unacked, then sends the newest alone",
 		() =>
 			Effect.gen(function* () {
-				const reader = yield* reading("full", quickLink());
-				yield* crossings(reader.viewer, [1, 2]);
+				const reader = yield* reading("full", linkOf(100, 50));
+				yield* crossings(reader.viewer, [1, 2], 1000);
 				reader.link.stalled = true;
-				expect(yield* onTheWay(reader, [3, 4, 5, 6, 7, 8, 9, 10])).toBe(6);
+				expect(yield* onTheWay(reader, range(3, 12), 1000)).toBe(9);
 				yield* TestClock.adjust("1000 millis");
-				expect(framesIn(reader.seen).map(({ seq }) => seq)).toEqual([
-					1, 2, 3, 4, 5, 6, 7, 8, 10,
-				]);
+				expect(framesIn(reader.seen).map(({ seq }) => seq)).toEqual(
+					range(1, 12),
+				);
 				// A late ack for a frame given up on releases nothing, and the link
 				// is trusted with one frame again.
 				reader.viewer.ack(3);
-				expect(yield* onTheWay(reader, [11, 12, 13])).toBe(0);
+				expect(yield* onTheWay(reader, [13, 14, 15], 1000)).toBe(0);
 			}),
 	);
 
@@ -337,17 +372,18 @@ describe("viewer slots", () => {
 });
 
 describe("stream stats", () => {
-	const SLOW_LINK = { probeMs: 40, frameMs: 100, stalled: false };
+	// A 600 byte frame takes 60 ms to cross, and acks come 40 ms after landing.
+	const slowLink = () => linkOf(10, 40);
 
 	const statsIn = (seen: readonly BrowserStreamDown[]) =>
 		seen.filter(
 			(message): message is BrowserStreamStats => message._tag === "stats",
 		);
 
-	/** Delivers frame `n` as Chromium painted it `ago` ms before now. */
+	/** Delivers a 600 byte frame `n` as Chromium painted it `ago` ms before now. */
 	const painted = (viewer: ViewerSlots, n: number, ago: number) =>
 		Effect.map(Clock.currentTimeMillis, (now) =>
-			viewer.deliver(frame(n), now - ago),
+			viewer.deliver(frame(n, 600), now - ago),
 		);
 
 	it.effect("reports only while the viewer asks", () =>
@@ -369,7 +405,7 @@ describe("stream stats", () => {
 		"splits a drawn frame's time into the page, the wait, the link and the phone",
 		() =>
 			Effect.gen(function* () {
-				const { viewer, seen } = yield* reading("full", SLOW_LINK);
+				const { viewer, seen } = yield* reading("full", slowLink());
 				viewer.wantStats(true);
 				yield* painted(viewer, 1, 30);
 				yield* TestClock.adjust("10 millis");
@@ -382,12 +418,14 @@ describe("stream stats", () => {
 				const [report, next] = statsIn(seen);
 				expect(report).toMatchObject({
 					drawn: [
-						{ bytes: 1, page: 30, wait: 0, link: 80, phone: 5 },
-						{ bytes: 1, page: 30, wait: 90, link: 80, phone: 7 },
+						{ bytes: 600, page: 30, wait: 0, link: 80, phone: 5 },
+						{ bytes: 600, page: 30, wait: 90, link: 80, phone: 7 },
 					],
 					paints: [-29, -19],
 					onTheWay: 0,
 					roundTripMs: 40,
+					bytesPerMs: 10,
+					budgetBytes: 10 * (40 + 1000 / 30),
 				});
 				expect(next).toMatchObject({ drawn: [], paints: [] });
 			}),
@@ -411,7 +449,7 @@ describe("stream stats", () => {
 	it.effect("counts unacked frames on the way, and forgets them in time", () =>
 		Effect.gen(function* () {
 			const { viewer, seen } = yield* reading("full", {
-				...SLOW_LINK,
+				...slowLink(),
 				stalled: true,
 			});
 			viewer.wantStats(true);
@@ -421,5 +459,38 @@ describe("stream stats", () => {
 			yield* TestClock.adjust("6 seconds");
 			expect(statsIn(seen).at(-1)).toMatchObject({ onTheWay: 0 });
 		}),
+	);
+
+	it.effect(
+		"shows the shortest round trip, until a longer one has stood ten seconds",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen, link } = yield* reading("full", slowLink());
+				viewer.wantStats(true);
+				yield* crossings(viewer, [1], 600);
+				link.roundTripMs = 100;
+				yield* crossings(viewer, [2], 600);
+				yield* TestClock.adjust("1 second");
+				expect(statsIn(seen).at(-1)).toMatchObject({ roundTripMs: 40 });
+				yield* TestClock.adjust("10 seconds");
+				yield* crossings(viewer, [3], 600);
+				yield* TestClock.adjust("1 second");
+				expect(statsIn(seen).at(-1)).toMatchObject({ roundTripMs: 100 });
+			}),
+	);
+
+	it.effect(
+		"reads a crossing inside a ms as one, so the rate stays finite",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* reading("full");
+				viewer.wantStats(true);
+				yield* crossings(viewer, [1, 2], 500);
+				yield* TestClock.adjust("1 second");
+				expect(statsIn(seen).at(-1)).toMatchObject({
+					roundTripMs: 0,
+					bytesPerMs: 500,
+				});
+			}),
 	);
 });

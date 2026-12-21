@@ -845,15 +845,20 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 				},
 			};
 		};
-		const stream = {
-			bead: "conduit-test-gyl9e.1",
-			target: STREAM_TARGET,
-			roundTripMs: percentile(
-				link.stats.flatMap(({ roundTripMs }) =>
-					roundTripMs === undefined ? [] : [roundTripMs],
+		// The median of what the daemon measured the link to carry, over every report that had it.
+		const measured = (key: "roundTripMs" | "bytesPerMs" | "budgetBytes") =>
+			round(
+				percentile(
+					link.stats.flatMap((report) => report[key] ?? []),
+					0.5,
 				),
-				0.5,
-			),
+			);
+		const stream = {
+			bead: "conduit-test-gyl9e.2",
+			target: STREAM_TARGET,
+			roundTripMs: measured("roundTripMs"),
+			kBps: measured("bytesPerMs"),
+			budgetKB: round(measured("budgetBytes") / 1000),
 			// The slow drag's continuous stretch: the holds after it paint nothing new.
 			drag: streamed(drag.down, drag.down + DRAG.slowEnd),
 			glide: streamed(glide.from, glide.to),
