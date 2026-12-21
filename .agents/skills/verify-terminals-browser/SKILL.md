@@ -86,16 +86,16 @@ The model and the replay describe the same steps. When they disagree, one of the
 
 ## Coverage record
 
-Sync commit: `13b0d1633` (both checks run and confirmed against this commit).
+Sync commit: `943eeaa8d` (both checks run and confirmed against this commit). Changes read since `13b0d1633` left the modeled path as it was: `liveServerOn` and `background.serversOf` are unchanged; `listenerOn` now fails its scan on an lsof or ps error, which `liveServerOn` maps to no listener, a refusal; the Preview Gate only rewrites framing headers, with `admit` still before `request(...)`/`connect(...)`.
 
-Proven on a scratch break: making `requests` skip the `still?.host === address` recheck makes the replay exit 1 (in `recheck`, `/b` reaches the other process). The same break in the model (`ReqDecides` always goes to `connecting`) breaks `OwnCheckBeforeRelay` in 7 steps; `check.sh` reruns that break as its teeth row. After the revert the replay exits 0 again.
+Proven on a scratch break, rerun at the sync commit: making `requests` skip the `still?.host === address` recheck makes the replay exit 1 (in `recheck`, `/b` reaches the other process). The same break in the model (`ReqDecides` always goes to `connecting`) breaks `OwnCheckBeforeRelay` in 7 steps; `check.sh` reruns that break as its teeth row. After the revert the replay exits 0 again.
 
 Covered files: `src/lib/domain/daemon/Services/public-proxy.ts`, `src/lib/domain/daemon/Services/session-network-policy.ts`, `src/lib/domain/daemon/Services/session-activity.ts`, `src/lib/domain/persistence/Services/port-watcher.ts`, `src/lib/domain/daemon/Layers/preview-gate-layer.ts`.
 
 | Model element | Code |
 |---|---|
 | `ConnReadsLedger`, `ReqReadsLedger` | `liveServerOn` (`src/lib/domain/daemon/Services/session-activity.ts`): `activity.background.serversOf(...).find(...)` |
-| `ConnScans`, `ReqScans` | `liveServerOn` → `listenerOn` (`src/lib/domain/persistence/Services/port-watcher.ts`): one listener snapshot |
+| `ConnScans`, `ReqScans` | `liveServerOn` → `listenerOn` (`src/lib/domain/persistence/Services/port-watcher.ts`): one listener snapshot; a failed scan reads as no listener |
 | `ConnDecides` | `sessionPolicy`'s `policy` + `decideConnection` (`src/lib/domain/daemon/Services/session-network-policy.ts`); `route` and `handle` → `inspect` replying SOCKS success (`src/lib/domain/daemon/Services/public-proxy.ts`) |
 | `ReqDecides` | `sessionPolicy`'s `requests` (`still?.host === address`, then `decideRequest`, for navigations only); `inspect`'s `allowed` → `relay` / `splice` or 403 |
 | `ReqConnects` | `relay` (`httpRequest`/`httpsRequest`, `agent: false`) and `splice` (`connect`/`tlsConnect`) in `public-proxy.ts`; the Preview Gate's `request(...)` and `connect(...)` after `admit` (`src/lib/domain/daemon/Layers/preview-gate-layer.ts`) |
