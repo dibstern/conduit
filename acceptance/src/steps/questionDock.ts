@@ -1,0 +1,350 @@
+import { expect, type Page } from "@playwright/test";
+import type { Approval } from "../../../src/lib/shared-types.js";
+import type { StepHandler } from "../runtime.js";
+import { requireRpcControl, sentInput } from "./shared.js";
+
+type Question = Extract<Approval, { _tag: "question" }>["questions"][number];
+
+const sequences = new WeakMap<Page, number>();
+const nextSequence = (page: Page): number => {
+	const sequence = (sequences.get(page) ?? 0) + 1;
+	sequences.set(page, sequence);
+	return sequence;
+};
+
+const database: Question = {
+	question: "Which database should I use?",
+	header: "database",
+	options: [
+		{ label: "PostgreSQL", description: "Relational database" },
+		{ label: "MongoDB", description: "Document database" },
+	],
+	multiSelect: false,
+	custom: true,
+};
+
+const shapes: Record<string, Question> = {
+	"": database,
+	" secret": {
+		question: "What is the deploy token?",
+		header: "token",
+		options: [],
+		multiSelect: false,
+		custom: false,
+		isSecret: true,
+	},
+	" multi-select": {
+		question: "Which checks should run?",
+		header: "checks",
+		options: [
+			{ label: "Alpha", description: "" },
+			{ label: "Beta", description: "" },
+			{ label: "Gamma", description: "" },
+		],
+		multiSelect: true,
+		custom: true,
+	},
+	" options-only": { ...database, custom: false },
+};
+
+/** Upserts blocking questions with no tool part, as when the ask beats its tool event. */
+function ask(
+	page: Page,
+	provider: "claude" | "opencode",
+	questions: readonly Question[],
+): void {
+	const sessionId =
+		provider === "claude" ? "sess-bound-claude" : "sess-bound-opencode";
+	requireRpcControl(page).sendChunk(
+		"SubscribeApprovals",
+		questions.map((question, index) => ({
+			_tag: "upsert",
+			sequence: nextSequence(page),
+			item: {
+				_tag: "question",
+				sessionId,
+				toolId: `dock-question-${index}`,
+				toolUseId: `dock-question-${index}-call`,
+				providerId: provider,
+				questions: [question],
+			} satisfies Approval,
+		})),
+	);
+}
+
+const dock = (page: Page) => page.getByTestId("question-dock");
+
+export const questionDockHandlers: StepHandler[] = [
+	{
+		name: "stub docked question answers",
+		match: /^the docked question answers are stubbed$/,
+		run: ({ world }) => {
+			const rpc = requireRpcControl(world.page);
+			// The daemon takes an answered or rejected row out of the approvals feed.
+			const settle = ({ toolId }: { toolId: string }): { ok: true } => {
+				rpc.sendChunk("SubscribeApprovals", [
+					{ _tag: "remove", id: toolId, sequence: nextSequence(world.page) },
+				]);
+				return { ok: true };
+			};
+			rpc.setStubs({ AnswerQuestion: settle, RejectQuestion: settle });
+		},
+	},
+	{
+		name: "ask a blocking question",
+		match:
+			/^(Claude|OpenCode) asks a blocking( secret| multi-select| options-only)? question(?: that is not in the transcript)?$/,
+		run: ({ world, match }) => {
+			const shape = shapes[match[2] ?? ""];
+			if (!shape) throw new Error(`Unknown question shape: ${match[2]}`);
+			ask(world.page, match[1] === "Claude" ? "claude" : "opencode", [shape]);
+		},
+	},
+	{
+		name: "ask two blocking questions",
+		match: /^Claude asks two blocking questions$/,
+		run: ({ world }) => {
+			ask(world.page, "claude", [
+				database,
+				shapes[" multi-select"] ?? database,
+			]);
+		},
+	},
+	{
+		name: "assert Answer mode over a parked draft",
+		match: /^the question docks in Answer mode with the draft parked$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveCount(1);
+			// The tool isn't in the transcript yet, and still no orphan card shows.
+			await expect(page.locator(".question-card")).toHaveCount(0);
+			await expect(page.getByTestId("question-dock-asker")).toHaveText(
+				"Claude asks",
+			);
+			await expect(page.getByTestId("question-dock-header")).toHaveText(
+				"Database",
+			);
+			await expect(
+				page
+					.getByRole("radiogroup", { name: "Which database should I use?" })
+					.getByRole("radio"),
+			).toHaveCount(2);
+			await expect(page.locator("#answer-input")).toBeFocused();
+			await expect(page.getByTestId("answer-primary")).toHaveText("Answer");
+			await expect(page.getByTestId("answer-primary")).toBeDisabled();
+			await expect(page.getByTestId("answer-parked-hint")).toHaveText(
+				"Your draft is saved",
+			);
+			const composer = page.locator("#input-area");
+			for (const hidden of [
+				"#input",
+				"#send",
+				'[data-testid="composer-words-row"]',
+				'[data-testid="model-picker-trigger"]',
+				'[data-testid="file-attachment-chip"]',
+			]) {
+				await expect(composer.locator(hidden)).toHaveCount(0);
+			}
+			// The Add Files click left the pointer over an option; move it off for the shot.
+			await page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "type into the Answer box",
+		match: /^I type (.+) into the Answer box$/,
+		run: async ({ world, match }) => {
+			await world.page.locator("#answer-input").fill(match[1] ?? "");
+		},
+	},
+	{
+		name: "press Answer",
+		match: /^I press Answer$/,
+		run: async ({ world }) => {
+			await world.page.getByTestId("answer-primary").click();
+		},
+	},
+	{
+		name: "assert the docked answer",
+		match: /^the docked answer is sent as (.+)$/,
+		run: async ({ world, match }) => {
+			const request = await requireRpcControl(world.page).waitForRequest(
+				(candidate) => candidate.tag === "AnswerQuestion",
+			);
+			expect(request.payload["toolId"]).toBe("dock-question-0");
+			expect(request.payload["answers"]).toEqual({ "0": match[1] });
+		},
+	},
+	{
+		name: "assert the parked draft returns",
+		match: /^the composer returns with (.+) and both files$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveCount(0);
+			await expect(page.locator("#input")).toHaveValue(match[1] ?? "");
+			await expect(page.getByTestId("file-attachment-chip")).toHaveCount(2);
+			await expect(page.locator("#input")).toBeFocused();
+			await expect(page.locator("#send")).toBeVisible();
+		},
+	},
+	{
+		name: "assert a masked secret",
+		match: /^the Answer box masks (.+) and keeps it out of every draft$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const secret = match[1] ?? "";
+			const box = page.locator("#answer-input");
+			await expect(box).toHaveAttribute("type", "password");
+			await expect(box).toHaveAttribute(
+				"placeholder",
+				"Type the secret answer",
+			);
+			await expect(box).toHaveValue(secret);
+			const stored = await page.evaluate(() =>
+				[sessionStorage, localStorage]
+					.flatMap((storage) =>
+						Object.keys(storage).map((key) => storage.getItem(key) ?? ""),
+					)
+					.join("\n"),
+			);
+			expect(stored).not.toContain(secret);
+			const synced = requireRpcControl(page)
+				.getRequests()
+				.filter(
+					(request) =>
+						request.tag === "SyncInputDraft" &&
+						JSON.stringify(request.payload).includes(secret),
+				);
+			expect(synced).toHaveLength(0);
+		},
+	},
+	{
+		name: "tick dock options",
+		match: /^I tick (.+) and (.+) in the dock$/,
+		run: async ({ world, match }) => {
+			for (const label of [match[1], match[2]]) {
+				await dock(world.page)
+					.getByRole("checkbox", { name: label ?? "" })
+					.check();
+			}
+		},
+	},
+	{
+		name: "assert an options-only Answer box",
+		match: /^the Answer box is disabled with (.+)$/,
+		run: async ({ world, match }) => {
+			const box = world.page.locator("#answer-input");
+			await expect(box).toBeDisabled();
+			await expect(box).toHaveAttribute("placeholder", match[1] ?? "");
+		},
+	},
+	{
+		name: "skip the docked question",
+		match: /^I skip the docked question$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("question-dock-asker")).toHaveText(
+				"OpenCode asks",
+			);
+			await world.page.getByTestId("question-dock-skip").click();
+		},
+	},
+	{
+		name: "assert the docked question is rejected",
+		match: /^the docked question is rejected$/,
+		run: async ({ world }) => {
+			const request = await requireRpcControl(world.page).waitForRequest(
+				(candidate) => candidate.tag === "RejectQuestion",
+			);
+			expect(request.payload["toolId"]).toBe("dock-question-0");
+			await expect(dock(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "open Answer options from the keyboard",
+		match: /^I open the Answer options from the keyboard$/,
+		run: async ({ world }) => {
+			const trigger = world.page.getByRole("button", {
+				name: "Answer options",
+			});
+			await trigger.focus();
+			await world.page.keyboard.press("Enter");
+		},
+	},
+	{
+		name: "assert the Answer options",
+		match:
+			/^the Answer options offer only Send as a message instead, which interrupts the agent$/,
+		run: async ({ world }) => {
+			const menu = world.page.getByRole("menu", { name: "Answer options" });
+			const items = menu.getByRole("menuitem");
+			await expect(items).toHaveCount(1);
+			await expect(items).toContainText("Send as a message instead");
+			await expect(items).toContainText(
+				"Interrupts the agent; the question stays unanswered",
+			);
+			await expect(items).toBeFocused();
+		},
+	},
+	{
+		name: "choose Send as a message instead",
+		match: /^I choose Send as a message instead from the keyboard$/,
+		run: async ({ world }) => {
+			await world.page.keyboard.press("Enter");
+		},
+	},
+	{
+		name: "assert the answer went as a message",
+		match:
+			/^(.+) is sent as a message and the question stays docked over the parked draft$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const rpc = requireRpcControl(page);
+			const request = await rpc.waitForRequest(
+				(candidate) => candidate.tag === "input.submit",
+			);
+			expect(sentInput(request)?.["text"]).toBe(match[1]);
+			expect(
+				rpc
+					.getRequests()
+					.filter((candidate) => candidate.tag === "AnswerQuestion"),
+			).toHaveLength(0);
+			await expect(dock(page)).toHaveCount(1);
+			await expect(page.locator("#answer-input")).toHaveValue("");
+			await expect(page.getByTestId("answer-parked-hint")).toHaveText(
+				"Your draft is saved",
+			);
+		},
+	},
+	{
+		name: "assert one question at a time",
+		match: /^the dock shows the first question with (\d+) more$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await expect(page.getByTestId("question-dock-question")).toHaveText(
+				database.question,
+			);
+			await expect(page.getByTestId("question-dock-more")).toHaveText(
+				`+${match[1]} more`,
+			);
+		},
+	},
+	{
+		name: "collapse the dock",
+		match: /^I collapse the dock$/,
+		run: async ({ world }) => {
+			const toggle = world.page.getByTestId("question-dock-toggle");
+			await expect(toggle).toHaveAttribute("aria-expanded", "true");
+			await toggle.click();
+		},
+	},
+	{
+		name: "assert a collapsed dock",
+		match: /^the dock is collapsed to its question line$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const toggle = page.getByRole("button", { name: "Expand question" });
+			await expect(toggle).toHaveAttribute("aria-expanded", "false");
+			await expect(dock(page)).toContainText(database.question);
+			await expect(dock(page).getByRole("radio")).toHaveCount(0);
+		},
+	},
+];

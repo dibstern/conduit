@@ -1,7 +1,10 @@
 import { cleanup, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ToolQuestionCard from "../../../src/lib/frontend/components/chat/ToolQuestionCard.svelte";
-import { permissionsState } from "../../../src/lib/frontend/stores/permissions.svelte.js";
+import {
+	permissionsState,
+	sendAnswer,
+} from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import {
 	mockQuestionAnswered,
 	mockQuestionRunning,
@@ -26,7 +29,8 @@ const sameText: AskUserQuestion[] = [
 function boundToolId(sessionId: string): string | null | undefined {
 	openSessionForSetup("ses-b", "project-a");
 	permissionsState.pendingQuestions = [
-		{ toolId: "que-a", sessionId, questions: sameText },
+		// Async, so the card keeps its form rather than handing it to the dock.
+		{ toolId: "que-a", sessionId, delivery: "async", questions: sameText },
 	];
 	const { container } = render(ToolQuestionCard, {
 		props: { message: mockQuestionRunning },
@@ -71,6 +75,26 @@ describe("ToolQuestionCard outcome", () => {
 		const { container } = render(ToolQuestionCard, { props: { message } });
 		expect(container.querySelector(".tool-subtitle-text")?.textContent).toBe(
 			label,
+		);
+	});
+});
+
+// The dock's answer leaves with its approval row, often before the tool's
+// result lands: the Turn's row must not read "No answer" in that window.
+describe("ToolQuestionCard log row after a dock answer", () => {
+	afterEach(cleanup);
+
+	it.each([
+		{ answer: "submitted" as const, label: "Answered" },
+		{ answer: "skipped" as const, label: "Skipped" },
+	])("reads $label while the tool still runs", async ({ answer, label }) => {
+		const message = { ...mockQuestionRunning, id: `toolu_log_${answer}` };
+		await sendAnswer(message.id, answer, async () => undefined);
+		const { getByTestId } = render(ToolQuestionCard, {
+			props: { message, presentation: "log" },
+		});
+		expect(getByTestId("turn-hand-back-row").textContent).toContain(
+			`→ ${label}`,
 		);
 	});
 });

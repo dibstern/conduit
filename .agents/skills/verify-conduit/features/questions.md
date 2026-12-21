@@ -1,0 +1,86 @@
+# Questions (the Question dock)
+
+When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. Question sets and "Answer anytime" questions keep their cards in the transcript.
+
+## Sub-features
+
+- `question-option` answers a single-select question with one click on an option.
+- `question-typed` types an answer into the answer box and sends it with Enter.
+- `question-skip` declines an OpenCode question with **Skip**.
+- `question-side-thread` answers a side thread's question from the parent, where the dock names the side thread.
+- `question-turn` checks that the waiting Turn's ? pin and Asked row point at the dock instead of opening Q&A.
+- `question-cursor`, `question-opencode` are the journeys per harness.
+
+## How to get to it (user POV)
+
+- Ask the agent something that makes it call its question tool. The dock (`[data-testid=question-dock]`) appears above the composer with `{Provider} asks` (`question-dock-asker`), the header (`question-dock-header`), the question (`question-dock-question`) and its options (`.question-dock-option`, each wrapping a radio or checkbox with `data-testid=question-dock-option`).
+- The answer box is `#answer-input` ("Your answer"), sent with **Answer** (`[data-testid=answer-primary]`). The menu beside it (`composer-send-menu-trigger`) offers **Send as a message instead** (`answer-send-as-message`).
+- The chevron (`question-dock-toggle`) collapses the dock to one line; OpenCode questions also offer **Skip** (`question-dock-skip`).
+- A draft in `#input` before the question arrives is parked; the hint `answer-parked-hint` reads "Your draft is saved".
+
+## Driving it with playwright-cli
+
+Cursor: one-click option. With `question-basic`, any Cursor prompt asks "Which deployment?" with Blue and Green:
+
+```bash
+D="test-results/verify-conduit/$RUN_ID/questions"
+mkdir -p "$D"
+$V up --cursor-trace question-basic
+$V new-session
+$V send "Call the human custom tool exactly once, then say hi." --harness cursor --model composer-2.5 --provider cursor
+$V screenshot --file "$D/01-docked.png"
+$V snapshot --file "$D/01-docked.aria.yml"
+$V click '.question-dock-option:has-text("Blue deployment")'
+$V wait-settle
+$V screenshot --file "$D/02-answered.png"
+$V ws-log --payloads > "$D/02-ws.json"
+```
+
+Cursor: typed answer. Relaunch (`down`, then `up --cursor-trace question-basic`) and send the same prompt, then:
+
+```bash
+$V fill '#answer-input' 'Purple'
+$V press Enter
+$V wait-settle
+$V ws-log --payloads > "$D/03-ws.json"
+```
+
+OpenCode: a side thread's question, skipped from the parent. Without a hold the recording answers itself at once:
+
+```bash
+D="test-results/verify-conduit/$RUN_ID/questions"
+mkdir -p "$D"
+$V up --opencode-recording side-thread-question
+$V new-session
+$V send "Remember the word 'alpha'. Reply with only: ok, remembered." --harness opencode --model big-pickle --provider opencode
+$V hold --opencode question.asked
+$V send '$btw Use the question tool to ask me to choose between Alpha and Beta, with header Choice and question Which word should we use? Wait for my answer before continuing.' --no-wait
+$V snapshot --file "$D/04-side-dock.aria.yml"
+$V click 'role=button[name="Expand turn"]'
+$V snapshot --file "$D/05-turn.aria.yml"
+$V click '[data-testid=side-thread-parent-crumb]'
+$V screenshot --file "$D/06-parent-dock.png"
+$V click '[data-testid=question-dock-skip]'
+$V release
+$V wait-settle
+$V ws-log --payloads > "$D/07-ws.json"
+```
+
+To answer instead of skipping, click `.question-dock-option:has-text("Use the word 'Alpha'")` before `release`.
+
+Check these results:
+
+- Cursor: the dock reads `Cursor asks`, `DEPLOYMENT`, `Which deployment?`, with radios `Blue` and `Green`. Clicking Blue sends `AnswerQuestion` with answers `{"0":"Blue"}` in `ws-log --payloads`; the dock closes, focus is back in `#input`, and the agent replies `Hi, David.`
+- Typed: Enter sends `AnswerQuestion` with `{"0":"Purple"}`, and the agent replies.
+- `send` returns `waitingOn:"question"` while the dock is up; `wait-settle` after the answer returns `settled:true`.
+- OpenCode in the side thread: the dock reads `OpenCode asks` and `Choice`, with `Alpha` and `Beta`. The expanded Turn shows `? Asking Which word should we use? Answer below`, and no Q&A region opens.
+- In the parent, the dock reads `OpenCode asks · <side thread title>`. Skip sends `RejectQuestion` with the side thread's `sessionId`, and the dock closes.
+
+## Gotchas
+
+- Cursor replays reuse one tool call id, so a second question in the same launch shows "Submitting…" and never docks fresh. Relaunch for each Cursor question.
+- The OpenCode recording replies `Alpha it is.` even after Skip; the reply comes from the recording, not from the answer.
+- `click` right after `send` waits for the dock itself, so no wait-settle is needed between them; `send` already returns at the question.
+- Option radios are named by label and description together (`Blue Blue deployment`), so `role=radio[name=...]` needs the full text. Prefer `.question-dock-option:has-text(...)`.
+- `type` needs a focused element, which a headless page may not have. Use `fill '#answer-input' ...` and `press Enter`.
+- Sets of several questions and "Answer anytime" questions still use the card in the transcript, with its own Submit.

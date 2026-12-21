@@ -9,10 +9,15 @@
 // containing ", " is split; a partially recognised payload drops the user's
 // answer instead of keeping the raw text; a running question reads as closed;
 // asked questions lose OpenCode's `multiple`, `isOther` or `isSecret`, or gain
-// fields their input never had.
+// fields their input never had. The Question dock takes a set or an async
+// question, or leaves a blocking question alone with its card.
 import { describe, expect, it } from "vitest";
-import type { ToolMessage } from "../../../src/lib/frontend/types.js";
+import type {
+	QuestionRequest,
+	ToolMessage,
+} from "../../../src/lib/frontend/types.js";
 import {
+	answersInDock,
 	askedQuestions,
 	questionOutcome,
 } from "../../../src/lib/frontend/utils/question-outcome.js";
@@ -376,5 +381,52 @@ describe("questionOutcome", () => {
 		],
 	])("%s", (_name, fields, expected) => {
 		expect(questionOutcome(part(fields))).toEqual(expected);
+	});
+});
+
+describe("answersInDock", () => {
+	const one = [{ question: "Pick", options: [{ label: "A" }] }];
+	it.each<[string, Partial<ToolMessage>, boolean]>([
+		["a blocking question asked alone", { input: { questions: one } }, true],
+		["a set", { input: { questions: [...one, ...one] } }, false],
+		[
+			"an async question",
+			{ input: { questions: one, delivery: "async" } },
+			false,
+		],
+		["a plan", { name: "ExitPlanMode", input: { questions: one } }, false],
+		["an answered question whose input has not filled in", { input: {} }, true],
+	])("%s", (_name, fields, expected) => {
+		expect(answersInDock(part(fields))).toBe(expected);
+	});
+
+	// OpenCode stores `questions: null` on the tool until it completes: only
+	// the pending request says what is being asked.
+	const asked = (fields: Partial<QuestionRequest>): QuestionRequest => ({
+		toolId: "q1",
+		sessionId: "s1",
+		questions: [
+			{
+				question: "Pick",
+				header: "",
+				options: [],
+				multiSelect: false,
+				custom: true,
+			},
+		],
+		...fields,
+	});
+	it.each<[string, QuestionRequest, boolean]>([
+		["a pending question asked alone", asked({}), true],
+		[
+			"a pending set",
+			asked({ questions: [...asked({}).questions, ...asked({}).questions] }),
+			false,
+		],
+		["a pending async question", asked({ delivery: "async" }), false],
+	])("decides from %s when the tool input is empty", (_name, pending, expected) => {
+		expect(answersInDock(part({ input: { questions: null } }), pending)).toBe(
+			expected,
+		);
 	});
 });

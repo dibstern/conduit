@@ -237,9 +237,90 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(
 				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
 			).toBeVisible();
-			await expect(panel.locator(".question-card")).toBeVisible();
+			await expect(
+				panel.locator(".question-card, .permission-card"),
+			).toBeVisible();
 			await expect(panel.locator(".step-log:visible")).toHaveCount(0);
 			await expect(panel.getByTestId("turn-show-bar")).toBeVisible();
+		},
+	},
+	{
+		name: "assert docked waiting question keeps the Live default",
+		match:
+			/^the waiting Turn stays (open|folded) on its Live default with the question docked$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const panel = page.locator("#messages .turn-activity");
+			// A docked question is no hand-back, so Jev off keeps a live Turn folded.
+			await expect(
+				panel.getByTestId("surfacing-minimise-toggle"),
+			).toHaveAttribute(
+				"aria-expanded",
+				match[1] === "open" ? "true" : "false",
+			);
+			await expect(
+				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
+			).toHaveCount(0);
+			await expect(page.locator(".question-card")).toHaveCount(0);
+			await expect(page.getByTestId("question-dock-question")).toHaveText(
+				"Which target?",
+			);
+			if (match[1] === "folded") return;
+			await expect(
+				panel.getByRole("region", { name: /^Turn log,/ }),
+			).toBeVisible();
+			await expect(
+				panel.getByTestId("turn-hand-back-row").last(),
+			).toContainText("Asking Which target?");
+			await expect(panel.getByTestId("question-answer-below")).toHaveText(
+				"Answer below",
+			);
+		},
+	},
+	{
+		name: "assert answered docked question keeps the Live default",
+		match: /^the answered Turn stays (open|folded) on its Live default$/,
+		run: async ({ world, match }) => {
+			const panel = world.page.locator("#messages .turn-activity");
+			await expect(
+				panel.getByTestId("surfacing-minimise-toggle"),
+			).toHaveAttribute(
+				"aria-expanded",
+				match[1] === "open" ? "true" : "false",
+			);
+			await expect(
+				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
+			).toHaveCount(0);
+			await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
+			if (match[1] === "folded") return;
+			await expect(
+				panel.getByRole("region", { name: /^Turn log,/ }),
+			).toBeVisible();
+			await expect(
+				panel.getByTestId("turn-hand-back-row").last(),
+			).toContainText("Which target? → Staging");
+		},
+	},
+	{
+		name: "activate the docked waiting question from the Turn",
+		match: /^I activate the waiting question by (pin|Asked row)$/,
+		run: async ({ world, match }) => {
+			const panel = world.page.locator("#messages .turn-activity");
+			await world.page.locator("#answer-input").blur();
+			await panel
+				.getByTestId(
+					match[1] === "pin" ? "turn-hand-back-pin" : "turn-hand-back-row",
+				)
+				.last()
+				.click();
+		},
+	},
+	{
+		name: "assert the dock's Answer box has focus",
+		match: /^the dock's Answer box has focus$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator("#answer-input")).toBeFocused();
+			await expect(world.page.getByTestId("question-dock")).toBeInViewport();
 		},
 	},
 	{

@@ -751,7 +751,8 @@ AskUserQuestion or ExitPlanMode call that pauses for the reader.
 **Live**, **Waiting** and **Settled** are derived phases. Only the transcript's
 last Turn can be Live or Waiting. While the session is processing, an open
 last segment is Live and a last segment ended by an open Hand-back is Waiting.
-Otherwise the Turn is Settled. Waiting uses the same pick rules as Live.
+Otherwise the Turn is Settled. Waiting uses the same pick rules as Live. A
+Turn Waiting on a question the Question dock answers keeps the Live default.
 
 The **Turn panel** owns whether the Turn is **Collapsed** or **Open**, and
 which view an Open Turn shows. A Collapsed panel has no active view. A
@@ -762,10 +763,22 @@ message-level override, or the global `defaultLevel` when there is no override.
 With Jev off, the only Show stop is Full log.
 
 A **Q&A tab** lists a Turn's Hand-backs in order, with their questions or plans
-and answers. Open Hand-backs are answered there. Each has a ? pin and log row
-that opens Q&A at that entry, with Jev on or off. A Waiting Turn opens on Q&A
-unless the reader has picked a view. Answering returns to the Live default,
-Full log; a pick made while Waiting ends when work resumes.
+and answers, leaving out the questions the Question dock answers. Open
+Hand-backs are answered there. Each has a ? pin and log row that opens Q&A at
+that entry, with Jev on or off. A Waiting Turn opens on Q&A unless the reader
+has picked a view or the dock answers its question. Answering returns to the
+Live default, Full log; a pick made while Waiting ends when work resumes.
+
+The **Question dock** sits above the composer and answers a blocking question
+asked alone, by the session or a child in its family. It shows one request at
+a time, with a count of the rest. Such a question has no Q&A entry and no card;
+its log row reads "Asking" with "Answer below", and its ? pin and row focus the
+dock. Question sets and Answer anytime questions keep their cards.
+
+**Answer mode** is the composer while the dock is up: its box is the docked
+question's typed answer, and the session's draft is parked, unchanged, until
+the request leaves. The draft's controls are absent. Its primary reads
+"Answer", and its menu can send the typed text as a normal message instead.
 
 A **Pick** chooses a message level, Full log, Q&A, the **Tasks tab** or the
 **Usage tab**, which shows the Turn's economics and notable events. A **live pick** applies only to the

@@ -30,6 +30,7 @@
 	import ForkDivider from "./ForkDivider.svelte";
 	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
 	import { dockedRequests } from "../../stores/answering.svelte.js";
+	import { docks } from "../../utils/question-outcome.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
 	import {
 		noteScrollGesture,
@@ -420,10 +421,12 @@
 	});
 	// Pending questions outlive session switches so family replays survive;
 	// only the viewed family's belong in this transcript, and a secondary pane
-	// owns only its child's orphan cards, not the family's.
+	// owns only its child's orphan cards, not the family's. The primary pane's
+	// docked question shows in the Question dock instead.
 	const orphanQuestions = $derived(
 		dockedRequests(viewedSessionId, primary ? "family" : "session").filter(
 			(question) =>
+				!(primary && docks(question)) &&
 				!transcriptToolIds.has(question.toolId) &&
 				(!question.toolUseId || !transcriptToolIds.has(question.toolUseId)),
 		),

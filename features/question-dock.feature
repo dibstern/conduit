@@ -1,0 +1,77 @@
+Feature: A blocking question docks above the composer, which it takes over to answer
+
+Scenario Outline: answer a docked question while a draft waits
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When I type Keep this draft into the composer
+  And I open the composer add menu
+  And I choose the text and PDF attachments
+  And Claude asks a blocking question that is not in the transcript
+  Then the question docks in Answer mode with the draft parked
+  And the composer region visually matches question-dock-<viewport> at 98 percent
+  When I type SQLite into the Answer box
+  And I press Answer
+  Then the docked answer is sent as SQLite
+  And the composer returns with Keep this draft and both files
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario: a secret answer is masked and never saved as a draft
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking secret question
+  And I type hunter2 into the Answer box
+  Then the Answer box masks hunter2 and keeps it out of every draft
+
+Scenario: a multi-select answer joins the ticked options and the typed text
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking multi-select question
+  And I tick Alpha and Beta in the dock
+  And I type custom into the Answer box
+  And I press Answer
+  Then the docked answer is sent as Alpha, Beta, custom
+
+Scenario: an options-only question disables the Answer box
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking options-only question
+  Then the Answer box is disabled with Choose an option above
+
+Scenario: OpenCode's Skip rejects the docked question
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the OpenCode harness
+  And the docked question answers are stubbed
+  When OpenCode asks a blocking question that is not in the transcript
+  And I skip the docked question
+  Then the docked question is rejected
+
+Scenario: send the typed answer as a message instead, from the keyboard
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When I type Keep this draft into the composer
+  And I open the composer add menu
+  And Claude asks a blocking question that is not in the transcript
+  And I type Use SQLite into the Answer box
+  And I open the Answer options from the keyboard
+  Then the Answer options offer only Send as a message instead, which interrupts the agent
+  When I choose Send as a message instead from the keyboard
+  Then Use SQLite is sent as a message and the question stays docked over the parked draft
+
+Scenario: several open questions show one at a time and the dock folds
+  Given the conduit app is served with the connected mockup
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks two blocking questions
+  Then the dock shows the first question with 1 more
+  When I collapse the dock
+  Then the dock is collapsed to its question line

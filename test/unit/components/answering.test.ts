@@ -5,6 +5,7 @@ import {
 	chooseOption,
 	declineQuestion,
 	dockedRequests,
+	forgetSecrets,
 	pickOption,
 	questionHeader,
 	runPrimaryAction,
@@ -22,6 +23,7 @@ import {
 } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
 import type { QuestionRequest } from "../../../src/lib/frontend/types.js";
+import { docks } from "../../../src/lib/frontend/utils/question-outcome.js";
 import type { Approval } from "../../../src/lib/shared-types.js";
 import { seedFamilySessions } from "../stores/session-fixtures.js";
 
@@ -345,6 +347,26 @@ describe("dockedRequests", () => {
 			"stranger",
 		]);
 		expect(dockedRequests(null)).toEqual([]);
+	});
+});
+
+describe("the Question dock", () => {
+	it("takes a blocking ask with one question; sets and async asks keep their cards", () => {
+		expect(docks(ask([single(["A"])]))).toBe(true);
+		expect(docks(ask([single(["A"]), single(["B"])]))).toBe(false);
+		expect(docks(ask([single(["A"])], { delivery: "async" }))).toBe(false);
+	});
+
+	it("forgets a secret's typed text when it leaves, and keeps everything else", () => {
+		const secret = ask([single([], { custom: false, isSecret: true })]);
+		writeText(secret, 0, "hunter2");
+		showQuestion(secret, 0);
+		const plain = ask([single(["A"])]);
+		writeText(plain, 0, "kept");
+		forgetSecrets(secret);
+		forgetSecrets(plain);
+		expect(answerState(secret).questions[0]?.text).toBe("");
+		expect(answerState(plain).questions[0]?.text).toBe("kept");
 	});
 });
 

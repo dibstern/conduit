@@ -67,36 +67,42 @@ export const cursorQuestionHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert Cursor question content and subagent attribution",
-		match: /^the Cursor question shows header (.+)$/,
+		name: "assert the Cursor question docks above the composer",
+		match: /^the Cursor question docks with header (.+)$/,
 		run: async ({ world, match }) => {
-			const card = world.page.locator(".question-card");
-			await expect(
-				world.page.locator(`[data-tool-id="${toolUseId}"]`),
-			).toHaveAttribute("data-tool-status", "running");
-			await expect(card).toHaveCount(1);
-			await expect(card).toBeVisible();
-			await expect(card.locator(".question-synthetic-warning")).toHaveCount(0);
-			await expect(card.locator(".question-header")).toHaveText(match[1] ?? "");
-			await expect(card.locator(".question-text")).toHaveText(
-				"Which database should I use?",
+			// The Turn stays folded: the dock, not a card in the log, asks.
+			const dock = world.page.getByTestId("question-dock");
+			await expect(dock).toHaveCount(1);
+			await expect(world.page.locator(".question-card")).toHaveCount(0);
+			await expect(dock.getByTestId("question-dock-asker")).toHaveText(
+				"Cursor asks",
 			);
-			await expect(card.locator(".question-option-label")).toHaveText([
-				"PostgreSQL",
-				"MongoDB",
-				"Other",
-			]);
-			await expect(card.getByPlaceholder("Type your answer")).toBeVisible();
-			await expect(card.locator(".question-submit-btn")).toBeDisabled();
+			await expect(dock.getByTestId("question-dock-header")).toHaveText(
+				match[1] ?? "",
+			);
+			await expect(
+				dock.getByRole("radiogroup", { name: "Which database should I use?" }),
+			).toBeVisible();
+			await expect(dock.getByRole("radio")).toHaveCount(2);
+			await expect(world.page.locator("#input")).toHaveCount(0);
+			const answer = world.page.locator("#answer-input");
+			await expect(answer).toHaveAttribute(
+				"placeholder",
+				"Type your own answer…",
+			);
+			await expect(answer).toBeFocused();
+			await expect(world.page.getByTestId("answer-primary")).toHaveText(
+				"Answer",
+			);
+			await expect(world.page.getByTestId("answer-primary")).toBeDisabled();
 		},
 	},
 	{
 		name: "check Cursor question fits the viewport",
 		match: /^the Cursor question prompt fits the viewport$/,
 		run: async ({ world }) => {
-			const card = world.page.locator(".question-card");
-			await card.scrollIntoViewIfNeeded();
-			const bounds = await card.boundingBox();
+			const area = world.page.locator("#input-area");
+			const bounds = await area.boundingBox();
 			const viewport = world.page.viewportSize();
 			if (!bounds || !viewport)
 				throw new Error("Cursor question has no bounds");
@@ -110,14 +116,16 @@ export const cursorQuestionHandlers: StepHandler[] = [
 		name: "answer Cursor question with an option or custom text",
 		match: /^I answer the Cursor question with (option|custom) (.+)$/,
 		run: async ({ world, match }) => {
-			const card = world.page.locator(".question-card");
 			if (match[1] === "custom") {
-				await card.getByPlaceholder("Type your answer").fill(match[2] ?? "");
+				await world.page.locator("#answer-input").fill(match[2] ?? "");
+				await expect(world.page.getByTestId("answer-primary")).toBeEnabled();
+				await world.page.locator("#answer-input").press("Enter");
 			} else {
-				await card.getByText(match[2] ?? "", { exact: true }).click();
+				await world.page
+					.getByTestId("question-dock")
+					.getByText(match[2] ?? "", { exact: true })
+					.click();
 			}
-			await expect(card.locator(".question-submit-btn")).toBeEnabled();
-			await card.locator(".question-submit-btn").click();
 		},
 	},
 	{
@@ -136,19 +144,9 @@ export const cursorQuestionHandlers: StepHandler[] = [
 		name: "assert answered Cursor question leaves the pending form",
 		match: /^the Cursor question is cleared after answering$/,
 		run: async ({ world }) => {
-			await expect(world.page.locator(".question-card")).toHaveCount(0);
-			const toggle = world.page.locator(".turn-activity-toggle").last();
-			if ((await toggle.getAttribute("aria-expanded")) === "false")
-				await toggle.click();
-			await expect(world.page.getByTestId("turn-hand-back-row")).toContainText(
-				"Which database should I use?",
-			);
-			// Q&A stays mounted once viewed, so a hidden copy of the row can remain.
-			await expect(
-				world.page
-					.locator(`[data-tool-id="${toolUseId}"]`)
-					.filter({ visible: true }),
-			).toHaveAttribute("data-tool-status", "completed");
+			await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
+			await expect(world.page.locator("#input")).toBeVisible();
+			// The Turn stays folded: opening it here would keep it open past settling.
 		},
 	},
 	{
@@ -173,23 +171,6 @@ export const cursorQuestionHandlers: StepHandler[] = [
 					text: `Using ${match[1]}.`,
 				},
 			]);
-		},
-	},
-	{
-		name: "assert settled Cursor question controls",
-		match: /^the Cursor question has no answer controls$/,
-		run: async ({ world }) => {
-			await expect(world.page.locator(".question-card")).toHaveCount(0);
-			// Q&A stays mounted once viewed, so a hidden copy of the row can remain.
-			await expect(
-				world.page
-					.locator(`[data-tool-id="${toolUseId}"]`)
-					.filter({ visible: true }),
-			).toHaveAttribute("data-tool-status", "completed");
-			await expect(
-				world.page.locator(".question-card .question-submit-btn"),
-			).toHaveCount(0);
-			await expect(world.page.locator(".question-card input")).toHaveCount(0);
 		},
 	},
 ];

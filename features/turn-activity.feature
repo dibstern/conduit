@@ -409,14 +409,26 @@ Scenario Outline: Q&A is available only on Turns with hand-backs
 
 Examples:
   | jev      | viewport | kind                         | availability |
-  | active   | desktop  | two-segment AskUserQuestion   | offers       |
-  | active   | phone    | two-segment AskUserQuestion   | offers       |
+  | active   | desktop  | two-segment question-set      | offers       |
+  | active   | phone    | two-segment question-set      | offers       |
   | inactive | desktop  | two-segment ExitPlanMode      | offers       |
   | inactive | phone    | two-segment ExitPlanMode      | offers       |
   | active   | desktop  | wake                         | omits        |
   | active   | phone    | wake                         | omits        |
   | inactive | desktop  | wake                         | omits        |
   | inactive | phone    | wake                         | omits        |
+
+Scenario Outline: A question answered in the dock is no Q&A hand-back
+  Given message surfacing is <jev> at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a two-segment AskUserQuestion turn
+  Then the Turn omits Q&A on <viewport>
+
+Examples:
+  | jev      | viewport |
+  | active   | desktop  |
+  | inactive | phone    |
 
 Scenario Outline: Q&A keeps each question, plan and answer in turn order
   Given message surfacing is <jev> at Most
@@ -495,8 +507,9 @@ Scenario Outline: Q&A preserves an unfinished answer across view changes
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  And the turn log session has a waiting turn
-  When I draft an answer in Q&A
+  And the turn log session has a async turn
+  When I select the Turn Q&A tab
+  And I draft an answer in Q&A
   And I select the turn Usage tab
   And I select the Turn Q&A tab
   Then Q&A keeps the unfinished answer
@@ -534,10 +547,12 @@ Scenario Outline: Answering a blocking question leaves the settled Turn to Auto
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the turn log session has a waiting turn
-  Then the waiting Turn defaults to Q&A
-  When I answer the waiting turn question
+  Then the waiting Turn stays <auto> on its Live default with the question docked
+  When I activate the waiting question by pin
+  Then the dock's Answer box has focus
+  When I answer the waiting turn question in the dock
   Then the waiting turn answer reaches the daemon
-  And the answered Turn returns to its live log default
+  And the answered Turn stays <auto> on its Live default
   When the turn log Run settles
   Then the settled Turn is <auto> without Q&A
   And no Turn open or collapse choice is stored
@@ -658,11 +673,11 @@ Examples:
   | desktop  |
   | phone    |
 
-Scenario Outline: Waiting defaults to Q&A, respects picks and returns to the live log after answering
+Scenario Outline: Waiting on a plan defaults to Q&A, respects picks and returns to the live log after approval
   Given message surfacing is <jev> at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  And the turn log session has a waiting turn
+  And the turn log session has a waiting-plan turn
   Then the waiting Turn defaults to Q&A
   And the messages region visually matches turn-waiting-qa-<jev>-<viewport> at 98 percent
   When I choose the waiting Turn log
@@ -670,8 +685,8 @@ Scenario Outline: Waiting defaults to Q&A, respects picks and returns to the liv
   When I select the turn Usage tab
   Then Usage replaces the card and log without selecting a Show stop
   When I select the Turn Q&A tab
-  And I answer the waiting turn question
-  Then the waiting turn answer reaches the daemon
+  And I approve the Q&A plan
+  Then the Q&A plan approval reaches the daemon
   And the answered Turn returns to its live log default
 
 Examples:
@@ -680,6 +695,26 @@ Examples:
   | active   | phone    |
   | inactive | desktop  |
   | inactive | phone    |
+
+Scenario Outline: Waiting on a docked question keeps the live log, and its pin and Asked row focus the dock
+  Given message surfacing is active at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a waiting turn
+  Then the waiting Turn stays open on its Live default with the question docked
+  And the messages region visually matches turn-waiting-dock-<viewport> at 98 percent
+  When I activate the waiting question by pin
+  Then the dock's Answer box has focus
+  When I activate the waiting question by Asked row
+  Then the dock's Answer box has focus
+  When I answer the waiting turn question in the dock
+  Then the waiting turn answer reaches the daemon
+  And the answered Turn stays open on its Live default
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
 
 Scenario Outline: A live Turn defaults to Full log and restores its saved stop on settle
   Given message surfacing is active at Most
@@ -936,7 +971,7 @@ Scenario: The desktop Show bar controls message stops and Full log
 Scenario: The Show bar and bill cover the whole Turn across an AskUserQuestion hand-back
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup
-  And the turn log session has a two-segment AskUserQuestion turn
+  And the turn log session has a two-segment question-set turn
   Then the Turn has one Show bar with Key 0, Most 1, All messages 1 and Full log 4
   When I open the combined turn log
   Then the combined log orders the earlier message, hand-back and later work
@@ -1303,8 +1338,8 @@ Scenario Outline: A hand-back stays in one turn log with its earlier message
 
 Examples:
   | viewport | tool            | baseline                   |
-  | desktop  | AskUserQuestion | turn-log-question-desktop  |
-  | phone    | AskUserQuestion | turn-log-question-phone    |
+  | desktop  | question-set    | turn-log-question-desktop  |
+  | phone    | question-set    | turn-log-question-phone    |
   | desktop  | ExitPlanMode    | turn-log-plan-desktop      |
   | phone    | ExitPlanMode    | turn-log-plan-phone        |
 
@@ -1328,11 +1363,11 @@ Examples:
   | desktop  | wake-empty | turn-log-wake-empty-desktop  |
   | phone    | wake-empty | turn-log-wake-empty-phone    |
 
-Scenario Outline: Open questions remain answerable in Q&A
+Scenario Outline: Open Answer anytime questions remain answerable in Q&A
   Given message surfacing is active at All messages
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  And the turn log session has a <kind> turn
+  And the turn log session has a async turn
   Then the turn has one activity head, strip and log
   And only the final turn reply is outside the activity
   When I select the Turn Q&A tab
@@ -1341,14 +1376,31 @@ Scenario Outline: Open questions remain answerable in Q&A
   Then the waiting turn answer reaches the daemon
   When I open the combined turn log
   Then the waiting hand-back becomes a compact log row
-  And the messages region visually matches <baseline> at 98 percent
+  And the messages region visually matches turn-log-async-<viewport> at 98 percent
 
 Examples:
-  | viewport | kind    | baseline                 |
-  | desktop  | waiting | turn-log-waiting-desktop  |
-  | phone    | waiting | turn-log-waiting-phone    |
-  | desktop  | async   | turn-log-async-desktop    |
-  | phone    | async   | turn-log-async-phone      |
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario Outline: A docked question is answered below and joins the turn log as a compact row
+  Given message surfacing is active at All messages
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a waiting turn
+  Then the turn has one activity head, strip and log
+  And only the final turn reply is outside the activity
+  And the waiting Turn stays open on its Live default with the question docked
+  When I answer the waiting turn question in the dock
+  Then the waiting turn answer reaches the daemon
+  When I open the combined turn log
+  Then the waiting hand-back becomes a compact log row
+  And the messages region visually matches turn-log-waiting-<viewport> at 98 percent
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
 
 Scenario Outline: Cancelling a scrub discards its preview without picking a message
   Given message surfacing is active at Most

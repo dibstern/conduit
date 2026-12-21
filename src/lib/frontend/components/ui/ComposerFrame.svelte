@@ -1,17 +1,19 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
-	let { words = false, compact = false, goal = "none", editing = false, children, class: className = "", ...rest }: {
+	let { words = false, compact = false, goal = "none", editing = false, joined = false, children, class: className = "", ...rest }: {
 		words?: boolean;
 		compact?: boolean;
 		goal?: "solid" | "dashed" | "none";
 		/** Holds an edit of a sent message rather than a new one. */
 		editing?: boolean;
+		/** Sits under a docked strip, so its top corners are square. */
+		joined?: boolean;
 		children: Snippet;
 	} & Omit<HTMLAttributes<HTMLDivElement>, "children"> = $props();
 </script>
 
-<div {...rest} data-words={words} data-compact={compact} data-goal={goal} data-editing={editing} class="composer-frame {className}">
+<div {...rest} data-words={words} data-compact={compact} data-goal={goal} data-editing={editing} data-joined={joined} class="composer-frame {className}">
 	{@render children()}
 </div>
 
@@ -33,6 +35,7 @@
 	.composer-frame[data-goal="solid"] { outline: 1px solid var(--color-status-goal); }
 	.composer-frame[data-goal="dashed"] { outline: 1px dashed var(--color-status-goal); }
 	.composer-frame[data-editing="true"] { outline: 1.5px dashed var(--color-accent); }
+	.composer-frame[data-joined="true"] { border-radius: 0 0 16px 16px; }
 	/* The design's placeholder ink starts 19px from the top. Move one pixel
 	   from above the text to below it without changing the frame or footer. */
 	.composer-frame :global(.composer-text-metrics) { font-size: 15px; line-height: 22.5px; padding: 1px 0 15px; }

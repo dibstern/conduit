@@ -65,6 +65,7 @@ import { phoneToastsHandlers } from "./steps/phoneToasts.js";
 import { projectTreeHandlers } from "./steps/projectTree.js";
 import { providerInstancesHandlers } from "./steps/providerInstances.js";
 import { providerSettingsHandlers } from "./steps/providerSettings.js";
+import { questionDockHandlers } from "./steps/questionDock.js";
 import { reviewCommentHandlers } from "./steps/reviewComments.js";
 import { rightPaneHandlers } from "./steps/rightPane.js";
 import { serverClockHandlers } from "./steps/serverClock.js";
@@ -208,6 +209,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...composerSendAtResetHandlers,
 	...cursorModelParametersHandlers,
 	...cursorQuestionHandlers,
+	...questionDockHandlers,
 	...codexAsyncQuestionHandlers,
 	...cursorSkillsHandlers,
 	...cursorSteerHandlers,

@@ -1331,9 +1331,11 @@ async function selftest(context) {
 				asked.waitingOn === "question" && asked.requestId,
 				`send did not stop at the question: ${JSON.stringify(asked)}`,
 			);
-			// No wait between send and click: click must wait for the card itself.
-			await call("click", ["text=Blue deployment"]);
-			await call("click", [".question-submit-btn"]);
+			// No wait between send and click: click must wait for the dock itself.
+			// A single-select option in the Question dock answers in one click.
+			await call("click", [
+				'.question-dock-option:has-text("Blue deployment")',
+			]);
 			const settled = await call("wait-settle");
 			assert(
 				settled.settled,

@@ -3,6 +3,8 @@ import { SvelteMap } from "svelte/reactivity";
 import type { CategorySet } from "../../contracts/category-set.js";
 import type { MessageSurfacingStatus } from "../../contracts/message-surfacing.js";
 import { assertNever } from "../../utils.js";
+import type { ToolMessage } from "../types.js";
+import { answersInDock } from "../utils/question-outcome.js";
 import { openAsk } from "../utils/surface-turn.js";
 import {
 	type PanelView,
@@ -133,6 +135,12 @@ const choices = new SvelteMap<
 		opened: string | null;
 	}
 >();
+/** A Turn Waiting on a question opens Q&A, unless the Question dock answers it. */
+const liveDefault = (waiting: boolean, handBack?: ToolMessage): TurnChoice =>
+	waiting &&
+	!(handBack && answersInDock(handBack, pendingQuestionFor(handBack.id)))
+		? "qa"
+		: "log";
 const messageStops = [...SURFACE_LEVELS, "log"] as const;
 const logStops = ["log"] as const;
 
@@ -208,7 +216,13 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	);
 	const log = $derived(turnLog(input.turn));
 	const parts = $derived(log.segment.activity);
-	const hasHandBacks = $derived(log.handBacks.length > 0);
+	// The Question dock answers a blocking question asked alone, so Q&A leaves it out.
+	const handBacks = $derived(
+		log.handBacks.filter(
+			(tool) => !answersInDock(tool, pendingQuestionFor(tool.id)),
+		),
+	);
+	const hasHandBacks = $derived(handBacks.length > 0);
 	const allRead = $derived(
 		parts.some((part) => part.type === "assistant") &&
 			parts.every(
@@ -217,9 +231,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	);
 	// An unanswered async question outlives its runner, so it keeps Q&A in view.
 	const openHandBack = $derived(
-		log.handBacks.some((tool) =>
-			isOpenHandBack(tool, pendingQuestionFor(tool.id)),
-		),
+		handBacks.some((tool) => isOpenHandBack(tool, pendingQuestionFor(tool.id))),
 	);
 	const collapsed = $derived(
 		turnMinimised(input.sessionId, input.turn.id) ??
@@ -240,9 +252,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 				return stored?.live?.segment === input.turn.segments.length - 1 &&
 					(phase === "waiting" || stored.live.phase === "live")
 					? stored.live.choice
-					: phase === "waiting"
-						? "qa"
-						: "log";
+					: liveDefault(phase === "waiting", log.segment.handBack);
 			case "settled":
 				return stored?.settled ?? (openHandBack ? "qa" : null);
 			default:

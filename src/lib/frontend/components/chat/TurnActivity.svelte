@@ -41,13 +41,14 @@
 	import { insertComposerReference, messageReplies, removeComposerReference, type ReplyReference } from "../input/composer-reference.svelte.js";
 	import { clock, serverNow } from "../../stores/clock.svelte.js";
 	import { reveal } from "../../stores/reveal.svelte.js";
+	import { pendingQuestionFor } from "../../stores/permissions.svelte.js";
 	import { primaryTranscript, type TranscriptView } from "../../stores/transcript.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
 	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
 	import { TASK_GROUP_LOOKS, type TaskGroup, taskKind } from "../../utils/task-kinds.js";
-	import type { ModelExecution, UserMessage } from "../../types.js";
+	import type { ModelExecution, ToolMessage, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";
 	import Icon from "../ui/Icon.svelte";
@@ -59,6 +60,7 @@
 		economics,
 		fmtDuration,
 		isHandBack,
+		isOpenHandBack,
 		plural,
 		stepDurations,
 		stripLayout,
@@ -79,6 +81,8 @@
 	import TurnDiff from "../diff/TurnDiff.svelte";
 	import TurnUsage from "./TurnUsage.svelte";
 	import TurnQa from "./TurnQa.svelte";
+	import { focusDock } from "../input/QuestionDock.svelte";
+	import { answersInDock } from "../../utils/question-outcome.js";
 	import TurnTasksTab from "./TurnTasksTab.svelte";
 	import { turnLog } from "../../utils/turns.js";
 	import AssistantHeader from "./AssistantHeader.svelte";
@@ -491,10 +495,17 @@
 		const index = segment.activity.findIndex((part) => part.uuid === id);
 		if (index < 0) return;
 		const part = segment.activity[index];
-		if (part?.type === "tool" && isHandBack(part)) { openQa(id); return; }
+		const open = part?.type === "tool" && isHandBack(part) ? openHandBack(part) : undefined;
+		if (open) { open(); return; }
 		const pin = surfacingActive ? surface.pins.find((pin) => pin.part.uuid === id) : undefined;
 		if (pin) pick(pin);
 		else void jumpTo(index);
+	}
+	// The Question dock answers an open blocking question asked alone; Q&A holds the rest.
+	function openHandBack(part: ToolMessage): (() => void) | undefined {
+		const pending = pendingQuestionFor(part.id);
+		if (!answersInDock(part, pending)) return () => void openQa(part.uuid);
+		return isOpenHandBack(part, pending) ? focusDock : undefined;
 	}
 	async function openQa(id: string) {
 		await onreposition({
@@ -740,7 +751,7 @@
 					{/snippet}
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
-		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
+		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks.filter((tool) => !answersInDock(tool, pendingQuestionFor(tool.id)))} {sessionId} /></div>{/if}
 		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} pending={panel.pending} onland={panel.ack} onreveal={repositionTarget} /></div>{/if}
 		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.phase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {onreposition}>
 			{#snippet row(entry: TurnLogEntry)}
@@ -759,7 +770,7 @@
 				{@const latestLiveStep = live && i === segment.activity.length - 1}
 				{@const category = surfacingActive && part.type === "assistant" ? surface.messages.find((message) => message.part.uuid === part.uuid) : undefined}
 				<div class="focus:bg-selection focus:outline-none" data-log-part={part.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: part.uuid }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1" data-testid={part.type === "tool" && part.status === "running" ? "turn-running" : undefined}>
-					<ActivityRow {part} {tasks} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
+					<ActivityRow {part} {tasks} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={part.type === "tool" && isHandBack(part) ? openHandBack(part) : undefined} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
 				</div>
 				{/if}
 			{/snippet}

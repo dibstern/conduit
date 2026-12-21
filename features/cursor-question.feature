@@ -20,9 +20,9 @@ Scenario Outline: answer a Cursor question from desktop or phone
   Then the daemon creates a Cursor session with model composer-2.5
   When the Cursor daemon starts the sent turn
   And the Cursor daemon asks a question headed <header>
-  Then the Cursor question shows header <header>
+  Then the Cursor question docks with header <header>
   And the Cursor question prompt fits the viewport
-  And the messages region visually matches cursor-question-<tier>-<kind> at <threshold> percent
+  And the composer region visually matches cursor-question-<tier>-<kind> at <threshold> percent
   When I answer the Cursor question with <kind> <answer>
   Then the daemon receives the Cursor question answer <answer>
   When the Cursor daemon continues after the answer <answer>
@@ -31,8 +31,6 @@ Scenario Outline: answer a Cursor question from desktop or phone
   When the Cursor daemon completes the turn
   Then the Cursor composer is idle
   And the settled Turn is folded without Q&A
-  When I select the Turn Q&A tab
-  Then the Cursor question has no answer controls
 
 Examples:
   | tier  | header            | kind   | answer     | threshold |

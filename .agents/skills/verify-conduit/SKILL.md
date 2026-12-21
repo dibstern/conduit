@@ -88,8 +88,7 @@ A blocking question keeps its turn running with Stop visible until it is answere
 
 ```bash
 $V send "Call the human custom tool exactly once, then say hi." --harness cursor --model composer-2.5 --provider cursor
-$V click 'text=Blue deployment'
-$V click '.question-submit-btn'
+$V click '.question-dock-option:has-text("Blue deployment")'   # the Question dock answers in one click
 $V wait-settle
 ```
 

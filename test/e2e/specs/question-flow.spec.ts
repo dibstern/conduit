@@ -1,6 +1,7 @@
 // Tests the full question/answer lifecycle via WS mock:
-//   1. Agent asks a question (an approvals-subscription upsert) → QuestionCard appears
-//   2. User selects an option and submits
+//   1. Agent asks one blocking question (an approvals-subscription upsert) →
+//      it docks above the composer, which turns into the answer box
+//   2. User picks an option (one click) or types an answer
 //   3. Frontend sends AnswerQuestion RPC back to the server
 //   4. Agent continues processing after the answer → more deltas/done arrive
 //
@@ -66,6 +67,7 @@ const questionAsked = {
 		sessionId: "sess-mockup-001",
 		toolId: "que_question_001",
 		toolUseId: "toolu_question_001",
+		providerId: "opencode",
 		questions: [
 			{
 				question: "Which database should I use?",
@@ -135,74 +137,99 @@ test.describe("Question/Answer Flow", () => {
 		return Object.assign(project, { rpc });
 	}
 
-	test("question card appears when agent asks a question", async ({
+	/** Asks the question and returns the dock once it is up. */
+	async function askQuestion(page: Page) {
+		await page.locator("#input").fill("Ask me about databases");
+		await page.locator("#input").press("Enter");
+		const dock = page.getByTestId("question-dock");
+		await expect(dock).toBeVisible({ timeout: 10_000 });
+		return dock;
+	}
+
+	test("a blocking question docks above the composer, which it takes over", async ({
 		page,
 		baseURL,
 	}) => {
 		await setupQuestionFlow(page, baseURL);
+		const dock = await askQuestion(page);
 
-		// Send a user message that triggers the question
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-
-		// Wait for the question card to appear
-		const questionCard = page.locator(".question-card");
-		await expect(questionCard).toBeVisible({ timeout: 10_000 });
-
-		// Verify question content is rendered
-		await expect(questionCard).toContainText("Database");
-		await expect(questionCard).toContainText("Which database should I use?");
-		await expect(questionCard).toContainText("PostgreSQL");
-		await expect(questionCard).toContainText("MongoDB");
-
-		// Verify Submit and Skip buttons exist
-		await expect(questionCard.locator(".question-submit-btn")).toBeVisible();
-		await expect(questionCard.locator(".question-skip-btn")).toBeVisible();
+		await expect(dock.getByTestId("question-dock-asker")).toHaveText(
+			"OpenCode asks",
+		);
+		await expect(dock.getByTestId("question-dock-header")).toHaveText(
+			"Database",
+		);
+		await expect(dock.getByTestId("question-dock-question")).toHaveText(
+			"Which database should I use?",
+		);
+		await expect(dock.getByRole("radio")).toHaveCount(2);
+		await expect(dock.getByTestId("question-dock-skip")).toBeVisible();
+		await expect(
+			page.getByRole("textbox", { name: "Your answer" }),
+		).toBeVisible();
+		// Answer mode hides the message composer, and the transcript keeps no
+		// second form for the same question.
+		await expect(page.locator("#input")).toHaveCount(0);
+		await expect(page.locator("#send")).toHaveCount(0);
+		await expect(page.locator(".question-submit-btn")).toHaveCount(0);
 	});
 
-	test("user can select an option and submit an answer", async ({
+	test("one click on an option answers, and the composer comes back", async ({
 		page,
 		baseURL,
 	}) => {
 		const control = await setupQuestionFlow(page, baseURL);
+		const dock = await askQuestion(page);
 
-		// Send a user message
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-
-		// Wait for question card
-		const questionCard = page.locator(".question-card");
-		await expect(questionCard).toBeVisible({ timeout: 10_000 });
-
-		// Submit button should be disabled initially (no selection)
-		const submitBtn = questionCard.locator(".question-submit-btn");
-		await expect(submitBtn).toBeDisabled();
-
-		// Select PostgreSQL
-		await questionCard
-			.locator(".question-option-label", { hasText: "PostgreSQL" })
+		await dock
+			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
-
-		// Submit button should now be enabled
-		await expect(submitBtn).toBeEnabled();
-
-		// Click submit
-		await submitBtn.click();
 
 		const answer = await control.rpc.waitForRequest(
 			(request) => request.tag === "AnswerQuestion",
 		);
-
 		expect(answer.payload).toMatchObject({
 			toolId: "que_question_001",
 			answers: { "0": "PostgreSQL" },
 		});
+		// The answer holds until the server's row leaves; then the composer is back.
+		await expect(page.getByTestId("answer-primary")).toHaveText("Submitting…");
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{ _tag: "remove", id: "que_question_001", sequence: 2 },
+		]);
+		await expect(dock).toHaveCount(0);
+		await expect(page.locator("#input")).toBeFocused();
+	});
 
-		// The successful AnswerQuestion RPC clears the pending question. The tool
-		// is still running with its input, so the card stays in the transcript,
-		// settled as answered with nothing left to submit, until the result lands.
-		await expect(questionCard).toContainText("Answered ✓");
-		await expect(submitBtn).toHaveCount(0);
+	test("a typed answer goes with Enter, and the parked draft comes back unchanged", async ({
+		page,
+		baseURL,
+	}) => {
+		const control = await setupQuestionFlow(page, baseURL);
+		await page.locator("#input").fill("half-written thought");
+		// The question arrives with no tool in the transcript.
+		control.rpc.sendChunk("SubscribeApprovals", [questionAsked]);
+		const dock = page.getByTestId("question-dock");
+		await expect(dock).toBeVisible();
+		await expect(page.getByTestId("answer-parked-hint")).toHaveText(
+			"Your draft is saved",
+		);
+		await expect(page.locator(".question-card")).toHaveCount(0);
+
+		const answerBox = page.getByRole("textbox", { name: "Your answer" });
+		await answerBox.fill("SQLite");
+		await answerBox.press("Enter");
+
+		const answer = await control.rpc.waitForRequest(
+			(request) => request.tag === "AnswerQuestion",
+		);
+		expect(answer.payload).toMatchObject({ answers: { "0": "SQLite" } });
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{ _tag: "remove", id: "que_question_001", sequence: 2 },
+		]);
+		await expect(dock).toHaveCount(0);
+		await expect(page.locator("#input")).toHaveValue("half-written thought");
+		await expect(page.locator("#input")).toBeFocused();
 	});
 
 	test("an answer stays settled after its approval leaves while the tool still runs", async ({
@@ -210,22 +237,25 @@ test.describe("Question/Answer Flow", () => {
 		baseURL,
 	}) => {
 		const control = await setupQuestionFlow(page, baseURL);
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-		const questionCard = page.locator(".question-card");
-		await questionCard
-			.locator(".question-option-label", { hasText: "PostgreSQL" })
+		const dock = await askQuestion(page);
+		await dock
+			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
-		await questionCard.locator(".question-submit-btn").click();
-		await expect(questionCard).toContainText("Answered ✓");
+		await control.rpc.waitForRequest(
+			(request) => request.tag === "AnswerQuestion",
+		);
 
-		// The row leaves before the tool result: the running tool falls back to
-		// a card built from its input, which must read the same answer.
+		// The row leaves before the tool result: the dock goes, and the running
+		// tool's hand-back reads the same answer from its input.
 		control.rpc.sendChunk("SubscribeApprovals", [
 			{ _tag: "remove", id: "que_question_001", sequence: 2 },
 		]);
-		await expect(questionCard).toContainText("Answered ✓");
-		await expect(questionCard.locator(".question-submit-btn")).toHaveCount(0);
+		await expect(dock).toHaveCount(0);
+		await page.getByRole("button", { name: "Expand turn" }).click();
+		await expect(page.getByTestId("turn-hand-back-row")).toContainText(
+			"Which database should I use? → Answered",
+		);
+		await expect(page.locator(".question-submit-btn")).toHaveCount(0);
 		await expect(page.locator(".question-synthetic-warning")).toHaveCount(0);
 	});
 
@@ -237,18 +267,16 @@ test.describe("Question/Answer Flow", () => {
 		control.rpc.setStubs({
 			AnswerQuestion: () => new Promise<never>(() => {}),
 		});
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-		const questionCard = page.locator(".question-card");
-		await questionCard
-			.locator(".question-option-label", { hasText: "PostgreSQL" })
+		const dock = await askQuestion(page);
+		await dock
+			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
-		await questionCard.locator(".question-submit-btn").click();
-		await expect(questionCard).toContainText("Submitting…");
+		const primary = page.getByTestId("answer-primary");
+		await expect(primary).toHaveText("Submitting…");
 
 		await page.clock.fastForward(11_000);
-		await expect(questionCard).toContainText("Submitting…");
-		await expect(questionCard.locator(".question-error")).toHaveCount(0);
+		await expect(primary).toHaveText("Submitting…");
+		await expect(dock.getByTestId("question-dock-error")).toHaveCount(0);
 	});
 
 	test("a permission answer settles its card until the request leaves, and a refusal reopens it", async ({
@@ -305,20 +333,12 @@ test.describe("Question/Answer Flow", () => {
 		// (simulating the agent continuing).
 
 		const control = await setupQuestionFlow(page, baseURL);
+		const dock = await askQuestion(page);
 
-		// Send a user message
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-
-		// Wait for question card
-		const questionCard = page.locator(".question-card");
-		await expect(questionCard).toBeVisible({ timeout: 10_000 });
-
-		// Select PostgreSQL and submit
-		await questionCard
-			.locator(".question-option-label", { hasText: "PostgreSQL" })
+		// Pick PostgreSQL: a single-select answers in one click.
+		await dock
+			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
-		await questionCard.locator(".question-submit-btn").click();
 
 		// Wait for the frontend to send the answer.
 		await control.rpc.waitForRequest(
@@ -348,17 +368,9 @@ test.describe("Question/Answer Flow", () => {
 
 	test("user can skip a question", async ({ page, baseURL }) => {
 		const control = await setupQuestionFlow(page, baseURL);
+		const dock = await askQuestion(page);
 
-		// Send a user message
-		await page.locator("#input").fill("Ask me about databases");
-		await page.locator("#input").press("Enter");
-
-		// Wait for question card
-		const questionCard = page.locator(".question-card");
-		await expect(questionCard).toBeVisible({ timeout: 10_000 });
-
-		// Click Skip
-		await questionCard.locator(".question-skip-btn").click();
+		await dock.getByTestId("question-dock-skip").click();
 
 		const reject = await control.rpc.waitForRequest(
 			(request) => request.tag === "RejectQuestion",
@@ -366,9 +378,10 @@ test.describe("Question/Answer Flow", () => {
 		expect(reject.payload).toMatchObject({
 			toolId: "que_question_001",
 		});
-
-		// Card should show "Skipped ✗"
-		await expect(questionCard.locator(".question-resolved-skip")).toBeVisible();
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{ _tag: "remove", id: "que_question_001", sequence: 2 },
+		]);
+		await expect(dock).toHaveCount(0);
 	});
 
 	for (const action of ["answer", "skip"] as const) {
@@ -388,26 +401,22 @@ test.describe("Question/Answer Flow", () => {
 						? { AnswerQuestion: refuse }
 						: { RejectQuestion: refuse },
 				);
-				await page.locator("#input").fill("Ask me about databases");
-				await page.locator("#input").press("Enter");
-				const card = page.locator(".question-card");
-				await expect(card).toBeVisible();
-				if (action === "answer")
-					await card
-						.locator(".question-option-label", { hasText: "PostgreSQL" })
-						.click();
-				const button = card.locator(
-					action === "answer" ? ".question-submit-btn" : ".question-skip-btn",
-				);
+				const dock = await askQuestion(page);
+				const button =
+					action === "answer"
+						? dock.locator(".question-dock-option", { hasText: "PostgreSQL" })
+						: dock.getByTestId("question-dock-skip");
 				await button.click();
-				await expect(card).toContainText(
+				await expect(dock.getByTestId("question-dock-error")).toHaveText(
 					withReason
 						? "The question is no longer open."
 						: action === "answer"
 							? "No response from server. You can try again, or send a follow-up message to continue."
 							: "Could not skip this question.",
 				);
-				await expect(button).toBeEnabled();
+				await expect(
+					action === "answer" ? dock.getByRole("radio").first() : button,
+				).toBeEnabled();
 				const path = testInfo.outputPath("question-refusal.png");
 				await page.screenshot({ path });
 				await testInfo.attach("question-refusal", {

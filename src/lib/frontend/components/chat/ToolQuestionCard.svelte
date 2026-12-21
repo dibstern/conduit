@@ -3,11 +3,11 @@
 
 <script lang="ts">
 	import type { ToolMessage, QuestionRequest } from "../../types.js";
-	import { pendingQuestionFor, permissionsState } from "../../stores/permissions.svelte.js";
+	import { answerFor, pendingQuestionFor, permissionsState } from "../../stores/permissions.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { fmtDuration, isOpenHandBack } from "../../utils/turns.js";
-	import { askedQuestions, questionOutcome } from "../../utils/question-outcome.js";
+	import { askedQuestions, docks, questionOutcome } from "../../utils/question-outcome.js";
 
 	import Icon from "../ui/Icon.svelte";
 	import ConduitMark from '../ui/ConduitMark.svelte';
@@ -70,6 +70,9 @@
 			(pendingQuestionRequest !== null || questionDataFromInput !== null)
 	);
 
+	/** The Question dock answers it, so this row only points there. */
+	const inDock = $derived(isQuestionActive && pendingQuestionRequest !== null && docks(pendingQuestionRequest));
+
 	/**
 	 * The question request used for the interactive QuestionCard.
 	 * Prefers the pending question request (has genuine que_ ID for reply).
@@ -103,6 +106,11 @@
 			? "Secret answer hidden"
 			: rawAnswer,
 	);
+	/** A dock answer leaves with its approval row, often before the tool's result. */
+	const sentAnswer = $derived.by(() => {
+		const sent = answerFor(message.id)?.answer;
+		return sent === "submitted" ? "Answered" : sent === "skipped" ? "Skipped" : null;
+	});
 	const running = $derived(!isAsync && message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 </script>
@@ -110,7 +118,12 @@
 {#if presentation === "log"}
 	<Button variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="surface" aria-expanded={onopen ? undefined : expanded} data-testid="turn-hand-back-row" onclick={() => { if (onopen) onopen(); else expanded = !expanded; }}>
 		<span class="shrink-0 text-text-muted">?</span>
-		<span class="truncate text-text-secondary">{questionData?.map((question, index) => `${question.question} → ${question.isSecret ? "Secret answer hidden" : answers?.[index]?.values.join(", ") || answerDisplay || "No answer"}`).join("; ") ?? answerDisplay ?? "No answer"}</span>
+		{#if inDock}
+			<span class="truncate text-text-secondary">Asking {questionData?.[0]?.question}</span>
+			<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>
+		{:else}
+		<span class="truncate text-text-secondary">{questionData?.map((question, index) => `${question.question} → ${question.isSecret ? "Secret answer hidden" : answers?.[index]?.values.join(", ") || answerDisplay || sentAnswer || "No answer"}`).join("; ") ?? answerDisplay ?? sentAnswer ?? "No answer"}</span>
+		{/if}
 	</Button>
 {/if}
 {#if presentation === "card" || expanded}
@@ -119,11 +132,14 @@
 		<span class="tool-status-icon shrink-0 text-text-dimmer"><Icon name="message-square" size={14} /></span>
 		<span class="question-tool-verb shrink-0 font-normal">{running ? "Asking" : "Asked"}</span>
 		<span class="question-tool-argument min-w-0 flex-1 truncate font-mono text-mono-code text-text-dimmer">{questionData?.[0]?.question ?? "Input required"}</span>
+		{#if inDock}<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>{/if}
 		{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 		{#if running}<ConduitMark size={16} variant="running" />
 		{:else if outcome.kind !== "declined" && message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 	</div>
-{#if isQuestionActive && questionRequest}
+{#if inDock}
+	<!-- The Question dock holds the answer. -->
+{:else if isQuestionActive && questionRequest}
 	<QuestionCard request={questionRequest} inline synthetic={pendingQuestionRequest === null} />
 {:else}
 	<!-- Completed/historical question: show read-only summary -->

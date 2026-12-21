@@ -158,6 +158,18 @@ export function writeText(
 	);
 }
 
+/** Drop a secret's typed text once nothing shows it. A record already gone
+ *  with its row stays gone. */
+export function forgetSecrets(request: QuestionRequest): void {
+	const key = answerKey(request);
+	const record = records.get(key);
+	if (!record) return;
+	const drafts = record.drafts.map((draft, i) =>
+		request.questions[i]?.isSecret ? { ...draft, text: "" } : draft,
+	);
+	records.set(key, { ...record, drafts });
+}
+
 export function showQuestion(request: QuestionRequest, tab: number): void {
 	records.set(answerKey(request), { ...recordOf(request), tab });
 }

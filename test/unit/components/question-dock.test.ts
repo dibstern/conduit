@@ -1,0 +1,322 @@
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/svelte";
+import { flushSync, tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import AnswerComposer from "../../../src/lib/frontend/components/input/AnswerComposer.svelte";
+import QuestionDock from "../../../src/lib/frontend/components/input/QuestionDock.svelte";
+import {
+	answerState,
+	writeText,
+} from "../../../src/lib/frontend/stores/answering.svelte.js";
+import {
+	applyApprovalEnvelope,
+	clearAll,
+	permissionsState,
+} from "../../../src/lib/frontend/stores/permissions.svelte.js";
+import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
+import type { QuestionRequest } from "../../../src/lib/frontend/types.js";
+import type { Approval } from "../../../src/lib/shared-types.js";
+
+// Failure modes: the dock names the wrong asker or drops the child title;
+// options are not a group labelled by the question, or a single-select click
+// does not submit while a multi-select one does; Skip shows for a provider
+// that can't skip, or sends AnswerQuestion; "+N more" is interactive; collapse
+// loses aria-expanded; options stay live while submitting; the error is not an
+// alert. The Answer box writes somewhere other than the answer record, accepts
+// text for an options-only question, shows a secret, or submits on Enter while
+// nothing is answered; the primary never reads Submitting; "Send as a message
+// instead" sends with no text, keeps the typed text after sending, or promises
+// an interrupt where the provider doesn't interrupt; docking steals focus from
+// somewhere other than the composer.
+
+vi.mock("../../../src/lib/frontend/stores/client-identity.js", () => ({
+	getBrowserClientId: vi.fn(() => "client-1"),
+}));
+
+vi.mock("../../../src/lib/frontend/transport/ws-rpc-client.js", () => ({
+	rpc: vi.fn(async () => ({ ok: true })),
+}));
+
+type QuestionRow = Extract<Approval, { _tag: "question" }>;
+type Question = QuestionRow["questions"][number];
+
+let sequence = 0;
+let nextId = 0;
+
+const question = (extra: Partial<Question> = {}): Question => ({
+	question: "Which database should I use?",
+	header: "database",
+	options: [
+		{ label: "PostgreSQL", description: "Relational" },
+		{ label: "MongoDB", description: "Documents" },
+	],
+	multiSelect: false,
+	custom: true,
+	...extra,
+});
+
+function ask(
+	extra: Partial<Question> = {},
+	fields: Partial<Omit<QuestionRow, "_tag" | "questions">> = {},
+): QuestionRequest {
+	const toolId = fields.toolId ?? `que-dock-${++nextId}`;
+	applyApprovalEnvelope({
+		_tag: "upsert",
+		item: {
+			_tag: "question",
+			sessionId: "ses-1",
+			providerId: "claude",
+			...fields,
+			toolId,
+			questions: [question(extra)],
+		},
+		sequence: ++sequence,
+	});
+	flushSync();
+	const request = permissionsState.pendingQuestions.find(
+		(row) => row.toolId === toolId,
+	);
+	if (!request) throw new Error("question is not pending");
+	return request;
+}
+
+const rpcCalls = (tag: string) =>
+	vi.mocked(rpc).mock.calls.filter(([called]) => called === tag);
+
+const dock = (request: QuestionRequest, props: Record<string, unknown> = {}) =>
+	render(QuestionDock, {
+		props: { request, more: 0, error: null, onsend: vi.fn(), ...props },
+	});
+
+const composer = (
+	request: QuestionRequest,
+	props: Record<string, unknown> = {},
+) =>
+	render(AnswerComposer, {
+		props: {
+			request,
+			parked: false,
+			enterSends: true,
+			onsend: vi.fn(),
+			onmessage: vi.fn(async () => true),
+			...props,
+		},
+	});
+
+beforeEach(() => {
+	clearAll();
+	flushSync();
+	vi.mocked(rpc).mockClear();
+	vi.mocked(rpc).mockImplementation(async () => ({ ok: true }));
+});
+
+afterEach(() => cleanup());
+
+describe("QuestionDock", () => {
+	it("names the provider, or the child session after it, and the header", () => {
+		dock(ask());
+		expect(screen.getByTestId("question-dock-asker").textContent).toBe(
+			"Claude asks",
+		);
+		expect(screen.getByText("Database")).toBeTruthy();
+		cleanup();
+		dock(ask(), { asker: "Research the schema" });
+		expect(screen.getByTestId("question-dock-asker").textContent).toContain(
+			"Claude asks · Research the schema",
+		);
+	});
+
+	it("submits a single-select option in one click, from a radio group labelled by the question", async () => {
+		const onsend = vi.fn();
+		dock(ask(), { onsend });
+		const group = screen.getByRole("radiogroup", {
+			name: "Which database should I use?",
+		});
+		await fireEvent.click(within(group).getByLabelText(/PostgreSQL/));
+		expect(onsend).toHaveBeenCalledTimes(1);
+		expect(rpcCalls("AnswerQuestion")[0]?.[1]).toMatchObject({
+			answers: { "0": "PostgreSQL" },
+		});
+	});
+
+	it("toggles multi-select options in a checkbox group without sending", async () => {
+		const request = ask({ multiSelect: true });
+		dock(request);
+		const group = screen.getByRole("group", {
+			name: "Which database should I use?",
+		});
+		await fireEvent.click(within(group).getByLabelText(/PostgreSQL/));
+		await fireEvent.click(within(group).getByLabelText(/MongoDB/));
+		expect(answerState(request).questions[0]?.selected).toEqual([
+			"PostgreSQL",
+			"MongoDB",
+		]);
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+	});
+
+	it("offers Skip only where the provider can skip, and Skip rejects", async () => {
+		dock(ask());
+		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+		cleanup();
+		dock(ask({}, { providerId: "opencode" }));
+		await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+		expect(rpcCalls("RejectQuestion")).toHaveLength(1);
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+	});
+
+	it("counts the other requests in a note that is not a control", () => {
+		dock(ask(), { more: 2 });
+		const more = screen.getByTestId("question-dock-more");
+		expect(more.textContent).toBe("+2 more");
+		expect(more.closest("button")).toBeNull();
+	});
+
+	it("collapses and expands with aria-expanded", async () => {
+		dock(ask());
+		const collapse = screen.getByRole("button", { name: "Collapse question" });
+		expect(collapse.getAttribute("aria-expanded")).toBe("true");
+		await fireEvent.click(collapse);
+		expect(screen.queryByRole("radiogroup")).toBeNull();
+		const expand = screen.getByRole("button", { name: "Expand question" });
+		expect(expand.getAttribute("aria-expanded")).toBe("false");
+		await fireEvent.click(expand);
+		expect(screen.getByRole("radiogroup")).toBeTruthy();
+	});
+
+	it("disables the options while submitting and shows the error as an alert", async () => {
+		vi.mocked(rpc).mockImplementation(() => new Promise(() => {}));
+		const request = ask();
+		dock(request, { error: "Could not skip this question." });
+		expect(screen.getByRole("alert").textContent).toContain(
+			"Could not skip this question.",
+		);
+		await fireEvent.click(screen.getByLabelText(/PostgreSQL/));
+		await tick();
+		for (const radio of screen.getAllByRole("radio"))
+			expect((radio as HTMLInputElement).disabled).toBe(true);
+	});
+});
+
+describe("AnswerComposer", () => {
+	const box = () => screen.getByLabelText("Your answer") as HTMLInputElement;
+	const primary = () => screen.getByTestId("answer-primary");
+
+	it("writes the answer record and submits on Enter", async () => {
+		const request = ask();
+		composer(request);
+		expect(box().getAttribute("placeholder")).toBe("Type your own answer…");
+		expect(primary().textContent?.trim()).toBe("Answer");
+		expect((primary() as HTMLButtonElement).disabled).toBe(true);
+		await fireEvent.keyDown(box(), { key: "Enter" });
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		await fireEvent.input(box(), { target: { value: "SQLite" } });
+		expect(answerState(request).questions[0]?.text).toBe("SQLite");
+		await fireEvent.keyDown(box(), { key: "Enter" });
+		expect(rpcCalls("AnswerQuestion")[0]?.[1]).toMatchObject({
+			answers: { "0": "SQLite" },
+		});
+		await tick();
+		expect(primary().textContent?.trim()).toBe("Submitting…");
+		expect((primary() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("masks a secret", () => {
+		composer(ask({ isSecret: true, custom: false, options: [] }));
+		expect(box().type).toBe("password");
+		expect(box().getAttribute("placeholder")).toBe("Type the secret answer");
+	});
+
+	it("keeps a typed secret while the approvals are republished", async () => {
+		const request = ask({ isSecret: true, custom: false, options: [] });
+		const { rerender } = composer(request);
+		await fireEvent.input(box(), { target: { value: "hunter2" } });
+		// Any approval update rebuilds every pending request object.
+		ask();
+		const fresh = permissionsState.pendingQuestions.find(
+			(row) => row.toolId === request.toolId,
+		);
+		if (!fresh || fresh === request) throw new Error("request not rebuilt");
+		await rerender({ request: fresh });
+		expect(answerState(fresh).questions[0]?.text).toBe("hunter2");
+		expect(box().value).toBe("hunter2");
+	});
+
+	it("disables the box for an options-only question", () => {
+		composer(ask({ custom: false }));
+		expect(box().disabled).toBe(true);
+		expect(box().getAttribute("placeholder")).toBe("Choose an option above");
+	});
+
+	it("shows the parked draft hint", () => {
+		composer(ask(), { parked: true });
+		expect(screen.getByText("Your draft is saved")).toBeTruthy();
+	});
+
+	it("sends the typed text as a message and clears it", async () => {
+		const request = ask();
+		const onmessage = vi.fn(async () => true);
+		composer(request, { onmessage });
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Answer options" }),
+		);
+		const item = await screen.findByRole("menuitem", {
+			name: /Send as a message instead/,
+		});
+		expect(item.getAttribute("aria-disabled")).toBe("true");
+		expect(item.textContent).toContain(
+			"Interrupts the agent; the question stays unanswered",
+		);
+		await fireEvent.keyDown(item, { key: "Escape" });
+		writeText(request, 0, "Use SQLite");
+		flushSync();
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Answer options" }),
+		);
+		await fireEvent.click(
+			await screen.findByRole("menuitem", {
+				name: /Send as a message instead/,
+			}),
+		);
+		expect(onmessage).toHaveBeenCalledWith("Use SQLite");
+		// The component's own `.then` was chained first, so it has run.
+		await onmessage.mock.results[0]?.value;
+		expect(answerState(request).questions[0]?.text).toBe("");
+	});
+
+	it("can't send as a message where nothing would reach the asker", async () => {
+		// A child's question docked in its parent: a message would go to the parent.
+		const request = ask();
+		composer(request, { onmessage: undefined });
+		writeText(request, 0, "Use SQLite");
+		flushSync();
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Answer options" }),
+		);
+		const item = await screen.findByRole("menuitem", {
+			name: /Send as a message instead/,
+		});
+		expect(item.getAttribute("aria-disabled")).toBe("true");
+	});
+
+	it("promises no interrupt where the dock stays", async () => {
+		composer(ask({}, { providerId: "opencode" }));
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Answer options" }),
+		);
+		const item = await screen.findByRole("menuitem", {
+			name: /Send as a message instead/,
+		});
+		expect(item.textContent).not.toContain("Interrupts");
+	});
+
+	it("takes focus when nothing had it", async () => {
+		composer(ask());
+		await tick();
+		expect(document.activeElement).toBe(box());
+	});
+});

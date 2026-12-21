@@ -33,6 +33,17 @@ const questions = [
 		custom: true,
 	},
 ];
+/** A set keeps its Q&A card; a lone blocking question answers in the dock. */
+const questionSet = [
+	...questions,
+	{
+		header: "Window",
+		question: "Which window?",
+		options: [{ label: "Tonight", description: "Deploy tonight." }],
+		multiSelect: false,
+		custom: true,
+	},
+];
 const panel = (page: Page) => page.locator("#messages .turn-activity");
 const kinds = new WeakMap<Page, string>();
 /** The turn log session's current rows, answered once the reader answers. */
@@ -55,7 +66,13 @@ function text(id: string, value: string, offset: number, judged = false): Part {
 	};
 }
 
-function tool(id: string, name: string, offset: number, waiting = false): Part {
+function tool(
+	id: string,
+	name: string,
+	offset: number,
+	waiting = false,
+	asked = questions,
+): Part {
 	return {
 		id,
 		type: "tool",
@@ -73,7 +90,7 @@ function tool(id: string, name: string, offset: number, waiting = false): Part {
 					name === "Read"
 						? { filePath: `src/${id}.ts` }
 						: name === "AskUserQuestion"
-							? { questions }
+							? { questions: asked }
 							: { plan: "Deploy to staging." },
 			},
 			...(waiting
@@ -708,7 +725,7 @@ export const turnActivityHandlers: StepHandler[] = [
 	{
 		name: "seed multi-segment turn log",
 		match:
-			/^the turn log session has a (two-segment AskUserQuestion|two-segment ExitPlanMode|qa-history|wake|counted-wake|wake-reply|wake-empty|waiting|waiting-plan|async) turn$/,
+			/^the turn log session has a (two-segment AskUserQuestion|two-segment question-set|two-segment ExitPlanMode|qa-history|wake|counted-wake|wake-reply|wake-empty|waiting|waiting-plan|async) turn$/,
 		run: async ({ world, match }) => {
 			const kind = match[1] ?? "";
 			kinds.set(world.page, kind);
@@ -771,7 +788,9 @@ export const turnActivityHandlers: StepHandler[] = [
 					id: "turn-log-agent",
 					role: "assistant",
 					parentID: "turn-log-user",
-					...(wake || kind.endsWith("AskUserQuestion")
+					...(wake ||
+					kind === "two-segment AskUserQuestion" ||
+					kind === "two-segment question-set"
 						? { cost: wake ? 0.01 : 0.03 }
 						: {}),
 					time: {
@@ -786,7 +805,15 @@ export const turnActivityHandlers: StepHandler[] = [
 						? before
 						: [
 								...before,
-								tool("answered", handBack, 8000),
+								tool(
+									"answered",
+									handBack,
+									8000,
+									false,
+									kind === "qa-history" || kind.endsWith("question-set")
+										? questionSet
+										: questions,
+								),
 								...(kind === "qa-history"
 									? [tool("approved", "ExitPlanMode", 20_000)]
 									: []),
@@ -1092,22 +1119,24 @@ export const turnActivityHandlers: StepHandler[] = [
 	},
 	{
 		name: "answer waiting turn question",
-		match: /^I answer the waiting turn question$/,
-		run: async ({ world }) => {
+		match: /^I answer the waiting turn question( in the dock)?$/,
+		run: async ({ world, match }) => {
+			if (match[1]) {
+				await world.page
+					.getByTestId("question-dock")
+					.getByText("Staging", { exact: true })
+					.click();
+				await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
+				return;
+			}
 			await world.page
 				.locator(".question-card")
 				.getByText("Staging", { exact: true })
 				.click();
 			await world.page.locator(".question-submit-btn").click();
-			// The daemon's reply removes the card and rewrites the hand-back as
-			// answered. Wait for both, so the next step cannot race the rewrite for
-			// the transcript's scroll position.
+			// The daemon's reply removes the card. The answered Turn may fold
+			// straight away, so the rewritten hand-back is checked by later steps.
 			await expect(world.page.locator(".question-card")).toHaveCount(0);
-			await expect(
-				panel(world.page).locator(".tool-subtitle-text", {
-					hasText: "Answered ✓",
-				}),
-			).toHaveCount(2);
 		},
 	},
 	{

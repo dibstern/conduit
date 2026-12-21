@@ -97,6 +97,23 @@ const LIGHT_STORY_IDS = new Set([
 	"overlays-settingspanel--default",
 	// Terminal output consumes the JS-side theme palette as well as CSS tokens.
 	"terminal-terminaltab--with-output",
+	// The Question dock and the frame it joins.
+	"ui-composerstrip--strip",
+	"ui-composerstrip--dock",
+	"ui-composerframe--default",
+	"ui-composerframe--joined",
+	"input-questiondock--single-select-picked",
+	"input-questiondock--multi-select",
+	"input-questiondock--secret",
+	"input-questiondock--options-only",
+	"input-questiondock--skip-open-code",
+	"input-questiondock--more-waiting",
+	"input-questiondock--child-asker",
+	"input-questiondock--submitting",
+	"input-questiondock--send-error",
+	"input-questiondock--parked-draft",
+	"input-questiondock--menu-open",
+	"input-questiondock--above-edit",
 ]);
 
 /** Fidelity-gate mode for migration swap commits — see playwright.config.ts. */

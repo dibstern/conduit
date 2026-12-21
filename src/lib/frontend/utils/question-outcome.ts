@@ -1,5 +1,9 @@
 import { isRecord } from "../../utils.js";
-import type { AskUserQuestion, ToolMessage } from "../types.js";
+import type {
+	AskUserQuestion,
+	QuestionRequest,
+	ToolMessage,
+} from "../types.js";
 
 export interface QuestionAnswer {
 	readonly index: number;
@@ -51,6 +55,28 @@ function askedQuestion(q: InputQuestion): AskUserQuestion {
 
 function askedOption(o: { label?: string; description?: string }) {
 	return { label: o.label ?? "", description: o.description ?? "" };
+}
+
+/** Whether the Question dock answers this request: a blocking one with one
+ *  question. Sets and async asks keep their cards for now. */
+export const docks = (request: QuestionRequest): boolean =>
+	request.delivery !== "async" && request.questions.length === 1;
+
+/** A blocking AskUserQuestion with one question: the Question dock answers
+ *  it, so it is no Q&A hand-back. The pending request decides while there is
+ *  one, since OpenCode fills the tool's questions in only once it completes;
+ *  an input without questions is that window after answering. */
+export function answersInDock(
+	tool: ToolMessage,
+	pending?: QuestionRequest,
+): boolean {
+	if (tool.name !== "AskUserQuestion") return false;
+	if (pending) return docks(pending);
+	const asked = askedQuestions(tool.input);
+	return (
+		!(isRecord(tool.input) && tool.input["delivery"] === "async") &&
+		(asked === null || asked.length === 1)
+	);
 }
 
 export function questionOutcome(tool: ToolMessage): QuestionOutcome {

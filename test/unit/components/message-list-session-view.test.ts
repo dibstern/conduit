@@ -248,9 +248,11 @@ describe("MessageList reader follow", () => {
 });
 
 describe("MessageList pending questions", () => {
+	// Async questions keep their cards; a blocking one asked alone docks instead.
 	const pendingQuestion = (sessionId: string, text: string) => ({
 		toolId: `que_${sessionId}`,
 		sessionId,
+		delivery: "async" as const,
 		questions: [
 			{ question: text, header: "Choice", options: [], multiSelect: false },
 		],
