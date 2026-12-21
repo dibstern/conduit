@@ -179,30 +179,6 @@ export const turnQaHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert answered docked question keeps the Live default",
-		match: /^the answered Turn stays (open|folded) on its Live default$/,
-		run: async ({ world, match }) => {
-			const panel = world.page.locator("#messages .turn-activity");
-			await expect(
-				panel.getByTestId("surfacing-minimise-toggle"),
-			).toHaveAttribute(
-				"aria-expanded",
-				match[1] === "open" ? "true" : "false",
-			);
-			await expect(
-				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
-			).toHaveCount(0);
-			await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
-			if (match[1] === "folded") return;
-			await expect(
-				panel.getByRole("region", { name: /^Turn log,/ }),
-			).toBeVisible();
-			await expect(
-				panel.getByTestId("turn-hand-back-row").last(),
-			).toContainText("Which target? → Staging");
-		},
-	},
-	{
 		name: "activate the docked waiting question from the Turn",
 		match: /^I activate the waiting question by (pin|Asked row)$/,
 		run: async ({ world, match }) => {

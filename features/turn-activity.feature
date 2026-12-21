@@ -515,7 +515,8 @@ Scenario Outline: Answering a blocking question leaves the settled Turn to Auto
   Then the dock's Answer box has focus
   When I answer the waiting turn question in the dock
   Then the waiting turn answer reaches the daemon
-  And the answered Turn stays <auto> on its Live default
+  And the Answer message continues the Working Turn
+  And the answered Turn is <auto> without Q&A
   When the turn log Run settles
   Then the settled Turn is <auto> without Q&A
   And no Turn open or collapse choice is stored
@@ -673,7 +674,8 @@ Scenario Outline: Waiting on a docked question keeps the live log, and its pin a
   Then the dock's Answer box has focus
   When I answer the waiting turn question in the dock
   Then the waiting turn answer reaches the daemon
-  And the answered Turn stays open on its Live default
+  And the Answer message continues the Working Turn
+  And the answered Turn is open without Q&A
 
 Examples:
   | viewport |
@@ -935,7 +937,7 @@ Scenario: The desktop Show bar controls message stops and Full log
 Scenario: The Show bar and bill cover the whole Turn across an AskUserQuestion hand-back
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup
-  And the turn log session has a two-segment question-set turn
+  And the turn log session has a two-segment AskUserQuestion turn
   Then the Turn has one Show bar with Key 0, Most 1, All messages 1 and Full log 4
   When I open the combined turn log
   Then the combined log orders the earlier message, hand-back and later work
@@ -1306,6 +1308,22 @@ Examples:
   | phone    | question-set    | turn-log-question-phone    |
   | desktop  | ExitPlanMode    | turn-log-plan-desktop      |
   | phone    | ExitPlanMode    | turn-log-plan-phone        |
+
+Scenario Outline: An answered question splits the Full log at its Answer message
+  Given message surfacing is active at All messages
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a two-segment AskUserQuestion turn
+  Then the turn has one activity head and strip
+  When I open the combined turn log
+  Then the Full log ends at the Asked row and the Continuation holds the later work
+  And the earlier hand-back message has its judged pin
+  And the messages region visually matches <baseline> at 98 percent
+
+Examples:
+  | viewport | baseline                      |
+  | desktop  | turn-log-continuation-desktop |
+  | phone    | turn-log-continuation-phone   |
 
 Scenario Outline: Wake Runs continue inside the same turn log
   Given message surfacing is active at All messages

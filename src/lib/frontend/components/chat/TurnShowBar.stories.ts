@@ -9,6 +9,7 @@ import TurnShowBar from "./TurnShowBar.svelte";
 function panel(view: TurnPanelState["view"]): TurnPanelState {
 	return {
 		phase: "settled",
+		foldPhase: "settled",
 		hasHandBacks: false,
 		hasTasks: false,
 		finished: false,
@@ -30,6 +31,8 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 		openRow: fn(),
 		makeDefault: fn(async () => {}),
 		resetLevel: fn(),
+		continuationOpen: () => false,
+		toggleContinuation: fn(),
 	};
 }
 

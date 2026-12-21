@@ -194,6 +194,10 @@ function turn({ state = "Worked", time = "18s", stats = "· 2 reads", ask = fals
 	const tabRow = `<div class="tabs">${tabs.split(",").map((t) => `<span class="${t === on ? "on" : ""}">${t}</span>`).join("")}<span class="sp"></span>${bill ? '<span class="mono dim" style="font-size:11px">$0.03</span>' : ""}</div>`;
 	return `<div class="turn">${head}${bar}${folded ? "" : rows.join("") + tabRow}</div>`;
 }
+/* The Continuation row: its own time and counts, a chevron, and its log; no bill or tabs. */
+function continuation({ time, stats, rows = [], open = true }) {
+	return `<div class="msg"><span></span><div class="turn" style="margin-top:0"><div class="turn-h" style="padding-bottom:10px">${open ? I.chevd : I.chevr}<b>Continued for</b><span class="mono dim" style="font-size:11px">${time}</span><span class="dim" style="font-size:12.5px">${stats}</span></div>${open ? `<div style="border-top:1px solid var(--border);padding:4px 0">${rows.join("")}</div>` : ""}</div></div>`;
+}
 function waitT(p, q = Q, { phone = false, rows } = {}) {
 	return you(phone ? "Investigate the database options." : "Investigate the database options and set one up.")
 		+ agent(p, turn({ state: "Waiting on you", ask: true, at: 62, rows: rows ?? (phone ? [asking(q)] : [read("package.json"), read("src/db/config.ts"), asking(q)]) }));
@@ -485,20 +489,20 @@ const S3 = {
 <div class="pad"><script>render(answerMsg([{ quote: "Answered: What is the staging access code?", secret: true }]))</script></div>
 </tsp-card>
 
-<tsp-card n="7.4" name=".7 · settled Asked row: answered" why="“Asked &lt;q&gt;” with no answer inline. The asking Turn ends here and shows no bill; the Answer-led Turn below holds it." width="780">
-<div class="pad"><script>render(agent("claude", turn({ at: 96, done: true, bill: false, rows: [read("package.json"), read("src/db/config.ts"), asked(Q)] })))</script></div>
+<tsp-card n="7.4" name=".7 · settled Asked row: answered" why="“Asked &lt;q&gt;” with no answer inline. The Full log splits here: the Answer message and its Continuation follow below, and the Turn strip keeps the whole Turn's bill." width="780">
+<div class="pad"><script>render(agent("claude", turn({ at: 62, done: true, stats: "· 3 edits · 2 reads", time: "1m 22s", rows: [read("package.json"), read("src/db/config.ts"), asked(Q)] })))</script></div>
 </tsp-card>
 
-<tsp-card n="7.5" name=".7 · settled Asked row: Skipped" why="Declined: no Answer message and no Turn break, so the Turn goes on and keeps its bill." width="780">
+<tsp-card n="7.5" name=".7 · settled Asked row: Skipped" why="Declined: no Answer message and no Continuation, so the Full log goes on in one piece." width="780">
 <div class="pad"><script>render(agent("opencode", turn({ time: "52s", stats: "· 1 edit · 2 reads", at: 55, done: true, rows: [read("src/db/config.ts"), asked(Q, "Skipped"), edited("src/db/config.ts")] })))</script></div>
 </tsp-card>
 
-<tsp-card n="7.6" name=".7 · settled Asked row: Not answered" why="Unanswered: an interrupt, Send as a message instead, or a Codex async dismiss. No Answer message and no Turn break." width="780">
+<tsp-card n="7.6" name=".7 · settled Asked row: Not answered" why="Unanswered: an interrupt, Send as a message instead, or a Codex async dismiss. No Answer message and no Continuation." width="780">
 <div class="pad"><script>render(agent("claude", turn({ time: "24s", at: 80, done: true, rows: [read("package.json"), read("src/db/config.ts"), asked(Q, "Not answered")] })))</script></div>
 </tsp-card>
 
-<tsp-card n="7.7" name=".7 · the Answer message leads a new Turn (not a baseline)" why="The asking Turn has settled and folded, with no bill. The Answer-led Turn holds the bill, the recap and the diff. The ? pin opens the Answer message." width="780" height="660">
-<script>render(scene({ t: you("Investigate the database options and set one up.") + agent("claude", turn({ folded: true, at: 96, done: true })) + answerMsg([{ quote: "Answered: Which database should I use?", a: "Postgres, but keep SQLite for tests" }]) + agent("claude", turn({ time: "1m 4s", stats: "· 3 edits · 1 read", rows: [edited("src/db/config.ts"), edited("docker-compose.yml"), edited("test/setup.ts")] }) + '<p class="after">Postgres is set up, with SQLite for the test profile.</p>', "9:42 AM"), below: normal("claude", false) }))</script>
+<tsp-card n="7.7" name=".7 · the Answer message leads a Continuation (not a baseline)" why="The Turn strip folds once the Answer message follows it, and keeps the whole Turn's time, counts, bill, recap and diff. The Continuation row shows only its own time and counts and folds its log. The ? pin opens the Answer message." width="780" height="660">
+<script>render(scene({ t: you("Investigate the database options and set one up.") + agent("claude", turn({ folded: true, at: 62, done: true, time: "1m 22s", stats: "· 3 edits · 2 reads" })) + answerMsg([{ quote: "Answered: Which database should I use?", a: "Postgres, but keep SQLite for tests" }]) + continuation({ time: "1m 4s", stats: "· 3 edits", rows: [edited("src/db/config.ts"), edited("docker-compose.yml"), edited("test/setup.ts")] }) + '<div class="msg"><span></span><p class="after" style="margin:0">Postgres is set up, with SQLite for the test profile.</p></div>', below: normal("claude", false) }))</script>
 </tsp-card>
 
 <tsp-card n="8.1" name=".8 · the Codex follow-up as an Answer message, no Steered badge" why="Codex's own “question\nanswer” follow-up (inputId async-question:…) renders as the Answer message. It has no Steered badge, even when it was sent mid-turn." width="780" height="660">
@@ -550,9 +554,9 @@ const S3 = {
 <li><strong>Asked-row note.</strong> Open notes ("Answer below", "Open") are right-aligned. Settled tails ("· Skipped", "· Not answered") are inline. "Open" is capitalised. The glyph is today's "?".</li>
 <li><strong>"Secret answer hidden".</strong> Dim.</li>
 <li><strong>Quote for a set question with no header.</strong> "Question n: &lt;q&gt;", matching the tabs' fallback.</li>
-<li><strong>Bill while Waiting.</strong> The normal Turn rules: the show bar keeps the bill while the Turn runs. Only the settled asking Turn drops it (.7).</li>
+<li><strong>Bill while Waiting.</strong> The normal Turn rules: the show bar keeps the bill while the Turn runs, and the Turn strip keeps the whole Turn's bill after an Answer message (.7).</li>
 <li><strong>Child-session asker.</strong> "&lt;Provider&gt; asks · &lt;child title&gt;", with the title dim (3.8, 3p.7).</li>
-<li><strong>The folded asking Turn.</strong> The plain folded header with a settled ? pin, and no count chip (7.7).</li>
+<li><strong>The Turn strip above an Answer message.</strong> The plain folded header with a settled ? pin, and no count chip (7.7).</li>
 <li><strong>Asking row for a set.</strong> "Asking &lt;q&gt;" names the first question.</li>
 </ol>
 <p>The Turn header's "Waiting on you" and "? Needs you" pill are existing Turn header UI. This epic doesn't change them.</p>

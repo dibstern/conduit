@@ -253,7 +253,7 @@ test.describe("Question/Answer Flow", () => {
 		await expect(dock).toHaveCount(0);
 		await page.getByRole("button", { name: "Expand turn" }).click();
 		await expect(page.getByTestId("turn-hand-back-row")).toContainText(
-			"Which database should I use? → Answered",
+			"Asked Which database should I use? · Answered",
 		);
 		await expect(page.locator(".question-submit-btn")).toHaveCount(0);
 		await expect(page.locator(".question-synthetic-warning")).toHaveCount(0);

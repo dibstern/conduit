@@ -729,7 +729,7 @@
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
-			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 75,
+			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 73,
 			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 10,
 			"lib.frontend.stores.turn-panel.svelte.revealTurnTarget": 7
 		},
@@ -941,7 +941,6 @@
 			"lib.frontend.utils.turns.thinkingVerb": 3,
 			"lib.frontend.utils.turns.toolPreviewId": 3,
 			"lib.frontend.utils.turns.toolSubject": 17,
-			"lib.frontend.utils.turns.turnLog": 15,
 			"lib.frontend.utils.turns.turnStats": 21,
 			"lib.frontend.utils.turns.workingTime": 30
 		},

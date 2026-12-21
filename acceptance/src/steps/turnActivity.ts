@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type {
 	HistoryMessagePartSchema,
 	HistoryMessageSchema,
@@ -46,6 +46,52 @@ const questionSet = [
 	},
 ];
 const panel = (page: Page) => page.locator("#messages .turn-activity");
+/** The part ids of a turn log's rows, in order. */
+const logParts = (log: Locator) =>
+	log
+		.locator("[data-log-part]")
+		.evaluateAll((rows) =>
+			rows.map((row) => row.getAttribute("data-log-part")?.split("/").at(-1)),
+		);
+/** An answered question splits the Full log: the strip's log ends at the
+ *  Asked row, the Answer message follows, and its Continuation holds the rest. */
+async function expectSplitLog(page: Page) {
+	const turns = page.locator("#messages [data-turn-item]");
+	await expect(turns).toHaveCount(1);
+	const log = panel(page).locator(".step-log");
+	// The words before the question are work, not a reply.
+	expect(await logParts(log)).toEqual(["first-read", "earlier", "answered"]);
+	await expect(log).toContainText(EARLIER);
+	await expect(
+		log.getByTestId("turn-hand-back-row").getByTestId("turn-hand-back-label"),
+	).toHaveText("Asked Which target?");
+	await expect(log.locator(".question-tool-header")).toHaveCount(0);
+	const answer = page.locator("#messages [data-answer-for]");
+	await expect(answer).toContainText("Answered: Which target?");
+	await expect(answer).toContainText("Staging");
+	const continuation = page.getByTestId("turn-continuation");
+	await expect(continuation).toHaveCount(1);
+	expect(await logParts(continuation)).toEqual(["later-read"]);
+	// Transcript order: strip, Answer message, Continuation, final reply.
+	expect(
+		await turns.evaluate((item) =>
+			[
+				...item.querySelectorAll(
+					".turn-activity, [data-answer-for], [data-testid='turn-continuation'], .msg-assistant",
+				),
+			].map((node) =>
+				node.matches(".turn-activity")
+					? "strip"
+					: node.matches("[data-answer-for]")
+						? "answer"
+						: node.matches(".msg-assistant")
+							? "reply"
+							: "continuation",
+			),
+		),
+	).toEqual(["strip", "answer", "continuation", "reply"]);
+	await expect(page.locator("#messages .msg-assistant")).toContainText(REPLY);
+}
 const kinds = new WeakMap<Page, string>();
 /** The turn log session's current rows, answered once the reader answers. */
 const histories = new WeakMap<Page, History[]>();
@@ -67,6 +113,17 @@ function text(id: string, value: string, offset: number, judged = false): Part {
 	};
 }
 
+/** An answered question the provider took async, which never splits the log. */
+function asyncAnswered(part: Part): Part {
+	if (part.type !== "tool") return part;
+	return {
+		...part,
+		state: {
+			...part.state,
+			input: { _tag: "whole", value: { questions, delivery: "async" } },
+		},
+	};
+}
 function tool(
 	id: string,
 	name: string,
@@ -817,13 +874,20 @@ export const turnActivityHandlers: StepHandler[] = [
 						? before
 						: [
 								...before,
-								tool(
-									"answered",
-									handBack,
-									8000,
-									false,
-									kind.endsWith("question-set") ? questionSet : questions,
-								),
+								// An answered blocking question starts a Continuation, so only
+								// the two-segment question kind answers its first hand-back
+								// blocking; the other kinds keep one log with an async question
+								// or set, and a docked waiting question asks alone.
+								...(kind === "waiting"
+									? []
+									: [
+											kind === "two-segment AskUserQuestion" ||
+											handBack === "ExitPlanMode"
+												? tool("answered", handBack, 8000)
+												: kind.endsWith("question-set")
+													? tool("answered", handBack, 8000, false, questionSet)
+													: asyncAnswered(tool("answered", handBack, 8000)),
+										]),
 								...(kind === "qa-history"
 									? [tool("approved", "ExitPlanMode", 20_000)]
 									: []),
@@ -868,11 +932,14 @@ export const turnActivityHandlers: StepHandler[] = [
 				rpc.sendChunk("SubscribeApprovals", [
 					{ _tag: "remove", id: "waiting-question", sequence: 2 },
 				]);
+				const reply = tool("waiting", handBack, 40_000);
+				// An Answer anytime answer stays async, so it never splits the Turn.
+				const answeredPart = asyncQuestion ? asyncAnswered(reply) : reply;
 				const answered = (histories.get(world.page) ?? messages).map(
 					(message) => ({
 						...message,
 						parts: message.parts?.map((part) =>
-							part.id === "waiting" ? tool("waiting", handBack, 40_000) : part,
+							part.id === "waiting" ? answeredPart : part,
 						),
 					}),
 				);
@@ -971,7 +1038,7 @@ export const turnActivityHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert settled Turn follows Auto without Q&A",
-		match: /^the settled Turn is (folded|open) without Q&A$/,
+		match: /^the (?:settled|answered) Turn is (folded|open) without Q&A$/,
 		run: async ({ world, match }) => {
 			const turn = panel(world.page);
 			await expect(
@@ -988,7 +1055,7 @@ export const turnActivityHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert one turn component",
-		match: /^the turn has one activity head, strip and log$/,
+		match: /^the turn has one activity head(?:, strip and log| and strip)$/,
 		run: async ({ world }) => {
 			await expect(panel(world.page)).toHaveCount(1);
 			await expect(
@@ -1015,10 +1082,17 @@ export const turnActivityHandlers: StepHandler[] = [
 		name: "open combined turn log",
 		match: /^I open the combined turn log$/,
 		run: async ({ world }) => {
-			const toggle = panel(world.page).getByTestId("surfacing-minimise-toggle");
+			const page = world.page;
+			const toggle = panel(page).getByTestId("surfacing-minimise-toggle");
 			if ((await toggle.getAttribute("aria-expanded")) === "false")
 				await toggle.click();
-			await chooseShowStop(world.page, "Full log");
+			await chooseShowStop(page, "Full log");
+			// A settled Turn folds its Continuations; the combined log opens them too.
+			for (const row of await page
+				.locator('#messages [data-testid="turn-continuation-toggle"]')
+				.all())
+				if ((await row.getAttribute("aria-expanded")) === "false")
+					await row.click();
 		},
 	},
 	{
@@ -1026,24 +1100,36 @@ export const turnActivityHandlers: StepHandler[] = [
 		match:
 			/^the combined log orders the earlier message, hand-back and later work$/,
 		run: async ({ world }) => {
-			const log = panel(world.page).locator(".step-log");
-			await expect(log.locator("[data-log-part]")).toHaveCount(4);
-			expect(
-				await log
-					.locator("[data-log-part]")
-					.evaluateAll((rows) =>
-						rows.map((row) =>
-							row.getAttribute("data-log-part")?.split("/").at(-1),
-						),
-					),
-			).toEqual(["first-read", "earlier", "answered", "later-read"]);
+			const page = world.page;
+			const kind = kinds.get(page);
+			if (kind === "two-segment AskUserQuestion") {
+				await expectSplitLog(page);
+				return;
+			}
+			const log = panel(page).locator(".step-log");
+			expect(await logParts(log)).toEqual([
+				"first-read",
+				"earlier",
+				"answered",
+				"later-read",
+			]);
 			await expect(log).toContainText(EARLIER);
+			// An async question set stays in one log; its answer is not on the row.
 			await expect(log.getByTestId("turn-hand-back-row")).toContainText(
-				kinds.get(world.page)?.endsWith("ExitPlanMode")
+				kind?.endsWith("ExitPlanMode")
 					? "Approved"
-					: "Which target? → Staging",
+					: "Asked Which target?; Which window?",
 			);
 			await expect(log.locator(".question-tool-header")).toHaveCount(0);
+			await expect(page.getByTestId("turn-continuation")).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert answered question splits the turn log",
+		match:
+			/^the Full log ends at the Asked row and the Continuation holds the later work$/,
+		run: async ({ world }) => {
+			await expectSplitLog(world.page);
 		},
 	},
 	{
@@ -1084,6 +1170,25 @@ export const turnActivityHandlers: StepHandler[] = [
 					"Use staging.",
 				);
 			}
+		},
+	},
+	{
+		name: "assert Answer message continues the Working Turn",
+		match: /^the Answer message continues the Working Turn$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const turns = page.locator("#messages [data-turn-item]");
+			await expect(turns).toHaveCount(1);
+			await expect(turns).toHaveAttribute("data-live-turn");
+			const answer = turns.locator("[data-answer-for]");
+			await expect(answer).toContainText("Answered: Which target?");
+			await expect(answer).toContainText("Staging");
+			// Only the strip says Working; the answer had no work after it yet.
+			await expect(
+				panel(page).getByTestId("surfacing-minimise-toggle"),
+			).toContainText("Working");
+			await expect(page.getByTestId("turn-continuation")).toHaveCount(0);
+			await expect(page.locator(".question-card")).toHaveCount(0);
 		},
 	},
 	{
@@ -1129,12 +1234,21 @@ export const turnActivityHandlers: StepHandler[] = [
 		name: "assert answered waiting question joins the log",
 		match: /^the waiting hand-back becomes a compact log row$/,
 		run: async ({ world }) => {
+			// The docked waiting question asks alone; the others follow an earlier one.
 			await expect(
 				panel(world.page).getByTestId("turn-hand-back-row"),
-			).toHaveCount(2);
+			).toHaveCount(kinds.get(world.page) === "waiting" ? 1 : 2);
 			await expect(
-				panel(world.page).getByTestId("turn-hand-back-row").last(),
-			).toContainText("Which target? → Staging");
+				panel(world.page)
+					.getByTestId("turn-hand-back-row")
+					.last()
+					.getByTestId("turn-hand-back-label"),
+			).toHaveText(
+				// An async answer leads no Answer message, so its row keeps it.
+				kinds.get(world.page) === "waiting"
+					? "Asked Which target?"
+					: "Asked Which target? · Staging",
+			);
 			await expect(world.page.locator(".question-card")).toHaveCount(0);
 		},
 	},

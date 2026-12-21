@@ -314,3 +314,39 @@ export const AsyncDismissed: Story = {
 		).not.toBeInTheDocument();
 	},
 };
+
+/** A settled Asked row: the answer lives in the Answer message, never here. */
+const expectAskedRow =
+	(label: string): NonNullable<Story["play"]> =>
+	async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await expect(canvas.getByTestId("turn-hand-back-label")).toHaveTextContent(
+			label,
+		);
+		await expect(canvas.getByTestId("turn-hand-back-row")).toHaveTextContent(
+			/^\?/,
+		);
+		await expect(canvas.queryByText(/→|Staging/)).toBeNull();
+	};
+
+export const LogAnswered: Story = {
+	args: { message: mockQuestionAnswered, presentation: "log" },
+	play: expectAskedRow("Asked Where should this be deployed?"),
+};
+
+export const LogSkipped: Story = {
+	args: { message: mockQuestionSkipped, presentation: "log" },
+	play: expectAskedRow("Asked Shall I proceed with the refactor? · Skipped"),
+};
+
+export const LogNotAnswered: Story = {
+	args: {
+		message: {
+			...mockQuestionAnswered,
+			status: "error",
+			result: "The run ended before an answer.",
+		},
+		presentation: "log",
+	},
+	play: expectAskedRow("Asked Where should this be deployed? · Not answered"),
+};

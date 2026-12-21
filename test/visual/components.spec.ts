@@ -29,6 +29,17 @@ const PHONE_VIEWPORT_TAG = "visual-phone-viewport";
 const POINTER_HOVER_TAG = "visual-pointer-hover";
 
 const LIGHT_STORY_IDS = new Set([
+	// The Answer message's quote border and the settled Asked rows' dim tails.
+	"chat-answermessage--single",
+	"chat-answermessage--question-set",
+	"chat-answermessage--secret",
+	"chat-toolquestioncard--log-answered",
+	"chat-toolquestioncard--log-skipped",
+	"chat-toolquestioncard--log-not-answered",
+	// The Continuation row's chevron, dim counts and ticking time.
+	"chat-continuationrow--folded",
+	"chat-continuationrow--open",
+	"chat-continuationrow--live",
 	"overlays-connectoverlay--connecting",
 	"ui-conduitlogo--loading",
 	"ui-sessionstatusglyph--running",

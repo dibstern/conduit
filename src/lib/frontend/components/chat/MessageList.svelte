@@ -621,6 +621,9 @@
 		{@const log = turnLog(turn, resumeDividers)}
 		{@const segment = log.segment}
 		{@const hasActivity = log.entries.length > 0}
+		<!-- The reply follows the last Continuation's row, or its Answer message when it did no work. -->
+		{@const lastContinuation = log.continuations.at(-1)}
+		{@const replyFollowsWork = lastContinuation ? lastContinuation.entries.length > 0 : hasActivity}
 		<!-- A live row status (compaction in progress, provider retry) reports
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
@@ -664,7 +667,7 @@
 				get categorySet() { return messageSurfacing.categorySet; },
 				get hasTasks() { return launched.byId.size > 0; },
 			})}
-			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
+			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} continuations={log.continuations} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}
 				onReplyToAsk={(reference, text) => { if (viewedSessionId) insertComposerReference(reference, viewedSessionId); if (text) insertInputDraft(text); }}
 				forkMessageId={reply ? forkMessageIdAtReply(turn, reply) : undefined}
@@ -690,7 +693,7 @@
 			{#if !log.resumedParts.has(reply.uuid)}{@render resumed(reply.uuid)}{/if}
 			<div class="msg-container">
 				<AssistantMessage {sessionId} {providerId} message={reply} forkMessageId={forkMessageIdAtReply(turn, reply)}
-					hideHeader={reply === segment.reply[0] && hasActivity} turnUser={primary ? turn.user : undefined}
+					hideHeader={reply === segment.reply[0] && replyFollowsWork} turnUser={primary ? turn.user : undefined}
 					modelExecution={turn.user?.modelExecution} />
 			</div>
 		{/each}

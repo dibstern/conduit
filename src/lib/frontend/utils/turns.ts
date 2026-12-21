@@ -11,6 +11,7 @@ import type { SessionResume } from "../../contracts/limit-recovery.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../contracts/page-constants.js";
 import type { WorktreeMarker } from "../../contracts/session-workspace.js";
 import { skillNameFromTool } from "../../skill-recognition.js";
+import { isRecord } from "../../utils.js";
 import type {
 	AssistantMessage,
 	ChatMessage,
@@ -21,6 +22,7 @@ import type {
 	ToolMessage,
 	UserMessage,
 } from "../types.js";
+import { questionOutcome } from "./question-outcome.js";
 import { isSubagentToolName } from "./subagent-tools.js";
 import { ensureCanonical } from "./tool-summarizers/ensure-canonical.js";
 import { lookupSummarizer } from "./tool-summarizers/index.js";
@@ -146,44 +148,75 @@ function logPart(
 	entries.push(entry);
 }
 
-/** Earlier replies become steps once more work follows; only the last reply
- * stays outside the panel. Segment boundaries still own phase and timing. */
-export function turnLog(
-	turn: Turn,
-	resumes: ReadonlyMap<string, readonly TranscriptMark[]> = new Map(),
-): {
+/** A Continuation of a Turn: the work after an answered question's Answer
+ * message, up to the next answered question or the end of the Turn. It owns
+ * nothing durable; the Turn's strip covers it. */
+export interface Continuation {
+	/** Stable across reloads: the answered question's tool message id. */
+	key: `answer:${string}`;
+	question: ToolMessage;
+	/** Its own slice of the Turn's work. Only the last holds the final reply. */
 	segment: Segment;
 	entries: TurnLogEntry[];
+}
+
+/** The Turn's parts in log order. Each hand-back follows its segment's work,
+ * and an answered question also marks where its Continuation starts. */
+function flattenTurn(turn: Turn): {
+	activity: ActivityPart[];
 	handBacks: ToolMessage[];
-	resumedParts: ReadonlySet<string>;
+	answers: { question: ToolMessage; start: number }[];
 } {
 	const activity: ActivityPart[] = [];
 	const handBacks: ToolMessage[] = [];
+	const answers: { question: ToolMessage; start: number }[] = [];
 	const last = turn.segments.at(-1);
 	for (const segment of turn.segments) {
-		activity.push(...segment.activity);
-		if (segment !== last) activity.push(...segment.reply);
 		const handBack = segment.handBack;
+		const answered = handBack !== undefined && isAnsweredQuestion(handBack);
+		activity.push(...segment.activity);
+		// Words before an answered question stay ahead of its Asked row.
+		if (segment !== last || answered) activity.push(...segment.reply);
 		if (!handBack) continue;
-		handBacks.push(handBack);
 		activity.push(handBack);
+		if (answered) answers.push({ question: handBack, start: activity.length });
+		else handBacks.push(handBack);
 	}
-	const segment: Segment =
-		last?.end === undefined
-			? { activity, reply: [...(last?.reply ?? [])] }
-			: {
-					activity,
-					reply: last.reply,
-					end: last.end,
-					...(last.handBack && isOpenHandBack(last.handBack)
-						? { handBack: last.handBack }
-						: {}),
-				};
-	const entries: TurnLogEntry[] = [];
+	return { activity, handBacks, answers };
+}
+
+/** The log's own segment: all the Turn's activity, ending as its last segment
+ * ends. A last segment that ends in an answered question has no reply yet. */
+function logSegment(
+	last: Segment | undefined,
+	activity: ActivityPart[],
+	answeredLast: boolean,
+): Segment {
+	const reply = last && !answeredLast ? last.reply : [];
+	if (last?.end === undefined) return { activity, reply: [...reply] };
+	return {
+		activity,
+		reply,
+		end: last.end,
+		...(last.handBack && isOpenHandBack(last.handBack)
+			? { handBack: last.handBack }
+			: {}),
+	};
+}
+
+/** The log's rows, each resume ahead of the part it woke for. A visit
+ * resumed after an answer gets a new row in that Continuation. */
+function logEntries(
+	activity: readonly ActivityPart[],
+	answerStarts: ReadonlySet<number>,
+	resumes: ReadonlyMap<string, readonly TranscriptMark[]>,
+	trailing: readonly { uuid: string }[],
+): { all: TurnLogEntry[]; resumedParts: Set<string> } {
+	const all: TurnLogEntry[] = [];
 	const resumedParts = new Set<string>();
 	const addResumes = (uuid: string, index: number) => {
 		for (const [i, resume] of (resumes.get(uuid) ?? []).entries()) {
-			entries.push({
+			all.push({
 				kind: "resumed",
 				uuid: `resume-${uuid}-${i}`,
 				index,
@@ -194,20 +227,95 @@ export function turnLog(
 	};
 	const visits = new Map<PageVisitId, BrowserVisitEntry>();
 	for (const [index, part] of activity.entries()) {
+		if (answerStarts.has(index)) visits.clear();
 		addResumes(part.uuid, index);
-		logPart(entries, visits, part, index);
+		logPart(all, visits, part, index);
 	}
-	// A wake may produce only a reply, with no new activity step to carry its
-	// divider. It still belongs to this turn's log, before that trailing reply.
-	if (turn.segments.length > 1) {
-		for (const part of segment.reply) addResumes(part.uuid, activity.length);
-	}
-	return { segment, entries, handBacks, resumedParts };
+	for (const part of trailing) addResumes(part.uuid, activity.length);
+	return { all, resumedParts };
+}
+
+/** Earlier replies become steps once more work follows; only the last reply
+ * stays outside the panel. Segment boundaries still own phase and timing.
+ * The Full log splits at each answered question: `entries` is the work up to
+ * the first one, and each Continuation holds the work after its answer. */
+export function turnLog(
+	turn: Turn,
+	resumes: ReadonlyMap<string, readonly TranscriptMark[]> = new Map(),
+): {
+	segment: Segment;
+	entries: TurnLogEntry[];
+	continuations: Continuation[];
+	/** Q&A's hand-backs: an answered question shows as its Answer message. */
+	handBacks: ToolMessage[];
+	resumedParts: ReadonlySet<string>;
+} {
+	const { activity, handBacks, answers } = flattenTurn(turn);
+	const last = turn.segments.at(-1);
+	const segment = logSegment(
+		last,
+		activity,
+		answers.some(({ question }) => question === last?.handBack),
+	);
+	const { all, resumedParts } = logEntries(
+		activity,
+		new Set(answers.map(({ start }) => start)),
+		resumes,
+		// A wake may produce only a reply, with no new activity step to carry its
+		// divider. It still belongs to this turn's log, before that trailing reply.
+		turn.segments.length > 1 ? segment.reply : [],
+	);
+	// Entries keep the Turn's indexes, so durations and numbers still line up.
+	const between = (from: number, to = Infinity) =>
+		all.filter(({ index }) => index >= from && index < to);
+	const continuations = answers.map(({ question, start }, i): Continuation => {
+		const next = answers[i + 1];
+		const work = activity.slice(start, next?.start);
+		return {
+			key: `answer:${question.id}`,
+			question,
+			// The next answered question ends this one; the last ends with the Turn.
+			segment: next
+				? { activity: work, reply: [], end: next.question }
+				: { ...segment, activity: work },
+			entries: between(start, next?.start),
+		};
+	});
+	return {
+		segment,
+		entries: between(0, answers[0]?.start),
+		continuations,
+		handBacks,
+		resumedParts,
+	};
+}
+
+/** The Continuation's time: from its answer to its last work, or to `now` while it runs. */
+export function continuationTime(
+	continuation: Continuation,
+	now?: number,
+): number | undefined {
+	const start = continuation.question.endedAt;
+	const end = now ?? latestStamp(continuation.segment);
+	return start === undefined || end === undefined
+		? undefined
+		: Math.max(0, end - start);
 }
 
 /** AskUserQuestion or ExitPlanMode: the model stops and waits for the user. */
 export function isHandBack(tool: ToolMessage): boolean {
 	return tool.name === "AskUserQuestion" || tool.name === "ExitPlanMode";
+}
+
+/** A blocking question the reader answered: its Answer message leads a
+ * Continuation of the Turn. An async question's answer is a message instead. */
+export function isAnsweredQuestion(tool: ToolMessage): boolean {
+	const input = isRecord(tool.input) ? tool.input : undefined;
+	return (
+		tool.name === "AskUserQuestion" &&
+		input?.["delivery"] === undefined &&
+		questionOutcome(tool).kind === "answered"
+	);
 }
 
 /** Async questions remain answerable after the runner finishes, until answered or dismissed. */

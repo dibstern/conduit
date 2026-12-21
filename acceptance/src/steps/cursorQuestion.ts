@@ -146,7 +146,10 @@ export const cursorQuestionHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
 			await expect(world.page.locator("#input")).toBeVisible();
-			// The Turn stays folded: opening it here would keep it open past settling.
+			// The result arrived once the Answer message shows.
+			await expect(
+				world.page.locator("#messages [data-answer-for]"),
+			).toHaveCount(1);
 		},
 	},
 	{

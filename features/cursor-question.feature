@@ -27,10 +27,14 @@ Scenario Outline: answer a Cursor question from desktop or phone
   Then the daemon receives the Cursor question answer <answer>
   When the Cursor daemon continues after the answer <answer>
   Then the Cursor question is cleared after answering
+  And the Answer message reads "Answered: Which database should I use?" above "<answer>"
   And the transcript shows Using <answer>.
   When the Cursor daemon completes the turn
   Then the Cursor composer is idle
   And the settled Turn is folded without Q&A
+  When I open the Turn's full log
+  Then the Turn's question row reads "Asked Which database should I use?"
+  And the Turn has no Q&A
 
 Examples:
   | tier  | header            | kind   | answer     | threshold |

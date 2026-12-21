@@ -194,6 +194,10 @@ function turn({ state = "Worked", time = "18s", stats = "· 2 reads", ask = fals
 	const tabRow = `<div class="tabs">${tabs.split(",").map((t) => `<span class="${t === on ? "on" : ""}">${t}</span>`).join("")}<span class="sp"></span>${bill ? '<span class="mono dim" style="font-size:11px">$0.03</span>' : ""}</div>`;
 	return `<div class="turn">${head}${bar}${folded ? "" : rows.join("") + tabRow}</div>`;
 }
+/* The Continuation row: its own time and counts, a chevron, and its log; no bill or tabs. */
+function continuation({ time, stats, rows = [], open = true }) {
+	return `<div class="msg"><span></span><div class="turn" style="margin-top:0"><div class="turn-h" style="padding-bottom:10px">${open ? I.chevd : I.chevr}<b>Continued for</b><span class="mono dim" style="font-size:11px">${time}</span><span class="dim" style="font-size:12.5px">${stats}</span></div>${open ? `<div style="border-top:1px solid var(--border);padding:4px 0">${rows.join("")}</div>` : ""}</div></div>`;
+}
 function waitT(p, q = Q, { phone = false, rows } = {}) {
 	return you(phone ? "Investigate the database options." : "Investigate the database options and set one up.")
 		+ agent(p, turn({ state: "Waiting on you", ask: true, at: 62, rows: rows ?? (phone ? [asking(q)] : [read("package.json"), read("src/db/config.ts"), asking(q)]) }));

@@ -1,6 +1,7 @@
 import { PlaywrightDriver } from "./playwrightDriver.js";
 import type { AcceptanceLifecycle, StepHandler } from "./runtime.js";
 import { addProjectDialogHandlers } from "./steps/addProjectDialog.js";
+import { answerMessagesHandlers } from "./steps/answerMessages.js";
 import { askContextHandlers } from "./steps/askContext.js";
 import { assistantDiagramsHandlers } from "./steps/assistantDiagrams.js";
 import { backgroundTasksHandlers } from "./steps/backgroundTasks.js";
@@ -182,6 +183,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnActivityHandlers,
 	...turnStripHandlers,
 	...turnQaHandlers,
+	...answerMessagesHandlers,
 	...turnActivityShowHandlers,
 	...turnPanelHandlers,
 	...turnStickyHandlers,

@@ -550,11 +550,13 @@ export const questionDockHandlers: StepHandler[] = [
 		name: "assert the open Asked row",
 		match: /^the Asked row reads (.+) with Open$/,
 		run: async ({ world, match }) => {
+			// An answered question reads "Asked" too, so find the row by its Open.
 			const row = world.page
 				.locator("#messages .turn-activity")
 				.getByTestId("turn-hand-back-row")
-				.filter({ hasText: `Asked ${match[1]}` });
+				.filter({ has: world.page.getByTestId("question-open") });
 			await expect(row).toHaveCount(1);
+			await expect(row).toContainText(`Asked ${match[1]}`);
 			await expect(row.getByTestId("question-open")).toHaveText("Open");
 		},
 	},

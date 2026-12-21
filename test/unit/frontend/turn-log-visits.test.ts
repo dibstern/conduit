@@ -7,6 +7,8 @@
 //  5. A step with non-browser refs is mistaken for a visit.
 //  6. Returning to a visit after other work opens a second row, or loses the
 //     step's own index (durations and jumps key on it).
+//  7. A visit resumed after an answered question folds into the row before
+//     the answer, so the Continuation loses the step.
 
 import { describe, expect, it } from "vitest";
 import type { ToolMessage } from "../../../src/lib/frontend/types.js";
@@ -86,5 +88,31 @@ describe("turnLog Page Visit rows", () => {
 			"step:part2",
 			"step:part3",
 		]);
+	});
+
+	it("opens a visit's row again in the Continuation after an answered question", () => {
+		seq = 0;
+		const question: ToolMessage = {
+			...tool("AskUserQuestion"),
+			input: { questions: [{ question: "Which page?", options: [] }] },
+			result: JSON.stringify({ answers: { "Which page?": "Docs" } }),
+		};
+		const before = browse("docs");
+		const after = browse("docs");
+		const log = turnLog({
+			...turnOf([]),
+			segments: [
+				{ activity: [before], reply: [], handBack: question, end: question },
+				{ activity: [after], reply: [] },
+			],
+		});
+		const steps = (entries: typeof log.entries) =>
+			entries.flatMap((entry) =>
+				entry.kind === "visit"
+					? entry.steps.map((step) => `${step.tool.uuid}#${step.index}`)
+					: [],
+			);
+		expect(steps(log.entries)).toEqual(["part2#0"]);
+		expect(steps(log.continuations[0]?.entries ?? [])).toEqual(["part3#2"]);
 	});
 });

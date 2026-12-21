@@ -96,7 +96,7 @@ describe("ToolQuestionCard outcome", () => {
 });
 
 // The dock's answer leaves with its approval row, often before the tool's
-// result lands: the Turn's row must not read "No answer" in that window.
+// result lands: the Turn's row must say what was sent, not "Not answered".
 describe("ToolQuestionCard log row after a dock answer", () => {
 	afterEach(cleanup);
 
@@ -109,8 +109,8 @@ describe("ToolQuestionCard log row after a dock answer", () => {
 		const { getByTestId } = render(ToolQuestionCard, {
 			props: { message, presentation: "log" },
 		});
-		expect(getByTestId("turn-hand-back-row").textContent).toContain(
-			`→ ${label}`,
+		expect(getByTestId("turn-hand-back-label").textContent).toMatch(
+			new RegExp(`^\\s*Asked .+ · ${label}\\s*$`),
 		);
 	});
 });

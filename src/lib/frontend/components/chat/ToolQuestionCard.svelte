@@ -112,12 +112,23 @@
 		return sent === "submitted" ? "Answered" : sent === "skipped" ? "Skipped" : null;
 	});
 	const running = $derived(!isAsync && message.status === "running");
+	/** A blocking answer lives in its Answer message; an async one leads none,
+	 *  so its row keeps it. Otherwise the row says when there is no answer, or
+	 *  what the dock sent before the tool's result. An async dismiss is Codex's,
+	 *  not the reader's, skip. */
+	const settledTail = $derived(
+		outcome.kind === "answered"
+			? isAsync ? answerDisplay ?? answers?.map((answer) => answer.values.join(", ")).join("; ") : undefined
+			: sentAnswer ?? (isOpenHandBack(message, pendingQuestionRequest)
+				? undefined
+				: outcome.kind === "declined" && !isAsync ? "Skipped" : "Not answered"),
+	);
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 </script>
 
 {#if presentation === "log"}
 	<Button variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="surface" aria-expanded={onopen ? undefined : expanded} data-testid="turn-hand-back-row" onclick={() => { if (onopen) onopen(); else expanded = !expanded; }}>
-		<span class="shrink-0 text-text-muted">?</span>
+		<span class="shrink-0 text-text-muted" aria-hidden="true">?</span>
 		{#if inDock && isAsync}
 			<span class="truncate text-text-secondary">Asked {questionData?.[0]?.question}</span>
 			<span data-testid="question-open" class="ml-auto shrink-0 text-text-dimmer">Open</span>
@@ -125,7 +136,11 @@
 			<span class="truncate text-text-secondary">Asking {questionData?.[0]?.question}</span>
 			<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>
 		{:else}
-		<span class="truncate text-text-secondary">{questionData?.map((question, index) => `${question.question} → ${question.isSecret ? "Secret answer hidden" : answers?.[index]?.values.join(", ") || answerDisplay || sentAnswer || "No answer"}`).join("; ") ?? answerDisplay ?? sentAnswer ?? "No answer"}</span>
+		<span class="flex min-w-0 items-baseline gap-[6px]" data-testid="turn-hand-back-label">
+			<span class="shrink-0 text-text-secondary">{running && !sentAnswer ? "Asking" : "Asked"}</span>
+			<span class="truncate font-mono text-mono-code text-text-dimmer">{questionData?.map((question) => question.question).join("; ") ?? "Input required"}</span>
+			{#if settledTail}<span class="shrink-0 whitespace-nowrap text-text-dimmer">· {settledTail}</span>{/if}
+		</span>
 		{/if}
 	</Button>
 {/if}

@@ -2,6 +2,8 @@
 
 When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. A set of several questions docks with one header tab per question: answering one ticks its tab and moves on, **Next** walks the unanswered ones, and **Submit** sends them all at once. An "Answer anytime" question (Codex async) waits on a one-line strip above a composer that still sends normally. Clicking a chip or the question expands the strip into the dock with that option picked, so nothing answers in one click, and the X dismisses it. A set of them strips with no chips and expands into the tabs.
 
+Once a blocking question is answered, its answer shows as an Answer message inside the asking Turn ("Answered: <question>" above the answer), and the work that follows sits under a Continuation row ("Continued for <time> · <counts>") below it. It stays one Turn: the strip, Show bar, bill and Summary still cover all of it, and only the Full log splits at the Answer message. The Turn's log row reads `Asked <question>`, without the answer. An answered "Answer anytime" question leads no Answer message, so its row keeps the answer: `Asked <question> · <answer>`.
+
 ## Sub-features
 
 - `question-option` answers a single-select question with one click on an option.
@@ -13,6 +15,7 @@ When an agent asks one blocking question, it docks above the composer, and the c
 - `question-async-strip` checks that a Codex "Answer anytime" question waits on a strip after the turn ends, and that the composer still sends.
 - `question-async-chip` checks that a strip chip expands the dock with that option picked and sends nothing.
 - `question-async-dismiss` dismisses an "Answer anytime" question with the X.
+- `question-answer-message` checks that an answered blocking question leaves an Answer message in the same Turn, that the work after it sits in a Continuation, and that the Asked row and `?` pin jump to the Answer message.
 - `question-cursor`, `question-opencode`, `question-codex` are the journeys per harness.
 
 ## How to get to it (user POV)
@@ -39,7 +42,12 @@ $V snapshot --file "$D/01-docked.aria.yml"
 $V click '.question-dock-option:has-text("Blue deployment")'
 $V wait-settle
 $V screenshot --file "$D/02-answered.png"
+$V snapshot --file "$D/02-answered.aria.yml"
 $V ws-log --payloads > "$D/02-ws.json"
+$V click 'button[aria-label="Q&A 1: Question"]'
+$V reload
+$V snapshot --file "$D/02-reloaded.aria.yml"
+$V store turns --session <sessionId>
 ```
 
 Cursor: typed answer. Relaunch (`down`, then `up --cursor-trace question-basic`) and send the same prompt, then:
@@ -116,6 +124,7 @@ $V ws-log --payloads > "$D/13-ws.json"
 Check these results:
 
 - Cursor: the dock reads `Cursor asks`, `DEPLOYMENT`, `Which deployment?`, with radios `Blue` and `Green`. Clicking Blue sends `AnswerQuestion` with answers `{"0":"Blue"}` in `ws-log --payloads`; the dock closes, focus is back in `#input`, and the agent replies `Hi, David.`
+- After the answer, the same Turn holds an Answer message reading `Answered: Which deployment?` above the answer the trace records (`hi, approved by human`), then a `Continued for <time> · 1 thought` row and `Hi, David.`. The Turn's strip still shows all five steps with the `?` pin (`Q&A 1: Question`), and clicking the pin focuses the Answer message (`[data-answer-for]`) instead of opening Q&A. Both survive a reload, and `store turns` lists one turn.
 - Typed: Enter sends `AnswerQuestion` with `{"0":"Purple"}`, and the agent replies.
 - `send` returns `waitingOn:"question"` while the dock is up; `wait-settle` after the answer returns `settled:true`.
 - OpenCode in the side thread: the dock reads `OpenCode asks` and `Choice`, with `Alpha` and `Beta`. The expanded Turn shows `? Asking Which word should we use? Answer below`, and no Q&A region opens.

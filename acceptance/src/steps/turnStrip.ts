@@ -415,6 +415,8 @@ export const turnStripHandlers: StepHandler[] = [
 											multiSelect: false,
 										},
 									],
+									// Async, so no answer starts a Continuation: one Full log.
+									delivery: "async",
 								},
 							},
 							output: { _tag: "whole", text: "Continue" },
