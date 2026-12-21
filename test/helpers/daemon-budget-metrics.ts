@@ -1,5 +1,7 @@
+import childProcess from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { SubprocessDiagnostic } from "../../src/lib/domain/daemon/Services/subprocess.js";
@@ -14,6 +16,9 @@ export interface DaemonBudgetMeasurement {
 		cwd: string;
 		atMs: number;
 	}[];
+	/** Every child process the daemon started, the Subprocess owner's included. */
+	launches: { command: string; atMs: number }[];
+	cpuMs: { user: number; system: number };
 	loopDelayMs: { samples: number; p50: number; p99: number; max: number };
 	subprocess: {
 		spawnCount: number;
@@ -28,7 +33,9 @@ export function recordDaemonBudgetMetrics(directory: string): () => void {
 	const histogram = monitorEventLoopDelay({ resolution: 10 });
 	histogram.enable();
 	let spawns: DaemonBudgetMeasurement["spawns"] = [];
+	let launches: DaemonBudgetMeasurement["launches"] = [];
 	let startedAt = performance.now();
+	let cpuAtStart = process.cpuUsage();
 	let lastActivityAt = startedAt;
 	let owner = { spawnCount: 0, active: 0, queued: 0 };
 	const metrics = channel("conduit:subprocess-metrics");
@@ -45,6 +52,24 @@ export function recordDaemonBudgetMetrics(directory: string): () => void {
 			});
 	};
 	metrics.subscribe(record);
+	const launched = channel("tracing:child_process.spawn:start");
+	const recordLaunch = (message: unknown) => {
+		const { options } = message as { options: { file: string } };
+		launches.push({
+			command: basename(options.file),
+			atMs: performance.now() - startedAt,
+		});
+	};
+	launched.subscribe(recordLaunch);
+	// execFileSync never reaches the tracing channel; the daemon's are `which` and `ps`.
+	const { execFileSync } = childProcess;
+	Object.assign(childProcess, {
+		execFileSync: (file: string, ...rest: unknown[]) => {
+			recordLaunch({ options: { file } });
+			return Reflect.apply(execFileSync, childProcess, [file, ...rest]);
+		},
+	});
+	syncBuiltinESMExports();
 	let previousId = -1;
 	const respond = () => {
 		const request: { id: number; action: "begin" | "end" | "snapshot" } =
@@ -53,15 +78,20 @@ export function recordDaemonBudgetMetrics(directory: string): () => void {
 		previousId = request.id;
 		if (request.action === "begin") {
 			spawns = [];
+			launches = [];
 			startedAt = performance.now();
+			cpuAtStart = process.cpuUsage();
 			histogram.reset();
 		}
 		const ms = (ns: number) => Math.round(ns / 1e3) / 1e3;
+		const cpu = process.cpuUsage(cpuAtStart);
 		const measurement = {
 			id: request.id,
 			startedAtMs: performance.timeOrigin + startedAt,
 			durationMs: performance.now() - startedAt,
 			spawns,
+			launches,
+			cpuMs: { user: cpu.user / 1e3, system: cpu.system / 1e3 },
 			loopDelayMs: {
 				samples: histogram.count,
 				p50: histogram.count ? ms(histogram.percentile(50)) : 0,
@@ -90,6 +120,9 @@ export function recordDaemonBudgetMetrics(directory: string): () => void {
 	return () => {
 		clearInterval(timer);
 		metrics.unsubscribe(record);
+		launched.unsubscribe(recordLaunch);
+		Object.assign(childProcess, { execFileSync });
+		syncBuiltinESMExports();
 		histogram.disable();
 	};
 }

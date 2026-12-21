@@ -2136,6 +2136,7 @@ function query(params: {
 				}
 			}
 			// A turn that keeps streaming until it is stopped, for load tests.
+			// `load-stream-clock-` ticks also carry the wall-clock time they were made.
 			if (request.startsWith("load-stream-"))
 				for (
 					let tick = 0;
@@ -2143,10 +2144,13 @@ function query(params: {
 					tick++
 				) {
 					await new Promise<void>((done) => setTimeout(done, 100));
+					const text = request.startsWith("load-stream-clock-")
+						? `tick(${tick}@${Date.now()}) `
+						: `tick(${tick}) `;
 					yield stream(sessionId, {
 						type: "content_block_delta",
 						index: 0,
-						delta: { type: "text_delta", text: `tick(${tick}) ` },
+						delta: { type: "text_delta", text },
 					});
 				}
 			yield stream(sessionId, { type: "content_block_stop", index: 0 });
