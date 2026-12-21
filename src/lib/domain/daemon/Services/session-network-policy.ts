@@ -18,7 +18,6 @@ import {
 import type { PageBrowserUnavailable } from "./page-browser-install.js";
 import type { ProxyDecision, ProxyPolicy } from "./public-proxy.js";
 import { liveServerOn, SessionActivityTag } from "./session-activity.js";
-import { Subprocess } from "./subprocess.js";
 
 export type SessionNetworkRefusalReason =
 	/** The daemon's HTTP port, or a listener in the daemon's own process (gate and page proxies). */
@@ -188,18 +187,13 @@ export const sessionPolicy = (sessionId: string, reads: SessionReads) => {
 const sessionProxyPolicy = (sessionId: string) =>
 	Effect.gen(function* () {
 		const activity = yield* SessionActivityTag;
-		const subprocess = yield* Subprocess;
 		const config = yield* DaemonSettings;
 		return sessionPolicy(sessionId, {
-			live: (port) =>
-				liveServerOn(activity, sessionId, port).pipe(
-					Effect.provideService(Subprocess, subprocess),
-				),
+			live: (port) => liveServerOn(activity, sessionId, port),
 			listenerPid: (port) =>
 				listenerOn(port).pipe(
 					Effect.map((listener) => listener?.server.pid),
 					Effect.orElseSucceed(() => undefined),
-					Effect.provideService(Subprocess, subprocess),
 				),
 			owner: (port) => activity.background.ports().get(port),
 			daemonPort: config.get.pipe(Effect.map(({ port }) => port)),

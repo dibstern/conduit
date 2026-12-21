@@ -3108,7 +3108,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 ### 8.7 Servers
 
 - **Detection.** One PortWatcher per daemon scans listening TCP ports owned by the user every 2s
-  (`lsof` on macOS, `/proc` on Linux). It reads the session marker from the process environment:
+  through the host process table (native on macOS and Linux, `ps` and `lsof` as its fallback). It reads the session marker from the process environment:
   `CONDUIT_SESSION_ID` (Claude), `CODEX_THREAD_ID` (Codex), `CONDUIT_OPENCODE_SESSION_ID` (OpenCode,
   stamped by conduit's `shell.env` hook). The innermost runner's marker wins; unmarked ports are
   ignored. `CODEX_THREAD_ID` and the OpenCode marker are native ids: each resolves through its

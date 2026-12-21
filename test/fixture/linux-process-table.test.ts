@@ -149,3 +149,130 @@ it("Linux self-check rejects an implausible USER_HZ or process layout", () => {
 	const adapter = makeLinuxProcessAdapter(root);
 	expect(() => adapter.selfCheck()).toThrow(/self-check/);
 });
+
+const netHeader =
+	"  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
+const netRow = (
+	local: string,
+	state: string,
+	inode: number,
+	uid = process.getuid?.() ?? 0,
+) =>
+	`   0: ${local} ${"0".repeat(local.indexOf(":"))}:0000 ${state} 00000000:00000000 00:00000000 00000000 ${uid} 0 ${inode} 1 0000000000000000 100 0 0 10 0`;
+
+it("Linux lists processes, their listening sockets and their details from /proc", async () => {
+	const root = procFixture();
+	putProcess(root, 10, "100");
+	putProcess(root, 11, "200", "Z", 11);
+	mkdirSync(join(root, "12")); // Exited between readdir and its stat read.
+	mkdirSync(join(root, "net"));
+	writeFileSync(
+		join(root, "net/tcp"),
+		[
+			netHeader,
+			netRow("0100007F:1F90", "0A", 111),
+			netRow("0100007F:1F95", "01", 112), // Established, not listening.
+			netRow("0100007F:1F96", "0A", 113, 4242), // Another user's.
+			"",
+		].join("\n"),
+	);
+	writeFileSync(
+		join(root, "net/tcp6"),
+		[
+			netHeader,
+			netRow(`${"0".repeat(32)}:1F91`, "0A", 114),
+			netRow("0000000000000000FFFF00000100007F:1F92", "0A", 115),
+			netRow("00000000000000000000000001000000:1F93", "0A", 116),
+			"",
+		].join("\n"),
+	);
+	mkdirSync(join(root, "10/fd"));
+	symlinkSync("/dev/null", join(root, "10/fd/0"));
+	symlinkSync("/tmp/out.log", join(root, "10/fd/1"));
+	symlinkSync("socket:[111]", join(root, "10/fd/3"));
+	symlinkSync("socket:[114]", join(root, "10/fd/4"));
+	symlinkSync("socket:[112]", join(root, "10/fd/5"));
+	symlinkSync("socket:[113]", join(root, "10/fd/6"));
+	mkdirSync(join(root, "11/fd"));
+	symlinkSync("socket:[115]", join(root, "11/fd/3"));
+	symlinkSync("socket:[116]", join(root, "11/fd/4"));
+	writeFileSync(join(root, "10/cmdline"), "node\0server.js\0");
+	writeFileSync(
+		join(root, "10/environ"),
+		"A=1\0CONDUIT_SESSION_ID=s1\0A=2\0=bad\0",
+	);
+	symlinkSync("/work", join(root, "10/cwd"));
+	writeFileSync(join(root, "11/cmdline"), ""); // A zombie has none.
+	mkdirSync(join(root, "14/fd"), { recursive: true });
+	writeFileSync(join(root, "14/cmdline"), "sh\0");
+	symlinkSync("pipe:[9]", join(root, "14/fd/1"));
+	const table = makeProcessTable(makeLinuxProcessAdapter(root));
+
+	const listed = await Effect.runPromise(table.list());
+	expect([...listed.keys()].sort()).toEqual([10, 11]);
+	expect(listed.get(10)).toMatchObject({ state: "running", pgid: 10, ppid: 1 });
+	expect(listed.get(11)).toMatchObject({ state: "zombie", pgid: 11, ppid: 1 });
+
+	const listening = await Effect.runPromise(table.listening());
+	expect(
+		new Map(
+			[...listening].map(([pid, sockets]) => [
+				pid,
+				[...sockets].sort((a, b) => a.port - b.port),
+			]),
+		),
+	).toEqual(
+		new Map([
+			[
+				10,
+				[
+					{ port: 8080, host: "127.0.0.1" },
+					{ port: 8081, host: "::1" },
+				],
+			],
+			[
+				11,
+				[
+					{ port: 8082, host: "127.0.0.1" },
+					{ port: 8083, host: "0:0:0:0:0:0:0:1" },
+				],
+			],
+		]),
+	);
+
+	expect(await Effect.runPromise(table.details([10, 11, 13, 14]))).toEqual(
+		new Map([
+			[
+				10,
+				{
+					command: "node server.js",
+					environment: new Map([
+						["A", "1"],
+						["CONDUIT_SESSION_ID", "s1"],
+					]),
+					cwd: "/work",
+					stdout: "/tmp/out.log",
+				},
+			],
+			[14, { command: "sh", environment: new Map() }],
+		]),
+	);
+});
+
+it("Linux listing and listening fail on malformed /proc rather than reporting less", async () => {
+	const root = procFixture();
+	putProcess(root, 10, "100");
+	mkdirSync(join(root, "net"));
+	writeFileSync(join(root, "net/tcp"), `${netHeader}\n`); // No tcp6: a kernel without IPv6.
+	const table = makeProcessTable(makeLinuxProcessAdapter(root));
+	expect((await Effect.runPromise(table.listening())).size).toBe(0);
+	writeFileSync(join(root, "net/tcp"), `${netHeader}\ngarbage\n`);
+	expect(
+		(await Effect.runPromise(Effect.flip(table.listening()))).reason,
+	).toMatch(/net\/tcp line garbage/);
+	mkdirSync(join(root, "11"));
+	writeFileSync(join(root, "11/stat"), "garbage");
+	expect((await Effect.runPromise(Effect.flip(table.list()))).reason).toBe(
+		"proc 11/stat unreadable",
+	);
+});

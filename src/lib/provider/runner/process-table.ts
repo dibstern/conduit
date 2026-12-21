@@ -1,7 +1,11 @@
-import { execFile, execFileSync } from "node:child_process";
+import {
+	type ExecFileException,
+	execFile,
+	execFileSync,
+} from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
-import { Brand, Effect, Scheduler } from "effect";
+import { readdir, readFile, readlink } from "node:fs/promises";
+import { Brand, Context, Data, Effect, Scheduler } from "effect";
 import {
 	type Observed,
 	type ProcessMember,
@@ -34,6 +38,38 @@ export type SignalTarget =
 export type SignalOutcome = "delivered" | "refused" | "failed" | "stale";
 type StopSignal = "SIGTERM" | "SIGKILL";
 
+export class ProcessTableError extends Data.TaggedError("ProcessTableError")<{
+	readonly reason: string;
+	readonly cause?: unknown;
+}> {}
+
+/** A process a full listing found, with its group and parent. */
+export type Listed = Extract<
+	Observed,
+	{ readonly state: "running" | "zombie" }
+> & {
+	readonly pgid: number;
+	readonly ppid: number;
+};
+/** A listening TCP socket: its port and the address that reaches it (a wildcard as loopback). */
+export interface Listener {
+	readonly port: number;
+	readonly host: string;
+}
+/** What a process runs: its command line, its environment, and the files its cwd and stdout name. */
+export interface Details {
+	readonly command: string;
+	readonly environment: ReadonlyMap<string, string>;
+	readonly cwd?: string;
+	readonly stdout?: string;
+}
+type Listing = Effect.Effect<ReadonlyMap<number, Listed>, ProcessTableError>;
+type Listening = Effect.Effect<
+	ReadonlyMap<number, readonly Listener[]>,
+	ProcessTableError
+>;
+type Described = Effect.Effect<ReadonlyMap<number, Details>, ProcessTableError>;
+
 export interface ProcessTable {
 	identify(pids: readonly number[]): ReadonlyMap<number, Observed>;
 	observe(query: {
@@ -42,6 +78,12 @@ export interface ProcessTable {
 	}): Effect.Effect<Observation>;
 	signal(target: SignalTarget, signal: StopSignal): SignalOutcome;
 	argv(pid: number): readonly string[] | undefined;
+	/** Every process on the host; fails rather than list part of the table. */
+	list(): Listing;
+	/** The current user's listening TCP sockets, by the pids holding them. */
+	listening(): Listening;
+	/** Each pid's details; a pid gone or unreadable is left out. */
+	details(pids: readonly number[]): Described;
 }
 
 export interface ProcessAdapter {
@@ -49,15 +91,19 @@ export interface ProcessAdapter {
 	group(pgid: number): Effect.Effect<ReadonlyMap<number, Observed> | undefined>;
 	signal(target: number, signal: StopSignal): void;
 	argv(pid: number): readonly string[] | undefined;
+	list(): Listing;
+	listening(): Listening;
+	details(pids: readonly number[]): Described;
 }
+
+const validPid = (pid: number) =>
+	Number.isInteger(pid) && pid > 0 && pid <= 2147483647;
 
 export function makeProcessTable(adapter: ProcessAdapter): ProcessTable {
 	const table: ProcessTable = {
 		identify(pids) {
 			const result = new Map<number, Observed>();
-			const valid = [...new Set(pids)].filter(
-				(pid) => Number.isInteger(pid) && pid > 0 && pid <= 2147483647,
-			);
+			const valid = [...new Set(pids)].filter(validPid);
 			let read: ReadonlyMap<number, Observed> | undefined;
 			try {
 				if (valid.length) read = adapter.read(valid);
@@ -151,23 +197,32 @@ export function makeProcessTable(adapter: ProcessAdapter): ProcessTable {
 			}
 		},
 		argv(pid) {
-			if (!Number.isInteger(pid) || pid <= 0 || pid > 2147483647)
-				return undefined;
+			if (!validPid(pid)) return undefined;
 			try {
 				return adapter.argv(pid);
 			} catch {
 				return undefined;
 			}
 		},
+		list: () => adapter.list(),
+		listening: () => adapter.listening(),
+		details(pids) {
+			const valid = [...new Set(pids)].filter(validPid);
+			return valid.length ? adapter.details(valid) : Effect.succeed(new Map());
+		},
 	};
 	return table;
 }
 
 export function makeMemoryProcessAdapter(input: {
+	/** Read on every call, so a getter can stand for a table that changes. */
 	readonly processes: ReadonlyMap<number, Observed>;
 	readonly argv?: ReadonlyMap<number, readonly string[]>;
 	readonly group?: ProcessAdapter["group"];
 	readonly signal?: ProcessAdapter["signal"];
+	readonly list?: ProcessAdapter["list"];
+	readonly listening?: ProcessAdapter["listening"];
+	readonly details?: ProcessAdapter["details"];
 }): ProcessAdapter & {
 	readonly calls: {
 		reads: number[][];
@@ -180,7 +235,12 @@ export function makeMemoryProcessAdapter(input: {
 		groups: number[];
 		signals: { target: number; signal: StopSignal }[];
 	} = { reads: [], groups: [], signals: [] };
+	const none = () => Effect.succeed(new Map());
+	const { list = none, listening = none, details = none } = input;
 	return {
+		list,
+		listening,
+		details,
 		calls,
 		read: (pids) => {
 			calls.reads.push([...pids]);
@@ -220,48 +280,300 @@ function absent(pid: number): boolean {
 	}
 }
 
+/**
+ * A listing command's stdout. Exit 1 is allowed where `missing` says what it means: no match
+ * ("empty", with no output) or some named pid gone ("partial"). Any other exit, any stderr, a
+ * timeout or a failed spawn fails.
+ */
+function listed(
+	command: string,
+	args: readonly string[],
+	timeout: number,
+	missing?: "empty" | "partial",
+): Effect.Effect<string, ProcessTableError> {
+	return Effect.callback((resume) => {
+		let child: ReturnType<typeof execFile>;
+		try {
+			child = execFile(
+				command,
+				args,
+				{
+					encoding: "utf8",
+					env: { ...process.env, LC_ALL: "C" },
+					maxBuffer: 16 * 1024 * 1024,
+					timeout,
+				},
+				(error, stdout, stderr) =>
+					resume(outcome(command, missing, error, stdout, stderr)),
+			);
+		} catch (cause) {
+			resume(
+				Effect.fail(
+					new ProcessTableError({ reason: `${command} did not start`, cause }),
+				),
+			);
+			return;
+		}
+		return Effect.sync(() => {
+			child.kill();
+		});
+	});
+}
+
+function outcome(
+	command: string,
+	missing: "empty" | "partial" | undefined,
+	error: ExecFileException | null,
+	stdout: string,
+	stderr: string,
+): Effect.Effect<string, ProcessTableError> {
+	const allowed =
+		error === null ||
+		(error.code === 1 &&
+			(missing === "partial" || (missing === "empty" && stdout === "")));
+	return allowed && stderr === ""
+		? Effect.succeed(stdout)
+		: Effect.fail(
+				new ProcessTableError({
+					reason: `${command} failed: ${stderr.slice(0, 200) || error?.message}`,
+					cause: error,
+				}),
+			);
+}
+
+/** A process's details; a cwd or stdout that names no file (a pipe, a socket) is left out. */
+function detailsOf(
+	command: string,
+	environment: readonly string[],
+	cwd = "",
+	stdout = "",
+): Details {
+	return {
+		command,
+		environment: environmentOf(environment),
+		...(cwd.startsWith("/") ? { cwd } : {}),
+		...(stdout.startsWith("/") ? { stdout } : {}),
+	};
+}
+
+/** A listening address as the address to connect to: a wildcard as loopback, IPv4-mapped as IPv4. */
+function hostOf(bytes: Uint8Array): string {
+	const ipv4 = (four: Uint8Array) =>
+		four.every((byte) => byte === 0) ? "127.0.0.1" : four.join(".");
+	if (bytes.length === 4) return ipv4(bytes);
+	if (
+		bytes.subarray(0, 10).every((byte) => byte === 0) &&
+		bytes[10] === 0xff &&
+		bytes[11] === 0xff
+	)
+		return ipv4(bytes.subarray(12));
+	if (bytes.every((byte) => byte === 0)) return "::1";
+	const words = Buffer.from(bytes);
+	return Array.from({ length: 8 }, (_, i) =>
+		words.readUInt16BE(2 * i).toString(16),
+	).join(":");
+}
+
+/** `NAME=value` entries as an environment; the first of a repeated name wins, as getenv's does. */
+function environmentOf(entries: readonly string[]): Map<string, string> {
+	const environment = new Map<string, string>();
+	for (const entry of entries) {
+		const at = entry.indexOf("=");
+		const name = entry.slice(0, at);
+		if (at > 0 && !environment.has(name))
+			environment.set(name, entry.slice(at + 1));
+	}
+	return environment;
+}
+
+const ownUid = process.getuid?.() ?? 0;
+
+/** `ps -o pid=,ppid=,pgid=,stat=,lstart=` rows; a line it cannot read fails the listing. */
+function psListing(
+	stdout: string,
+): Effect.Effect<Map<number, Listed>, ProcessTableError> {
+	const result = new Map<number, Listed>();
+	for (const line of stdout.split("\n").filter((line) => line.trim())) {
+		const [, pid, ppid, pgid, stat, start] =
+			/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S.*?)\s*$/.exec(line) ?? [];
+		if (!start)
+			return Effect.fail(new ProcessTableError({ reason: `ps line ${line}` }));
+		result.set(Number(pid), {
+			state: stat?.startsWith("Z") ? "zombie" : "running",
+			ppid: Number(ppid),
+			pgid: Number(pgid),
+			startTime: startTime(start),
+		});
+	}
+	return Effect.succeed(result);
+}
+
+/** `lsof -F tn` listening sockets: `p` starts a process, `t` names a socket's type, `n` its address. */
+function lsofListening(
+	stdout: string,
+): Effect.Effect<Map<number, Listener[]>, ProcessTableError> {
+	const result = new Map<number, Listener[]>();
+	let sockets: Listener[] | undefined;
+	let type = "";
+	for (const line of stdout.split("\n").filter(Boolean)) {
+		const value = line.slice(1);
+		if (line[0] === "p" && /^\d+$/.test(value))
+			result.set(Number(value), (sockets = []));
+		else if (line[0] === "f" || line[0] === "t") type = value;
+		else {
+			const listener = line[0] === "n" ? lsofAddress(value, type) : undefined;
+			if (!listener || !sockets)
+				return Effect.fail(
+					new ProcessTableError({ reason: `lsof line ${line}` }),
+				);
+			sockets.push(listener);
+		}
+	}
+	return Effect.succeed(result);
+}
+
+/** `<host>:<port>`, the host `*` for a wildcard (as loopback) and an IPv6 host bracketed. */
+function lsofAddress(name: string, type: string): Listener | undefined {
+	const at = name.lastIndexOf(":");
+	const port = Number(name.slice(at + 1));
+	const host = name.slice(0, at).replace(/^\[|\]$/g, "");
+	if (at < 0 || !Number.isInteger(port) || port <= 0) return undefined;
+	return {
+		port,
+		host: host !== "*" ? host : type === "IPv6" ? "::1" : "127.0.0.1",
+	};
+}
+
+/** `pid=,command=` rows of ps. */
+function psCommands(stdout: string): Map<number, string> {
+	return new Map(
+		stdout.split("\n").flatMap((line): [number, string][] => {
+			const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+			return pid ? [[Number(pid), command ?? ""]] : [];
+		}),
+	);
+}
+
+/** `lsof -F fn` file paths, by `<pid> <fd>`; a pipe or a socket has none. */
+function lsofPaths(stdout: string): Map<string, string> {
+	const paths = new Map<string, string>();
+	let pid = "";
+	let fd = "";
+	for (const line of stdout.split("\n"))
+		if (line[0] === "p") pid = line.slice(1);
+		else if (line[0] === "f") fd = line.slice(1);
+		else if (line.startsWith("n/")) paths.set(`${pid} ${fd}`, line.slice(1));
+	return paths;
+}
+
+/** Details from ps's commands, the same with their environment appended, and lsof's paths. */
+function psDetails(
+	plain: string,
+	withEnvironment: string,
+	files: string,
+): Map<number, Details> {
+	const environments = psCommands(withEnvironment);
+	const paths = lsofPaths(files);
+	return new Map(
+		[...psCommands(plain)].map(([pid, command]) => {
+			const line = environments.get(pid) ?? "";
+			// ps -E appends the environment to the command, flattened: a value is cut at its
+			// first whitespace.
+			const environment = line.startsWith(command)
+				? line.slice(command.length).trim().split(/\s+/)
+				: [];
+			return [
+				pid,
+				detailsOf(
+					command,
+					environment,
+					paths.get(`${pid} cwd`),
+					paths.get(`${pid} 1`),
+				),
+			];
+		}),
+	);
+}
+
 export function makePsProcessAdapter(): ProcessAdapter {
+	const list = (timeout: number): Listing =>
+		listed(
+			"ps",
+			["-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
+			timeout,
+		).pipe(Effect.flatMap(psListing));
 	return {
 		group: (pgid) =>
-			Effect.callback((resume) => {
-				let child: ReturnType<typeof execFile>;
-				try {
-					child = execFile(
+			list(1000).pipe(
+				Effect.map(
+					(all) => new Map([...all].filter(([, seen]) => seen.pgid === pgid)),
+				),
+				Effect.orElseSucceed(() => undefined),
+			),
+		list: () => list(5000),
+		listening: () =>
+			listed(
+				"lsof",
+				[
+					"-nP",
+					"-w",
+					"-a",
+					"-iTCP",
+					"-sTCP:LISTEN",
+					"-u",
+					String(ownUid),
+					"-F",
+					"tn",
+				],
+				5000,
+				"empty",
+			).pipe(Effect.flatMap(lsofListening)),
+		details: (pids) =>
+			Effect.all(
+				[
+					listed(
 						"ps",
-						["-axo", "pid=,pgid=,lstart=,stat="],
-						{
-							encoding: "utf8",
-							env: { ...process.env, LC_ALL: "C" },
-							timeout: 1000,
-						},
-						(error, stdout) => {
-							if (error) return resume(Effect.succeed(undefined));
-							const result = new Map<number, Observed>();
-							for (const line of stdout.split("\n")) {
-								if (!line.trim()) continue;
-								const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\S+)\s*$/.exec(
-									line,
-								);
-								if (!match?.[1] || !match[2] || !match[3] || !match[4])
-									return resume(Effect.succeed(undefined));
-								if (Number(match[2]) === pgid)
-									result.set(Number(match[1]), {
-										state: match[4].startsWith("Z") ? "zombie" : "running",
-										pgid,
-										startTime: startTime(match[3]),
-									});
-							}
-							resume(Effect.succeed(result));
-						},
-					);
-				} catch {
-					resume(Effect.succeed(undefined));
-					return;
-				}
-				return Effect.sync(() => {
-					child.kill();
-				});
-			}),
+						["-ww", "-o", "pid=,command=", "-p", pids.join(",")],
+						5000,
+						"partial",
+					),
+					listed(
+						"ps",
+						// The environment flag: -E on macOS, the BSD-style e on procps (which rejects -E).
+						[
+							...(process.platform === "darwin" ? ["-wwE"] : ["-ww", "e"]),
+							"-o",
+							"pid=,command=",
+							"-p",
+							pids.join(","),
+						],
+						5000,
+						"partial",
+					),
+					// Linux's lsof prints the fd field only when asked for it.
+					listed(
+						"lsof",
+						[
+							"-nP",
+							"-w",
+							"-a",
+							"-d",
+							"cwd,1",
+							"-p",
+							pids.join(","),
+							"-F",
+							"fn",
+						],
+						5000,
+						"partial",
+					),
+				],
+				{ concurrency: "unbounded" },
+			).pipe(
+				Effect.map(([plain, withEnvironment, files]) =>
+					psDetails(plain, withEnvironment, files),
+				),
+			),
 		signal: (target, signal) => {
 			process.kill(target, signal);
 		},
@@ -316,9 +628,8 @@ export function makePsProcessAdapter(): ProcessAdapter {
 	};
 }
 
-export function makeDarwinProcessAdapter(): ProcessAdapter & {
-	selfCheck(): void;
-} {
+/** libSystem's process calls through node:ffi; throws where node:ffi is missing or disabled. */
+function libSystem() {
 	// Node emits this synchronously while loading the builtin. Restore the hook
 	// immediately so no other warning or later emitter is affected.
 	const emitWarning = process.emitWarning;
@@ -343,22 +654,163 @@ export function makeDarwinProcessAdapter(): ProcessAdapter & {
 				? "FFI disabled by --no-experimental-ffi"
 				: "node:ffi missing or disabled",
 		);
-	const { functions } = ffi.dlopen("/usr/lib/libSystem.B.dylib", {
-		sysctl: {
-			arguments: [
-				"pointer",
-				"uint32",
-				"pointer",
-				"pointer",
-				"pointer",
-				"uint64",
-			],
-			return: "int32",
-		},
-		localtime_r: { arguments: ["pointer", "pointer"], return: "pointer" },
-		getpgid: { arguments: ["int32"], return: "int32" },
-		__error: { arguments: [], return: "pointer" },
-	});
+	return {
+		binding: ffi,
+		functions: ffi.dlopen("/usr/lib/libSystem.B.dylib", {
+			sysctl: {
+				arguments: [
+					"pointer",
+					"uint32",
+					"pointer",
+					"pointer",
+					"pointer",
+					"uint64",
+				],
+				return: "int32",
+			},
+			localtime_r: { arguments: ["pointer", "pointer"], return: "pointer" },
+			getpgid: { arguments: ["int32"], return: "int32" },
+			__error: { arguments: [], return: "pointer" },
+			proc_listpids: {
+				arguments: ["uint32", "uint32", "pointer", "int32"],
+				return: "int32",
+			},
+			proc_pidinfo: {
+				arguments: ["int32", "int32", "uint64", "pointer", "int32"],
+				return: "int32",
+			},
+			proc_pidfdinfo: {
+				arguments: ["int32", "int32", "int32", "pointer", "int32"],
+				return: "int32",
+			},
+		}).functions,
+	};
+}
+
+/**
+ * Calls `read` until what it reports fits its buffer, doubling the buffer: a list that fills it
+ * may have been cut short. Returns the buffer and the byte count it reported.
+ */
+function untilFits(
+	read: (buffer: Buffer) => number,
+	initial: Buffer,
+): [Buffer, number] {
+	let buffer = initial;
+	let bytes = read(buffer);
+	while (bytes >= buffer.length) {
+		buffer = Buffer.alloc(buffer.length * 2);
+		bytes = read(buffer);
+	}
+	return [buffer, bytes];
+}
+
+/** A socket_fdinfo's address when it is a listening TCP socket. */
+function tcpListener(socket: Buffer): Listener | undefined {
+	// SOCKINFO_TCP, TSI_S_LISTEN
+	if (socket.readInt32LE(256) !== 2 || socket.readInt32LE(344) !== 1)
+		return undefined;
+	// in_sockinfo: the local port in network order, the address IPv6 when INI_IPV6.
+	return {
+		port: socket.readUInt16BE(268),
+		host: hostOf(
+			socket.readUInt8(288) & 2
+				? socket.subarray(312, 328)
+				: socket.subarray(324, 328),
+		),
+	};
+}
+
+/** This user's listening TCP sockets: each of its processes' socket fds, read through libproc. */
+function darwinListening(
+	lib: ReturnType<typeof libSystem>["functions"],
+): Map<number, Listener[]> {
+	const [pids, bytes] = untilFits(
+		(buffer) => lib.proc_listpids(4, ownUid, buffer, buffer.length), // PROC_UID_ONLY
+		Buffer.alloc(4 * 4096),
+	);
+	if (bytes < 0) throw new Error("proc_listpids failed");
+	let fds: Buffer = Buffer.alloc(8 * 256);
+	const socket = Buffer.alloc(792); // socket_fdinfo
+	const result = new Map<number, Listener[]>();
+	for (let at = 0; at + 4 <= bytes; at += 4) {
+		const pid = pids.readInt32LE(at);
+		// PROC_PIDLISTFDS; a process gone since the listing has none.
+		let length: number;
+		[fds, length] = untilFits(
+			(buffer) => lib.proc_pidinfo(pid, 1, 0n, buffer, buffer.length),
+			fds,
+		);
+		for (let fd = 0; fd + 8 <= length; fd += 8) {
+			// PROX_FDTYPE_SOCKET, then PROC_PIDFDSOCKETINFO.
+			const listener =
+				fds.readUInt32LE(fd + 4) === 2 &&
+				lib.proc_pidfdinfo(
+					pid,
+					fds.readInt32LE(fd),
+					3,
+					socket,
+					socket.length,
+				) === socket.length
+					? tcpListener(socket)
+					: undefined;
+			if (listener) result.set(pid, [...(result.get(pid) ?? []), listener]);
+		}
+	}
+	return result;
+}
+
+/** The path a libproc call writes at `offset` of its `size`-byte struct; "" when the call fails. */
+function libprocPath(
+	read: (buffer: Buffer) => number,
+	size: number,
+	offset: number,
+): string {
+	const buffer = Buffer.alloc(size);
+	if (read(buffer) !== size) return "";
+	const end = buffer.indexOf(0, offset);
+	return buffer.toString("utf8", offset, end < 0 ? size : end);
+}
+
+/** Each pid's details through libproc and its KERN_PROCARGS2 reader. */
+function darwinDetails(
+	lib: ReturnType<typeof libSystem>["functions"],
+	procargs: (
+		pid: number,
+	) => { readonly args: string[]; readonly environment: string[] } | undefined,
+	pids: readonly number[],
+): Map<number, Details> {
+	const result = new Map<number, Details>();
+	for (const pid of pids) {
+		try {
+			const args = procargs(pid);
+			if (!args) continue;
+			// PROC_PIDVNODEPATHINFO (proc_vnodepathinfo): the cwd's path;
+			// PROC_PIDFDVNODEPATHINFO (vnode_fdinfowithpath): fd 1's.
+			const cwd = libprocPath(
+				(buffer) => lib.proc_pidinfo(pid, 9, 0n, buffer, buffer.length),
+				2352,
+				152,
+			);
+			const stdout = libprocPath(
+				(buffer) => lib.proc_pidfdinfo(pid, 1, 2, buffer, buffer.length),
+				1200,
+				176,
+			);
+			result.set(
+				pid,
+				detailsOf(args.args.join(" "), args.environment, cwd, stdout),
+			);
+		} catch {
+			// Another user's process, or gone since it was named.
+		}
+	}
+	return result;
+}
+
+export function makeDarwinProcessAdapter(): ProcessAdapter & {
+	selfCheck(): void;
+} {
+	const { binding, functions } = libSystem();
 	const mib = Buffer.alloc(16);
 	const size = Buffer.alloc(8);
 	const argMax = Buffer.alloc(4);
@@ -375,26 +827,26 @@ export function makeDarwinProcessAdapter(): ProcessAdapter & {
 	const buffers = {
 		info: Buffer.alloc(648),
 		group: Buffer.alloc(648 * 16),
+		all: Buffer.alloc(648 * 1024),
 		argv: Buffer.alloc(argvCapacity),
 	};
 	const tm = Buffer.alloc(56);
-	const binding = ffi;
-	function query(pid: number, kind: "info" | "group" | "argv"): Buffer {
-		mib.writeInt32LE(1, 0); // CTL_KERN
-		mib.writeInt32LE(kind === "argv" ? 49 : 14, 4); // KERN_PROCARGS2 / KERN_PROC
-		mib.writeInt32LE(kind === "argv" ? pid : kind === "group" ? 2 : 1, 8); // KERN_PROC_PGRP / KERN_PROC_PID
-		mib.writeInt32LE(pid, 12);
+	function query(pid: number, kind: "info" | "group" | "all" | "argv"): Buffer {
+		// CTL_KERN, then KERN_PROCARGS2 and the pid, or KERN_PROC and KERN_PROC_PID,
+		// KERN_PROC_PGRP or KERN_PROC_ALL with its argument.
+		const name = [
+			1,
+			...(kind === "argv"
+				? [49, pid]
+				: [14, ...{ info: [1, pid], group: [2, pid], all: [0] }[kind]]),
+		];
+		name.forEach((level, at) => {
+			mib.writeInt32LE(level, 4 * at);
+		});
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const buffer = buffers[kind];
 			size.writeBigUInt64LE(BigInt(buffer.length));
-			const rc = functions.sysctl(
-				mib,
-				kind === "argv" ? 3 : 4,
-				buffer,
-				size,
-				null,
-				0n,
-			);
+			const rc = functions.sysctl(mib, name.length, buffer, size, null, 0n);
 			const length = Number(size.readBigUInt64LE());
 			if (rc === 0 && length <= buffer.length)
 				return buffer.subarray(0, length);
@@ -404,13 +856,14 @@ export function makeDarwinProcessAdapter(): ProcessAdapter & {
 			if (rc !== -1 || errno !== 12)
 				throw new Error(`sysctl failed: errno ${errno}`);
 			const capacity = Math.max(buffer.length * 2, length);
-			if (capacity > 8 * 1024 * 1024)
+			// The whole table at kern.maxproc's ceiling of tens of thousands needs tens of MB.
+			if (capacity > (kind === "all" ? 64 : 8) * 1024 * 1024)
 				throw new Error("sysctl buffer limit exceeded");
 			buffers[kind] = Buffer.alloc(capacity);
 		}
 		throw new Error("sysctl buffer kept growing");
 	}
-	function observed(info: Buffer): Observed {
+	function observed(info: Buffer): Omit<Listed, "ppid"> {
 		const seconds = info.readBigInt64LE();
 		const micros = info.readInt32LE(8);
 		if (!functions.localtime_r(info.subarray(0, 8), tm))
@@ -444,6 +897,28 @@ export function makeDarwinProcessAdapter(): ProcessAdapter & {
 			),
 			startKey: `d:${seconds}.${micros}`,
 		};
+	}
+	/**
+	 * KERN_PROCARGS2: argc, the exec path and its padding, argv, then the environment up to an
+	 * empty string (the "apple" strings after it are not environment).
+	 */
+	function procargs(pid: number) {
+		const bytes = query(pid, "argv");
+		if (bytes.length < 4) return undefined;
+		const argc = bytes.readInt32LE();
+		let offset = bytes.indexOf(0, 4);
+		if (offset < 0 || argc <= 0) return undefined;
+		while (offset < bytes.length && bytes[offset] === 0) offset++;
+		const strings: string[] = [];
+		while (offset < bytes.length) {
+			const end = bytes.indexOf(0, offset);
+			if (end < 0 || (end === offset && strings.length >= argc)) break;
+			strings.push(bytes.toString("utf8", offset, end));
+			offset = end + 1;
+		}
+		return strings.length < argc
+			? undefined
+			: { args: strings.slice(0, argc), environment: strings.slice(argc) };
 	}
 
 	return {
@@ -499,23 +974,194 @@ export function makeDarwinProcessAdapter(): ProcessAdapter & {
 			}
 			return result;
 		},
-		argv(pid) {
-			const bytes = query(pid, "argv");
-			if (bytes.length < 4) return undefined;
-			const argc = bytes.readInt32LE();
-			let offset = bytes.indexOf(0, 4);
-			if (offset < 0 || argc <= 0) return undefined;
-			while (offset < bytes.length && bytes[offset] === 0) offset++;
-			const args: string[] = [];
-			for (let i = 0; i < argc; i++) {
-				const end = bytes.indexOf(0, offset);
-				if (end < 0) return undefined;
-				args.push(bytes.toString("utf8", offset, end));
-				offset = end + 1;
-			}
-			return args;
-		},
+		argv: (pid) => procargs(pid)?.args,
+		list: () =>
+			Effect.try({
+				try: () => {
+					const bytes = query(0, "all");
+					if (bytes.length % 648 !== 0)
+						throw new Error("unexpected kinfo_proc");
+					const result = new Map<number, Listed>();
+					for (let offset = 0; offset < bytes.length; offset += 648) {
+						const info = bytes.subarray(offset, offset + 648);
+						result.set(info.readInt32LE(40), {
+							...observed(info),
+							ppid: info.readInt32LE(560),
+						});
+					}
+					return result;
+				},
+				catch: (cause) =>
+					new ProcessTableError({ reason: "sysctl KERN_PROC_ALL", cause }),
+			}),
+		listening: () =>
+			Effect.try({
+				try: () => darwinListening(functions),
+				catch: (cause) =>
+					new ProcessTableError({ reason: "libproc listening sockets", cause }),
+			}),
+		details: (pids) =>
+			Effect.sync(() => darwinDetails(functions, procargs, pids)),
 	};
+}
+
+function failedWith(error: unknown, ...codes: readonly string[]): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		codes.includes(String(error.code))
+	);
+}
+
+/** A process's file, or undefined once it has exited or when it is another user's. */
+function visible<A>(read: Promise<A>): Promise<A | undefined> {
+	return read.catch((error: unknown) =>
+		failedWith(error, "ENOENT", "ESRCH", "EACCES")
+			? undefined
+			: Promise.reject(error),
+	);
+}
+
+async function procPids(proc: string): Promise<number[]> {
+	return (await readdir(proc))
+		.filter((entry) => /^\d+$/.test(entry))
+		.map(Number);
+}
+
+/** Each pid's stat, or how reading it failed: 32 files open at a time, yielding between them. */
+function procStats(proc: string) {
+	return Effect.gen(function* () {
+		const pids = yield* Effect.tryPromise(() => procPids(proc));
+		const result = new Map<number, string | { readonly error: unknown }>();
+		for (let offset = 0; offset < pids.length; offset += 32) {
+			const slice = yield* Effect.forEach(
+				pids.slice(offset, offset + 32),
+				(pid) =>
+					Effect.tryPromise(() => readFile(`${proc}/${pid}/stat`, "utf8")).pipe(
+						Effect.catch((error) => Effect.succeed({ error: error.cause })),
+						Effect.map((stat) => [pid, stat] as const),
+					),
+				{ concurrency: 16 },
+			);
+			for (const [pid, stat] of slice) result.set(pid, stat);
+			yield* Effect.yieldNow;
+		}
+		return result;
+	});
+}
+
+/**
+ * The stats as a listing. As ps lists: a process gone since the listing, or another user's hidden
+ * by hidepid, is left out; any other stat that cannot be read fails it.
+ */
+function procListing(
+	stats: ReadonlyMap<number, string | { readonly error: unknown }>,
+	observed: (
+		pid: number,
+		stat: string,
+	) =>
+		| { readonly ppid: number; readonly seen: Omit<Listed, "ppid"> }
+		| undefined,
+): Effect.Effect<Map<number, Listed>, ProcessTableError> {
+	const result = new Map<number, Listed>();
+	for (const [pid, stat] of stats) {
+		const read = typeof stat === "string" ? observed(pid, stat) : undefined;
+		if (read) result.set(pid, { ...read.seen, ppid: read.ppid });
+		else if (
+			typeof stat === "string" ||
+			!failedWith(stat.error, "ENOENT", "ESRCH", "EACCES")
+		)
+			return Effect.fail(
+				new ProcessTableError({
+					reason: `proc ${pid}/stat unreadable`,
+					cause: typeof stat === "string" ? stat : stat.error,
+				}),
+			);
+	}
+	return Effect.succeed(result);
+}
+
+/** net/tcp{,6} rows in state LISTEN (0A) owned by this user, by their fd link, `socket:[<inode>]`. */
+async function procSockets(proc: string): Promise<Map<string, Listener>> {
+	const tables = await Promise.all(
+		["tcp", "tcp6"].map(async (table) =>
+			procTcpListeners(
+				table,
+				await readFile(`${proc}/net/${table}`, "utf8").catch(
+					// A kernel without IPv6 has no tcp6.
+					(error: unknown) =>
+						table === "tcp6" && failedWith(error, "ENOENT")
+							? ""
+							: Promise.reject(error),
+				),
+			),
+		),
+	);
+	return new Map(tables.flat());
+}
+
+function procTcpListeners(table: string, text: string): [string, Listener][] {
+	return text
+		.split("\n")
+		.slice(1)
+		.filter((line) => line.trim())
+		.flatMap((line): [string, Listener][] => {
+			const [, address, port, state, uid, inode] =
+				/^\s*\d+:\s+([\dA-F]+):([\dA-F]{4})\s+[\dA-F]+:[\dA-F]{4}\s+([\dA-F]{2})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\d+\s+(\d+)\s/.exec(
+					line,
+				) ?? [];
+			if (!address || !port || !inode)
+				throw new ProcessTableError({
+					reason: `proc net/${table} line ${line}`,
+				});
+			if (state !== "0A" || Number(uid) !== ownUid) return [];
+			const listener = {
+				port: Number.parseInt(port, 16),
+				// The address in hex, each 32-bit word in host (little-endian) order.
+				host: hostOf(Buffer.from(address, "hex").swap32()),
+			};
+			return [[`socket:[${inode}]`, listener]];
+		});
+}
+
+/**
+ * This user's listening sockets by the processes whose fds name them. One process at a time: a
+ * table of thousands must not hold thousands of files open.
+ */
+async function procListening(proc: string): Promise<Map<number, Listener[]>> {
+	const sockets = await procSockets(proc);
+	const result = new Map<number, Listener[]>();
+	for (const pid of sockets.size ? await procPids(proc) : [])
+		for (const fd of (await visible(readdir(`${proc}/${pid}/fd`))) ?? []) {
+			const link = await visible(readlink(`${proc}/${pid}/fd/${fd}`));
+			const socket = sockets.get(link ?? "");
+			if (socket) result.set(pid, [...(result.get(pid) ?? []), socket]);
+		}
+	return result;
+}
+
+/** Each pid's details; a kernel thread or a zombie, which has no command line, is left out. */
+async function procDetails(
+	proc: string,
+	pids: readonly number[],
+): Promise<Map<number, Details>> {
+	const result = new Map<number, Details>();
+	for (const pid of pids) {
+		const at = `${proc}/${pid}`;
+		const cmdline = await visible(readFile(`${at}/cmdline`, "utf8"));
+		if (!cmdline) continue;
+		const environ = await visible(readFile(`${at}/environ`, "utf8"));
+		result.set(
+			pid,
+			detailsOf(
+				cmdline.replace(/\0+$/, "").replaceAll("\0", " "),
+				environ?.split("\0") ?? [],
+				await visible(readlink(`${at}/cwd`)),
+				await visible(readlink(`${at}/fd/1`)),
+			),
+		);
+	}
+	return result;
 }
 
 export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
@@ -533,7 +1179,10 @@ export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
 			throw new Error("proc btime is invalid");
 		return Number(value);
 	}
-	function observed(pid: number, stat: string, boot: number) {
+	// btime is derived from the clock and can shift a second between reads. Read once, so a
+	// process keeps one start time for as long as this adapter lives.
+	const boot = bootTime(readFileSync(`${proc}/stat`, "utf8"));
+	function observed(pid: number, stat: string) {
 		// comm may contain whitespace, newlines and ')', so only the last ')' ends it.
 		const end = stat.lastIndexOf(")");
 		if (end < 0 || !stat.startsWith(`${pid} (`)) return undefined;
@@ -577,22 +1226,15 @@ export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
 			seconds,
 		};
 	}
-	function readError(error: unknown): Observed {
-		return {
-			state:
-				error instanceof Error &&
-				"code" in error &&
-				(error.code === "ENOENT" || error.code === "ESRCH")
-					? "gone"
-					: "unknown",
-		};
-	}
+	const readError = (error: unknown): Observed => ({
+		state: failedWith(error, "ENOENT", "ESRCH") ? "gone" : "unknown",
+	});
+	const stats = procStats(proc);
 	return {
 		selfCheck() {
 			const own = observed(
 				process.pid,
 				readFileSync(`${proc}/${process.pid}/stat`, "utf8"),
-				bootTime(readFileSync(`${proc}/stat`, "utf8")),
 			);
 			if (
 				!own ||
@@ -609,48 +1251,29 @@ export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
 			)
 				throw new Error("proc self-check failed: incompatible stat or USER_HZ");
 		},
-		read(pids) {
-			// btime follows wall-clock corrections; only the boot-ID/tick key is stable.
-			const boot = bootTime(readFileSync(`${proc}/stat`, "utf8"));
-			return new Map<number, Observed>(
+		read: (pids) =>
+			new Map<number, Observed>(
 				pids.map((pid) => {
 					try {
 						return [
 							pid,
-							observed(pid, readFileSync(`${proc}/${pid}/stat`, "utf8"), boot)
+							observed(pid, readFileSync(`${proc}/${pid}/stat`, "utf8"))
 								?.seen ?? { state: "unknown" },
 						];
 					} catch (error) {
 						return [pid, readError(error)];
 					}
 				}),
-			);
-		},
+			),
 		group: (pgid) =>
-			Effect.gen(function* () {
-				const entries = yield* Effect.tryPromise(() => readdir(proc));
-				const boot = bootTime(
-					yield* Effect.tryPromise(() => readFile(`${proc}/stat`, "utf8")),
-				);
-				const pids = entries.filter((entry) => /^\d+$/.test(entry)).map(Number);
-				const result = new Map<number, Observed>();
-				for (let offset = 0; offset < pids.length; offset += 32) {
-					const slice = yield* Effect.forEach(
-						pids.slice(offset, offset + 32),
-						(pid) =>
-							Effect.tryPromise(() =>
-								readFile(`${proc}/${pid}/stat`, "utf8"),
-							).pipe(
-								Effect.map(
-									(stat): Observed =>
-										observed(pid, stat, boot)?.seen ?? { state: "unknown" },
-								),
-								Effect.catch((error) => Effect.succeed(readError(error.cause))),
-								Effect.map((seen) => ({ pid, seen })),
-							),
-						{ concurrency: 16 },
-					);
-					for (const { pid, seen } of slice) {
+			stats.pipe(
+				Effect.map((all) => {
+					const result = new Map<number, Observed>();
+					for (const [pid, stat] of all) {
+						const seen =
+							typeof stat === "string"
+								? (observed(pid, stat)?.seen ?? { state: "unknown" })
+								: readError(stat.error);
 						if (seen.state === "unknown") return undefined;
 						if (
 							(seen.state === "running" || seen.state === "zombie") &&
@@ -658,10 +1281,8 @@ export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
 						)
 							result.set(pid, seen);
 					}
-					yield* Effect.yieldNow;
-				}
-				return result;
-			}).pipe(
+					return result;
+				}),
 				Effect.catch(() => Effect.succeed(undefined)),
 				Effect.catchDefect(() => Effect.succeed(undefined)),
 			),
@@ -673,6 +1294,34 @@ export function makeLinuxProcessAdapter(proc = "/proc"): ProcessAdapter & {
 			if (!bytes.length || !bytes.endsWith("\0")) return undefined;
 			return bytes.slice(0, -1).split("\0");
 		},
+		list: () =>
+			stats.pipe(
+				Effect.mapError(
+					(error) =>
+						new ProcessTableError({
+							reason: "proc listing",
+							cause: error.cause,
+						}),
+				),
+				Effect.flatMap((all) => procListing(all, observed)),
+			),
+		listening: () =>
+			Effect.tryPromise({
+				try: () => procListening(proc),
+				catch: (cause) =>
+					cause instanceof ProcessTableError
+						? cause
+						: new ProcessTableError({
+								reason: "proc listening sockets",
+								cause,
+							}),
+			}),
+		details: (pids) =>
+			Effect.tryPromise({
+				try: () => procDetails(proc, pids),
+				catch: (cause) =>
+					new ProcessTableError({ reason: "proc details", cause }),
+			}),
 	};
 }
 
@@ -698,3 +1347,12 @@ export function makeProductionProcessTable(
 	}
 	return makeProcessTable(makePsProcessAdapter());
 }
+
+/**
+ * The host's process table for code that reads processes and ports outside a runner: built on
+ * first use, so importing it loads no FFI. Tests provide a table over a memory adapter.
+ */
+export class HostProcessTable extends Context.Reference<ProcessTable>(
+	"HostProcessTable",
+	{ defaultValue: () => makeProductionProcessTable() },
+) {}

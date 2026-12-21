@@ -33,7 +33,6 @@ import {
 	liveServerOn,
 	SessionActivityTag,
 } from "../Services/session-activity.js";
-import { Subprocess } from "../Services/subprocess.js";
 import { serveRoots, TailscaleCliTag } from "./tailscale-serve-layer.js";
 
 const PAGE = (title: string, text: string) =>
@@ -61,7 +60,6 @@ export const makePreviewGateLive = (configDir: string) =>
 			const activity = yield* SessionActivityTag;
 			const auth = yield* AuthManagerTag;
 			const cli = yield* TailscaleCliTag;
-			const subprocess = yield* Subprocess;
 			// A server that just left Servers keeps its gate a while, showing "Server stopped".
 			const lingerMs = yield* Config.Int("CONDUIT_PREVIEW_GATE_LINGER_MS").pipe(
 				Config.withDefault(60_000),
@@ -104,9 +102,7 @@ export const makePreviewGateLive = (configDir: string) =>
 						const live =
 							sessionId === undefined
 								? undefined
-								: yield* liveServerOn(activity, sessionId, port).pipe(
-										Effect.provideService(Subprocess, subprocess),
-									);
+								: yield* liveServerOn(activity, sessionId, port);
 						return live === undefined
 							? ({ status: 503, page: STOPPED } as const)
 							: { host: live.host };

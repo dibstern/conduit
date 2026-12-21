@@ -3,9 +3,12 @@ import childProcess, { execFileSync, spawn } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { once } from "node:events";
 import {
+	closeSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -77,6 +80,7 @@ const median = (values: readonly number[]) => {
 	);
 };
 const signalCases: unknown[] = [];
+const listenerCases: unknown[] = [];
 let identifyCalls = 0;
 const identify = table.identify.bind(table);
 table.identify = (pids) => {
@@ -216,6 +220,7 @@ assert.equal(
 );
 assert.equal(sameProcess({ pid: 10, ...start }, undefined), "unknown");
 const unreadable = makeProcessTable({
+	...makeMemoryProcessAdapter({ processes: new Map() }),
 	read: () => {
 		throw new Error("EPERM");
 	},
@@ -480,6 +485,68 @@ try {
 		Array(4).fill({ state: "unknown" }),
 	);
 	assert.equal(table.argv(-1), undefined);
+	// A real listener: each adapter reports its sockets, its details and its parent.
+	const dir = realpathSync(
+		mkdtempSync(join(tmpdir(), "process-table-listener-")),
+	);
+	const log = openSync(join(dir, "out.log"), "w");
+	const listener = spawn(
+		process.execPath,
+		[
+			"-e",
+			`const net = require("node:net"); const v4 = net.createServer().listen(0, "127.0.0.1", () => { const v6 = net.createServer().listen(0, "::", () => process.stderr.write(JSON.stringify([v4.address().port, v6.address().port]) + "\\n")); });`,
+		],
+		{
+			cwd: dir,
+			env: { ...process.env, CONDUIT_SESSION_ID: "contract" },
+			stdio: ["ignore", log, "pipe"],
+		},
+	);
+	closeSync(log);
+	try {
+		assert.ok(listener.stderr);
+		const [ports] = await once(listener.stderr, "data");
+		const [v4, v6] = JSON.parse(String(ports));
+		const pid = listener.pid;
+		assert.ok(pid);
+		for (const [name, subject] of [
+			["production", table],
+			["ps", ps],
+		] as const) {
+			// Without FFI the production table is the ps fallback; check it once.
+			if (name === "production" && !native) continue;
+			measuring = name === "production";
+			const sockets = (await Effect.runPromise(subject.listening())).get(pid);
+			const details = (await Effect.runPromise(subject.details([pid]))).get(
+				pid,
+			);
+			const listed = (await Effect.runPromise(subject.list())).get(pid);
+			measuring = false;
+			assert.deepEqual(
+				[...(sockets ?? [])].sort((a, b) => a.port - b.port),
+				[
+					{ port: v4, host: "127.0.0.1" },
+					{ port: v6, host: "::1" },
+				].sort((a, b) => a.port - b.port),
+				name,
+			);
+			assert.equal(details?.environment.get("CONDUIT_SESSION_ID"), "contract");
+			assert.equal(details?.cwd, dir, name);
+			assert.equal(details?.stdout, join(dir, "out.log"), name);
+			assert.match(details?.command ?? "", /createServer/, name);
+			assert.equal(listed?.state, "running", name);
+			assert.equal(listed?.ppid, process.pid, name);
+			listenerCases.push({
+				name,
+				sockets,
+				cwd: details?.cwd,
+				ppid: listed?.ppid,
+			});
+		}
+	} finally {
+		listener.kill("SIGKILL");
+		rmSync(dir, { recursive: true, force: true });
+	}
 	if (native) {
 		assert.ok(
 			worstIdentifyCpuMs < maxNativeCpuMs,
@@ -540,6 +607,7 @@ console.log(
 			native && process.platform === "darwin" ? worstGroupCpuMs : undefined,
 		worstObserveMs,
 		signalCases,
+		listenerCases,
 		identifyCalls,
 		psCalls,
 		roundingSamples,

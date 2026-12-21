@@ -31,19 +31,7 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 		harness.disableIdlePolicies();
 		const metricsDir = join(harness.root, "boot-budget");
 		mkdirSync(metricsDir);
-		// Keep dev-server discovery outside the runner process-table budget.
-		const procRoot = join(metricsDir, "port-watcher-proc");
-		mkdirSync(join(procRoot, "net"), { recursive: true });
-		writeFileSync(join(procRoot, "stat"), "btime 0\n");
-		for (const table of ["tcp", "tcp6"])
-			writeFileSync(
-				join(procRoot, "net", table),
-				"sl local_address rem_address st\n",
-			);
-		const serviceEnvironment = {
-			CONDUIT_PORT_WATCH_PROC_ROOT: procRoot,
-			CONDUIT_SLOW_RPC_MS: "100",
-		};
+		const serviceEnvironment = { CONDUIT_SLOW_RPC_MS: "100" };
 		const bin = join(metricsDir, "bin");
 		mkdirSync(bin);
 		const psLog = join(metricsDir, "ps.jsonl");

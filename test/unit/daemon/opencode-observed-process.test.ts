@@ -9,7 +9,7 @@
 // How noticing a gone external OpenCode could fail (conduit-test-819ve.24):
 // 7. a running listener, or one nobody observes, is reported gone, or a gone one is not; or it is
 //    reported under another label than the one its work was recorded under.
-import { ConfigProvider, Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import type { ObservedOpenCodeProcess } from "../../../src/lib/contracts/managed-opencode.js";
 import {
@@ -21,11 +21,13 @@ import {
 	processLabel,
 	relabelOnConnect,
 } from "../../../src/lib/domain/daemon/Layers/opencode-observed-process.js";
-import {
-	makeSubprocess,
-	Subprocess,
-} from "../../../src/lib/domain/daemon/Services/subprocess.js";
 import { openCodePromptProcessId } from "../../../src/lib/provider/opencode-process-identity.js";
+import {
+	HostProcessTable,
+	makeMemoryProcessAdapter,
+	makeProcessTable,
+	ProcessStart,
+} from "../../../src/lib/provider/runner/process-table.js";
 
 const url = "http://127.0.0.1:4096";
 const listener = { pid: 41, startedAt: 1_000 };
@@ -105,39 +107,32 @@ describe("goneLabel", () => {
 		const [day, month, date, year, time] = new Date(ms).toString().split(" ");
 		return `${day} ${month} ${date} ${time} ${year}`;
 	};
-	// ps, as the port watcher runs it: the listener's row while it runs, nothing once it is gone.
+	// The host's process table: the listener while it runs, nothing once it is gone.
 	const gone = (
 		endpoint: Parameters<typeof goneLabel>[1],
 		observing = true,
 		running = listener,
 	) => {
-		const asked: string[] = [];
+		const adapter = makeMemoryProcessAdapter({
+			processes: new Map([
+				[
+					running.pid,
+					{
+						state: "running",
+						pgid: running.pid,
+						...Schema.decodeUnknownSync(ProcessStart)({
+							startTime: lstart(running.startedAt),
+						}),
+					},
+				],
+			]),
+		});
 		const label = Effect.runSync(
 			goneLabel("external", endpoint, observing).pipe(
-				Effect.provideService(Subprocess, {
-					...makeSubprocess(),
-					run: (_, args) =>
-						Effect.sync(() => {
-							asked.push(args.join(" "));
-							return {
-								stdout: args.includes(String(running.pid))
-									? `${running.pid} 1 ${running.pid} S ${lstart(running.startedAt)} opencode serve\n`
-									: "",
-								stderr: "",
-								exitCode: args.includes(String(running.pid)) ? 0 : 1,
-							};
-						}),
-				}),
-				Effect.provide(
-					ConfigProvider.layer(
-						ConfigProvider.fromUnknown({
-							CONDUIT_PORT_WATCH_PROC_ROOT: "lsof",
-						}),
-					),
-				),
+				Effect.provideService(HostProcessTable, makeProcessTable(adapter)),
 			),
 		);
-		return { label, asked: asked.length };
+		return { label, asked: adapter.calls.reads.length };
 	};
 
 	it("names a gone listener by the label its work was recorded under", () => {

@@ -11,8 +11,7 @@
  * One per daemon (CONTRACT.md 2976), over the shared store: it serves the sessions of registered
  * projects, so a removed project's servers are neither recorded nor killed (82tn.14).
  */
-import { readdir, readFile, readlink } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import {
 	Clock,
 	Config,
@@ -33,7 +32,10 @@ import type {
 	ServerKey,
 	TaskKey,
 } from "../../../provider/run-ledger/run-ledger-model.js";
-import { Subprocess } from "../../daemon/Services/subprocess.js";
+import {
+	HostProcessTable,
+	ProcessTableError,
+} from "../../../provider/runner/process-table.js";
 
 class PortScanError extends Data.TaggedError("PortScanError")<{
 	readonly reason: string;
@@ -83,177 +85,19 @@ export class PortWatcher extends Context.Service<
 const keyOf = (key: ServerKey) => `${key.pid}:${key.startedAt}:${key.port}`;
 // 8.7 markers: Claude's carries the Conduit id; Codex's thread id and OpenCode's session id (stamped
 // by the managed plugin's shell.env hook, beside the instance's own id) resolve through the binding.
-const MARKER =
-	/(?:^|\s)(CONDUIT_SESSION_ID|CODEX_THREAD_ID|CONDUIT_OPENCODE_SESSION_ID|CONDUIT_OPENCODE_INSTANCE_ID)=(\S+)/g;
 const AGENT_MARKERS = [
 	"CONDUIT_SESSION_ID",
 	"CODEX_THREAD_ID",
 	"CONDUIT_OPENCODE_SESSION_ID",
 ] as const;
-const PS_ROW =
-	/^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.*)$/;
-
-const PS_TREE =
-	/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.*)$/;
-
-/**
- * Linux scans /proc (proc(5)); other hosts run lsof and ps. "lsof" selects lsof and ps (read as "",
- * since Config takes an empty value as unset); tests point it at a fixture tree.
- */
-const procRoot = Config.String("CONDUIT_PORT_WATCH_PROC_ROOT").pipe(
-	Config.withDefault(process.platform === "linux" ? "/proc" : "lsof"),
-	Config.map((root) => (root === "lsof" ? "" : root)),
-);
-/** /proc start times count USER_HZ ticks, 100 a second on every architecture (proc(5)). */
-const USER_HZ = 100;
-// Each root's boot time, read once: btime is derived from the clock and can shift a second
-// between reads, which would give a running process a new ServerKey.
-const bootTimes = new Map<string, number>();
-const isPid = (name: string) => /^\d+$/.test(name);
-/** A process's file, or undefined once it has exited or cannot be read (another user's). */
-const procFile = <A>(read: Promise<A>) =>
-	read.catch((error: NodeJS.ErrnoException) =>
-		error.code === "ENOENT" || error.code === "ESRCH" || error.code === "EACCES"
-			? undefined
-			: Promise.reject(error),
-	);
-const readProc = <A>(what: string, read: () => Promise<A>) =>
-	Effect.tryPromise({
-		try: read,
-		catch: (cause) =>
-			cause instanceof PortScanError
-				? cause
-				: new PortScanError({ reason: `/proc ${what}`, cause }),
-	});
-
-/**
- * The process table from /proc: `stat` for the parent, group, state and start time (whole seconds,
- * as ps's lstart), `cmdline` for the command. A process gone mid-read is left out.
- */
-const procTable = (root: string) =>
-	readProc("process table", async () => {
-		const boot =
-			bootTimes.get(root) ??
-			Number(
-				/^btime (\d+)$/m.exec(await readFile(join(root, "stat"), "utf8"))?.[1],
-			);
-		if (!Number.isInteger(boot))
-			throw new PortScanError({ reason: "/proc stat has no btime" });
-		bootTimes.set(root, boot);
-		const procs = new Map<
-			number,
-			{
-				ppid: number;
-				pgid: number;
-				zombie: boolean;
-				startedAt: number;
-				command: string;
-			}
-		>();
-		// One process at a time: a table of thousands must not hold thousands of files open.
-		for (const name of (await readdir(root)).filter(isPid)) {
-			const stat = await procFile(readFile(join(root, name, "stat"), "utf8"));
-			const cmdline = await procFile(
-				readFile(join(root, name, "cmdline"), "utf8"),
-			);
-			if (stat === undefined) continue;
-			// The command name sits in parentheses and may hold either; fields resume after the last.
-			const close = stat.lastIndexOf(")");
-			const fields = stat.slice(close + 2).split(" ");
-			const ticks = Number(fields[19]);
-			if (close < 0 || !Number.isInteger(ticks))
-				throw new PortScanError({ reason: `/proc ${name}/stat malformed` });
-			procs.set(Number(name), {
-				ppid: Number(fields[1]),
-				pgid: Number(fields[2]),
-				zombie: fields[0] === "Z",
-				startedAt: (boot + Math.floor(ticks / USER_HZ)) * 1000,
-				// A kernel thread or zombie has no cmdline; ps shows its name.
-				command:
-					cmdline?.replace(/\0+$/, "").replaceAll("\0", " ") ||
-					stat.slice(stat.indexOf("(") + 1, close),
-			});
-		}
-		return procs;
-	});
-
-/**
- * A /proc net/tcp{,6} local address (hex, each 32-bit word little-endian) as the address to
- * connect to: a wildcard listener is reached on loopback, an IPv4-mapped one as IPv4.
- */
-const procHost = (hex: string) => {
-	const bytes = (hex.match(/.{8}/g) ?? []).flatMap((word) =>
-		(word.match(/../g) ?? [])
-			.reverse()
-			.map((byte) => Number.parseInt(byte, 16)),
-	);
-	const ipv4 = (four: number[]) =>
-		four.every((byte) => byte === 0) ? "127.0.0.1" : four.join(".");
-	if (bytes.length === 4) return ipv4(bytes);
-	if (
-		bytes.slice(0, 10).every((byte) => byte === 0) &&
-		bytes[10] === 0xff &&
-		bytes[11] === 0xff
-	)
-		return ipv4(bytes.slice(12));
-	if (bytes.every((byte) => byte === 0)) return "::1";
-	return Array.from({ length: 8 }, (_, i) =>
-		(((bytes[2 * i] ?? 0) << 8) | (bytes[2 * i + 1] ?? 0)).toString(16),
-	).join(":");
-};
-
-/**
- * The user's listening TCP sockets (port, and the address that reaches it) by pid, from /proc: `net/tcp` and `net/tcp6` rows in state LISTEN
- * (0A) owned by `uid`, matched to the processes whose fds name the socket's inode. A socket no
- * readable process holds is left out, as lsof leaves out what it cannot see.
- */
-const procListening = (root: string, uid: number) =>
-	readProc("listening sockets", async () => {
-		const ports = new Map<string, { port: number; host: string }>();
-		for (const table of ["tcp", "tcp6"]) {
-			const text = await readFile(join(root, "net", table), "utf8").catch(
-				// A kernel without IPv6 has no tcp6.
-				(error: NodeJS.ErrnoException) =>
-					table === "tcp6" && error.code === "ENOENT"
-						? ""
-						: Promise.reject(error),
-			);
-			for (const line of text.split("\n").slice(1)) {
-				if (line.trim() === "") continue;
-				const row =
-					/^\s*\d+:\s+([\dA-F]+):([\dA-F]{4})\s+[\dA-F]+:[\dA-F]{4}\s+([\dA-F]{2})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\d+\s+(\d+)\s/.exec(
-						line,
-					);
-				if (!row)
-					throw new PortScanError({
-						reason: `/proc net/${table} line ${line}`,
-					});
-				if (row[3] === "0A" && Number(row[4]) === uid)
-					ports.set(row[5] ?? "", {
-						port: Number.parseInt(row[2] ?? "", 16),
-						host: procHost(row[1] ?? ""),
-					});
-			}
-		}
-		const byPid = new Map<number, { port: number; host: string }[]>();
-		if (ports.size === 0) return byPid;
-		for (const name of (await readdir(root)).filter(isPid))
-			for (const fd of (await procFile(readdir(join(root, name, "fd")))) ??
-				[]) {
-				const link = await procFile(readlink(join(root, name, "fd", fd)));
-				const socket = ports.get(
-					/^socket:\[(\d+)\]$/.exec(link ?? "")?.[1] ?? "",
-				);
-				if (socket !== undefined)
-					byPid.set(Number(name), [...(byPid.get(Number(name)) ?? []), socket]);
-			}
-		return byPid;
-	});
 
 export class ServerStopError extends Data.TaggedError("ServerStopError")<{
 	readonly message: string;
 	readonly cause?: unknown;
 }> {}
+
+const stopFailed = (error: ProcessTableError) =>
+	new ServerStopError({ message: error.reason, cause: error.cause });
 
 /**
  * The one kill routine (8.7 Stop) for Stop and ended sessions: the server's process group, unless
@@ -264,57 +108,31 @@ export class ServerStopError extends Data.TaggedError("ServerStopError")<{
  */
 export const killServer = (server: ServerKey) =>
 	Effect.gen(function* () {
-		const subprocess = yield* Subprocess;
-		const root = yield* procRoot;
-		// The process table while the key's pid still runs with its start time, else undefined.
-		const running = Effect.gen(function* () {
-			const procs = new Map<
-				number,
-				{ ppid: number; pgid: number; startedAt: number; command: string }
-			>();
-			if (root !== "") {
-				for (const [pid, proc] of yield* procTable(root).pipe(
-					Effect.mapError(
-						(error) =>
-							new ServerStopError({
-								message: error.reason,
-								cause: error.cause,
-							}),
-					),
-				))
-					if (!proc.zombie) procs.set(pid, proc);
-			} else {
-				const { stdout } = yield* subprocess.run(
-					"ps",
-					["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="],
-					{
-						timeoutMs: 5000,
-						maxBuffer: 16 * 1024 * 1024,
-						env: { ...process.env, LC_ALL: "C" },
-					},
+		const table = yield* HostProcessTable;
+		// The running processes while the key's pid still runs with its start time, else undefined.
+		// An exited child its parent has not reaped yet is not running.
+		const running = Effect.map(
+			Effect.mapError(table.list(), stopFailed),
+			(listed) => {
+				const procs = new Map(
+					[...listed].filter(([, proc]) => proc.state === "running"),
 				);
-				for (const line of stdout.split("\n")) {
-					const row = PS_TREE.exec(line);
-					// An exited child its parent has not reaped yet is not running.
-					if (row && !row[4]?.startsWith("Z"))
-						procs.set(Number(row[1]), {
-							ppid: Number(row[2]),
-							pgid: Number(row[3]),
-							startedAt: Date.parse(row[5] ?? ""),
-							command: row[6] ?? "",
-						});
-				}
-			}
-			return procs.get(server.pid)?.startedAt === server.startedAt
-				? procs
-				: undefined;
-		});
+				const proc = procs.get(server.pid);
+				return proc && Date.parse(proc.startTime) === server.startedAt
+					? procs
+					: undefined;
+			},
+		);
 		const signal = (name: NodeJS.Signals) =>
 			Effect.gen(function* () {
 				const procs = yield* running;
 				const pgid = procs?.get(server.pid)?.pgid;
 				if (procs === undefined || pgid === undefined) return false;
-				const leader = procs.get(pgid)?.command;
+				const leader = procs.has(pgid)
+					? (yield* Effect.mapError(table.details([pgid]), stopFailed)).get(
+							pgid,
+						)?.command
+					: undefined;
 				const ownGroup =
 					leader !== undefined &&
 					!/^-?(?:a|ba|c|da|k|tc|z)?sh$|^fish$/.test(
@@ -361,84 +179,28 @@ export const killServer = (server: ServerKey) =>
  */
 export const listenerOn = (port: number) =>
 	Effect.gen(function* () {
-		const subprocess = yield* Subprocess;
-		const root = yield* procRoot;
-		const uid = process.getuid?.() ?? 0;
-		const started = new Map<number, number>();
+		const table = yield* HostProcessTable;
 		// The address each pid listens on, so the gate reaches the listener it checked.
 		const hosts = new Map<number, string>();
-		if (root !== "") {
-			const procs = yield* procTable(root);
-			for (const [pid, sockets] of yield* procListening(root, uid)) {
-				const startedAt = procs.get(pid)?.startedAt;
-				const socket = sockets.find((socket) => socket.port === port);
-				if (socket !== undefined && startedAt !== undefined) {
-					started.set(pid, startedAt);
-					hosts.set(pid, socket.host);
-				}
-			}
-		} else {
-			const options = {
-				timeoutMs: 5000,
-				maxBuffer: 1024 * 1024,
-				env: { ...process.env, LC_ALL: "C" },
-			};
-			// lsof exits 1 with no output when nothing listens.
-			const listening = yield* subprocess
-				.run(
-					"lsof",
-					[
-						"-nP",
-						"-w",
-						"-a",
-						`-iTCP:${port}`,
-						"-sTCP:LISTEN",
-						"-u",
-						String(uid),
-						"-F",
-						"ptn",
-					],
-					options,
-				)
-				.pipe(Effect.flatMap(scanned("lsof")));
-			let pid = 0;
-			let type = "";
-			for (const line of listening.split("\n")) {
-				if (line[0] === "p") pid = Number(line.slice(1));
-				else if (line[0] === "t") type = line.slice(1);
-				else if (line[0] === "n" && !hosts.has(pid)) {
-					// n<host>:<port>, the host `*` (wildcard) or bracketed IPv6.
-					const host = line
-						.slice(1, line.lastIndexOf(":"))
-						.replace(/^\[|\]$/g, "");
-					hosts.set(
-						pid,
-						host !== "*" ? host : type === "IPv6" ? "::1" : "127.0.0.1",
-					);
-				}
-			}
-			if (hosts.size === 0) return undefined;
-			// ps exits 1 when a listed pid is gone, which no longer listens.
-			const stdout = yield* subprocess
-				.run(
-					"ps",
-					[
-						"-ww",
-						"-p",
-						[...hosts.keys()].join(","),
-						"-o",
-						"pid=,ppid=,lstart=,command=",
-					],
-					options,
-				)
-				.pipe(Effect.flatMap(scanned("ps")));
-			for (const line of stdout.split("\n")) {
-				const row = PS_ROW.exec(line);
-				if (row) started.set(Number(row[1]), Date.parse(row[3] ?? ""));
-			}
+		for (const [pid, sockets] of yield* table.listening()) {
+			const socket = sockets.find((socket) => socket.port === port);
+			if (socket !== undefined) hosts.set(pid, socket.host);
 		}
+		const listeners = table.identify([...hosts.keys()]);
+		// A listener whose process cannot be read is not evidence that nothing listens.
+		for (const [pid, { state }] of listeners)
+			if (state === "unknown")
+				return yield* new ProcessTableError({
+					reason: `process ${pid} unreadable`,
+				});
 		const [pid, startedAt] =
-			[...started].sort(([a, at], [b, bt]) => at - bt || a - b)[0] ?? [];
+			[...listeners]
+				.flatMap(([pid, seen]) =>
+					seen.state === "running"
+						? [[pid, Date.parse(seen.startTime)] as const]
+						: [],
+				)
+				.sort(([a, at], [b, bt]) => at - bt || a - b)[0] ?? [];
 		const host = pid === undefined ? undefined : hosts.get(pid);
 		return pid === undefined || startedAt === undefined || host === undefined
 			? undefined
@@ -454,77 +216,14 @@ export const stillRuns = (key: {
 	readonly startedAt: number;
 }) =>
 	Effect.gen(function* () {
-		const root = yield* procRoot;
-		const proc =
-			root === ""
-				? yield* psProc(key.pid)
-				: (yield* procTable(root)).get(key.pid);
-		return proc?.startedAt === key.startedAt && !proc.zombie;
-	});
-
-/** What ps says of `pid`: its start time and whether it is a zombie, or undefined once it is gone. */
-const psProc = (pid: number) =>
-	Effect.gen(function* () {
-		// ps exits 1 when the pid is gone.
-		const stdout = yield* (yield* Subprocess)
-			.run(
-				"ps",
-				[
-					"-ww",
-					"-p",
-					String(pid),
-					"-o",
-					"pid=,ppid=,pgid=,stat=,lstart=,command=",
-				],
-				{ timeoutMs: 5000, env: { ...process.env, LC_ALL: "C" } },
-			)
-			.pipe(Effect.flatMap(scanned("ps")));
-		if (stdout.trim() === "") return undefined;
-		const row = PS_TREE.exec(stdout.trim());
-		if (!row) return yield* new PortScanError({ reason: `ps line ${stdout}` });
-		return {
-			startedAt: Date.parse(row[5] ?? ""),
-			zombie: row[4]?.startsWith("Z") === true,
-		};
-	});
-
-/** A scan command's stdout, where exit 1 found nothing; any other exit, or stderr, fails the scan. */
-const scanned =
-	(command: string) =>
-	(result: { stdout: string; stderr: string; exitCode: number }) =>
-		result.stderr === "" && result.exitCode <= 1
-			? Effect.succeed(result.stdout)
-			: Effect.fail(
-					new PortScanError({
-						reason: `${command} exit ${result.exitCode}: ${result.stderr.slice(0, 200)}`,
-					}),
-				);
-
-/** `lsof -F` output as [pid, [fd, device, name]]; malformed lines fail the scan. */
-const lsofFields = (stdout: string) =>
-	Effect.gen(function* () {
-		const byPid = new Map<
-			number,
-			{ fd: string; device: string; name: string }[]
-		>();
-		let names: { fd: string; device: string; name: string }[] | undefined;
-		let fd = "";
-		let device = "";
-		for (const line of stdout.split("\n")) {
-			if (line === "") continue;
-			if (line[0] === "p" && /^p\d+$/.test(line)) {
-				names = [];
-				fd = "";
-				byPid.set(Number(line.slice(1)), names);
-			} else if (line[0] === "f" && names !== undefined) {
-				fd = line.slice(1);
-				device = "";
-			} else if (line[0] === "d" && names !== undefined) device = line.slice(1);
-			else if (line[0] === "n" && names !== undefined)
-				names.push({ fd, device, name: line.slice(1) });
-			else return yield* new PortScanError({ reason: `lsof line ${line}` });
-		}
-		return byPid;
+		const seen = (yield* HostProcessTable).identify([key.pid]).get(key.pid);
+		if (seen?.state === "unknown")
+			return yield* new ProcessTableError({
+				reason: `process ${key.pid} unreadable`,
+			});
+		return (
+			seen?.state === "running" && Date.parse(seen.startTime) === key.startedAt
+		);
 	});
 
 /**
@@ -543,174 +242,37 @@ export const makePortWatcherLive = (
 			const store = yield* UnboundEventStoreEffectTag;
 			const commit = yield* makeUnboundCommitAndSignal;
 			const served = Effect.map(projects, (ids) => JSON.stringify(ids));
-			const subprocess = yield* Subprocess;
 			const intervalMs = yield* Config.Int(
 				"CONDUIT_PORT_WATCH_INTERVAL_MS",
 			).pipe(Config.withDefault(2000));
 			const holdMs = yield* Config.Int("CONDUIT_PORT_WATCH_HOLD_MS").pipe(
 				Config.withDefault(10_000),
 			);
-			const uid = process.getuid?.() ?? 0;
-			const root = yield* procRoot;
-			/**
-			 * Exit 0 output; any other exit, stderr or spawn failure fails the scan. `missing` lets exit 1
-			 * stand for "found nothing" (empty) or "found some" (partial: a listed pid exited meanwhile).
-			 */
-			const run = (
-				command: string,
-				args: readonly string[],
-				missing?: "empty" | "partial",
-			) =>
-				subprocess
-					.run(command, args, {
-						// Scans are every interval; a stuck tool fails its scan, never the next one.
-						timeoutMs: Math.max(2000, intervalMs * 5),
-						priority: "background",
-						// A mark and a step on the same interval grid share one scan.
-						key: `port-watcher ${command} ${args.join(" ")}`,
-						maxBuffer: 16 * 1024 * 1024,
-						env: { ...process.env, LC_ALL: "C" },
-					})
-					.pipe(
-						Effect.mapError(
-							(cause) => new PortScanError({ reason: cause.reason, cause }),
-						),
-						Effect.flatMap((result) =>
-							result.stderr === "" &&
-							(result.exitCode === 0 ||
-								(result.exitCode === 1 &&
-									(missing === "partial" ||
-										(missing === "empty" && result.stdout === ""))))
-								? Effect.succeed(result.stdout)
-								: Effect.fail(
-										new PortScanError({
-											reason: `${command} exit ${result.exitCode}: ${result.stderr.slice(0, 200)}`,
-										}),
-									),
-						),
-					);
-
-			// lsof and ps only (/proc reads every scan, spawning nothing). The process table last read
-			// and the listening sockets (pid, kernel address, name) it was read for: a scan whose
-			// sockets were all listed then reuses it, as a socket's address is new for each socket and
-			// a reused pid's listener is a new socket. A process's ps -E line and cwd and stdout, by pid
-			// and start time, are read once: they cannot change while it runs (cwd as its server_seen
-			// records it).
-			let table:
-				| {
-						readonly sockets: ReadonlySet<string>;
-						readonly procs: ReadonlyMap<
-							number,
-							{ ppid: number; startedAt: number; command: string }
-						>;
-				  }
-				| undefined;
-			let envLines = new Map<string, string>();
-			let fdsOf = new Map<string, readonly { fd: string; name: string }[]>();
+			const table = yield* HostProcessTable;
 
 			// A mark scans for its caller's session and its port's listener, marked or not.
 			const scan = (mark?: MarkRequest) =>
 				Effect.gen(function* () {
-					const sockets = new Set<string>();
-					const listening: ReadonlyMap<number, readonly number[]> =
-						root !== ""
-							? new Map(
-									[...(yield* procListening(root, uid))].map(
-										([pid, sockets]) => [pid, sockets.map(({ port }) => port)],
-									),
-								)
-							: yield* Effect.gen(function* () {
-									// lsof exits 1 with no output when nothing listens.
-									const byPid = yield* lsofFields(
-										yield* run(
-											"lsof",
-											[
-												"-nP",
-												"-w",
-												"-a",
-												"-iTCP",
-												"-sTCP:LISTEN",
-												"-u",
-												String(uid),
-												"-F",
-												"pdn",
-											],
-											"empty",
-										),
-									);
-									const ports = new Map<number, number[]>();
-									for (const [pid, names] of byPid)
-										for (const { device, name } of names) {
-											const port = Number(/:(\d+)$/.exec(name)?.[1]);
-											if (!Number.isInteger(port) || port <= 0)
-												return yield* new PortScanError({
-													reason: `lsof name ${name}`,
-												});
-											ports.set(pid, [...(ports.get(pid) ?? []), port]);
-											sockets.add(`${pid} ${device} ${name}`);
-										}
-									return ports;
-								});
+					const listening = yield* table.listening();
 					const none = new Map<number, ServerKey>();
-					if (listening.size === 0 && mark === undefined) {
-						table = undefined;
+					if (listening.size === 0 && mark === undefined)
 						return { scanned: [], servers: none };
-					}
-					const listed = table;
-					const procs: ReadonlyMap<
-						number,
-						{ ppid: number; startedAt: number; command: string }
-					> =
-						root !== ""
-							? yield* procTable(root)
-							: mark === undefined &&
-									listed !== undefined &&
-									[...sockets].every((socket) => listed.sockets.has(socket))
-								? listed.procs
-								: yield* Effect.gen(function* () {
-										const rows = new Map<
-											number,
-											{ ppid: number; startedAt: number; command: string }
-										>();
-										for (const line of (yield* run("ps", [
-											"-axww",
-											"-o",
-											"pid=,ppid=,lstart=,command=",
-										])).split("\n")) {
-											if (line.trim() === "") continue;
-											const row = PS_ROW.exec(line);
-											const startedAt = row
-												? Date.parse(row[3] ?? "")
-												: Number.NaN;
-											if (!row || Number.isNaN(startedAt))
-												return yield* new PortScanError({
-													reason: `ps line ${line}`,
-												});
-											rows.set(Number(row[1]), {
-												ppid: Number(row[2]),
-												startedAt,
-												command: row[4] ?? "",
-											});
-										}
-										return rows;
-									});
-					if (root === "") table = { sockets, procs };
-					const procKey = (pid: number) =>
-						`${pid}:${procs.get(pid)?.startedAt}`;
+					const procs = yield* table.list();
 					// 8.7: one entry per port, the earliest-started process; one process's IPv4 and IPv6
-					// listeners are one server. A pid gone since lsof listed it is not listening.
+					// listeners are one server. A pid gone since its sockets were listed is not listening.
 					const servers = new Map<number, ServerKey>();
-					for (const [pid, ports] of listening) {
+					for (const [pid, sockets] of listening) {
 						const proc = procs.get(pid);
 						if (proc === undefined) continue;
-						for (const port of ports) {
+						const startedAt = Date.parse(proc.startTime);
+						for (const { port } of sockets) {
 							const held = servers.get(port);
 							if (
 								held === undefined ||
-								proc.startedAt < held.startedAt ||
-								(proc.startedAt === held.startedAt && pid < held.pid)
+								startedAt < held.startedAt ||
+								(startedAt === held.startedAt && pid < held.pid)
 							)
-								servers.set(port, { pid, startedAt: proc.startedAt, port });
+								servers.set(port, { pid, startedAt, port });
 						}
 					}
 					const chainOf = (pid: number) => {
@@ -726,71 +288,13 @@ export const makePortWatcherLive = (
 						...[...servers.values()].flatMap((server) => chainOf(server.pid)),
 						...(mark && "pid" in mark ? chainOf(mark.pid) : []),
 					]);
-					// Each chain process's environment as text: /proc's environ, or ps -E's line, where a
-					// platform binary's environment is not visible but an ancestor's is.
-					const environments: ReadonlyMap<number, string> =
-						root !== ""
-							? yield* readProc("environ", async () => {
-									const texts = new Map<number, string>();
-									for (const pid of chainPids) {
-										const text = await procFile(
-											readFile(join(root, String(pid), "environ"), "utf8"),
-										);
-										if (text !== undefined)
-											texts.set(pid, text.replaceAll("\0", "\n"));
-									}
-									return texts;
-								})
-							: yield* Effect.gen(function* () {
-									const unread = [...chainPids].filter(
-										(pid) => !envLines.has(procKey(pid)),
-									);
-									const read = new Map(
-										(unread.length === 0
-											? ""
-											: yield* run(
-													"ps",
-													[
-														"-wwE",
-														"-p",
-														unread.join(","),
-														"-o",
-														"pid=,command=",
-													],
-													// Exit 1 with no output: every pid named has exited.
-													"partial",
-												)
-										)
-											.split("\n")
-											.map((line) => [
-												Number(/^\s*(\d+)\s/.exec(line)?.[1]),
-												line,
-											]),
-									);
-									// Only this scan's chains stay; a pid ps did not list has exited, read as no marker.
-									envLines = new Map(
-										[...chainPids].map((pid) => [
-											procKey(pid),
-											envLines.get(procKey(pid)) ?? read.get(pid) ?? "",
-										]),
-									);
-									return new Map(
-										[...chainPids].map((pid) => [
-											pid,
-											envLines.get(procKey(pid)) ?? "",
-										]),
-									);
-								});
+					// Each chain process's command, environment, cwd and stdout. A platform binary's
+					// environment may not be visible where an ancestor's is.
+					const details = yield* table.details([...chainPids]);
 					const envs = new Map<number, ReadonlyMap<string, string>>();
-					for (const [pid, line] of environments) {
-						const env = new Map(
-							[...line.matchAll(MARKER)].map(([, name = "", value = ""]) => [
-								name,
-								value,
-							]),
-						);
-						if (AGENT_MARKERS.some((name) => env.has(name))) envs.set(pid, env);
-					}
+					for (const [pid, { environment }] of details)
+						if (AGENT_MARKERS.some((name) => environment.has(name)))
+							envs.set(pid, environment);
 					// A Codex thread's session in any project (they share this store, as a
 					// CONDUIT_SESSION_ID marker names its session in any project): the binding's native
 					// id, else an open session whose Codex identity holds the thread (any account; none or
@@ -872,83 +376,13 @@ export const makePortWatcherLive = (
 						mark && ("pid" in mark ? yield* resolve(mark.pid) : mark.sessionId);
 					if (marked.length === 0 && target === undefined)
 						return { scanned: [], servers, caller };
-					const markedPids = [
-						...new Set([
-							...marked.map(({ server }) => server.pid),
-							...(target ? [target.pid] : []),
-						]),
-					];
-					const cwds: ReadonlyMap<
-						number,
-						readonly { fd: string; name: string }[]
-					> =
-						root !== ""
-							? yield* readProc("cwd", async () => {
-									const files = new Map<
-										number,
-										{ fd: string; name: string }[]
-									>();
-									for (const pid of markedPids) {
-										const at = join(root, String(pid));
-										const cwd = await procFile(readlink(join(at, "cwd")));
-										const stdout = await procFile(
-											readlink(join(at, "fd", "1")),
-										);
-										files.set(pid, [
-											...(cwd === undefined ? [] : [{ fd: "cwd", name: cwd }]),
-											...(stdout === undefined
-												? []
-												: [{ fd: "1", name: stdout }]),
-										]);
-									}
-									return files;
-								})
-							: yield* Effect.gen(function* () {
-									const unread = markedPids.filter(
-										(pid) => !fdsOf.has(procKey(pid)),
-									);
-									const read =
-										unread.length === 0
-											? new Map<number, { fd: string; name: string }[]>()
-											: yield* lsofFields(
-													yield* run(
-														"lsof",
-														[
-															"-nP",
-															"-w",
-															"-a",
-															"-d",
-															"cwd,1",
-															"-p",
-															unread.join(","),
-															"-F",
-															"pn",
-														],
-														"partial",
-													),
-												);
-									fdsOf = new Map(
-										markedPids.map((pid) => [
-											procKey(pid),
-											fdsOf.get(procKey(pid)) ?? read.get(pid) ?? [],
-										]),
-									);
-									return new Map(
-										markedPids.map((pid) => [
-											pid,
-											fdsOf.get(procKey(pid)) ?? [],
-										]),
-									);
-								});
 					const describe = (server: ServerKey): Omit<Scanned, "sessionId"> => {
-						const fds = cwds.get(server.pid) ?? [];
-						const taskId = TASK_OUTPUT.exec(
-							fds.find(({ fd }) => fd === "1")?.name ?? "",
-						)?.[1];
+						const found = details.get(server.pid);
+						const taskId = TASK_OUTPUT.exec(found?.stdout ?? "")?.[1];
 						return {
 							server,
-							command: procs.get(server.pid)?.command ?? "",
-							cwd: fds.find(({ fd }) => fd === "cwd")?.name ?? "",
+							command: found?.command ?? "",
+							cwd: found?.cwd ?? "",
 							...(taskId === undefined ? {} : { taskKey: { taskId } }),
 						};
 					};
@@ -968,7 +402,7 @@ export const makePortWatcherLive = (
 									),
 									Effect.map(([row]) => {
 										const commands = chainOf(scanned.server.pid).map(
-											(pid) => procs.get(pid)?.command ?? "",
+											(pid) => details.get(pid)?.command ?? "",
 										);
 										const matches = (
 											row
@@ -1012,7 +446,7 @@ export const makePortWatcherLive = (
 			let known = false;
 			// When watch began, which a hold of failed scans counts from.
 			let startedAt = 0;
-			// Warn once per run of failures: a host without lsof fails every scan.
+			// Warn once per run of failures: a host whose process table cannot be read fails every scan.
 			let failing = false;
 
 			// A live server keeps its row Open (8.3) and was recorded by a server_seen, so those rows
@@ -1193,7 +627,6 @@ export const makePortWatcherLive = (
 						continue;
 					stopping.add(key);
 					yield* killServer(server).pipe(
-						Effect.provideService(Subprocess, subprocess),
 						Effect.catchCause((cause) =>
 							Effect.logWarning("PortWatcher could not stop a server", cause),
 						),
@@ -1210,7 +643,7 @@ export const makePortWatcherLive = (
 						? Effect.interrupt
 						: Effect.gen(function* () {
 								// CONTRACT.md 2987-2988 ("auto-settle waits") is silent on a host with no
-								// working scanner (no lsof, or no readable /proc): when every scan fails through the
+								// readable process table: when every scan fails through the
 								// first hold, servers read as absent rather than holding auto-settle forever.
 								const now = yield* Clock.currentTimeMillis;
 								known ||=

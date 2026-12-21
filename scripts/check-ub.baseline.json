@@ -313,13 +313,9 @@
 			"lib.domain.daemon.Services.worktree-cleanup-service.requestWorktreeCleanup": 3
 		},
 		"src/lib/domain/persistence/Services/port-watcher.ts": {
-			"lib.domain.persistence.Services.port-watcher.killServer": 31,
-			"lib.domain.persistence.Services.port-watcher.listenerOn": 25,
-			"lib.domain.persistence.Services.port-watcher.lsofFields": 11,
-			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 146,
-			"lib.domain.persistence.Services.port-watcher.procHost": 11,
-			"lib.domain.persistence.Services.port-watcher.procListening": 21,
-			"lib.domain.persistence.Services.port-watcher.procTable": 10
+			"lib.domain.persistence.Services.port-watcher.killServer": 23,
+			"lib.domain.persistence.Services.port-watcher.listenerOn": 12,
+			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 100
 		},
 		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
 			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7
@@ -1692,11 +1688,11 @@
 		"src/lib/provider/runner/process-table.ts": {
 			"lib.provider.runner.process-table.absent": 4,
 			"lib.provider.runner.process-table.makeDarwinProcessAdapter": 44,
-			"lib.provider.runner.process-table.makeLinuxProcessAdapter": 42,
+			"lib.provider.runner.process-table.makeLinuxProcessAdapter": 40,
 			"lib.provider.runner.process-table.makeMemoryProcessAdapter": 10,
-			"lib.provider.runner.process-table.makeProcessTable": 47,
+			"lib.provider.runner.process-table.makeProcessTable": 44,
 			"lib.provider.runner.process-table.makeProductionProcessTable": 8,
-			"lib.provider.runner.process-table.makePsProcessAdapter": 27
+			"lib.provider.runner.process-table.makePsProcessAdapter": 17
 		},
 		"src/lib/provider/runner/runner-authority.ts": {
 			"lib.provider.runner.runner-authority.makeRunnerAuthority": 88

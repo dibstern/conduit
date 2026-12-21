@@ -353,11 +353,11 @@ at most one churn read per tier interval plus the leading read, and zero spawns
 during each list RPC's actual start/end interval, including background spawns
 that overlap it. The report also preserves every raw control-phase spawn and
 counts those outside the RPC, including up to 50 ms spent polling for the end
-acknowledgment after the RPC has returned. PortWatcher's lsof and ps sit apart
-from the 6 a minute and from list reads: in every phase, at most one listing
-lsof per 2 s, and a process table, environment or cwd read only for a scan that
-listed a socket the scan before it had not. An lsof shim on the daemon's PATH
-keeps each real listing under the fixture's `port-scans/` to count those scans.
+acknowledgment after the RPC has returned. PortWatcher reads sockets and
+processes through the host process table, natively on macOS and Linux, so it
+spawns nothing there; only the table's ps fallback runs ps and lsof (one listing
+per 2 s, plus a process listing and details for each scan that found a
+listener).
 Run again on a quiet machine to investigate timing variance; do not loosen the
 budgets.
 
