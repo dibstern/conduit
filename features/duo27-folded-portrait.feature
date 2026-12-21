@@ -36,7 +36,9 @@ Scenario Outline: Send folds the open composer back to one row
   And the handoff settles
   And I tap the composer's Send control
   Then the daemon receives the sent text <message>
-  When I close the keyboard
+  # Stop comes from the server's row, which reports the turn the send started.
+  When the open session starts working
+  And I close the keyboard
   Then the composer shows Expand, field, Stop on one row, none more than 18 pixels apart
 
 Examples:
