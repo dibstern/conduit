@@ -36,8 +36,18 @@
 //   recovery needs the other to run first, or retention drops the intent before it is undone; a
 //   stored session.launch_reserved is not undone.
 // - Undoing a reused branch deletes it.
+// c1sda.5, New worktree:
+// - A double request, or a drain that sees the request twice, starts two attempts.
+// - A failure after the reused branch is checked out deletes the branch or its commits, leaves
+//   the checkout, or leaves the state creating instead of failed.
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import {
@@ -53,6 +63,7 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import { WorktreeCreationError } from "../../../../src/lib/contracts/worktree.js";
 import type { InputDraftEnvelope } from "../../../../src/lib/contracts/ws-rpc.js";
 import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -88,6 +99,7 @@ import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-ser
 import { SessionSetupTag } from "../../../../src/lib/domain/project-services/Services/session-setup.js";
 import {
 	provision,
+	requestNewWorktree,
 	SessionGone,
 	SessionWorkspaceRecoveryLive,
 	SessionWorkspaceTag,
@@ -1428,6 +1440,129 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				expect(existsSync(directory)).toBe(true);
 				expect(context.git("rev-parse", "refs/heads/finished")).toBe(head);
 			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	/** Launches into a new worktree, then deletes its checkout so the session closes it. */
+	const closedSession = (recorded: Recorded) =>
+		Effect.gen(function* () {
+			const workspace = yield* SessionWorkspaceTag;
+			yield* (yield* SessionInboxTag).start;
+			yield* draftFeed;
+			const { sessionId } = yield* launch(yield* plan());
+			yield* eventually(Effect.sync(() => recorded.sends.length > 0));
+			const launched = (yield* workspace.folders(sessionId)).workspaceRoot;
+			const branch = context.git("-C", launched, "branch", "--show-current");
+			context.git("-C", launched, "commit", "--allow-empty", "-qm", "work");
+			rmSync(launched, { recursive: true, force: true });
+			expect((yield* workspace.folders(sessionId)).workspaceRoot).not.toBe(
+				launched,
+			);
+			return { sessionId, branch };
+		});
+
+	const newWorktree = (sessionId: string) =>
+		Effect.flatMap(SqlClient.SqlClient, (sql) =>
+			sql<{
+				new_worktree: string | null;
+			}>`SELECT new_worktree FROM sessions WHERE id = ${sessionId}`.pipe(
+				Effect.map(([row]) =>
+					row?.new_worktree ? JSON.parse(row.new_worktree) : null,
+				),
+			),
+		);
+
+	it.live(
+		"a New worktree asked for twice at once starts one attempt",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const { sessionId } = yield* closedSession(recorded);
+				expect(yield* newWorktree(sessionId)).toMatchObject({ state: "open" });
+				yield* Effect.all(
+					[requestNewWorktree(sessionId), requestNewWorktree(sessionId)],
+					{ concurrency: 2 },
+				);
+				yield* eventually(
+					Effect.map(newWorktree(sessionId), (state) => state === null),
+				);
+				const types = yield* eventTypes(sessionId);
+				const count = (type: string) =>
+					types.filter((candidate) => candidate === type).length;
+				expect(count("session.new_worktree_requested")).toBe(1);
+				// The launch's reservation and the one attempt's.
+				expect(count("session.workspace_reserved")).toBe(2);
+				expect(count("session.new_worktree_failed")).toBe(0);
+				const moved = (yield* SessionWorkspaceTag.pipe(
+					Effect.flatMap((workspace) => workspace.folders(sessionId)),
+				)).workspaceRoot;
+				expect(moved).not.toBe(context.repository);
+				expect(existsSync(join(moved, "tracked.txt"))).toBe(true);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a New worktree that fails after checking out its reused branch ends failed and keeps the branch with its commits",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const checkouts: string[] = [];
+			// The launch materializes for real; the New worktree checks out, then fails.
+			const failingAfterCheckout = (
+				live: WorktreeService,
+			): WorktreeService => ({
+				...live,
+				materialize: (intent, report) => {
+					checkouts.push(...Object.values(intent.worktrees));
+					return checkouts.length === 1
+						? live.materialize(intent, report)
+						: live.materialize(intent, report).pipe(
+								Effect.andThen(
+									Effect.fail(
+										new WorktreeCreationError({
+											reason: "git-failed",
+											path: "",
+											message: "after checkout",
+										}),
+									),
+								),
+							);
+				},
+			});
+			return Effect.gen(function* () {
+				const { sessionId, branch } = yield* closedSession(recorded);
+				const head = context.git("rev-parse", `refs/heads/${branch}`);
+				yield* requestNewWorktree(sessionId);
+				yield* eventually(
+					Effect.map(
+						newWorktree(sessionId),
+						(state) => state?.state === "failed",
+					),
+				);
+				expect(yield* newWorktree(sessionId)).toMatchObject({
+					state: "failed",
+					reason: { kind: "git-failed", message: "after checkout" },
+				});
+				expect(checkouts).toHaveLength(2);
+				expect(existsSync(checkouts[1] ?? "")).toBe(false);
+				expect(context.git("rev-parse", `refs/heads/${branch}`)).toBe(head);
+				// Nothing follows the failure: no move, and no attempt until Try again.
+				expect(
+					yield* eventTypes(sessionId).pipe(
+						Effect.map((types) => types.at(-1)),
+					),
+				).toBe("session.new_worktree_failed");
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, Layer.empty, {
+						worktrees: failingAfterCheckout,
+					}),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
 		},
 		120_000,
 	);

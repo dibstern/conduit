@@ -87,6 +87,7 @@ import {
 import { SessionEventBusTag } from "./session-event-bus.js";
 import { OverridesStateTag } from "./session-overrides-state.js";
 import { SessionTitleServiceTag } from "./session-title-service.js";
+import { startNewWorktree } from "./session-workspace.js";
 
 /** A named account uses its driver's captured steering contract. */
 export const providerSteers = (account: Account | undefined): boolean =>
@@ -520,6 +521,13 @@ export const SessionInboxLive = Layer.effect(
 			yield* Effect.context<
 				Effect.Services<ReturnType<typeof finishHeadMove>>
 			>();
+		const newWorktreeContext =
+			yield* Effect.context<
+				Effect.Services<ReturnType<typeof startNewWorktree>>
+			>();
+		const scope = yield* Effect.scope;
+		// Sessions whose New worktree attempt is running, so a drain starts each once.
+		const startingNewWorktree = new Set<string>();
 		// The daemon holds the permits, so two generations of one project share them.
 		// Queued and held inputs stay in pending_inputs (CONTRACT.md 5865, D57); only
 		// the per-session permit moves to the daemon.
@@ -987,10 +995,33 @@ export const SessionInboxLive = Layer.effect(
 					);
 				});
 
+		// Git work runs off the drain permit, in the inbox's scope.
+		const startPendingNewWorktree = (sessionId: string) =>
+			Effect.suspend(() => {
+				if (startingNewWorktree.has(sessionId)) return Effect.void;
+				startingNewWorktree.add(sessionId);
+				return startNewWorktree(sessionId).pipe(
+					Effect.provide(newWorktreeContext),
+					Effect.catchCause((cause) =>
+						Effect.sync(() =>
+							log.warn(`session=${sessionId} New worktree failed: ${cause}`),
+						),
+					),
+					Effect.ensuring(
+						Effect.sync(() => startingNewWorktree.delete(sessionId)),
+					),
+					Effect.forkIn(scope),
+					Effect.asVoid,
+				);
+			});
+
 		const drain = (sessionId: string) =>
 			serialised(sessionId)(
 				Effect.gen(function* () {
 					const view = yield* readView(sessionId);
+					// A requested New worktree starts once the session is idle.
+					if (!view.busy && !view.preparing)
+						yield* startPendingNewWorktree(sessionId);
 					if (view.queued.length === 0) return;
 					const reserved = view.interruptRequested;
 					if (
@@ -1019,7 +1050,11 @@ export const SessionInboxLive = Layer.effect(
 				const rows = yield* sql<{ session_id: string }>`
 					SELECT DISTINCT pending.session_id FROM pending_inputs pending
 					JOIN sessions ON sessions.id = pending.session_id
-					WHERE pending.state = 'queued' AND sessions.project_id = ${eventStore.projectId}`;
+					WHERE pending.state = 'queued' AND sessions.project_id = ${eventStore.projectId}
+					UNION
+					SELECT id FROM sessions WHERE project_id = ${eventStore.projectId}
+						AND new_worktree IS NOT NULL
+						AND json_extract(new_worktree, '$.state') = 'pending'`;
 				const wanted = sessionIds && new Set(sessionIds);
 				yield* Effect.forEach(
 					rows.filter((row) => !wanted || wanted.has(row.session_id)),

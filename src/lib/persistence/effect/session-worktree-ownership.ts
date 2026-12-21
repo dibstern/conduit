@@ -53,7 +53,7 @@ const markerSnapshot = (data: string): SessionWorktreeOwnershipSnapshot => {
 /** A Conduit launch's mapped checkouts, even when the rest of its payload is malformed. */
 const launchedPaths = (raw: unknown): string[] =>
 	isRecord(raw) &&
-	raw["cause"] === "launch" &&
+	(raw["cause"] === "launch" || raw["cause"] === "new-worktree") &&
 	raw["origin"] === "conduit" &&
 	isRecord(raw["worktrees"])
 		? Object.values(raw["worktrees"]).filter(
@@ -149,7 +149,7 @@ export const readSessionWorktreeOwnershipSnapshot = (
 		const events = yield* sql<{ data: string }>`SELECT data FROM events
 			WHERE project_id = ${projectId} AND session_id = ${sessionId} AND type = 'session.workspace_changed'
 				AND (CASE WHEN json_valid(data) THEN
-					(json_extract(data, '$.cause') = 'launch' AND json_extract(data, '$.origin') = 'conduit')
+					(json_extract(data, '$.cause') IN ('launch', 'new-worktree') AND json_extract(data, '$.origin') = 'conduit')
 					OR json_extract(data, '$.cause') = 'branch-rename' ELSE 1 END)
 			ORDER BY sequence`;
 		if (events.length === 0) return undefined;
@@ -167,7 +167,7 @@ export const WORKTREE_CLEANUP_PATHS_SQL = `
 	SELECT DISTINCT events.session_id, mapping.value AS path
 	FROM worktree_events AS events, json_each(events.data, '$.worktrees') AS mapping
 	WHERE events.type = 'session.workspace_changed'
-		AND json_extract(events.data, '$.cause') = 'launch'
+		AND json_extract(events.data, '$.cause') IN ('launch', 'new-worktree')
 		AND json_extract(events.data, '$.origin') = 'conduit' AND mapping.type = 'text'
 	UNION
 	SELECT events.session_id, mapping.value AS path

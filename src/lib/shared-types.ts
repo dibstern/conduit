@@ -16,12 +16,14 @@ import type {
 } from "./contracts/provider-instance.js";
 import {
 	LaunchStepSchema,
+	NewWorktreeSchema,
 	SessionLaunchKindSchema,
 	SessionWorkspaceSchema,
 	WorktreeMarkerSchema,
 } from "./contracts/session-workspace.js";
 
 export type {
+	NewWorktree,
 	SessionWorkspace,
 	WorktreeInfo,
 	WorktreeMarker,
@@ -526,6 +528,8 @@ export const SessionInfoSchema = Schema.Struct({
 	workspace: Schema.optional(Schema.NullOr(SessionWorkspaceSchema)),
 	/** Each Worktree Closure, oldest first; the transcript shows one divider per marker. */
 	worktreeMarkers: Schema.optional(Schema.Array(WorktreeMarkerSchema)),
+	/** The New worktree a Worktree Closure offers, until the closed folders move. */
+	newWorktree: Schema.optional(NewWorktreeSchema),
 	/** Explicit Conduit launch ownership permits renaming its branches. */
 	canRenameBranch: Schema.optional(Schema.Boolean),
 	/** How Conduit launched the session; `preparing` until its workspace is ready. */

@@ -48,6 +48,7 @@ import { AccountSchema } from "../../../../src/lib/contracts/account.js";
 import type { UsageReading } from "../../../../src/lib/contracts/limit-recovery.js";
 import { defaultDaemonConfig } from "../../../../src/lib/daemon/config-persistence.js";
 import { DaemonSettingsLive } from "../../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
+import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import {
 	AccountDirectory,
 	makeAccountDirectory,
@@ -56,6 +57,7 @@ import { DaemonConfigFile } from "../../../../src/lib/domain/daemon/Services/dae
 import { makeDaemonConfigFromOptions } from "../../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
 import { PersistenceProjectTag } from "../../../../src/lib/domain/persistence/Services/persistence-service.js";
+import { SessionWorkspaceLive } from "../../../../src/lib/domain/project-services/Layers/session-workspace-layer.js";
 import { AgentServiceTag } from "../../../../src/lib/domain/project-services/Services/agent-service.js";
 import { AlertsLive } from "../../../../src/lib/domain/project-services/Services/alerts.js";
 import { ContinuationTag } from "../../../../src/lib/domain/project-services/Services/continuation.js";
@@ -507,6 +509,9 @@ const resetInboxFixture = Effect.gen(function* () {
 		SessionInboxLive.pipe(
 			Layer.provide(DaemonTurnsOrOwn),
 			Layer.provide(NoSessionTitles),
+			Layer.provide(
+				Layer.merge(SessionWorkspaceLive, makeWorktreeLive(tmpdir())),
+			),
 		),
 	).pipe(
 		Effect.provide(InputDraftsLive),

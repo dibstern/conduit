@@ -8,6 +8,7 @@ import type { ReadModelCollection } from "../../contracts/read-model-advance.js"
 import type { SessionGoalChangedPayload } from "../../contracts/stored-event.js";
 import { PersistenceProjectTag } from "../../domain/persistence/Services/persistence-service.js";
 import { CLAUDE_WORKTREE_EVENTS } from "../../session/claude-worktree-state.js";
+import { NEW_WORKTREE_EVENTS } from "../../session/new-worktree.js";
 import { isRecord } from "../../utils.js";
 import {
 	type LiveEventType,
@@ -673,11 +674,18 @@ export const makeSessionProjector = defineProjector(() => {
 					SELECT claude_worktree_state FROM sessions
 					WHERE id = ${event.sessionId}`
 					: [];
+				const [newWorktree] = NEW_WORKTREE_EVENTS.has(event.type)
+					? yield* sql<{
+							new_worktree: string | null;
+							workspace: string | null;
+						}>`SELECT new_worktree, workspace FROM sessions WHERE id = ${event.sessionId}`
+					: [];
 				for (const stmt of getSessionStatements(
 					event.type === "session.goal_changed" && goalFacts
 						? { ...event, data: goalFacts }
 						: event,
 					worktree?.claude_worktree_state,
+					newWorktree,
 				)) {
 					if (isSessionRemoval(stmt)) {
 						const subtree = yield* sql.unsafe<{ id: string }>(
@@ -908,7 +916,8 @@ export const makeMessageProjector = defineProjector(() => ({
 		return Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			if (isEventType(event, "session.setup_started")) {
-				const messageId = `setup-${event.sessionId}`;
+				// Each run has its own notice: a New worktree runs setup again in the same session.
+				const messageId = `setup-${event.eventId}`;
 				yield* sql`INSERT INTO messages
 					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal, kind)
 					VALUES (${messageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.sessionId)}, 'setup')
@@ -923,8 +932,15 @@ export const makeMessageProjector = defineProjector(() => ({
 					ON CONFLICT (id) DO NOTHING`;
 				return [messageId];
 			}
+			// Output and the outcome belong to the session's latest setup run.
+			const latestSetup = (sessionId: string) =>
+				Effect.map(
+					sql<{ id: string }>`SELECT id FROM messages
+						WHERE kind = 'setup' AND session_id = ${sessionId} ORDER BY ordinal DESC LIMIT 1`,
+					(rows) => rows[0]?.id ?? "",
+				);
 			if (isEventType(event, "session.setup_output")) {
-				const messageId = `setup-${event.sessionId}`;
+				const messageId = yield* latestSetup(event.sessionId);
 				yield* sql`UPDATE message_parts SET text = text || ${event.data.output},
 					updated_at = ${event.createdAt}, version = ${ctx.version} WHERE id = ${`${messageId}-part`}`;
 				return ids(
@@ -933,7 +949,7 @@ export const makeMessageProjector = defineProjector(() => ({
 				);
 			}
 			if (isEventType(event, "session.setup_finished")) {
-				const messageId = `setup-${event.sessionId}`;
+				const messageId = yield* latestSetup(event.sessionId);
 				yield* sql`UPDATE message_parts SET
 					metadata = json_set(metadata, '$.setup.status', ${event.data.status},
 						'$.setup.exitCode', ${event.data.exitCode ?? null},
@@ -2908,8 +2924,6 @@ export type UnprojectedReasons<T extends LiveEventType> = [T] extends [never]
 
 // Every unhandled live event needs a reason; handled or retired entries are stale.
 export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
-	"session.workspace_reserved":
-		"Session Workspace's recovery reads the reserved intent from the event itself",
 	"session.workspace_undone":
 		"Session Workspace's recovery reads it as the end of the intent before it",
 	"session.provider_cleanup_failed":

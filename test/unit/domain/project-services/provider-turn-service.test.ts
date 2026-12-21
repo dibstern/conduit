@@ -31,6 +31,7 @@ import {
 	PartVersion,
 } from "../../../../src/lib/contracts/tool-wire.js";
 import type { DaemonConfig } from "../../../../src/lib/daemon/config-persistence.js";
+import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import {
 	AccountDirectory,
 	AccountDirectoryFromConfigLive,
@@ -896,6 +897,7 @@ describe("ProviderTurnService", () => {
 					SessionInboxLive.pipe(
 						Layer.provide(InputDraftsLive),
 						Layer.provide(DaemonTurnsOrOwn),
+						Layer.provide(makeWorktreeLive(tmpdir())),
 						Layer.provideMerge(dependencies),
 					),
 				),
@@ -1843,6 +1845,7 @@ describe("ProviderTurnService", () => {
 						SessionInboxLive.pipe(
 							Layer.provide(InputDraftsLive),
 							Layer.provide(DaemonTurnsOrOwn),
+							Layer.provide(makeWorktreeLive(tmpdir())),
 							Layer.provideMerge(dependencies),
 						),
 					),

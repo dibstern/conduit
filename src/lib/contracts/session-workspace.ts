@@ -5,6 +5,7 @@ export const WorkspaceMoveCauseSchema = Schema.Literals([
 	"agent",
 	"user",
 	"missing",
+	"new-worktree",
 ]);
 export type WorkspaceMoveCause = typeof WorkspaceMoveCauseSchema.Type;
 
@@ -15,13 +16,43 @@ export const SessionWorkspaceSchema = Schema.Struct({
 });
 export type SessionWorkspace = typeof SessionWorkspaceSchema.Type;
 
-/** A Worktree Closure in the transcript: the project folders it moved to the main folder. */
-export const WorktreeMarkerSchema = Schema.Struct({
-	kind: Schema.Literal("closed"),
-	at: Schema.Number,
-	folders: Schema.Array(Schema.String),
-});
+/**
+ * A transcript divider: a Worktree Closure with the project folders it moved to the main
+ * folder, or the move into the New worktree created after one.
+ */
+export const WorktreeMarkerSchema = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal("closed"),
+		at: Schema.Number,
+		folders: Schema.Array(Schema.String),
+	}),
+	Schema.Struct({
+		kind: Schema.Literal("new-worktree"),
+		at: Schema.Number,
+		branch: Schema.String,
+	}),
+]);
 export type WorktreeMarker = typeof WorktreeMarkerSchema.Type;
+
+/** Why a New worktree attempt failed. */
+export const NewWorktreeFailureSchema = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal("branch-in-use"),
+		branch: Schema.String,
+		path: Schema.String,
+	}),
+	Schema.Struct({ kind: Schema.Literal("git-failed"), message: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("restarted") }),
+]);
+export type NewWorktreeFailure = typeof NewWorktreeFailureSchema.Type;
+
+/** A closed session's New worktree: the closed folders and where their next worktree stands. */
+export const NewWorktreeSchema = Schema.Struct({
+	state: Schema.Literals(["open", "pending", "creating", "failed"]),
+	folders: Schema.Array(Schema.String),
+	reason: Schema.optionalKey(NewWorktreeFailureSchema),
+});
+export type NewWorktree = typeof NewWorktreeSchema.Type;
 
 /** Claude's native workspace and the latest unconfirmed user intent. */
 export const ClaudeWorktreeStateSchema = Schema.Struct({

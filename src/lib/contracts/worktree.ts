@@ -96,9 +96,12 @@ export class WorktreeCreationError extends Schema.TaggedError<WorktreeCreationEr
 			"target-exists",
 			"git-failed",
 			"unsupported-project",
+			"branch-in-use",
 		]),
 		path: Schema.String,
 		message: Schema.String,
+		/** With `branch-in-use`: the branch another checkout holds at `path`. */
+		branch: Schema.optionalKey(Schema.String),
 	},
 ) {}
 

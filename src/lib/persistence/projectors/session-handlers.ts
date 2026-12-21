@@ -48,6 +48,7 @@ import {
 	decodeClaudeWorktreeState,
 	projectClaudeWorktreeState,
 } from "../../session/claude-worktree-state.js";
+import { projectNewWorktree } from "../../session/new-worktree.js";
 import type {
 	CanonicalEventType,
 	EventPayloadMap,
@@ -413,6 +414,20 @@ export const sessionHandlers = {
 								},
 							]
 						: []),
+					...(event.data.cause === "new-worktree" &&
+					event.data.ownership?.[0] !== undefined
+						? [
+								{
+									sql: `UPDATE sessions SET worktree_markers = json_insert(worktree_markers, '$[#]',
+				json_object('kind', 'new-worktree', 'at', ?, 'branch', ?)) WHERE id = ?`,
+									params: [
+										event.createdAt,
+										event.data.ownership[0].branchName,
+										event.data.sessionId,
+									],
+								},
+							]
+						: []),
 					{
 						sql: `UPDATE sessions SET workspace = ?,
 				workspace_hint = CASE WHEN workspace_hint = ? THEN NULL ELSE workspace_hint END,
@@ -453,6 +468,10 @@ export const sessionHandlers = {
 	},
 	"session.workspace_started": () => [],
 	"input.sent": () => [],
+	// The New worktree fold in getSessionStatements projects these.
+	"session.workspace_reserved": () => [],
+	"session.new_worktree_requested": () => [],
+	"session.new_worktree_failed": () => [],
 
 	"session.unsettled": (event) => [
 		{
@@ -805,9 +824,27 @@ export const SESSION_HANDLED_TYPES: Readonly<SessionHandledTypes> = Object.keys(
 	sessionHandlers,
 ) as SessionHandledTypes;
 
+/** The `sessions.new_worktree` write `event` makes, when the caller read the session's columns. */
+function newWorktreeStatements(
+	event: StoredEvent,
+	columns: Parameters<typeof projectNewWorktree>[0] | undefined,
+): readonly SessionStatement[] {
+	if (columns === undefined) return [];
+	const next = projectNewWorktree(columns, event);
+	return next === columns.new_worktree
+		? []
+		: [
+				{
+					sql: "UPDATE sessions SET new_worktree = ? WHERE id = ?",
+					params: [next, event.sessionId],
+				},
+			];
+}
+
 export function getSessionStatements<K extends CanonicalEventType>(
 	event: StoredEvent & { type: K; data: EventPayloadMap[K] },
 	claudeWorktreeState?: string | null,
+	newWorktreeColumns?: Parameters<typeof projectNewWorktree>[0],
 ): readonly SessionStatement[] {
 	// The partial view permits ignored event types while preserving the correlation
 	// between each handler key and its payload through the generic K.
@@ -816,7 +853,11 @@ export function getSessionStatements<K extends CanonicalEventType>(
 			event: StoredEvent & { type: T; data: EventPayloadMap[T] },
 		) => readonly SessionStatement[];
 	} = sessionHandlers;
-	let statements = handlers[event.type]?.(event) ?? [];
+	// Before the Claude fold: an agent move it refuses moves nothing here either.
+	let statements = [
+		...(handlers[event.type]?.(event) ?? []),
+		...newWorktreeStatements(event, newWorktreeColumns),
+	];
 	if (claudeWorktreeState !== undefined) {
 		const fact: StoredEvent = event;
 		const previous = claudeWorktreeState

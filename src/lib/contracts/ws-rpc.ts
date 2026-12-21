@@ -2582,6 +2582,15 @@ export const CancelContinuation = Rpc.make("CancelContinuation", {
 	error: WsRpcError,
 });
 
+/** Starts a New worktree for a session whose worktree closed, or retries a failed one. */
+export const RequestNewWorktree = Rpc.make("RequestNewWorktree", {
+	payload: Schema.TaggedStruct("RequestNewWorktree", {
+		sessionId: NonEmptyString,
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 export type PreviewContinuationResponse = typeof HandoffSummarySchema.Type;
 
 const PreviewContinuationWire = Rpc.make("PreviewContinuation", {
@@ -3948,6 +3957,7 @@ const wsRpcRequests = [
 	DismissCutOff,
 	ContinueSession,
 	CancelContinuation,
+	RequestNewWorktree,
 	PreviewContinuation,
 	QuotaForAccounts,
 	GetContinuationHandoff,

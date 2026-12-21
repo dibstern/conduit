@@ -43,6 +43,7 @@ import {
 	claudeWorkspaceMismatch,
 	decodeClaudeWorktreeState,
 } from "../../session/claude-worktree-state.js";
+import { decodeNewWorktree } from "../../session/new-worktree.js";
 import {
 	type ActivityOf,
 	type Running,
@@ -468,6 +469,9 @@ const lifecycleFields = (row: SessionRow) => ({
 		row.worktree_markers == null
 			? []
 			: decodeWorktreeMarkers(row.worktree_markers),
+	...(row.new_worktree != null
+		? { newWorktree: decodeNewWorktree(row.new_worktree) }
+		: {}),
 });
 
 const launchFields = (row: SessionRow) =>

@@ -484,6 +484,8 @@
 	const currentTurns = $derived(
 		projectCurrentTurns([...(forkSplit?.current ?? []), ...rowNotices], windowProcessing),
 	);
+	// The live New worktree shows on the closure that made it.
+	const latestClosure = $derived(activeSession?.worktreeMarkers?.filter((marker) => marker.kind === "closed").at(-1));
 	// A continuation or Worktree Closure belongs before the next reply-side part,
 	// inside the log when that part is activity, or at the transcript end until work arrives.
 	const resumeDividers = $derived.by(() => {
@@ -737,7 +739,9 @@
 
 	{#snippet resumeDivider(resume: TranscriptMark)}
 		{#if "kind" in resume}
-			<WorktreeClosureDivider />
+			{#if activeSession}
+				<WorktreeClosureDivider marker={resume} newWorktree={resume === latestClosure ? activeSession.newWorktree : undefined} sessionId={activeSession.id} accountId={activeSession.accountId} />
+			{/if}
 		{:else if resume.from !== undefined && resume.from !== resume.instanceId && activeSession}
 			<ContinuationDivider {resume} sessionId={activeSession.id} />
 		{:else}

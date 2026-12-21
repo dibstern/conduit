@@ -11,6 +11,15 @@ Failure modes, written before implementation:
 - The Claude directive is computed before the closure is recorded, or repeated
   after ExitWorktree acknowledges it.
 - A missing main folder records a closure instead of failing.
+- New worktree reuses the gone path, reopens a merged branch instead of starting
+  fresh from the main folder, or deletes an unmerged branch.
+- Git's stale registration of the gone path blocks reopening the branch.
+- A branch held by another checkout fails as git-failed, or the failed attempt
+  leaves a checkout behind so Try again cannot succeed.
+- A fork, which inherits its parent's paths but owns none, touches its parent's
+  branch.
+- A setup failure fails the attempt, or setup runs in the old folder.
+- A provider that cannot move a session's folder is offered the request.
 Folders are removed with rm -rf, so git's stale registration remains.
 */
 import { execFileSync } from "node:child_process";
@@ -28,6 +37,7 @@ import Database from "better-sqlite3";
 import { Result as Either, Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ProjectSetupStateSchema } from "../../../src/lib/contracts/project-setup.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
@@ -72,7 +82,7 @@ function events(fixture: ProcessHarness, sessionId?: string) {
 	try {
 		const rows = db
 			.prepare(
-				"SELECT sequence, session_id, type, data FROM events WHERE (? IS NULL OR session_id = ?) AND type IN ('session.workspace_changed', 'input.sent', 'turn.error') ORDER BY sequence",
+				"SELECT sequence, session_id, type, data FROM events WHERE (? IS NULL OR session_id = ?) AND type IN ('session.workspace_changed', 'input.sent', 'turn.error', 'session.new_worktree_requested', 'session.new_worktree_failed') ORDER BY sequence",
 			)
 			.all(sessionId ?? null, sessionId ?? null) as {
 			sequence: number;
@@ -563,6 +573,306 @@ describe("Worktree Closure through the built daemon", () => {
 			git(main, "branch", "--list", "--format=%(refname:short)", branch),
 		).toBe(branch);
 		expect(git(main, "branch", "--list", "renamed-after-closure")).toBe("");
+	});
+
+	/** A Conduit-created worktree session, launched with `setupScript`, whose checkout was deleted after `before` ran in it. */
+	async function closedOwned(
+		name: string,
+		{
+			before = () => {},
+			setupScript,
+		}: { before?: (directory: string) => void; setupScript?: string } = {},
+	) {
+		const started = await start(name);
+		const { fixture, main, socket } = started;
+		const browser = await fixture.connect();
+		if (setupScript)
+			await sendRpcRequest(socket, {
+				_tag: "SaveProject",
+				slug: "process-test",
+				folders: [fixture.projectDir],
+				setupScript,
+			});
+		const { sessionId } = await sendRpcRequest(socket, {
+			_tag: "CreateSession",
+			projectSlug: "process-test",
+			originId: "worktree-closure-test",
+			providerId: "claude",
+			permissionMode: "ask",
+			model: { providerId: "claude", modelId: "sonnet" },
+			title: name,
+			newWorktree: true,
+		});
+		const session = await launchReady(socket, "process-test", sessionId);
+		const directory = session.workspace?.worktrees[main];
+		if (!directory) throw new Error("Owned checkout was not recorded");
+		const branch = git(directory, "branch", "--show-current");
+		before(directory);
+		rmSync(directory, { recursive: true, force: true });
+		await browser.send(sessionId, "Continue in main.");
+		expect(closures(fixture, sessionId)).toHaveLength(1);
+		return { ...started, browser, sessionId, directory, branch };
+	}
+
+	const requestNewWorktree = (socket: string, sessionId: string) =>
+		sendRpcRequest(socket, {
+			_tag: "RequestNewWorktree",
+			projectSlug: "process-test",
+			sessionId,
+		});
+
+	/** Asks for a New worktree and returns the session's row once the request has moved it, or failed. */
+	async function settledNewWorktree(
+		{
+			browser,
+			socket,
+			row,
+		}: Pick<Awaited<ReturnType<typeof start>>, "socket" | "row"> & {
+			browser: Awaited<ReturnType<ProcessHarness["connect"]>>;
+		},
+		sessionId: string,
+		end: "moved" | "failed",
+	) {
+		const cursor = browser.frames.length;
+		await requestNewWorktree(socket, sessionId);
+		await browser.waitFor((message) => {
+			if (message["type"] !== "shell" || message["_tag"] !== "upsert")
+				return false;
+			const { id, newWorktree, workspace } = Schema.decodeUnknownSync(
+				SessionInfoSchema,
+			)(message["item"]);
+			return (
+				id === sessionId &&
+				(end === "failed"
+					? newWorktree?.state === "failed"
+					: newWorktree === undefined && workspace?.cause === "new-worktree")
+			);
+		}, cursor);
+		return row(sessionId);
+	}
+
+	const newWorktreeEvents = (fixture: ProcessHarness, sessionId: string) =>
+		events(fixture, sessionId)
+			.filter(({ type }) => type.startsWith("session.new_worktree_"))
+			.map(({ type, data }) => ({ type, data }));
+
+	it("deletes a closed session's merged branch and starts it afresh at a new path, where setup runs", async () => {
+		const {
+			fixture,
+			main,
+			socket,
+			row,
+			browser,
+			sessionId,
+			directory,
+			branch,
+		} = await closedOwned("new-worktree-merged", {
+			setupScript: "touch setup-ran; exit 1",
+		});
+		commit(main, "Main moves on");
+		const head = git(main, "rev-parse", "HEAD");
+		expect((await row(sessionId))?.newWorktree).toEqual({
+			state: "open",
+			folders: [main],
+		});
+		const cursor = browser.frames.length;
+		const moved = await settledNewWorktree(
+			{ browser, socket, row },
+			sessionId,
+			"moved",
+		);
+		evidence["movedRow"] = moved;
+		const path = `${directory}-2`;
+		expect(moved).toMatchObject({
+			workspace: {
+				cause: "new-worktree",
+				origin: "conduit",
+				worktrees: { [main]: path },
+			},
+			worktreeMarkers: [
+				{ kind: "closed", folders: [main] },
+				{ kind: "new-worktree", branch },
+			],
+			canRenameBranch: true,
+		});
+		expect(moved?.newWorktree).toBeUndefined();
+		// The merged branch was deleted, so its name was created again from main's tip.
+		expect(git(path, "branch", "--show-current")).toBe(branch);
+		expect(
+			git(main, "reflog", "show", "--format=%H", `refs/heads/${branch}`),
+		).toBe(head);
+		await browser.waitFor((message) => {
+			const parts: unknown = message["parts"];
+			return (
+				message["type"] === "transcript_message" &&
+				message["sessionId"] === sessionId &&
+				Array.isArray(parts) &&
+				parts.some(
+					(part: { type?: string; setup?: { status?: string } }) =>
+						part.type === "setup" && part.setup?.status === "failed",
+				)
+			);
+		}, cursor);
+		expect(existsSync(join(path, "setup-ran"))).toBe(true);
+		// The launch's setup notice keeps its own run; the new worktree's has another.
+		expect(
+			(await browser.history(sessionId))
+				.flatMap(({ parts }) => parts ?? [])
+				.filter(({ type }) => type === "setup")
+				.map(
+					({ setup }) =>
+						Schema.decodeUnknownSync(ProjectSetupStateSchema)(setup).status,
+				),
+		).toEqual(["failed", "failed"]);
+		// The failed setup leaves the session usable in its new worktree.
+		await browser.send(sessionId, "In the new worktree.");
+		expect(lastPrompt(fixture)).toMatchObject({
+			prompt: "In the new worktree.",
+			options: { cwd: path },
+		});
+	});
+
+	it("reopens a closed session's unmerged branch with its commits at a new path", async () => {
+		const closed = await closedOwned("new-worktree-unmerged", {
+			before: (directory) => commit(directory, "Unmerged work"),
+		});
+		const { main, sessionId, directory, branch } = closed;
+		const moved = await settledNewWorktree(closed, sessionId, "moved");
+		evidence["movedRow"] = moved;
+		const path = `${directory}-2`;
+		expect(moved?.workspace).toEqual({
+			cause: "new-worktree",
+			origin: "conduit",
+			worktrees: { [main]: path },
+		});
+		expect(git(path, "branch", "--show-current")).toBe(branch);
+		expect(git(path, "log", "-1", "--format=%s")).toBe("Unmerged work");
+		expect(git(main, "worktree", "list", "--porcelain")).not.toContain(
+			`worktree ${directory}\n`,
+		);
+	});
+
+	it("fails with branch-in-use while the main folder holds the branch, and Try again succeeds once it is free", async () => {
+		const closed = await closedOwned("new-worktree-branch-in-use", {
+			before: (directory) => commit(directory, "Unmerged work"),
+		});
+		const { fixture, main, sessionId, directory, branch } = closed;
+		git(main, "worktree", "prune");
+		git(main, "checkout", branch);
+		const failed = await settledNewWorktree(closed, sessionId, "failed");
+		evidence["failedRow"] = failed;
+		const reason = { kind: "branch-in-use", branch, path: main };
+		expect(failed?.newWorktree).toEqual({
+			state: "failed",
+			folders: [main],
+			reason,
+		});
+		expect(failed?.workspace).toEqual({
+			cause: "missing",
+			origin: "conduit",
+			worktrees: {},
+		});
+		expect(existsSync(`${directory}-2`)).toBe(false);
+		git(main, "checkout", "main");
+		const moved = await settledNewWorktree(closed, sessionId, "moved");
+		evidence["movedRow"] = moved;
+		expect(moved?.workspace?.worktrees).toEqual({ [main]: `${directory}-2` });
+		expect(git(`${directory}-2`, "log", "-1", "--format=%s")).toBe(
+			"Unmerged work",
+		);
+		expect(newWorktreeEvents(fixture, sessionId)).toEqual([
+			{ type: "session.new_worktree_requested", data: { sessionId } },
+			{ type: "session.new_worktree_failed", data: { sessionId, reason } },
+			{ type: "session.new_worktree_requested", data: { sessionId } },
+		]);
+	});
+
+	it("keeps a closed checkout's branch when its path is taken again, and reopens it once the path is free", async () => {
+		const closed = await closedOwned("new-worktree-path-taken", {
+			before: (directory) => commit(directory, "Unmerged work"),
+		});
+		const { main, sessionId, directory, branch } = closed;
+		mkdirSync(directory);
+		writeFileSync(join(directory, "notes.txt"), "Not a checkout.");
+		const failed = await settledNewWorktree(closed, sessionId, "failed");
+		evidence["failedRow"] = failed;
+		// The old checkout's registration still holds its branch, and what sits at its path is the user's.
+		expect(failed?.newWorktree?.reason).toEqual({
+			kind: "branch-in-use",
+			branch,
+			path: directory,
+		});
+		expect(existsSync(join(directory, "notes.txt"))).toBe(true);
+		expect(existsSync(`${directory}-2`)).toBe(false);
+		rmSync(directory, { recursive: true, force: true });
+		const moved = await settledNewWorktree(closed, sessionId, "moved");
+		evidence["movedRow"] = moved;
+		expect(moved?.workspace?.worktrees).toEqual({ [main]: `${directory}-2` });
+		expect(git(`${directory}-2`, "branch", "--show-current")).toBe(branch);
+		expect(git(`${directory}-2`, "log", "-1", "--format=%s")).toBe(
+			"Unmerged work",
+		);
+	});
+
+	it("gives a fork a fresh branch of its own and leaves its parent's branch alone", async () => {
+		const { fixture, main, socket, row } = await start("new-worktree-fork");
+		const browser = await fixture.connect();
+		const { sessionId: parent } = await sendRpcRequest(socket, {
+			_tag: "CreateSession",
+			projectSlug: "process-test",
+			originId: "worktree-closure-test",
+			providerId: "claude",
+			permissionMode: "ask",
+			model: { providerId: "claude", modelId: "sonnet" },
+			title: "Parent",
+			newWorktree: true,
+		});
+		const session = await launchReady(socket, "process-test", parent);
+		const directory = session.workspace?.worktrees[main];
+		if (!directory) throw new Error("Owned checkout was not recorded");
+		const parentBranch = git(directory, "branch", "--show-current");
+		await browser.send(parent, "Parent work.");
+		const fork = await sendRpcRequest(socket, {
+			_tag: "ForkSession",
+			originId: browser.originId,
+			sessionId: parent,
+		});
+		const parentTip = git(main, "rev-parse", `refs/heads/${parentBranch}`);
+		rmSync(directory, { recursive: true, force: true });
+		await browser.send(fork.sessionId, "Continue the fork.");
+		expect(closures(fixture, fork.sessionId)).toHaveLength(1);
+		const moved = await settledNewWorktree(
+			{ browser, socket, row },
+			fork.sessionId,
+			"moved",
+		);
+		evidence["movedRow"] = moved;
+		expect(moved?.workspace?.cause).toBe("new-worktree");
+		const path = moved?.workspace?.worktrees[main];
+		if (!path) throw new Error("The fork did not move to a new worktree");
+		expect(path).not.toBe(directory);
+		expect(path).toContain(fork.sessionId);
+		expect(git(path, "branch", "--show-current")).not.toBe(parentBranch);
+		expect(git(main, "rev-parse", `refs/heads/${parentBranch}`)).toBe(
+			parentTip,
+		);
+	});
+
+	it("refuses New worktree for an OpenCode session", async () => {
+		const { fixture, socket, row } = await start("new-worktree-opencode", {
+			managedOpenCode: true,
+		});
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"OpenCode New worktree",
+			"managed-test",
+			"opencode",
+		);
+		await expect(requestNewWorktree(socket, sessionId)).rejects.toThrow(
+			/New worktree/,
+		);
+		expect(newWorktreeEvents(fixture, sessionId)).toEqual([]);
+		expect((await row(sessionId))?.newWorktree).toBeUndefined();
 	});
 
 	async function startTwoFolders(

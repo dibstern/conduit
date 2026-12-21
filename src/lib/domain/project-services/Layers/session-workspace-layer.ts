@@ -39,7 +39,10 @@ import {
 	canonicalEvent,
 	type EventPayloadMap,
 } from "../../../persistence/events.js";
-import { readClaudeWorktreeState } from "../../../session/claude-worktree-state.js";
+import {
+	CONDUIT_MOVES,
+	readClaudeWorktreeState,
+} from "../../../session/claude-worktree-state.js";
 import {
 	effectiveWorkingDirectory,
 	isPreparing,
@@ -137,6 +140,10 @@ const checkoutPresent = (folder: string, path: string) =>
 			hasGitEntry(resolvePath(path, relative(folder, root)))
 		);
 	});
+
+/** A move into a checkout Conduit created: a launch's, or New worktree's. */
+const createsCheckout = (cause: RecordedWorkspace["cause"]) =>
+	cause === "launch" || cause === "new-worktree";
 
 /** The project folders whose mapped worktree is gone. */
 const goneFolders = (workspace: RecordedWorkspace | null) =>
@@ -392,7 +399,7 @@ export const SessionWorkspaceLive = Layer.effect(
 		): Record<string, string> => {
 			if (!target.reset)
 				return {
-					...(target.origin === "conduit" && cause === "launch"
+					...(target.origin === "conduit" && createsCheckout(cause)
 						? previous?.worktrees
 						: {}),
 					[target.projectFolder]: target.path,
@@ -513,7 +520,7 @@ export const SessionWorkspaceLive = Layer.effect(
 							({ path }) =>
 								path === normalized ||
 								(origin === "conduit" &&
-									cause === "launch" &&
+									createsCheckout(cause) &&
 									path === repo.root),
 						)
 					)
@@ -597,19 +604,18 @@ export const SessionWorkspaceLive = Layer.effect(
 					if (
 						kept ||
 						(!target.reset &&
-							!(target.origin === "conduit" && cause === "launch") &&
+							!(target.origin === "conduit" && createsCheckout(cause)) &&
 							current === target.path) ||
 						isDeepStrictEqual(worktrees, previous?.worktrees ?? {})
 					) {
-						// A successful declaration can acknowledge a user or missing move,
-						// including a reset whose read-model workspace is NULL.
+						// A successful declaration can acknowledge a user, missing or New worktree
+						// move, including a reset whose read-model workspace is NULL.
 						const latestCause =
 							cause === "agent"
 								? (yield* latestMove(sessionId))[0]?.cause
 								: undefined;
 						if (
-							latestCause !== "user" &&
-							latestCause !== "missing" &&
+							!CONDUIT_MOVES.has(latestCause) &&
 							!(
 								cause === "user" &&
 								(yield* readClaudeWorktreeState(sql, sessionId, mainFolder))
@@ -634,7 +640,7 @@ export const SessionWorkspaceLive = Layer.effect(
 							path,
 							worktrees,
 							origin,
-							...(cause === "launch" &&
+							...(createsCheckout(cause) &&
 							target.origin === "conduit" &&
 							target.ownership
 								? { ownership: target.ownership }

@@ -1,8 +1,20 @@
-import { Context, Data, Effect, Exit, Layer, Option, Schema } from "effect";
+import { lstat } from "node:fs/promises";
+import {
+	type Cause,
+	Context,
+	Data,
+	Effect,
+	Exit,
+	Layer,
+	Option,
+	Schema,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
+import { PROVIDER_SESSION_CAPABILITIES } from "../../../contracts/provider-instance.js";
 import {
+	type NewWorktreeFailure,
 	type SessionWorkspace as RecordedWorkspace,
 	type SessionWorktreeOwnership,
 	type WorkspaceIntent,
@@ -10,7 +22,11 @@ import {
 	type WorkspaceMoveCause,
 	type WorkspaceMoveError,
 } from "../../../contracts/session-workspace.js";
-import type { WorktreeBranchRenameError } from "../../../contracts/worktree.js";
+import {
+	type WorktreeBranchRenameError,
+	WorktreeCreationError,
+} from "../../../contracts/worktree.js";
+import * as Failure from "../../../effect/failure-classification.js";
 import type { ConduitError } from "../../../errors.js";
 import {
 	type CommitAndSignal,
@@ -29,15 +45,20 @@ import {
 	UNFINISHED_WORKSPACE_INTENT_SQL,
 } from "../../../persistence/effect/session-worktree-ownership.js";
 import { canonicalEvent } from "../../../persistence/events.js";
+import { admits, decodeNewWorktree } from "../../../session/new-worktree.js";
 import type { readWorkspaceFolders } from "../../../session/workspace-directories.js";
 import type { SessionInfo } from "../../../shared-types.js";
+import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
 	OpenCodeInstancesTag,
 	OpenCodeUnavailable,
 } from "../../daemon/Services/opencode-instances-service.js";
 import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
 import * as WorkspacePreparation from "../../daemon/Services/workspace-preparation.js";
-import type { LaunchStepReport } from "../../daemon/Services/worktree-service.js";
+import {
+	type LaunchStepReport,
+	WorktreeServiceTag,
+} from "../../daemon/Services/worktree-service.js";
 import { ConfigTag } from "./services.js";
 import type {
 	ApplySessionCommandOptions,
@@ -232,7 +253,18 @@ export type WorkspaceRequest =
 				readonly base?: string | undefined;
 				readonly fromOrigin?: boolean | undefined;
 			};
+			/** A closed session's New worktree, not its launch: its closed folders and the checkouts they had. */
+			readonly closed?: {
+				readonly folders: readonly string[];
+				readonly claims: readonly SessionWorktreeOwnership[];
+			};
 	  };
+
+/** The move a request's ready commit records. */
+const moveCause = (request: WorkspaceRequest) =>
+	request.kind === "new-worktree" && request.closed
+		? ("new-worktree" as const)
+		: ("launch" as const);
 
 /** Carries the caller's refusal out of the ready commit, so the commit records nothing. */
 class Refused extends Data.TaggedError("WorkspaceRefused") {}
@@ -310,9 +342,12 @@ const reserve = (
 			{
 				projectSlug: config.slug,
 				sessionId,
-				folders: [config.projectDir, ...(config.extraFolders ?? [])],
+				folders: [config.projectDir, ...(config.extraFolders ?? [])].filter(
+					(folder) => request.closed?.folders.includes(folder) ?? true,
+				),
 				base: request.worktree.base,
 				fromOrigin: request.worktree.fromOrigin,
+				claims: request.closed?.claims,
 			},
 			report,
 		);
@@ -344,7 +379,13 @@ const readyTargets = (
 		const targets = yield* Effect.forEach(
 			Object.entries(intent.worktree.worktrees),
 			([folder, path]) =>
-				workspace.resolve(sessionId, path, "launch", "conduit", folder),
+				workspace.resolve(
+					sessionId,
+					path,
+					moveCause(request),
+					"conduit",
+					folder,
+				),
 		);
 		return targets.map((target, index) =>
 			index === 0 ? { ...target, ownership } : target,
@@ -362,9 +403,16 @@ export const provision = <E, R>(
 	sessionId: string,
 	request: WorkspaceRequest,
 	onReady: (project: CommitAndSignalProject) => Effect.Effect<boolean, E, R>,
-	report?: LaunchStepReport,
+	options: {
+		readonly report?: LaunchStepReport | undefined;
+		/** Asked inside each commit before it writes; false records nothing, like `onReady`. */
+		readonly admit?: (
+			fact: "reserved" | "moved",
+		) => Effect.Effect<boolean, E, R>;
+	} = {},
 ) =>
 	Effect.gen(function* () {
+		const { report, admit = () => Effect.succeed(true) } = options;
 		const eventStore = yield* EventStoreEffectTag;
 		const workspace = yield* SessionWorkspaceTag;
 		const commit = yield* makeCommitAndSignal;
@@ -373,14 +421,17 @@ export const provision = <E, R>(
 			yield* workspace.withLaunch(
 				sessionId,
 				commit.write((project) =>
-					eventStore
-						.appendBatch([
-							canonicalEvent("session.workspace_reserved", sessionId, {
-								sessionId,
-								intent,
-							}),
-						])
-						.pipe(Effect.flatMap(project)),
+					Effect.gen(function* () {
+						if (!(yield* admit("reserved"))) return yield* new Refused();
+						yield* project(
+							yield* eventStore.appendBatch([
+								canonicalEvent("session.workspace_reserved", sessionId, {
+									sessionId,
+									intent,
+								}),
+							]),
+						);
+					}),
 				),
 			);
 			const targets = yield* readyTargets(
@@ -397,10 +448,13 @@ export const provision = <E, R>(
 				sessionId,
 				commit.write((project) =>
 					Effect.gen(function* () {
+						if (!(yield* admit("moved"))) return yield* new Refused();
 						yield* Effect.forEach(
 							targets,
 							(target) =>
-								workspace.record(sessionId, target, "launch", { project }),
+								workspace.record(sessionId, target, moveCause(request), {
+									project,
+								}),
 							{ discard: true },
 						);
 						if (!(yield* onReady(project))) return yield* new Refused();
@@ -415,6 +469,192 @@ export const provision = <E, R>(
 				Exit.isSuccess(exit) && exit.value
 					? Effect.void
 					: undoUnfinished(commit, sessionId),
+			),
+		);
+	});
+
+/** New worktree moves a running session's folder, which only some providers can do. */
+export class NewWorktreeUnsupported extends Data.TaggedError(
+	"NewWorktreeUnsupported",
+)<{ readonly sessionId: string }> {
+	override get message() {
+		return `New worktree is not available for session ${this.sessionId}'s provider`;
+	}
+}
+
+/** The session's New worktree, read in the caller's commit so the decision and its append agree. */
+const readNewWorktree = (sessionId: string) =>
+	Effect.flatMap(
+		SqlClient.SqlClient,
+		(sql) => sql<{ new_worktree: string | null }>`
+			SELECT new_worktree FROM sessions WHERE id = ${sessionId}`,
+	).pipe(
+		Effect.map(([row]) =>
+			row?.new_worktree == null ? null : decodeNewWorktree(row.new_worktree),
+		),
+	);
+
+/** Appends `event` in one commit while the session's New worktree admits `fact`; otherwise it is stale. */
+const appendAdmitted = (
+	sessionId: string,
+	fact: "requested" | "failed",
+	event: ReturnType<typeof canonicalEvent>,
+) =>
+	Effect.gen(function* () {
+		const eventStore = yield* EventStoreEffectTag;
+		const commit = yield* makeCommitAndSignal;
+		yield* commit.write((project) =>
+			Effect.gen(function* () {
+				if (!admits(yield* readNewWorktree(sessionId), fact)) return;
+				yield* project(yield* eventStore.appendBatch([event]));
+			}),
+		);
+	});
+
+/**
+ * Asks for a closed session's New worktree; the inbox drain starts it once the session is idle.
+ * A duplicate or stale request does nothing.
+ */
+export const requestNewWorktree = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [row] = yield* sql<{ provider: string }>`
+			SELECT provider FROM sessions WHERE id = ${sessionId}`;
+		if (!row) return;
+		const account = yield* (yield* AccountDirectory).resolve({
+			_tag: "Id",
+			id: row.provider,
+		});
+		const capabilities = PROVIDER_SESSION_CAPABILITIES[account.driver];
+		if (!capabilities.supportsWorktree || !capabilities.supportsNewWorktree) {
+			yield* Effect.logWarning(
+				`Session ${sessionId} asked for New worktree, which its provider cannot do`,
+			);
+			return yield* new NewWorktreeUnsupported({ sessionId });
+		}
+		yield* appendAdmitted(
+			sessionId,
+			"requested",
+			canonicalEvent("session.new_worktree_requested", sessionId, {
+				sessionId,
+			}),
+		);
+	});
+
+const newWorktreeFailure = (
+	cause: Cause.Cause<unknown>,
+): NewWorktreeFailure => {
+	const error = Failure.squashCause(cause);
+	if (
+		error instanceof WorktreeCreationError &&
+		error.reason === "branch-in-use" &&
+		error.branch !== undefined
+	)
+		return { kind: "branch-in-use", branch: error.branch, path: error.path };
+	return {
+		kind: "git-failed",
+		message:
+			error instanceof Error ? error.message : Failure.renderCause(cause),
+	};
+};
+
+/**
+ * The session's earlier checkouts that are no longer mapped, which New worktree plans from, and
+ * those of them gone from disk, which it retires.
+ */
+const closedClaims = (sessionId: string) =>
+	Effect.gen(function* () {
+		const eventStore = yield* EventStoreEffectTag;
+		const snapshot = yield* readSessionWorktreeOwnershipSnapshot(
+			eventStore.projectId,
+			sessionId,
+		);
+		if (snapshot?._tag !== "Owned") return { unmapped: [], gone: [] };
+		const directories = yield* (yield* SqlClient.SqlClient)<{
+			directory: string;
+		}>`SELECT mapped.value AS directory FROM sessions, json_each(
+				CASE WHEN json_valid(sessions.workspace) THEN sessions.workspace ELSE '{}' END,
+				'$.worktrees') mapped
+			WHERE sessions.id = ${sessionId}`;
+		const live = liveOwnership(
+			snapshot.ownership,
+			directories.map(({ directory }) => directory),
+		);
+		const unmapped = snapshot.ownership.filter(
+			(owned) => !live.includes(owned),
+		);
+		// A checkout the session left behind on disk stays the user's.
+		const missing = yield* Effect.promise(() =>
+			Promise.all(
+				unmapped.map(({ path }) =>
+					lstat(path).then(
+						() => false,
+						() => true,
+					),
+				),
+			),
+		);
+		return { unmapped, gone: unmapped.filter((_, index) => missing[index]) };
+	});
+
+/**
+ * Starts the session's pending New worktree: undoes an unfinished attempt, retires the gone
+ * checkouts, then provisions a worktree for the closed folders that reopens a branch that
+ * survived. Its reservation is admitted only while pending and its move only while creating, so
+ * a stale start records nothing. A failure is recorded for Try again.
+ */
+export const startNewWorktree = (sessionId: string) =>
+	Effect.gen(function* () {
+		const state = yield* readNewWorktree(sessionId);
+		if (state?.state !== "pending") return;
+		const config = yield* ConfigTag;
+		const worktrees = yield* WorktreeServiceTag;
+		yield* undoUnfinished(yield* makeCommitAndSignal, sessionId);
+		const claims = yield* closedClaims(sessionId);
+		yield* Effect.forEach(
+			claims.gone,
+			(owned) =>
+				worktrees
+					.remove(
+						{ path: owned.folder, projectSlug: config.slug, sessionId },
+						owned,
+					)
+					.pipe(
+						Effect.catch((error) =>
+							Effect.logWarning(
+								`Session ${sessionId}'s gone checkout ${owned.path} was not retired`,
+								error,
+							),
+						),
+					),
+			{ discard: true },
+		);
+		yield* provision(
+			sessionId,
+			{
+				kind: "new-worktree",
+				worktree: {},
+				closed: { folders: state.folders, claims: claims.unmapped },
+			},
+			() => Effect.succeed(true),
+			{
+				admit: (fact) =>
+					readNewWorktree(sessionId).pipe(
+						Effect.map((current) => admits(current, fact)),
+					),
+			},
+		).pipe(
+			Effect.catchCause((cause) =>
+				Failure.isInterruptedOnly(cause)
+					? Effect.failCause(cause)
+					: appendAdmitted(
+							sessionId,
+							"failed",
+							canonicalEvent("session.new_worktree_failed", sessionId, {
+								sessionId,
+								reason: newWorktreeFailure(cause),
+							}),
+						),
 			),
 		);
 	});

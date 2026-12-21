@@ -325,7 +325,7 @@
 		"src/lib/domain/project-services/Layers/session-workspace-layer.ts": {
 			"lib.domain.project-services.Layers.session-workspace-layer.inherit": 7,
 			"lib.domain.project-services.Layers.session-workspace-layer.projectFor": 7,
-			"lib.domain.project-services.Layers.session-workspace-layer.record": 23,
+			"lib.domain.project-services.Layers.session-workspace-layer.record": 22,
 			"lib.domain.project-services.Layers.session-workspace-layer.resolve": 34
 		},
 		"src/lib/domain/project-services/Services/agent-service.ts": {
@@ -1876,7 +1876,7 @@
 			"lib.session.auto-settle-reader.readPersistedAutoSettleFacts": 18
 		},
 		"src/lib/session/claude-worktree-state.ts": {
-			"lib.session.claude-worktree-state.projectClaudeWorktreeState": 28
+			"lib.session.claude-worktree-state.projectClaudeWorktreeState": 27
 		},
 		"src/lib/session/session-compactions.ts": {
 			"lib.session.session-compactions.makeSessionCompactions": 13

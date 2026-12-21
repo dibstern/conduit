@@ -177,6 +177,7 @@ describe("Bound project provenance", () => {
 			"0124_sessions_drop_status",
 			"0125_outbox_command_latest",
 			"0126_sessions_worktree_markers",
+			"0127_sessions_new_worktree",
 		]);
 	});
 

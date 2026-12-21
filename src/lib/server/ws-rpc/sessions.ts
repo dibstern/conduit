@@ -76,7 +76,10 @@ import {
 	readHeadLog,
 	readSessionResumePlan,
 } from "../../domain/project-services/Services/session-rewind.js";
-import { SessionWorkspaceTag } from "../../domain/project-services/Services/session-workspace.js";
+import {
+	requestNewWorktree,
+	SessionWorkspaceTag,
+} from "../../domain/project-services/Services/session-workspace.js";
 import { dismissWorkspaceHint } from "../../domain/project-services/Services/session-workspace-hint.js";
 import { prepareSessionWorktreeDeletion } from "../../domain/project-services/Services/session-worktree-deletion.js";
 import { makeSurfacingFeedback } from "../../domain/project-services/Services/surfacing-feedback.js";
@@ -515,6 +518,11 @@ export const sessionsHandlers = {
 		).pipe(
 			Effect.as({ ok: true as const }),
 			Effect.catch(mapRpcFailure("CancelContinuation")),
+		),
+	RequestNewWorktree: (request) =>
+		requestNewWorktree(request.sessionId).pipe(
+			Effect.as({ ok: true as const }),
+			Effect.catch(mapRpcFailure("RequestNewWorktree")),
 		),
 	PreviewContinuation: (request) =>
 		previewContinuation(
@@ -1190,6 +1198,7 @@ export const sessionsHandlers = {
 	| "DismissCutOff"
 	| "ContinueSession"
 	| "CancelContinuation"
+	| "RequestNewWorktree"
 	| "PreviewContinuation"
 	| "QuotaForAccounts"
 	| "GetContinuationHandoff"

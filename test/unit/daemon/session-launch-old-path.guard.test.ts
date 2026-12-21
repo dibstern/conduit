@@ -230,6 +230,13 @@ describe("Session Workspace owns Workspace Preparation (c1sda.1)", () => {
 		]);
 	});
 
+	it("leaves New worktree's events to Session Workspace (c1sda.5)", () => {
+		expect(writers("session.new_worktree_").sort()).toEqual([
+			`${sessionWorkspace}: session.new_worktree_failed`,
+			`${sessionWorkspace}: session.new_worktree_requested`,
+		]);
+	});
+
 	it("prepares workspaces only in Session Workspace, which exports provision and no undo", () => {
 		expect(
 			files.filter((file) =>
