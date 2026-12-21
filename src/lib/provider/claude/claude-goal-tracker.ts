@@ -183,6 +183,12 @@ function messageText(message: ConversationMessage): string {
 				.join("\n");
 }
 
+const GOAL_SET = "Goal set: ";
+
+/** The CLI's synthetic reply to `/goal <condition>`. */
+export const isGoalSetReply = (message: ConversationMessage): boolean =>
+	messageText(message).startsWith(GOAL_SET);
+
 /** "Goal active: <condition> (<n> turns)", then optionally its last check. */
 function parseGoalActiveReply(text: string):
 	| {
@@ -335,12 +341,12 @@ export class ClaudeGoalTracker {
 		messageId: string | undefined,
 		cumulativeTokens: number,
 	): SessionGoalChangedPayload | undefined {
-		if (text.startsWith("Goal set: "))
+		if (text.startsWith(GOAL_SET))
 			return this.update(
 				{
 					sessionId: this.sessionId,
 					goal: {
-						condition: text.slice("Goal set: ".length),
+						condition: text.slice(GOAL_SET.length),
 						iterations: 0,
 						setAt: Date.now(),
 						tokensAtStart: cumulativeTokens,

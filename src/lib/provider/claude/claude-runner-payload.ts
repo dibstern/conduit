@@ -91,6 +91,7 @@ import {
 import { makeClaudeForkQuery } from "./claude-fork-query.js";
 import {
 	ClaudeGoalTracker,
+	isGoalSetReply,
 	type ReadClaudeGoalStatus,
 } from "./claude-goal-tracker.js";
 import {
@@ -421,11 +422,7 @@ const goalSetInput = (
 	ctx: ClaudeSessionContext,
 	reply: SDKAssistantMessage,
 ): string | undefined =>
-	reply.message.content.some(
-		(block) => block.type === "text" && block.text.startsWith("Goal set: "),
-	)
-		? ctx.nativeStarted
-		: undefined;
+	isGoalSetReply(reply) ? ctx.nativeStarted : undefined;
 
 /** The query's config folder, resolved against its workspace. */
 const resolvedClaudeConfigDir = ({
