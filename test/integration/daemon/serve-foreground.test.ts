@@ -15,6 +15,7 @@ import {
 	type IncomingMessage,
 } from "node:http";
 import { get as httpsGet } from "node:https";
+import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -1632,16 +1633,15 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		writeFileSync(join(certDir, "cert.pem"), certs.cert);
 		// The CA download falls back to this when mkcert has no CA root.
 		writeFileSync(join(certDir, "rootCA.pem"), certs.cert);
+		const port = await freePortPair();
 		await harness.restart({
-			cliArgs: ["serve", "--port", "0", "--host", "127.0.0.1"],
+			cliArgs: ["serve", "--port", String(port), "--host", "127.0.0.1"],
 			exactCliArgs: true,
 			skipBrowserProbe: true,
 		});
 		const status = await harness.requestRpc({ _tag: "GetStatus" });
 		expect(status.tlsEnabled).toBe(true);
-		// An ephemeral main port puts onboarding on the port after it.
-		const port = status.port;
-		expect(port).toBeGreaterThan(0);
+		expect(status.port).toBe(port);
 		const health = await get(`https://127.0.0.1:${port}/health`);
 		expect(health.status).toBe(200);
 		expect(JSON.parse(health.body)).toMatchObject({ tlsEnabled: true });
@@ -1673,6 +1673,24 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		});
 	});
 });
+
+/**
+ * A free port whose successor is free too, below the ephemeral ranges (32768
+ * up on Linux, 49152 up on macOS), so a parallel test's port-0 bind takes
+ * neither before the server binds them.
+ */
+async function freePortPair(): Promise<number> {
+	const free = (port: number) =>
+		new Promise<boolean>((resolve) => {
+			const probe = createNetServer();
+			probe.once("error", () => resolve(false));
+			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+		});
+	for (;;) {
+		const port = 20_000 + Math.floor(Math.random() * 12_000);
+		if ((await free(port)) && (await free(port + 1))) return port;
+	}
+}
 
 function get(
 	url: string,
