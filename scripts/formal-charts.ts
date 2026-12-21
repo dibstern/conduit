@@ -38,6 +38,12 @@ const MODELS: ReadonlyArray<{
 	},
 	{
 		skill: "verify-daemon-lifecycle",
+		spec: "KeeperLink.tla",
+		config: "KeeperLink.cfg",
+		view: "KeeperLinkView.mjs",
+	},
+	{
+		skill: "verify-daemon-lifecycle",
 		spec: "ProjectWakes.tla",
 		config: "ProjectWakes.cfg",
 		view: "ProjectWakesView.mjs",

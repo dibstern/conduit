@@ -23,6 +23,13 @@ rows=(
 	"ProjectWakes|WakeNotLost|FAIL|Failures=FALSE K=1|teeth: sliding queue smaller than pending projects"
 	"ProjectWakes|WakeNotLost|PASS|ResetOnFail=TRUE|a fix that clears waking on failure holds"
 	"ProjectWakes|NoCrossProjectWait|PASS|Projects={p1}|F3 needs two projects"
+	"KeeperLink|OneStoreHolder|PASS||guard: the server lease excludes a killed Keeper's daemon"
+	"KeeperLink|ListeningBeforeConnection|PASS||guard: listening answers serving before any connection"
+	"KeeperLink|NoRefusedWhileServing|PASS||guard: a second Keeper leaves a live CLI socket alone"
+	"KeeperLink|OneStoreHolder|FAIL|LeaseGuards=FALSE|teeth: takeover without the lease"
+	"KeeperLink|OneStoreHolder|PASS|LeaseGuards=FALSE KeeperDies=FALSE|two generations need a killed Keeper"
+	"KeeperLink|ListeningBeforeConnection|FAIL|ListenFirst=FALSE|teeth: held CLI connections passed on serving"
+	"KeeperLink|NoRefusedWhileServing|FAIL|ProbeSocket=FALSE|teeth: a second Keeper unlinks the live socket"
 )
 
 work="$(mktemp -d)"
