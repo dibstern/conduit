@@ -1,7 +1,10 @@
 // Verifies that tool SSE events (pending → running → completed) flow through
 // the daemon's event pipeline and publish transcript states in the correct order.
+// A stored tool is never pending: it runs until it ends (819ve.3), so a pending
+// part first reaches the browser as running.
 // Also covers the history + SSE overlap scenario.
 
+import { isDeepStrictEqual } from "node:util";
 import Database from "better-sqlite3";
 import {
 	afterAll,
@@ -89,12 +92,24 @@ describe("Integration: Tool lifecycle through pipeline", () => {
 			},
 		]);
 
-		const toolExec = await client.waitForToolState(
-			"part-lifecycle-1",
-			"running",
+		// The pending part already reads running, so wait for the update's input.
+		const ranWithInput = (part: {
+			id: string;
+			state?: Readonly<Record<string, unknown>> | undefined;
+		}) =>
+			part.id === "part-lifecycle-1" &&
+			part.state?.["status"] === "running" &&
+			isDeepStrictEqual(part.state["input"], {
+				_tag: "whole",
+				value: { tool: "Bash", command: "ls" },
+			});
+		const execMessage = await client.waitForTranscriptMessage(
+			(message) => (message.parts ?? []).some(ranWithInput),
 			sessionId,
 		);
-		expect(toolExec.callID).toBe("toolu_lifecycle1");
+		expect(execMessage.parts?.find(ranWithInput)?.callID).toBe(
+			"toolu_lifecycle1",
+		);
 
 		// Inject the completed state.
 		harness.mock.injectSSEEvents([
@@ -132,27 +147,20 @@ describe("Integration: Tool lifecycle through pipeline", () => {
 		const all = client
 			.getReceivedOfType("transcript_message")
 			.filter((message) => message["sessionId"] === sessionId);
-		const startIdx = all.findIndex((message) =>
-			(message["parts"] as HistoryMessage["parts"])?.some(
-				(part) =>
-					part.id === "part-lifecycle-1" && part.state?.status === "pending",
-			),
+		const states = all.flatMap((message) =>
+			((message["parts"] as HistoryMessage["parts"]) ?? [])
+				.filter((part) => part.id === "part-lifecycle-1")
+				.map((part) => part.state?.status),
 		);
-		const execIdx = all.findIndex((message) =>
-			(message["parts"] as HistoryMessage["parts"])?.some(
-				(part) =>
-					part.id === "part-lifecycle-1" && part.state?.status === "running",
-			),
-		);
-		const resultIdx = all.findIndex((message) =>
-			(message["parts"] as HistoryMessage["parts"])?.some(
-				(part) =>
-					part.id === "part-lifecycle-1" && part.state?.status === "completed",
-			),
-		);
-		expect(startIdx).toBeGreaterThanOrEqual(0);
-		expect(execIdx).toBeGreaterThan(startIdx);
-		expect(resultIdx).toBeGreaterThan(execIdx);
+		const firstCompleted = states.indexOf("completed");
+		expect(states[0]).toBe("running");
+		expect(firstCompleted).toBeGreaterThan(0);
+		expect(
+			states.slice(0, firstCompleted).every((state) => state === "running"),
+		).toBe(true);
+		expect(
+			states.slice(firstCompleted).every((state) => state === "completed"),
+		).toBe(true);
 
 		await client.close();
 	}, 15_000);
