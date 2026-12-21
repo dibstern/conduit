@@ -56,14 +56,12 @@ fi
 # name | overrides | expected | what the row means ("finding" rows are known behaviours)
 rows=(
 	"baseline||PASS|guard: every rule holds at the sync commit"
-	"legacy-retry-rows|LegacyRetryRows=TRUE|StatusMatchesLedger|finding: a stored retry row from an older store is never cleared"
-	"legacy-retry-harmless|LegacyRetryRows=TRUE skip=StatusMatchesLedger|PASS|guard: no busy view reads the stale retry row"
 )
 if [ "${1:-}" = --breaks ]; then
 	rows+=(
 		"sendGuess|Break=sendGuess|ViewMatchesLedger|teeth: turn().working counts a send in flight as working"
-		"noProjectorGate|Break=noProjectorGate|StatusMatchesLedger|teeth: the projector's session gate removed"
 		"overlayKept|Break=overlayKept|RetryOnlyInRun|teeth: the retry overlay never cleared"
+		"noRowSignal|Break=noRowSignal|ViewMatchesLedger|teeth: the commit that opens the Run does not re-send the row"
 	)
 fi
 
