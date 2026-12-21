@@ -55,7 +55,7 @@ Codex now places the steer at its echo, as Claude and Cursor place theirs when t
 
 ## Coverage record
 
-Sync commit: `a6a1c6335`. Move it forward only after you have confirmed the model still describes the code at the new commit: re-read each row below and rerun `check.sh --breaks`.
+Sync commit: `64731b8cc`. Move it forward only after you have confirmed the model still describes the code at the new commit: re-read each row below and rerun `check.sh --breaks`.
 
 Covered files: `src/lib/provider/codex/codex-runner-payload.ts`, `src/lib/provider/codex/codex-item-mapper.ts`, `src/lib/provider/codex/app-server/client.ts`, `src/lib/provider/cursor/cursor-runner-payload.ts`, `src/lib/provider/cursor/cursor-turn-events.ts`, `src/lib/provider/claude/claude-runner-payload.ts`, `src/lib/provider/claude/claude-event-translator.ts`, `src/lib/persistence/effect/projectors-effect.ts`, `src/lib/frontend/utils/turns.ts`.
 
@@ -66,10 +66,10 @@ Covered files: `src/lib/provider/codex/codex-runner-payload.ts`, `src/lib/provid
 | `ModelReadsSteers` | the provider reads every waiting steer at its next model call and echoes each: Codex `item/started` userMessage with `clientId`, Claude command `started`, Cursor `complete_delivered` |
 | `ModelWrites` | a delta, reasoning or message item on the provider's stream |
 | `ReplyHandled` | the Codex `turn/steer` reply (`client.ts` ~L207-224); places nothing unless `Break=placeAtReply` |
-| `EchoHandled` | Codex: `place-user-message`, then `startCodexSteerReply` (`codex-runner-payload.ts` ~L1078-1123, `codex-item-mapper.ts` ~L775). Claude: `placeUserMessageEffect(unplaced)` at started (`claude-runner-payload.ts` ~L2993). Cursor: `place-user-message` (~L490) and `steerDelivered` (`cursor-turn-events.ts` ~L233-237) |
+| `EchoHandled` | Codex: `place-user-message`, then `startCodexSteerReply` (`codex-runner-payload.ts` ~L1078-1123, `codex-item-mapper.ts` ~L775). Claude: `placeUserMessageEffect(unplaced)` at started (`claude-runner-payload.ts` ~L3015). Cursor: `place-user-message` (~L490) and `steerDelivered` (`cursor-turn-events.ts` ~L233-237) |
 | `OutputHandled` | the message output is written to; Claude starts one per SDK message id (`claude-event-translator.ts`), Cursor when `nextMessage` is set |
 | `Place` | `message.created` for an existing id keeps its ordinal (`projectors-effect.ts` `nextOrdinal` ~L179, upsert ~L1302) |
-| `TurnOf`, `InLastTurn` | `turns.ts` `segmentTurns` (~L241) |
+| `TurnOf`, `InLastTurn` | `turns.ts` `segmentTurns` (~L245) |
 
 Bounds: 2 steers, 3 outputs, one open run. Weak fairness on reading steers and on conduit handling every reply, echo and output. The model assumes Claude's `started` arrives between API messages and Cursor's `complete_delivered` arrives in order with its stream.
 

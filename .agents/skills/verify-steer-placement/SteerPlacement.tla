@@ -106,7 +106,7 @@ ReplyHandled(s) ==
 
 \* Conduit handles the next echo. Codex: place-user-message, then startCodexSteerReply
 \* (codex-runner-payload.ts ~L1078-1123). Claude places it at
-\* "started" (claude-runner-payload.ts ~L2993); Cursor places it and sets nextMessage
+\* "started" (claude-runner-payload.ts ~L3015); Cursor places it and sets nextMessage
 \* (cursor-runner-payload.ts ~L488-501, cursor-turn-events.ts steerDelivered).
 EchoHandled ==
   /\ notes # <<>> /\ Head(notes).kind = "echo"
