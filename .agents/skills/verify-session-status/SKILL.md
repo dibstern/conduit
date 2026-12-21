@@ -43,7 +43,7 @@ Each must fail. If one passes, the model no longer reaches that code path: fix t
 |---|---|---|
 | `sendGuess` | `turn.svelte.ts` `turn().working`: also count a send whose submit is in flight (the deleted send intent) | ViewMatchesLedger |
 | `overlayKept` | `session-retries.ts` `observe`: never clear the overlay | RetryOnlyInRun |
-| `noRowSignal` | `projectors-effect.ts` `run.requested` branch (~L2075-2083): return `sessions: []`, and drop `ledger.active` from the hand-over's `shown` in `session-activity.ts` `publish` (~L248-258), so opening a Run re-sends no row | ViewMatchesLedger |
+| `noRowSignal` | `projectors-effect.ts`: return `sessions: []` from the `run.requested` branch (~L2075-2083) and return `[]` from `makeInputProjector`'s `input.admitted` and `input.sent` branches (~L2709-2740), which commit with it; and drop `ledger.active` from the hand-over's `shown` in `session-activity.ts` `publish` (~L248-258). All three are needed for opening a Run to re-send no row | ViewMatchesLedger |
 
 ## Coverage record
 
@@ -54,7 +54,7 @@ Covered files: `src/lib/frontend/stores/turn.svelte.ts`, `src/lib/frontend/trans
 | Model action | Real code |
 |---|---|
 | `YouSend` | `turn.svelte.ts` `send` (working untouched; `predictsHandoff` only picks the optimistic message) |
-| `DaemonAccepts`, `DaemonRefuses` | `session-inbox.ts` `decideInbox` Submit (~L281-312), submit `handedOff` (~L1296-1308); the commit re-sends the row via the `run.requested` projection (`projectors-effect.ts` ~L2075-2083) |
+| `DaemonAccepts`, `DaemonRefuses` | `session-inbox.ts` `decideInbox` Submit (~L281-312), submit `handedOff` (~L1296-1308); the commit re-sends the row via the `run.requested` projection (`projectors-effect.ts` ~L2075-2083) and, independently, `makeInputProjector`'s `input.admitted`/`input.sent` stamp (~L2709-2740, 2821) |
 | `QueueDrains` | `session-inbox.ts` `decideInbox` Drain (~L352-367) |
 | `ProviderRetries`, `ProviderProgresses` | retry filtered from persistence in `provider-runtime-ingestion-service.ts` `persistentEvents` (~L694-706; `project-event-sink.ts` writes only through it since 819ve.34); `session-retries.ts` `observe`, called after the commit (~L802) |
 | `RunEnds` | `projectors-effect.ts` run terminal branch (~L2428-2440); the Run Ledger arm ends the active Run |

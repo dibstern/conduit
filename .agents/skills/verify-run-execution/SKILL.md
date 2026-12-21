@@ -41,7 +41,7 @@ It runs `check.sh`, then lists the covered files below that changed since the sy
 | Exit | Meaning |
 |---|---|
 | 0 | Every row matched: guards hold, teeth rows break, F4 still reproduces. |
-| 1 | A guard or teeth row changed, or `sync-guards.mjs` found a guard gone, `writeFailure` gained a held check (which may be the F4 fix), recovery writes an outbox row again, or the claim writes status again. Read the counterexample. |
+| 1 | A guard or teeth row changed, or `sync-guards.mjs` found a guard gone, `writeFailure` gained a held check (which may be the F4 fix), recovery writes an outbox row again, the claim stops writing its lease and `attempt_count + 1` or writes status again, or the generated `status` predicate changed. Read the counterexample. |
 | 2 | A known finding no longer reproduces. It may be fixed: confirm in the code, then update the baseline and findings here. |
 | 3 | TLC or node errored or is not installed. |
 
@@ -79,13 +79,14 @@ Any other result is a change. The guards found are ClaimStatus, ClaimCas, Reclai
 
 ## Coverage record
 
-Sync commit: `64731b8cc` (no covered file changed since the resync at `943eeaa8d`)
+Sync commit: `64731b8cc`
 
 Covered files:
 
 - `src/lib/provider/orchestration-side-effect-reactor.ts` (R)
 - `src/lib/persistence/effect/run-ledger-arm.ts` (A)
 - `src/lib/provider/orchestration-read-model.ts`
+- `src/lib/persistence/effect/migrations.ts` (the generated `status` column, `0122_outbox_running_derived`)
 - `src/lib/domain/daemon/Layers/project-startup.ts`
 
 Covered:

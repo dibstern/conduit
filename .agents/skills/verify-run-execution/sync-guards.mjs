@@ -27,9 +27,11 @@ if (existsSync(out) && readdirSync(out).length > 0) {
 const reactorPath = "src/lib/provider/orchestration-side-effect-reactor.ts";
 const armPath = "src/lib/persistence/effect/run-ledger-arm.ts";
 const readModelPath = "src/lib/provider/orchestration-read-model.ts";
+const migrationsPath = "src/lib/persistence/effect/migrations.ts";
 const source = readFileSync(reactorPath, "utf8");
 const arm = readFileSync(armPath, "utf8");
 const readModel = readFileSync(readModelPath, "utf8");
+const migrations = readFileSync(migrationsPath, "utf8");
 const squash = (text) => text?.replace(/\s+/g, " ") ?? "";
 
 // The body of one class method: from its declaration to the next member at class indent.
@@ -110,8 +112,16 @@ const shapes = {
 		method("prepareRecovery"),
 	),
 	// FiberClaimsRow: the claim writes attempt_count and the lease, never the status.
-	"claim writes no status":
+	"claim writes lease and attempt, no status":
+		/UPDATE provider_command_outbox SET lease_owner = \$\{this\.lease\}, attempt_count = attempt_count \+ 1,/.test(
+			markRunning,
+		) &&
 		!/SET (?:recorded_)?status|, (?:recorded_)?status = /.test(markRunning),
+	// Status: the generated column (0122) reads running while attempt_count is ahead of settled.
+	"status derived from attempt > settled":
+		/ADD COLUMN status TEXT GENERATED ALWAYS AS \( CASE WHEN recorded_status IN \('pending', 'retryable_failed'\) AND attempt_count > COALESCE\(settled_transmission, 0\) THEN 'running' ELSE recorded_status END\)/.test(
+			squash(migrations),
+		),
 };
 
 const present = Object.entries(checks)
@@ -149,7 +159,7 @@ for (const kind of ["control", "ledger", "legacy"]) {
 	);
 }
 console.log(
-	`guards found in ${reactorPath}, ${armPath}, ${readModelPath}: ${present.join(", ") || "(none)"}`,
+	`guards found in ${reactorPath}, ${armPath}, ${readModelPath}, ${migrationsPath}: ${present.join(", ") || "(none)"}`,
 );
 console.log(`guards NOT found: ${missing.join(", ") || "(none)"}`);
 for (const [name, ok] of Object.entries(shapes))
