@@ -78,26 +78,34 @@ function run(...args) {
 	});
 }
 
-// Copy first: migrations now also contain TS modules emitted by tsgo.
-const copyCode = await run("copy:assets");
-if (copyCode !== 0) process.exit(copyCode);
-const serverOnly = process.argv[2] === "server";
-// The compilers write separate directories. Even on failure, wait for both
-// before releasing the lock so another build cannot interleave their outputs.
-const results = await Promise.allSettled([
-	run("exec", "tsgo", "--project", "tsconfig.build.json"),
-	...(serverOnly ? [] : [run("exec", "vite", "build")]),
-]);
-for (const result of results) {
-	if (result.status === "rejected") throw result.reason;
-	if (result.value !== 0) process.exit(result.value);
+async function build() {
+	// Copy first: migrations now also contain TS modules emitted by tsgo.
+	const copyCode = await run("copy:assets");
+	if (copyCode !== 0) return copyCode;
+	const serverOnly = process.argv[2] === "server";
+	// The compilers write separate directories. Even on failure, wait for both
+	// before releasing the lock so another build cannot interleave their outputs.
+	const results = await Promise.allSettled([
+		run("exec", "tsgo", "--project", "tsconfig.build.json"),
+		...(serverOnly ? [] : [run("exec", "vite", "build")]),
+	]);
+	for (const result of results) {
+		if (result.status === "rejected") throw result.reason;
+		if (result.value !== 0) return result.value;
+	}
+	writeFileSync(
+		"dist/src/lib/build-id.js",
+		`export const BUILD_ID = ${JSON.stringify(buildId)};\n`,
+	);
+	if (!serverOnly) {
+		const marker = `dist/build-ready.${process.pid}.tmp`;
+		writeFileSync(marker, JSON.stringify({ buildId, sourceHash: hash }));
+		renameSync(marker, "dist/build-ready.json");
+	}
+	return 0;
 }
-writeFileSync(
-	"dist/src/lib/build-id.js",
-	`export const BUILD_ID = ${JSON.stringify(buildId)};\n`,
-);
-if (!serverOnly) {
-	const marker = `dist/build-ready.${process.pid}.tmp`;
-	writeFileSync(marker, JSON.stringify({ buildId, sourceHash: hash }));
-	renameSync(marker, "dist/build-ready.json");
-}
+
+// Exit the way a passing build does, by draining the loop. process.exit()
+// here runs inside the child's exit callback and once sat forever in Node's
+// worker-thread shutdown after a type error (conduit-test-6hqph).
+process.exitCode = await build();
