@@ -740,7 +740,7 @@
 					{/snippet}
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
-		{#if qa || qaMounted}<div hidden={!qa} onclickcapture={panel.hold}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
+		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
 		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} pending={panel.pending} onland={panel.ack} onreveal={repositionTarget} /></div>{/if}
 		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.phase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {onreposition}>
 			{#snippet row(entry: TurnLogEntry)}

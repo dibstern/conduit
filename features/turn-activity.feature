@@ -529,6 +529,52 @@ Examples:
   | desktop  |
   | phone    |
 
+Scenario Outline: Answering a blocking question leaves the settled Turn to Auto
+  Given message surfacing is <jev> at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a waiting turn
+  Then the waiting Turn defaults to Q&A
+  When I answer the waiting turn question
+  Then the waiting turn answer reaches the daemon
+  And the answered Turn returns to its live log default
+  When the turn log Run settles
+  Then the settled Turn is <auto> without Q&A
+  And no Turn open or collapse choice is stored
+  When I reload the turn log session
+  Then the settled Turn is <auto> without Q&A
+
+Examples:
+  | jev      | viewport | auto   |
+  | inactive | desktop  | folded |
+  | inactive | phone    | folded |
+  | active   | desktop  | open   |
+  | active   | phone    | open   |
+
+Scenario Outline: Answering an Answer anytime question leaves the settled Turn to Auto
+  Given message surfacing is <jev> at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the turn log session has a async turn
+  When the turn log Run settles
+  Then the settled Turn stays open on Q&A
+  When I click the question inside Q&A
+  Then Q&A stays where it was
+  And no Turn open or collapse choice is stored
+  When I answer the waiting turn question
+  Then the waiting turn answer reaches the daemon
+  And the settled Turn is <auto> without Q&A
+  And no Turn open or collapse choice is stored
+  When I reload the turn log session
+  Then the settled Turn is <auto> without Q&A
+
+Examples:
+  | jev      | viewport | auto   |
+  | inactive | desktop  | folded |
+  | inactive | phone    | folded |
+  | active   | desktop  | open   |
+  | active   | phone    | open   |
+
 Scenario Outline: The phone Show menu explains each cumulative stop
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup

@@ -30,7 +30,9 @@ Scenario Outline: answer a Cursor question from desktop or phone
   And the transcript shows Using <answer>.
   When the Cursor daemon completes the turn
   Then the Cursor composer is idle
-  And the Cursor question has no answer controls
+  And the settled Turn is folded without Q&A
+  When I select the Turn Q&A tab
+  Then the Cursor question has no answer controls
 
 Examples:
   | tier  | header            | kind   | answer     | threshold |

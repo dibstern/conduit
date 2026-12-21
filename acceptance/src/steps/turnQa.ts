@@ -1,9 +1,50 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl } from "./shared.js";
 import { chooseShowStop } from "./turnActivityShow.js";
 
+/** Where the open question sat before the reader clicked inside Q&A. */
+const questionTops = new WeakMap<Page, number>();
+const questionCard = (page: Page) =>
+	page
+		.getByRole("region", { name: "Turn Q&A", exact: true })
+		.locator(".question-card");
+
 export const turnQaHandlers: StepHandler[] = [
+	{
+		name: "click inside Q&A",
+		match: /^I click the question inside Q&A$/,
+		run: async ({ world }) => {
+			const card = questionCard(world.page);
+			const box = await card.boundingBox();
+			if (!box) throw new Error("Missing Q&A question card");
+			questionTops.set(world.page, box.y);
+			await card.getByText("Which target?", { exact: true }).click();
+		},
+	},
+	{
+		name: "assert Q&A did not move",
+		match: /^Q&A stays where it was$/,
+		run: async ({ world }) => {
+			const card = questionCard(world.page);
+			await expect(card).toBeVisible();
+			const box = await card.boundingBox();
+			expect(box?.y).toBeCloseTo(questionTops.get(world.page) ?? Number.NaN, 0);
+		},
+	},
+	{
+		name: "assert no stored Turn open choice",
+		match: /^no Turn open or collapse choice is stored$/,
+		run: async ({ world }) => {
+			expect(
+				await world.page.evaluate(() =>
+					Object.keys(localStorage).filter((key) =>
+						key.startsWith("surfacing-turn-minimised:"),
+					),
+				),
+			).toEqual([]);
+		},
+	},
 	{
 		name: "draft Q&A answer",
 		match: /^I draft an answer in Q&A$/,

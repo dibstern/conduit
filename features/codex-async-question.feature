@@ -25,6 +25,9 @@ Scenario Outline: answer an async question after the agent finishes
   And the Codex async card says Answer anytime
   When I answer the Codex async question with <kind> <answer> and context <context>
   Then the Codex async answer is sent as <answer> with context <context>
+  And the settled Turn is folded without Q&A
+  When I select the Turn Q&A tab
+  Then Q&A shows the Codex async question answered with <answer>
   And the Codex async question has no answer controls
 
 Examples:
@@ -42,6 +45,9 @@ Scenario Outline: dismiss an async question without sending a message
   Then the settled Turn stays open on Q&A
   When I dismiss the Codex async question
   Then the Codex async question is dismissed without a message
+  And the settled Turn is folded without Q&A
+  When I select the Turn Q&A tab
+  Then the Q&A async question stays dismissed
   And the Codex async question has no answer controls
   And the messages region visually matches codex-async-question-<tier>-dismissed at <threshold> percent
 

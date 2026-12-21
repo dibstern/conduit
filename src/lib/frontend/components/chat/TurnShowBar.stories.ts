@@ -28,7 +28,6 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 		tasks: fn(),
 		showFinished: fn(),
 		openRow: fn(),
-		hold: fn(),
 		makeDefault: fn(async () => {}),
 		resetLevel: fn(),
 	};

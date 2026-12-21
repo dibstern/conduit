@@ -35,6 +35,8 @@ const questions = [
 ];
 const panel = (page: Page) => page.locator("#messages .turn-activity");
 const kinds = new WeakMap<Page, string>();
+/** The turn log session's current rows, answered once the reader answers. */
+const histories = new WeakMap<Page, History[]>();
 
 function text(id: string, value: string, offset: number, judged = false): Part {
 	return {
@@ -823,24 +825,22 @@ export const turnActivityHandlers: StepHandler[] = [
 					: []),
 			];
 			const rpc = requireRpcControl(world.page);
+			histories.set(world.page, messages);
 			rpc.setDetailRows(SESSION, messages.flatMap(detailRowsOf));
 			const answer = (): { ok: true } => {
 				rpc.sendChunk("SubscribeApprovals", [
 					{ _tag: "remove", id: "waiting-question", sequence: 2 },
 				]);
-				rpc.setDetailRows(
-					SESSION,
-					messages
-						.map((message) => ({
-							...message,
-							parts: message.parts?.map((part) =>
-								part.id === "waiting"
-									? tool("waiting", handBack, 40_000)
-									: part,
-							),
-						}))
-						.flatMap(detailRowsOf),
+				const answered = (histories.get(world.page) ?? messages).map(
+					(message) => ({
+						...message,
+						parts: message.parts?.map((part) =>
+							part.id === "waiting" ? tool("waiting", handBack, 40_000) : part,
+						),
+					}),
 				);
+				histories.set(world.page, answered);
+				rpc.setDetailRows(SESSION, answered.flatMap(detailRowsOf));
 				return { ok: true };
 			};
 			rpc.setStubs({
@@ -896,6 +896,57 @@ export const turnActivityHandlers: StepHandler[] = [
 			await expect(world.page.locator("#messages")).toContainText(
 				"Deploy the reviewed change.",
 			);
+		},
+	},
+	{
+		name: "settle turn log Run",
+		match: /^the turn log Run settles$/,
+		run: async ({ world }) => {
+			const settled = (histories.get(world.page) ?? []).map((message) =>
+				message.role === "assistant"
+					? {
+							...message,
+							time: {
+								created: message.time?.created ?? START,
+								completed: START + 45_000,
+							},
+						}
+					: message,
+			);
+			histories.set(world.page, settled);
+			requireRpcControl(world.page).setDetailRows(
+				SESSION,
+				settled.flatMap(detailRowsOf),
+			);
+			setSessionRowStatus(world.page, SESSION, "idle");
+			await expect(world.page.locator("#stop")).toBeHidden();
+		},
+	},
+	{
+		name: "reload turn log session",
+		match: /^I reload the turn log session$/,
+		run: async ({ world }) => {
+			await world.page.reload();
+			await expect(world.page.locator("#messages")).toContainText(
+				"Deploy the reviewed change.",
+			);
+		},
+	},
+	{
+		name: "assert settled Turn follows Auto without Q&A",
+		match: /^the settled Turn is (folded|open) without Q&A$/,
+		run: async ({ world, match }) => {
+			const turn = panel(world.page);
+			await expect(
+				turn.getByTestId("surfacing-minimise-toggle"),
+			).toHaveAttribute(
+				"aria-expanded",
+				match[1] === "open" ? "true" : "false",
+			);
+			await expect(
+				turn.getByRole("region", { name: "Turn Q&A", exact: true }),
+			).toHaveCount(0);
+			await expect(world.page.locator(".question-card")).toHaveCount(0);
 		},
 	},
 	{

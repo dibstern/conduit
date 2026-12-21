@@ -300,6 +300,12 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 			await expect(
 				world.page.locator("#messages .msg-user").last(),
 			).toContainText(`${titles[0]}\n${match[1]}\n\n${titles[1]}\n${match[2]}`);
+		},
+	},
+	{
+		name: "assert Q&A shows the Codex async answer",
+		match: /^Q&A shows the Codex async question answered with (.+)$/,
+		run: async ({ world, match }) => {
 			const qa = world.page.getByRole("region", {
 				name: "Turn Q&A",
 				exact: true,
@@ -333,9 +339,6 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 			).toHaveLength(0);
 			expect(rpc.getRequests().filter(sentInput)).toHaveLength(1);
 			await expect(world.page.locator("#messages .msg-user")).toHaveCount(1);
-			await expect(
-				world.page.getByText("Dismissed", { exact: true }),
-			).toBeVisible();
 		},
 	},
 	{

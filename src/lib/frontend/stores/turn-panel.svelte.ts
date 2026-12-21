@@ -177,7 +177,6 @@ export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	showFinished(open: boolean): void;
 	/** Open one Tasks row in place, closing any other; null closes it. */
 	openRow(id: string | null): void;
-	hold(): void;
 	makeDefault(): Promise<void>;
 	resetLevel(): void;
 }
@@ -406,11 +405,6 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		},
 		openRow(opened) {
 			choices.set(key, { ...stored(), opened });
-		},
-		hold() {
-			// Answering changes what Auto sees, so the Turn keeps the view it was answered in.
-			setTurnMinimised(input.sessionId, input.turn.id, false);
-			pick("qa");
 		},
 		async makeDefault() {
 			if (input.sessionId) await makeSurfaceDefault(input.sessionId, saved);
