@@ -58,7 +58,7 @@ ProjectWakes:
 4. `onSuccessfulShutdownResponse` calls `Deferred.succeed(..., "stop")`: a no-op, the Deferred is already done.
 5. `dispose()`: the managed OpenCode release and the `serverLease` finalizer re-read the flag and kill OpenCode, runners and the PTY host.
 6. `settleStopped.resolve(shutdownMode)` gives "restart"; `serverExitCode` returns 75 under a supervisor.
-Replayed at `13b0d1633`, and the code on that path is unchanged at the sync commit: a unit test emitted SIGTERM and sent Shutdown 10 ms later, with a scratch 50 ms pause after the re-read. Result: RPC `{ok:true}`, `stopPtyHost({force:true})` called, `stopped` = "restart" (3 of 3 runs). Without the pause the window is a few event-loop turns: the RPC was either cut off or landed before the read in 40 runs.
+Replayed at `13b0d1633`; the code on that path (teardown, the Shutdown handler, `onSuccessfulShutdownResponse`, the lease's flag check) is unchanged at the sync commit: a unit test emitted SIGTERM and sent Shutdown 10 ms later, with a scratch 50 ms pause after the re-read. Result: RPC `{ok:true}`, `stopPtyHost({force:true})` called, `stopped` = "restart" (3 of 3 runs). Without the pause the window is a few event-loop turns: the RPC was either cut off or landed before the read in 40 runs.
 
 **F2, `WakeNotLost`.** A wake open that fails before the pipeline attaches leaves `entry.waking` true, so no later event wakes that project. Its events pile up in `held` (capped at 1000) until a browser opens it.
 1. An event arrives with no pipeline: `deliver` sets `waking` and offers the slug.
@@ -70,7 +70,7 @@ The same rule also fails when more distinct projects are pending than `wakes` ho
 
 ## Coverage record
 
-Sync commit: `943eeaa8dfa520756c5522aaea3c05308edb1832`.
+Sync commit: `64731b8ccce0c9cc874dd9359d0067a2591c22e9`.
 
 | Model element | Code |
 |---|---|
@@ -81,7 +81,7 @@ Sync commit: `943eeaa8dfa520756c5522aaea3c05308edb1832`.
 | `mode`, `TeardownBegins`..`TeardownRequests`, `Exits` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` `teardown`, `fullStopRequested`, `settleStopped`; `src/lib/server/build-update.ts` `serverExitCode` |
 | `DisposeClosesRpc` | RPC server layers released first by `ManagedRuntime.dispose` (assumed order, see bounds) |
 | `DisposeInstanceManager` | `instance-manager-service.ts` managed OpenCode release finalizer (`stopRecordedManagedOpenCode`) |
-| `DisposeServerLease` | `daemon-foreground.ts` `serverLease` release: `stopRegisteredRunners`, `stopPtyHost({ force: true })` |
+| `DisposeServerLease` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` `serverLease` release: `stopRegisteredRunners`, `stopPtyHost({ force: true })`; passed as `DaemonLiveOptions.serverLease` and provided below the shared store (`storageStartup`) in `src/lib/domain/daemon/Layers/daemon-layers.ts` `makeDaemonLive` |
 | `queue`, `waking`, `held`, `EventArrives`, `Offer` | `src/lib/domain/daemon/Services/opencode-project-streams.ts` `wakes` (`Queue.sliding(64)`), `deliver`, `BUFFER_LIMIT` |
 | `StartAttaches`, `Detaches` | `opencode-project-streams.ts` `attach` and its detach; `src/lib/domain/project-services/Services/sse-stream-service.ts` `connectEffect`/`disconnectEffect`; `src/lib/domain/daemon/Layers/project-startup.ts` connect in `startProject` |
 | `loop`, `LoopTakes`, `OpenFailsEarly`, `BuildFails` | `src/lib/domain/daemon/Layers/project-services-layer.ts` wake loop (`Stream.runForEach` over `wakes` and `unserved`), `open`, `refuse` |
@@ -91,6 +91,6 @@ Switches that model one code line each: `ReRead` (the `fullStopRequested` re-rea
 
 ## Bounds and assumptions
 
-- ForegroundShutdown: one signal, one Shutdown RPC, one teardown. `handle.stop()` and a second SIGINT (which exits with the stale mode too) are left out. Assumes the RPC servers close before the instance manager and `serverLease` release; if they close later, F1 has a wider window. Other dispose finalizers (`LaunchRecoveryLive`, project scopes) neither read nor write the flag, so they are left out.
+- ForegroundShutdown: one signal, one Shutdown RPC, one teardown. `handle.stop()` and a second SIGINT (which exits with the stale mode too) are left out. Assumes the RPC servers close before the instance manager and `serverLease` release; if they close later, F1 has a wider window. Since `a9a7a1298` the lease is taken first at Takeover, below the shared store, not below all of `makeDaemonLive`: the Warm-up layers (`makeDaemonWarmUpLive`) now release after it, and none of them reads the flag or stops a child. Other dispose finalizers (`LaunchRecoveryLive`, project scopes) neither read nor write the flag, so they are left out.
 - ProjectWakes: two projects, wake queue of 2 (1 for the overflow variant), events abstracted to "something held". `unserved` (held sends) wakes, `close()` racing `open`, and start-scope details are left out. Only an `event` message wakes: a `processLost` or managed-stop `connection` message for a project with no pipeline is held and waits for the next event or a browser open.
 - Not modeled: OpenCode instance stop racing an in-flight `use` (`opencode-instances-layer.ts` `ensureStream` does not check `stopping`), overlapping account-switch holds (`provider-turn-service.ts` `holdUserTurnsForAccountSwitch`), project registry, subprocess and session git.

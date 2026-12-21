@@ -106,7 +106,9 @@ DisposeInstanceManager ==
     /\ phase' = "ocFinal"
     /\ UNCHANGED <<signal, flag, mode, rpc, early, kidsKilled, exit>>
 
-\* daemon-foreground.ts serverLease release (provided below makeDaemonLive, so it runs last):
+\* daemon-foreground.ts serverLease release. makeDaemonLive (daemon-layers.ts) provides it
+\* below the shared store (storageStartup), so it releases after the instance manager; only
+\* the Warm-up layers, which neither read the flag nor stop children, release after it.
 \* `if (yield* fullStopRequested)` stopRegisteredRunners + stopPtyHost({ force: true }).
 DisposeServerLease ==
     /\ phase = "ocFinal"
