@@ -1,0 +1,275 @@
+<!doctype html><html><head><meta charset="utf-8"><script>(()=>{let t;try{t=parent!==window&&parent.document.documentElement.dataset.designTheme}catch(e){}t=t||localStorage.getItem('tsp-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');const h=document.documentElement;h.dataset.theme=t;h.style.setProperty('color-scheme',t,'important')})()</script><style>body{margin:0}html:not([data-theme=dark]) [data-theme-only=dark],html[data-theme=dark] [data-theme-only=light]{display:none!important}</style><meta name="viewport" content="width=390">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+	--bg: light-dark(#ffffff, #111113);
+	--surface: light-dark(#ffffff, #1a1a1d);
+	--raised: light-dark(#f7f7f8, #1f1f23);
+	--alt: light-dark(#f1f1f3, #232327);
+	--sel: light-dark(#ececef, #2a2a30);
+	--border: light-dark(#e3e3e7, #2b2b31);
+	--text: light-dark(#0b0b0d, #ededf0);
+	--sec: light-dark(#5d5d66, #a1a1aa);
+	--dim: light-dark(#868692, #6e6e77);
+	--accent: light-dark(#4352d2, #8e9bff);
+	--accent-bg: light-dark(#4352d212, #8e9bff1c);
+	--warn: light-dark(#984e00, #ff9f0a);
+	--warn-bg: light-dark(#984e0014, #ff9f0a24);
+	--err: light-dark(#c4302b, #ff7a70);
+	--send: light-dark(#18181b, #ededf0);
+	--send-text: light-dark(#ffffff, #18181b);
+	--shadow: light-dark(rgb(0 0 0 / .10), rgb(0 0 0 / .45));
+	--kb: light-dark(#d1d3d9, #2b2b2e);
+	--key: light-dark(#ffffff, #636368);
+	--brand-cx: light-dark(#18181b, #ededf0);
+	--brand-oc: light-dark(#3a3a42, #d4d4d8);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Geist", system-ui, sans-serif; }
+.mono { font-family: "Geist Mono", ui-monospace, monospace; }
+.sp { flex: 1; }
+.dim { color: var(--dim); } .sec { color: var(--sec); }
+.note { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.shell { height: 100vh; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.col { width: 100%; max-width: 760px; margin: 0 auto; padding: 16px; }
+.dock { padding: 0 16px 16px; }
+.inner { max-width: 760px; margin: 0 auto; position: relative; }
+.pad { padding: 16px; }
+.after { margin: 10px 0 0; }
+
+/* transcript */
+.msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
+.av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 13px; color: #fff; }
+.av.you { background: #8b7cf6; } .av.cl { background: #d97757; }
+.av.cx { background: var(--brand-cx); color: var(--bg); } .av.oc { background: var(--brand-oc); color: var(--bg); }
+.who { font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
+.who small { font: 400 11px "Geist Mono", monospace; color: var(--dim); margin-left: 6px; }
+.turn { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; margin-top: 6px; }
+.turn-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px; font-size: 13.5px; }
+.turn-h b { font-weight: 600; }
+.ask { margin-left: auto; font-size: 11.5px; color: var(--warn); background: var(--warn-bg); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+.bar { height: 3px; margin: 8px 12px 12px; border-radius: 2px; background: linear-gradient(90deg, #38bdf8 0 36%, #f472b6 36% 62%, var(--border) 62%); position: relative; }
+.qdot { position: absolute; top: 50%; width: 15px; height: 15px; border: 1.5px solid var(--warn); border-radius: 50%; translate: -50% -50%; background: var(--surface); font: 600 9px/12px "Geist"; color: var(--warn); text-align: center; }
+.qdot.done { border-color: var(--sec); color: var(--sec); }
+.tabs { display: flex; gap: 18px; border-top: 1px solid var(--border); padding: 8px 12px; font-size: 12.5px; color: var(--sec); }
+.tabs .on { color: var(--text); box-shadow: 0 -9px 0 -7px var(--accent); }
+.lrow { display: flex; align-items: center; gap: 8px; padding: 5px 12px; font-size: 12.5px; color: var(--sec); min-width: 0; }
+.lrow svg { flex: none; }
+.qg { flex: none; width: 14px; text-align: center; font-weight: 500; color: var(--dim); }
+.lrow .mono { color: var(--dim); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote { font-size: 12px; color: var(--dim); border-left: 2px solid var(--warn); padding-left: 8px; margin-bottom: 4px; }
+.qa-item + .qa-item { margin-top: 10px; }
+.acts { display: flex; gap: 10px; margin-top: 6px; color: var(--dim); }
+
+/* Question dock: ComposerStrip dock variant, neutral tone, raised fill, no bottom border */
+.docked { border: 1px solid var(--border); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--raised); padding: 10px 12px 12px; }
+.dh { display: flex; align-items: center; gap: 8px; min-height: 26px; min-width: 0; }
+.logo { width: 18px; height: 18px; border-radius: 5px; background: #d97757; color: #fff; display: grid; place-items: center; font-size: 11px; flex: none; }
+.logo.cx { background: var(--brand-cx); color: var(--bg); } .logo.oc { background: var(--brand-oc); color: var(--bg); }
+.asker { font-size: 12.5px; font-weight: 500; color: var(--sec); white-space: nowrap; }
+.hdr { font: 600 10.5px "Geist Mono", monospace; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.ib { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--sec); flex: none; }
+.tbtn { font-size: 13px; font-weight: 500; color: var(--sec); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
+.q { font-size: 13.5px; font-weight: 500; margin-top: 6px; }
+/* header tabs (ui/Tabs, C3 look) */
+.qtabs { display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.qtabs.of { -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent); mask-image: linear-gradient(90deg, #000 84%, transparent); }
+.qtab { flex: none; font-size: 12.5px; padding: 3px 10px; border-radius: 7px; color: var(--sec); white-space: nowrap; }
+.qtab.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+/* option rows: ui/ChoiceLabel + ui/Radio or ui/Checkbox, ChoiceLabel's own selected state */
+.opts { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.opts.inert { opacity: .55; }
+.opt { display: flex; gap: 8px; align-items: flex-start; min-height: 44px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; font-weight: 500; line-height: 1.45; }
+.opt.sel { background: var(--sel); border-color: var(--dim); }
+.opt .d { display: block; color: var(--sec); font-weight: 400; font-size: 12px; }
+.rd { width: 14px; height: 14px; border: 1.5px solid var(--dim); border-radius: 50%; flex: none; margin-top: 2px; background: var(--surface); }
+.sel .rd { border-color: var(--accent); background: radial-gradient(circle, var(--bg) 0 2.6px, var(--accent) 3.2px); }
+.cb { width: 14px; height: 14px; border: 1.5px solid var(--dim); border-radius: 3.5px; flex: none; margin-top: 2px; display: grid; place-items: center; background: var(--surface); color: var(--bg); }
+.sel .cb { border-color: var(--accent); background: var(--accent); }
+.err { margin-top: 8px; font-size: 12px; color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); border: 1px solid color-mix(in srgb, var(--err) 20%, transparent); border-radius: 6px; padding: 8px 12px; }
+/* strip form */
+.qstrip { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; min-height: 40px; }
+.qstrip .sq { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.warnic { color: var(--warn); display: inline-grid; flex: none; }
+.qchip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; position: relative; }
+.qchip.hov { background: var(--sel); }
+.ptr { position: absolute; left: 60%; top: 55%; width: 18px; height: 18px; }
+
+/* composer */
+.composer { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 12px 12px 10px; }
+.composer.joined { border-radius: 0 0 16px 16px; }
+.composer.square { border-radius: 0 0 16px 16px; }
+.composer.editing { outline: 1.5px dashed var(--accent); outline-offset: -1.5px; border-color: transparent; }
+.field { font-size: 14px; min-height: 22px; }
+.field.masked { font-family: "Geist Mono", monospace; letter-spacing: .18em; }
+.field.off { background: var(--alt); color: var(--dim); border-radius: 8px; padding: 3px 8px; margin: -3px -8px; opacity: .8; }
+.field.tall { min-height: 44px; }
+.ph { color: var(--dim); }
+.caret { display: inline-block; width: 1.5px; height: 16px; background: var(--accent); vertical-align: -3px; margin-left: 1px; letter-spacing: 0; }
+.cbar { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--sec); min-height: 34px; }
+.model { display: inline-flex; align-items: center; gap: 6px; }
+.pill { border: 1.5px solid var(--border); border-radius: 13px; padding: 1px 10px; font-size: 12.5px; }
+.send { width: 34px; height: 34px; border-radius: 50%; background: var(--send); color: var(--send-text); display: grid; place-items: center; flex: none; }
+.send.off { opacity: .4; }
+.stopsq { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.split { display: inline-flex; height: 34px; border-radius: 17px; background: var(--send); color: var(--send-text); font-weight: 600; font-size: 13px; align-items: center; flex: none; }
+.split .pri { padding: 0 12px 0 15px; white-space: nowrap; }
+.split .pri.off { opacity: .4; }
+.split .cv { width: 28px; border-left: 1px solid color-mix(in srgb, var(--send-text) 25%, transparent); display: grid; place-items: center; height: 100%; }
+.sendwrap { position: relative; display: inline-flex; }
+.sendgrp { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.pop { position: absolute; right: 0; bottom: calc(100% + 8px); width: 320px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 30px var(--shadow); padding: 5px; z-index: 2; }
+.mi { display: block; padding: 8px 10px; border-radius: 7px; font-size: 13px; color: var(--text); }
+.mi.hi { background: var(--sel); }
+.mi .d { display: block; color: var(--sec); font-size: 12px; }
+/* EditComposer's accent strip, between the dock and the frame */
+.estrip { display: flex; align-items: center; gap: 8px; padding: 6px 7px 6px 12px; font-size: 12.5px; color: var(--sec); background: color-mix(in srgb, var(--accent) 13%, var(--surface)); border: 1px solid var(--border); border-width: 0 1px; }
+.estrip svg { color: var(--accent); flex: none; }
+.estrip .cancel { color: var(--accent); font-weight: 500; padding: 3px 8px; }
+
+/* phone */
+.phone .col { padding: 12px; }
+.phone .dock { padding: 0 8px 8px; }
+.phone .msg { grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
+.phone .av { width: 24px; height: 24px; font-size: 11px; }
+.phone .opt { min-height: 48px; }
+.crow { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; }
+.lg { position: relative; width: 24px; height: 24px; border-radius: 7px; font-size: 13px; }
+.lg b { position: absolute; right: -5px; bottom: -5px; width: 13px; height: 13px; border-radius: 50%; background: var(--surface); color: var(--text); font: 600 11px/12px "Geist"; text-align: center; box-shadow: 0 0 0 1px var(--border); }
+.kb { flex: none; background: var(--kb); padding: 8px 2px 30px; display: flex; flex-direction: column; gap: 11px; }
+.kr { display: flex; }
+.k { flex: 1; margin: 0 3px; height: 42px; border-radius: 5px; background: var(--key); box-shadow: 0 1px 0 var(--shadow); display: grid; place-items: center; font-size: 17px; color: var(--text); }
+.k.fn { font-size: 14px; background: color-mix(in srgb, var(--key) 55%, var(--kb)); }
+.veil { position: absolute; inset: 0; background: rgb(0 0 0 / .38); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 22px 22px 0 0; background: var(--surface); padding: 8px 10px 26px; box-shadow: 0 -12px 40px var(--shadow); }
+.grab { width: 36px; height: 5px; border-radius: 3px; background: var(--border); margin: 0 auto 10px; }
+.sheet .mi { font-size: 15px; padding: 12px 12px; }
+.sheet .mi .d { font-size: 13px; }
+</style>
+<script>
+const I = {
+	plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+	up: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>',
+	chev: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+	cdown: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+	cup: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>',
+	chevd: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--dim)"><path d="m6 9 6 6 6-6"/></svg>',
+	chevr: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--dim)"><path d="m9 6 6 6-6 6"/></svg>',
+	msg: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+	x: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+	pen: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+	file: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+	check: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17 19 7.5"/></svg>',
+	copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+	ptr: '<svg class="ptr" viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L9.6 19z" style="fill:var(--text);stroke:var(--bg);stroke-width:1.6;stroke-linejoin:round"/></svg>',
+};
+const P = {
+	claude: { name: "Claude", logo: "✳", cls: "cl", model: "Sonnet 5" },
+	codex: { name: "Codex", logo: "◎", cls: "cx", model: "GPT-5.5" },
+	opencode: { name: "OpenCode", logo: "◇", cls: "oc", model: "Kimi K2" },
+};
+const Q = "Which database should I use?";
+const DB = [
+	{ l: "PostgreSQL", d: "Best for concurrent writes" },
+	{ l: "SQLite", d: "Zero setup, one file" },
+	{ l: "MySQL", d: "Matches the staging server" },
+];
+const pick = (opts, ...labels) => opts.map((o) => ({ ...o, sel: labels.includes(o.l) }));
+const render = (html) => document.currentScript.insertAdjacentHTML("beforebegin", html);
+
+/* transcript */
+const you = (text, time = "9:41 AM") => `<div class="msg"><span class="av you">Y</span><div><div class="who">You<small>${time}</small></div><div>${text}</div></div></div>`;
+const agent = (p, body, time = "9:41 AM") => `<div class="msg"><span class="av ${P[p].cls}">${P[p].logo}</span><div><div class="who">${P[p].name}<small>${time}</small></div>${body}</div></div>`;
+const read = (f) => `<div class="lrow">${I.file}Read<span class="mono">${f}</span></div>`;
+const edited = (f) => `<div class="lrow">${I.pen}Edited<span class="mono">${f}</span></div>`;
+const QG = '<span class="qg">?</span>';
+const asking = (q) => `<div class="lrow">${QG}Asking<span class="mono">${q}</span><span class="sp"></span><span class="note">Answer below</span></div>`;
+const askedOpen = (q) => `<div class="lrow">${QG}Asked<span class="mono">${q}</span><span class="sp"></span><span class="note">Open</span></div>`;
+const asked = (q, tail) => `<div class="lrow">${QG}Asked<span class="mono">${q}</span>${tail ? `<span class="dim nowrap">· ${tail}</span>` : ""}</div>`;
+function turn({ state = "Worked", time = "18s", stats = "· 2 reads", ask = false, at, done = false, rows = [], tabs = "Log,Usage", on = "Log", bill = true, folded = false }) {
+	const head = `<div class="turn-h">${folded ? I.chevr : I.chevd}<b>${state}</b><span class="mono dim" style="font-size:11px">${time}</span><span class="dim" style="font-size:12.5px">${stats}</span>${ask ? '<span class="ask">? Needs you</span>' : ""}</div>`;
+	const bar = `<div class="bar">${at == null ? "" : `<span class="qdot${done ? " done" : ""}" style="left:${at}%">?</span>`}</div>`;
+	const tabRow = `<div class="tabs">${tabs.split(",").map((t) => `<span class="${t === on ? "on" : ""}">${t}</span>`).join("")}<span class="sp"></span>${bill ? '<span class="mono dim" style="font-size:11px">$0.03</span>' : ""}</div>`;
+	return `<div class="turn">${head}${bar}${folded ? "" : rows.join("") + tabRow}</div>`;
+}
+function waitT(p, q = Q, { phone = false, rows } = {}) {
+	return you(phone ? "Investigate the database options." : "Investigate the database options and set one up.")
+		+ agent(p, turn({ state: "Waiting on you", ask: true, at: 62, rows: rows ?? (phone ? [asking(q)] : [read("package.json"), read("src/db/config.ts"), asking(q)]) }));
+}
+function asyncT(q = Q, { phone = false } = {}) {
+	return you(phone ? "Investigate the database options." : "Investigate the database options and set one up.")
+		+ agent("codex", turn({ time: "42s", at: 62, rows: phone ? [askedOpen(q)] : [read("package.json"), askedOpen(q)] }) + '<p class="after">I will keep investigating while you decide.</p>');
+}
+function answerMsg(items, time = "9:42 AM") {
+	return `<div class="msg"><span class="av you">Y</span><div><div class="who">You<small>${time}</small></div>${items.map((i) => `<div class="qa-item"><div class="quote">${i.quote}</div><div class="${i.secret ? "dim" : ""}">${i.secret ? "Secret answer hidden" : i.a}</div></div>`).join("")}<div class="acts" title="Copy">${I.copy}</div></div></div>`;
+}
+
+/* "<Provider> asks", plus " · <child title>" (dim) when a child session asks */
+const askerOf = (o, v) => `<span class="asker">${v.name} asks${o.child ? ` <span class="dim">· ${o.child}</span>` : ""}</span>`;
+/* Question dock, expanded */
+function dock(o) {
+	const v = P[o.p];
+	const mid = o.tabs
+		? `<div class="qtabs${o.overflow ? " of" : ""}" role="tablist">${o.tabs.map((t) => `<span class="qtab${t.on ? " on" : ""}">${t.done ? "✓ " : ""}${t.l}</span>`).join("")}</div>`
+		: o.hdr ? `<span class="hdr">${o.hdr}</span>` : "";
+	const right = `${o.more ? `<span class="note">+${o.more} more</span>` : ""}<span class="ib" title="Collapse question">${I.cdown}</span>${o.skip ? '<span class="tbtn">Skip</span>' : ""}${o.dismiss ? `<span class="ib" title="Dismiss question">${I.x}</span>` : ""}`;
+	const opts = o.opts ? `<div class="opts${o.inert ? " inert" : ""}">${o.opts.map((x) => `<div class="opt${x.sel ? " sel" : ""}">${o.multi ? `<span class="cb">${x.sel ? I.check : ""}</span>` : '<span class="rd"></span>'}<span>${x.l}${x.d ? `<span class="d">${x.d}</span>` : ""}</span></div>`).join("")}</div>` : "";
+	const err = o.error ? '<div class="err" role="alert">No response from server. You can try again, or send a follow-up message to continue.</div>' : "";
+	return `<div class="docked"><div class="dh"><span class="logo ${v.cls}">${v.logo}</span>${askerOf(o, v)}${mid}<span class="sp"></span>${right}</div><div class="q">${o.q ?? Q}</div>${opts}${err}</div>`;
+}
+/* Question dock, strip form */
+function strip(o) {
+	const v = P[o.p];
+	const lead = o.async
+		? `<span class="warnic">${I.msg}</span><span class="sec nowrap" style="font-size:12.5px">Answer anytime</span>`
+		: `<span class="logo ${v.cls}">${v.logo}</span>${askerOf(o, v)}`;
+	const chips = (o.chips ?? []).map((c) => `<span class="qchip${c === o.hover ? " hov" : ""}">${c}${c === o.hover ? I.ptr : ""}</span>`).join("");
+	return `<div class="docked qstrip">${lead}<span class="sq">${o.q ?? Q}</span><span class="sp"></span>${chips}<span class="ib" title="Expand question">${I.cup}</span>${o.async ? `<span class="ib" title="Dismiss question">${I.x}</span>` : ""}</div>`;
+}
+/* Answer composer: the takeover in Answer mode */
+function answer(o = {}) {
+	const field = o.text
+		? `<div class="field${o.masked ? " masked" : ""}">${o.masked ? "•".repeat(o.text.length) : o.text}<span class="caret"></span></div>`
+		: `<div class="field ph${o.off ? " off" : ""}">${o.ph ?? "Type your own answer…"}</div>`;
+	const menu = o.menu ? `<div class="pop"><div class="mi hi">Send as a message instead${o.menu === "sub" ? '<span class="d">Interrupts the agent; the question stays unanswered</span>' : ""}</div></div>` : "";
+	const send = `<span class="sendwrap">${menu}<span class="split"><span class="pri${o.dis ? " off" : ""}">${o.label ?? "Answer"}</span><span class="cv">${I.chev}</span></span></span>`;
+	const stop = o.stop === false ? "" : '<span class="send" title="Stop generating"><i class="stopsq"></i></span>';
+	return `<div class="composer joined">${field}<div class="cbar">${o.hint ? '<span class="note">Your draft is saved</span>' : ""}<span class="sp"></span><span class="sendgrp">${send}${stop}</span></div></div>`;
+}
+/* the normal composer, outside Answer mode */
+function normal(p, joined = true) {
+	const v = P[p];
+	return `<div class="composer${joined ? " joined" : ""}"><div class="field ph">Reply to ${v.name}…</div><div class="cbar"><span class="ib">${I.plus}</span><span class="model"><span class="logo ${v.cls}">${v.logo}</span>${v.model}${I.chev}</span><span class="pill">High</span><span class="sp"></span><span class="send">${I.up}</span></div></div>`;
+}
+/* the phone's collapsed composer row (collapsedRow), outside Answer mode */
+const phoneRow = (p) => `<div class="composer joined crow"><span class="logo lg ${P[p].cls}">${P[p].logo}<b>+</b></span><span class="ph">Reply…</span><span class="sp"></span><span class="send">${I.up}</span></div>`;
+/* EditComposer under the dock: accent strip, then the frame with the dashed edit ring */
+const editing = () => `<div class="estrip">${I.pen}<span>Editing your message from 9:38 AM</span><span class="sp"></span><span class="cancel">Cancel</span></div><div class="composer square editing"><div class="field tall">Investigate the database options and set one up.<span class="caret"></span></div><div class="cbar" style="gap:3px"><span class="sp"></span><span class="send" title="Stop generating"><i class="stopsq"></i></span><span class="send off" title="Send edit">${I.up}</span></div></div>`;
+const sheet = (sub) => `<div class="veil"></div><div class="sheet"><div class="grab"></div><div class="mi">Send as a message instead${sub ? '<span class="d">Interrupts the agent; the question stays unanswered</span>' : ""}</div></div>`;
+function kb() {
+	const k = (c, w, fn) => `<span class="k${fn ? " fn" : ""}"${w ? ` style="flex:${w}"` : ""}>${c}</span>`;
+	const row = (s) => [...s].map((c) => k(c)).join("");
+	return `<div class="kb"><div class="kr">${row("qwertyuiop")}</div><div class="kr" style="padding:0 17px">${row("asdfghjkl")}</div><div class="kr">${k("⇧", 1.45, 1)}<span style="width:8px"></span>${row("zxcvbnm")}<span style="width:8px"></span>${k("⌫", 1.45, 1)}</div><div class="kr">${k("123", 2.4, 1)}${k("space", 6.2)}${k("return", 2.6, 1)}</div></div>`;
+}
+function scene({ t, below, phone = false, keyboard = false, over = "" }) {
+	return `<div class="shell${phone ? " phone" : ""}"><div class="scroll"><div class="col">${t}</div></div><div class="dock"><div class="inner">${below}</div></div>${keyboard ? kb() : ""}${over}</div>`;
+}
+/* the .3 states, shared by the desktop and phone grids */
+const S3 = {
+	picked: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }), below: dock({ p: "claude", hdr: "Database", opts: pick(DB, "SQLite") }) + answer() }),
+	multi: (ph) => scene({ phone: ph, t: waitT("claude", "Which checks should run before merge?", { phone: ph }), below: dock({ p: "claude", hdr: "Checks", q: "Which checks should run before merge?", multi: true, opts: pick([{ l: "Typecheck", d: "pnpm check" }, { l: "Lint", d: "pnpm lint" }, { l: "Unit tests", d: "pnpm test:unit" }, { l: "E2E", d: "Slow; needs a browser" }], "Typecheck", "Lint") }) + answer() }),
+	secret: (ph) => scene({ phone: ph, t: waitT("codex", "What is the staging access code?", { phone: ph }), below: dock({ p: "codex", hdr: "Access code", q: "What is the staging access code?" }) + answer({ text: "hunter22", masked: true, ph: "Type the secret answer" }) }),
+	closed: (ph) => scene({ phone: ph, t: waitT("codex", "Which route prefix should the API use?", { phone: ph }), below: dock({ p: "codex", hdr: "Route", q: "Which route prefix should the API use?", opts: [{ l: "/v2/orders", d: "Versioned; the old routes keep working" }, { l: "/orders", d: "Replaces the old routes" }] }) + answer({ off: true, ph: "Choose an option above", dis: true }) }),
+	skip: (ph) => scene({ phone: ph, t: waitT("opencode", Q, { phone: ph }), below: dock({ p: "opencode", hdr: "Database", opts: DB, skip: true }) + answer({ dis: true }) }),
+	more: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }), below: dock({ p: "claude", hdr: "Database", opts: DB, more: 2 }) + answer({ dis: true }) }),
+	child: (ph) => scene({ phone: ph, t: you("Review the schema in a side thread, then set up the database.") + agent("opencode", turn({ state: "Working", time: "31s", stats: "· 3 reads", rows: ph ? [read("src/db/schema.ts")] : [read("src/db/schema.ts"), read("src/db/config.ts")], tabs: "Log,Usage" })), below: dock({ p: "opencode", child: "Schema review", hdr: "Indexes", q: "Should I add an index on orders.customer_id?", opts: [{ l: "Yes", d: "Speeds up the customer orders page" }, { l: "No", d: "Writes stay faster" }], skip: true }) + answer({ dis: true }) }),
+	submitting: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }), below: dock({ p: "claude", hdr: "Database", opts: pick(DB, "SQLite"), inert: true }) + answer({ label: "Submitting…", dis: true }) }),
+	error: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }), below: dock({ p: "claude", hdr: "Database", opts: pick(DB, "SQLite"), error: true }) + answer() }),
+	hint: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }), below: dock({ p: "claude", hdr: "Database", opts: DB }) + answer({ hint: true, dis: true }) }),
+	edit: (ph) => scene({ phone: ph, t: waitT("claude", Q, { phone: ph }).replace("9:41 AM", "9:38 AM"), below: dock({ p: "claude", hdr: "Database", opts: DB }) + editing() }),
+};
+</script>
+</head><body><script>render(S3.error(true))</script></body></html>

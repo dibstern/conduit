@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Question dock: final design</title>
+<script>document.documentElement.dataset.designTheme=localStorage.getItem('tsp-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
+<style>/* tsp chrome. Styles the page around designs only; designs render in their own iframes.
+   The chrome is always light: the theme toggle switches the designs (data-design-theme), never the page. */
+:root{--bg:#f7f7f5;--surface:#fff;--text:#1c1c1a;--muted:#6b6b65;--line:#e3e3de;--soft:#efefea;--ring:#1c1c1a;color-scheme:light;
+--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 var(--font);overflow-x:clip}
+[hidden]{display:none!important}
+html:not([data-design-theme=dark]) [data-theme-only=dark],html[data-design-theme=dark] [data-theme-only=light]{display:none!important}
+
+.tsp-bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;
+  padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.tsp-titles{flex:1;min-width:0}
+.tsp-home{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-decoration:none;padding:4px 0}
+.tsp-bar h1{margin:0;font-size:clamp(17px,2.2vw,21px);line-height:1.25;font-weight:650;text-wrap:balance}
+.tsp-bar p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.tsp-actions{display:flex;gap:8px;flex-shrink:0}
+.tsp-btn{min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);
+  color:var(--text);font:500 13px/1 var(--font);cursor:pointer;display:inline-grid;place-items:center}
+.tsp-btn:hover{background:var(--soft)}
+.tsp-btn:focus-visible,.tsp-section>summary:focus-visible,.tsp-open:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.tsp-theme{padding:0}
+.tsp-theme svg{width:18px;height:18px}
+[data-design-theme=light] .tsp-sun,[data-design-theme=dark] .tsp-moon{display:none}
+
+.tsp-main{max-width:1440px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+.tsp-main>*+*,.tsp-section-body>*+*{margin-top:16px}
+
+.tsp-section{border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.tsp-section>summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 16px;cursor:pointer;border-radius:14px}
+.tsp-section>summary::-webkit-details-marker{display:none}
+.tsp-section>summary h2{margin:0;flex:1;font-size:17px;line-height:1.3;font-weight:650}
+.tsp-chev{width:16px;height:16px;flex-shrink:0;color:var(--muted);transition:transform .15s}
+.tsp-section[open]>summary .tsp-chev{transform:rotate(90deg)}
+.tsp-count{font:12px var(--mono);color:var(--muted)}
+.tsp-section-body{padding:0 16px 16px}
+@media (max-width:520px){.tsp-section-body{padding:0 10px 10px}.tsp-section>summary{padding:8px 12px}}
+
+.tsp-grid{display:grid;align-items:start;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--tsp-min,340px)),1fr))}
+.tsp-card{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.tsp-wide{grid-column:1/-1}
+.tsp-card-head{display:flex;align-items:baseline;gap:8px}
+.tsp-n{font:600 12px/1 var(--mono);color:var(--muted)}
+.tsp-card h3{margin:0;flex:1;font-size:15px;line-height:1.35;font-weight:600}
+.tsp-open{display:inline-grid;place-items:center;min-width:44px;min-height:44px;margin:-14px -10px -14px 0;border-radius:8px;color:var(--muted);text-decoration:none}
+.tsp-open:hover{color:var(--text)}
+.tsp-why{margin:0;color:var(--muted);font-size:13px}
+.tsp-stage{overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.tsp-frame{display:block;width:100%;height:240px;border:0;transform-origin:0 0}
+
+:where(.tsp-main) :is(h2,h3,h4){line-height:1.3;text-wrap:balance}
+:where(.tsp-main) :is(p,li){max-width:78ch}
+:where(.tsp-main) a{color:inherit;text-underline-offset:2px}
+:where(.tsp-main) code{font:.9em var(--mono);background:var(--soft);padding:.1em .35em;border-radius:5px}
+:where(.tsp-main) pre{overflow-x:auto;padding:12px 14px;background:var(--soft);border-radius:10px;font:13px/1.5 var(--mono)}
+:where(.tsp-main) pre code{background:none;padding:0}
+:where(.tsp-main) table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;font-size:14px}
+:where(.tsp-main) :is(th,td){padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+:where(.tsp-main) :is(img,video){max-width:100%;height:auto}
+:where(.tsp-main) blockquote{margin:0;padding:2px 14px;border-left:3px solid var(--line);color:var(--muted)}
+
+.tsp-index{list-style:none;padding:0;display:grid;gap:10px}
+.tsp-index li{max-width:none;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--muted);font-size:13px}
+.tsp-index strong{color:var(--text);font-size:15px}
+.tsp-foot{padding:0 16px 32px;text-align:center;font:12px var(--mono);color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.tsp-chev{transition:none}}
+</style></head>
+<body>
+<header class="tsp-bar"><div class="tsp-titles"><a class="tsp-home" href="/tsp/" hidden>tsp</a><h1>Question dock: final design</h1><p>Reference for conduit-test-mwfdi</p></div>
+<div class="tsp-actions"><button class="tsp-btn" type="button" data-tsp="toggle-all" hidden>Collapse all</button>
+<button class="tsp-btn tsp-theme" type="button" aria-label="Switch the designs between light and dark">
+<svg class="tsp-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+<svg class="tsp-sun" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+</button></div></header>
+<main class="tsp-main">
+
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>Overview</h2></summary><div class="tsp-section-body">
+
+<p>This page is the implementation reference for epic <strong>conduit-test-mwfdi</strong>, committed at <code>docs/html_design_pages/question-dock/</code>. Where the page and a bead differ, the bead wins and the page gets fixed.</p>
+
+<p>Questions are answered in the composer. Each card is one state from a ticket's acceptance criteria. Its title gives the ticket and the baseline name, like <em>.3 · multi-select with two ticked</em>. Cards marked <em>not a baseline</em> are context the brief asked for. Use the toggle at the top right to switch the designs between light and dark.</p>
+
+<p><strong>Picked from the options page</strong> (<code>question-composer</code>): A2 expanded dock, A8 strip, B4 split send, C1 with C3's header tabs, D2 Answer message, E1 phone. Where a card and the beads differ, the beads win. These are the beads' overrides, all drawn here:</p>
+<ul>
+<li><strong>A8:</strong> a chip doesn't answer from the strip. It expands the dock with that option picked. Clicking the question text expands it too.</li>
+<li><strong>A2:</strong> the dock joins the composer. The dock has no bottom border, and the composer's top corners are square (ComposerFrame <code>joined</code>).</li>
+<li><strong>B4:</strong> the menu has one item, "Send as a message instead". There is no "Answer the question" item and no shortcut.</li>
+<li><strong>A2, C1, C3, E1:</strong> a blocking dock has no X. Skip shows only for OpenCode. An async dock has Dismiss.</li>
+<li><strong>C1:</strong> no Back, no n/m counter, no step dots. C3's tabs replace them.</li>
+<li><strong>A2, E1:</strong> options have no number badges.</li>
+<li><strong>Gotchas card:</strong> picking a single-select option clears typed text. No toast.</li>
+<li><strong>D2:</strong> the Asked row never shows the answer.</li>
+</ul>
+
+<h3>Building blocks (ADR 0003)</h3>
+<table>
+<thead><tr><th>Part</th><th>Build it from</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Header tabs (.4)</td><td><code>ui/Tabs</code></td><td>Use the closest variant in <code>segmented-styles.ts</code>, or add a <code>question</code> variant. Look: 12.5px, padding 3px 10px, radius 7. The current tab has a surface fill and a 1px ring.</td></tr>
+<tr><td>Option rows</td><td><code>ui/ChoiceLabel</code> with <code>ui/Radio</code> or <code>ui/Checkbox</code></td><td>Use ChoiceLabel's own selected state. No number badges. Not <code>ui/OptionRow</code>.</td></tr>
+<tr><td>Strip chips (.6)</td><td><code>Button variant="chip"</code></td><td>24px tall, radius 15. Add a size to the button recipes if none fits.</td></tr>
+<tr><td>Dock and strip</td><td><code>ui/ComposerStrip</code>, new <code>dock</code> variant</td><td>Neutral tone, raised fill, no bottom border. The dock sits last before the frame. Other strips stack above it.</td></tr>
+<tr><td>Joined composer</td><td><code>ui/ComposerFrame</code> <code>joined</code> prop</td><td>Squares the top corners. Answer mode never sets <code>editing</code>.</td></tr>
+<tr><td>Split send</td><td><code>ui/ComposerSendGroup</code> with <code>ui/Menu</code></td><td>The menu has one item. It opens as a popover on desktop and as a sheet on phone. While the turn runs, Stop sits after the group, as in today's composer.</td></tr>
+</tbody>
+</table>
+
+<h3>Strings</h3>
+<table>
+<thead><tr><th>Where</th><th>Text</th></tr></thead>
+<tbody>
+<tr><td>Dock header</td><td>"&lt;Provider&gt; asks"; when a child session asks, "&lt;Provider&gt; asks · &lt;child title&gt;" with the title dim. "+N more". Skip (OpenCode only, never on a strip).</td></tr>
+<tr><td>Answer text box</td><td>"Type your own answer…"; for a secret, "Type the secret answer"; for custom: false, "Choose an option above" (disabled)</td></tr>
+<tr><td>Primary action</td><td>"Answer"; with several questions, "Next" or "Submit"; while sending, "Submitting…"</td></tr>
+<tr><td>Send menu</td><td>"Send as a message instead". Claude and Codex add the sub-line "Interrupts the agent; the question stays unanswered". OpenCode has no sub-line.</td></tr>
+<tr><td>Footer hint</td><td>"Your draft is saved"</td></tr>
+<tr><td>Strip (async)</td><td>"Answer anytime"; Dismiss has the aria-label "Dismiss question"; Collapse has the aria-label "Collapse question"</td></tr>
+<tr><td>Asked row</td><td>Open blocking: "Asking &lt;q&gt;" with "Answer below". Open async: "Asked &lt;q&gt;" with "Open". Settled: "Asked &lt;q&gt;", or with "· Skipped" or "· Not answered".</td></tr>
+<tr><td>Answer message</td><td>"Answered: &lt;question&gt;". For a set, one "&lt;Header&gt;: &lt;question&gt;" per question, or "Question n: &lt;question&gt;" when it has no header. For a secret, "Secret answer hidden".</td></tr>
+</tbody>
+</table>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>.3 · A blocking question docks above the composer</h2><span class="tsp-count">28</span></summary><div class="tsp-section-body">
+
+<article class="tsp-card tsp-wide" id="d-3-0"><header class="tsp-card-head"><span class="tsp-n">3.0</span><h3>.3 · the dock (not a baseline)</h3><a class="tsp-open" href="_frame-3-0.html" target="_blank" aria-label="Open .3 · the dock (not a baseline) alone">↗</a></header><p class="tsp-why">The plain default. Claude asks one single-select question. The composer is in Answer mode, and Answer is disabled until you pick an option or type.</p><div class="tsp-stage" data-width="1280" data-height="800"><iframe class="tsp-frame" src="_frame-3-0.html" title=".3 · the dock (not a baseline)" loading="lazy"></iframe></div></article>
+
+<div class="tsp-grid" style="--tsp-min:640px">
+
+<article class="tsp-card" id="d-3-1"><header class="tsp-card-head"><span class="tsp-n">3.1</span><h3>.3 · single-select with one picked</h3><a class="tsp-open" href="_frame-3-1.html" target="_blank" aria-label="Open .3 · single-select with one picked alone">↗</a></header><p class="tsp-why">The state a strip chip click leaves. One more Answer sends it. Clicking an option in the dock sends at once, because this is one single-select question.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-1.html" title=".3 · single-select with one picked" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-2"><header class="tsp-card-head"><span class="tsp-n">3.2</span><h3>.3 · a typed answer, no option (not a baseline)</h3><a class="tsp-open" href="_frame-3-2.html" target="_blank" aria-label="Open .3 · a typed answer, no option (not a baseline) alone">↗</a></header><p class="tsp-why">The text box is the Other answer. Typing cleared the picked option. Enter or Answer sends.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-2.html" title=".3 · a typed answer, no option (not a baseline)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-3"><header class="tsp-card-head"><span class="tsp-n">3.3</span><h3>.3 · multi-select with two ticked</h3><a class="tsp-open" href="_frame-3-3.html" target="_blank" aria-label="Open .3 · multi-select with two ticked alone">↗</a></header><p class="tsp-why">Checkboxes toggle. Typed text would be one more value; it sends as “Typecheck, Lint”.</p><div class="tsp-stage" data-width="780" data-height="640"><iframe class="tsp-frame" src="_frame-3-3.html" title=".3 · multi-select with two ticked" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-4"><header class="tsp-card-head"><span class="tsp-n">3.4</span><h3>.3 · a masked secret field</h3><a class="tsp-open" href="_frame-3-4.html" target="_blank" aria-label="Open .3 · a masked secret field alone">↗</a></header><p class="tsp-why">A masked input. When empty it reads “Type the secret answer”. The value is never saved or synced.</p><div class="tsp-stage" data-width="780" data-height="560"><iframe class="tsp-frame" src="_frame-3-4.html" title=".3 · a masked secret field" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-5"><header class="tsp-card-head"><span class="tsp-n">3.5</span><h3>.3 · a disabled custom: false text box</h3><a class="tsp-open" href="_frame-3-5.html" target="_blank" aria-label="Open .3 · a disabled custom: false text box alone">↗</a></header><p class="tsp-why">Codex, custom: false. The text box is disabled until an option is picked, and Enter and Answer do nothing.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-5.html" title=".3 · a disabled custom: false text box" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-6"><header class="tsp-card-head"><span class="tsp-n">3.6</span><h3>.3 · Skip (OpenCode)</h3><a class="tsp-open" href="_frame-3-6.html" target="_blank" aria-label="Open .3 · Skip (OpenCode) alone">↗</a></header><p class="tsp-why">Skip is a text button and only OpenCode has it. It sends RejectQuestion. No dock has an X.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-6.html" title=".3 · Skip (OpenCode)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-7"><header class="tsp-card-head"><span class="tsp-n">3.7</span><h3>.3 · +N more</h3><a class="tsp-open" href="_frame-3-7.html" target="_blank" aria-label="Open .3 · +N more alone">↗</a></header><p class="tsp-why">One request at a time. “+2 more” is a dim note you can&#x27;t click; it counts async requests too.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-7.html" title=".3 · +N more" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-8"><header class="tsp-card-head"><span class="tsp-n">3.8</span><h3>.3 · a child-session asker</h3><a class="tsp-open" href="_frame-3-8.html" target="_blank" aria-label="Open .3 · a child-session asker alone">↗</a></header><p class="tsp-why">The side thread “Schema review” asks, so the header reads “OpenCode asks · Schema review”. Its Asked row is in that thread&#x27;s transcript.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-8.html" title=".3 · a child-session asker" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-9"><header class="tsp-card-head"><span class="tsp-n">3.9</span><h3>.3 · submitting</h3><a class="tsp-open" href="_frame-3-9.html" target="_blank" aria-label="Open .3 · submitting alone">↗</a></header><p class="tsp-why">The primary reads Submitting… and is disabled, and the options take their disabled state. The dock stays until question.resolved arrives.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-9.html" title=".3 · submitting" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-10"><header class="tsp-card-head"><span class="tsp-n">3.10</span><h3>.3 · an error</h3><a class="tsp-open" href="_frame-3-10.html" target="_blank" aria-label="Open .3 · an error alone">↗</a></header><p class="tsp-why">A role=alert row under the options, styled like today&#x27;s question error. It clears on the next submit.</p><div class="tsp-stage" data-width="780" data-height="640"><iframe class="tsp-frame" src="_frame-3-10.html" title=".3 · an error" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-11"><header class="tsp-card-head"><span class="tsp-n">3.11</span><h3>.3 · the parked draft hint</h3><a class="tsp-open" href="_frame-3-11.html" target="_blank" aria-label="Open .3 · the parked draft hint alone">↗</a></header><p class="tsp-why">The session&#x27;s draft was parked when the question docked and is not touched. It comes back when the question leaves.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-11.html" title=".3 · the parked draft hint" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-12"><header class="tsp-card-head"><span class="tsp-n">3.12</span><h3>.3 · menu open as a popover</h3><a class="tsp-open" href="_frame-3-12.html" target="_blank" aria-label="Open .3 · menu open as a popover alone">↗</a></header><p class="tsp-why">One item, no shortcut. It sends the typed text as a normal message (Claude shown). With no text, the primary and this item are disabled; the menu trigger stays enabled.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-12.html" title=".3 · menu open as a popover" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-13"><header class="tsp-card-head"><span class="tsp-n">3.13</span><h3>.3 · menu open as a popover (OpenCode)</h3><a class="tsp-open" href="_frame-3-13.html" target="_blank" aria-label="Open .3 · menu open as a popover (OpenCode) alone">↗</a></header><p class="tsp-why">With OpenCode a normal send doesn&#x27;t resolve the question, so the dock stays and the item has no sub-line.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-3-13.html" title=".3 · menu open as a popover (OpenCode)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-14"><header class="tsp-card-head"><span class="tsp-n">3.14</span><h3>.3 · the dock above EditComposer</h3><a class="tsp-open" href="_frame-3-14.html" target="_blank" aria-label="Open .3 · the dock above EditComposer alone">↗</a></header><p class="tsp-why">An open edit keeps the takeover slot. Its accent strip sits between the dock and the frame. The running turn shows Stop and holds Send.</p><div class="tsp-stage" data-width="780" data-height="640"><iframe class="tsp-frame" src="_frame-3-14.html" title=".3 · the dock above EditComposer" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-3-15"><header class="tsp-card-head"><span class="tsp-n">3.15</span><h3>.3 · the Asked row while open</h3><a class="tsp-open" href="_frame-3-15.html" target="_blank" aria-label="Open .3 · the Asked row while open alone">↗</a></header><p class="tsp-why">While the dock is open: “Asking &lt;q&gt;” with the dim note “Answer below”. The ? pin and this row focus the dock&#x27;s text box.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-3-15.html" title=".3 · the Asked row while open" loading="lazy"></iframe></div></article>
+
+</div>
+
+<h3>.3 on phone</h3>
+<p>.3 asks for phone baselines of every state. These use the same dock as the cards above, at full width with the composer expanded (.9).</p>
+<div class="tsp-grid" style="--tsp-min:330px">
+<article class="tsp-card" id="d-3p-1"><header class="tsp-card-head"><span class="tsp-n">3p.1</span><h3>.3 · single-select with one picked (phone)</h3><a class="tsp-open" href="_frame-3p-1.html" target="_blank" aria-label="Open .3 · single-select with one picked (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-1.html" title=".3 · single-select with one picked (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-2"><header class="tsp-card-head"><span class="tsp-n">3p.2</span><h3>.3 · multi-select with two ticked (phone)</h3><a class="tsp-open" href="_frame-3p-2.html" target="_blank" aria-label="Open .3 · multi-select with two ticked (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-2.html" title=".3 · multi-select with two ticked (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-3"><header class="tsp-card-head"><span class="tsp-n">3p.3</span><h3>.3 · a masked secret field (phone)</h3><a class="tsp-open" href="_frame-3p-3.html" target="_blank" aria-label="Open .3 · a masked secret field (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-3.html" title=".3 · a masked secret field (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-4"><header class="tsp-card-head"><span class="tsp-n">3p.4</span><h3>.3 · a disabled custom: false text box (phone)</h3><a class="tsp-open" href="_frame-3p-4.html" target="_blank" aria-label="Open .3 · a disabled custom: false text box (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-4.html" title=".3 · a disabled custom: false text box (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-5"><header class="tsp-card-head"><span class="tsp-n">3p.5</span><h3>.3 · Skip (OpenCode) (phone)</h3><a class="tsp-open" href="_frame-3p-5.html" target="_blank" aria-label="Open .3 · Skip (OpenCode) (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-5.html" title=".3 · Skip (OpenCode) (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-6"><header class="tsp-card-head"><span class="tsp-n">3p.6</span><h3>.3 · +N more (phone)</h3><a class="tsp-open" href="_frame-3p-6.html" target="_blank" aria-label="Open .3 · +N more (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-6.html" title=".3 · +N more (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-7"><header class="tsp-card-head"><span class="tsp-n">3p.7</span><h3>.3 · a child-session asker (phone)</h3><a class="tsp-open" href="_frame-3p-7.html" target="_blank" aria-label="Open .3 · a child-session asker (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-7.html" title=".3 · a child-session asker (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-8"><header class="tsp-card-head"><span class="tsp-n">3p.8</span><h3>.3 · submitting (phone)</h3><a class="tsp-open" href="_frame-3p-8.html" target="_blank" aria-label="Open .3 · submitting (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-8.html" title=".3 · submitting (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-9"><header class="tsp-card-head"><span class="tsp-n">3p.9</span><h3>.3 · an error (phone)</h3><a class="tsp-open" href="_frame-3p-9.html" target="_blank" aria-label="Open .3 · an error (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-9.html" title=".3 · an error (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-10"><header class="tsp-card-head"><span class="tsp-n">3p.10</span><h3>.3 · the parked draft hint (phone)</h3><a class="tsp-open" href="_frame-3p-10.html" target="_blank" aria-label="Open .3 · the parked draft hint (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-10.html" title=".3 · the parked draft hint (phone)" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-11"><header class="tsp-card-head"><span class="tsp-n">3p.11</span><h3>.3 · menu open as the phone sheet</h3><a class="tsp-open" href="_frame-3p-11.html" target="_blank" aria-label="Open .3 · menu open as the phone sheet alone">↗</a></header><p class="tsp-why">presentation=sheet on compact screens, as today. Claude shown, with the sub-line.</p><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-11.html" title=".3 · menu open as the phone sheet" loading="lazy"></iframe></div></article>
+<article class="tsp-card" id="d-3p-12"><header class="tsp-card-head"><span class="tsp-n">3p.12</span><h3>.3 · the dock above EditComposer (phone)</h3><a class="tsp-open" href="_frame-3p-12.html" target="_blank" aria-label="Open .3 · the dock above EditComposer (phone) alone">↗</a></header><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-3p-12.html" title=".3 · the dock above EditComposer (phone)" loading="lazy"></iframe></div></article>
+</div>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>.4 · Several questions: header tabs, Next and Submit</h2><span class="tsp-count">4</span></summary><div class="tsp-section-body">
+<div class="tsp-grid" style="--tsp-min:640px">
+
+<article class="tsp-card" id="d-4-1"><header class="tsp-card-head"><span class="tsp-n">4.1</span><h3>.4 · an answered tab beside the current one</h3><a class="tsp-open" href="_frame-4-1.html" target="_blank" aria-label="Open .4 · an answered tab beside the current one alone">↗</a></header><p class="tsp-why">A tick goes before an answered tab&#x27;s label, and its accessible name ends “, answered”. Next is disabled until Migrations has an answer.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-4-1.html" title=".4 · an answered tab beside the current one" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-4-2"><header class="tsp-card-head"><span class="tsp-n">4.2</span><h3>.4 · tabs overflowing</h3><a class="tsp-open" href="_frame-4-2.html" target="_blank" aria-label="Open .4 · tabs overflowing alone">↗</a></header><p class="tsp-why">The tab list scrolls sideways. “+N more”, Collapse and Skip stay outside the scrolling area (OpenCode shown, so Skip is visible).</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-4-2.html" title=".4 · tabs overflowing" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-4-3"><header class="tsp-card-head"><span class="tsp-n">4.3</span><h3>.4 · the primary reads Next (not a baseline)</h3><a class="tsp-open" href="_frame-4-3.html" target="_blank" aria-label="Open .4 · the primary reads Next (not a baseline) alone">↗</a></header><p class="tsp-why">Migrations has typed text, so it counts as answered and is ticked. Seed data is still open. Typing doesn&#x27;t advance; clicking an option does.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-4-3.html" title=".4 · the primary reads Next (not a baseline)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-4-4"><header class="tsp-card-head"><span class="tsp-n">4.4</span><h3>.4 · the primary reads Submit (not a baseline)</h3><a class="tsp-open" href="_frame-4-4.html" target="_blank" aria-label="Open .4 · the primary reads Submit (not a baseline) alone">↗</a></header><p class="tsp-why">This answer completes the set. Submit sends one AnswerQuestion with every answer.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-4-4.html" title=".4 · the primary reads Submit (not a baseline)" loading="lazy"></iframe></div></article>
+
+</div>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>.6 · Answer anytime questions show as a strip</h2><span class="tsp-count">8</span></summary><div class="tsp-section-body">
+<div class="tsp-grid" style="--tsp-min:640px">
+
+<article class="tsp-card" id="d-6-1"><header class="tsp-card-head"><span class="tsp-n">6.1</span><h3>.6 · the strip with chips</h3><a class="tsp-open" href="_frame-6-1.html" target="_blank" aria-label="Open .6 · the strip with chips alone">↗</a></header><p class="tsp-why">Chips show only for one single-select question. The composer stays normal and still sends normal messages.</p><div class="tsp-stage" data-width="780" data-height="480"><iframe class="tsp-frame" src="_frame-6-1.html" title=".6 · the strip with chips" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-2"><header class="tsp-card-head"><span class="tsp-n">6.2</span><h3>.6 · the strip without chips</h3><a class="tsp-open" href="_frame-6-2.html" target="_blank" aria-label="Open .6 · the strip without chips alone">↗</a></header><p class="tsp-why">Two questions, so no chips. The strip shows the first question. Expand or the question text opens the dock.</p><div class="tsp-stage" data-width="780" data-height="480"><iframe class="tsp-frame" src="_frame-6-2.html" title=".6 · the strip without chips" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-3"><header class="tsp-card-head"><span class="tsp-n">6.3</span><h3>.6 · chips overflowing</h3><a class="tsp-open" href="_frame-6-3.html" target="_blank" aria-label="Open .6 · chips overflowing alone">↗</a></header><p class="tsp-why">The question truncates first. Chips that don&#x27;t fit are hidden (here “Kubernetes” and “Bare metal”), leaving Expand.</p><div class="tsp-stage" data-width="780" data-height="480"><iframe class="tsp-frame" src="_frame-6-3.html" title=".6 · chips overflowing" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-4"><header class="tsp-card-head"><span class="tsp-n">6.4</span><h3>.6 · a blocking dock collapsed to the strip</h3><a class="tsp-open" href="_frame-6-4.html" target="_blank" aria-label="Open .6 · a blocking dock collapsed to the strip alone">↗</a></header><p class="tsp-why">Blocking, collapsed. The strip shows the asker instead of “Answer anytime”, with no Dismiss. The composer stays in Answer mode.</p><div class="tsp-stage" data-width="780" data-height="480"><iframe class="tsp-frame" src="_frame-6-4.html" title=".6 · a blocking dock collapsed to the strip" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-5"><header class="tsp-card-head"><span class="tsp-n">6.5</span><h3>.6 · the expanded async dock with Dismiss</h3><a class="tsp-open" href="_frame-6-5.html" target="_blank" aria-label="Open .6 · the expanded async dock with Dismiss alone">↗</a></header><p class="tsp-why">Expanding turns on Answer mode. The Turn has ended, so there is no Stop. Collapse restores the normal composer and the parked draft. Dismiss sends RejectQuestion.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-6-5.html" title=".6 · the expanded async dock with Dismiss" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-6"><header class="tsp-card-head"><span class="tsp-n">6.6</span><h3>.6 · the open async Asked row</h3><a class="tsp-open" href="_frame-6-6.html" target="_blank" aria-label="Open .6 · the open async Asked row alone">↗</a></header><p class="tsp-why">The Turn has ended but the question is open: “Asked &lt;q&gt;” with the dim note “Open”. Q&amp;A no longer opens for it.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-6-6.html" title=".6 · the open async Asked row" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-7"><header class="tsp-card-head"><span class="tsp-n">6.7</span><h3>.6 · a chip click, before (not a baseline)</h3><a class="tsp-open" href="_frame-6-7.html" target="_blank" aria-label="Open .6 · a chip click, before (not a baseline) alone">↗</a></header><p class="tsp-why">Clicking a chip doesn&#x27;t answer. It expands the dock.</p><div class="tsp-stage" data-width="780" data-height="480"><iframe class="tsp-frame" src="_frame-6-7.html" title=".6 · a chip click, before (not a baseline)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-6-8"><header class="tsp-card-head"><span class="tsp-n">6.8</span><h3>.6 · a chip click, after (not a baseline)</h3><a class="tsp-open" href="_frame-6-8.html" target="_blank" aria-label="Open .6 · a chip click, after (not a baseline) alone">↗</a></header><p class="tsp-why">The dock is expanded with SQLite picked, and one more Answer sends today&#x27;s payload.</p><div class="tsp-stage" data-width="780" data-height="600"><iframe class="tsp-frame" src="_frame-6-8.html" title=".6 · a chip click, after (not a baseline)" loading="lazy"></iframe></div></article>
+
+</div>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>.7, .8 · Answer messages and Turns</h2><span class="tsp-count">8</span></summary><div class="tsp-section-body">
+<div class="tsp-grid" style="--tsp-min:640px">
+
+<article class="tsp-card" id="d-7-1"><header class="tsp-card-head"><span class="tsp-n">7.1</span><h3>.7 · an Answer message for one question</h3><a class="tsp-open" href="_frame-7-1.html" target="_blank" aria-label="Open .7 · an Answer message for one question alone">↗</a></header><p class="tsp-why">UserMessage&#x27;s avatar, name, time and body. The quote line has a 2px ask-coloured border. Copy shows on hover; there is no Edit or branch switcher.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-1.html" title=".7 · an Answer message for one question" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-2"><header class="tsp-card-head"><span class="tsp-n">7.2</span><h3>.7 · an Answer message for a set</h3><a class="tsp-open" href="_frame-7-2.html" target="_blank" aria-label="Open .7 · an Answer message for a set alone">↗</a></header><p class="tsp-why">One message, with a quote and an answer for each question. Each quote reads “&lt;Header&gt;: &lt;question&gt;”.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-2.html" title=".7 · an Answer message for a set" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-3"><header class="tsp-card-head"><span class="tsp-n">7.3</span><h3>.7 · an Answer message for a secret</h3><a class="tsp-open" href="_frame-7-3.html" target="_blank" aria-label="Open .7 · an Answer message for a secret alone">↗</a></header><p class="tsp-why">The answer is masked as “Secret answer hidden”.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-3.html" title=".7 · an Answer message for a secret" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-4"><header class="tsp-card-head"><span class="tsp-n">7.4</span><h3>.7 · settled Asked row: answered</h3><a class="tsp-open" href="_frame-7-4.html" target="_blank" aria-label="Open .7 · settled Asked row: answered alone">↗</a></header><p class="tsp-why">“Asked &lt;q&gt;” with no answer inline. The asking Turn ends here and shows no bill; the Answer-led Turn below holds it.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-4.html" title=".7 · settled Asked row: answered" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-5"><header class="tsp-card-head"><span class="tsp-n">7.5</span><h3>.7 · settled Asked row: Skipped</h3><a class="tsp-open" href="_frame-7-5.html" target="_blank" aria-label="Open .7 · settled Asked row: Skipped alone">↗</a></header><p class="tsp-why">Declined: no Answer message and no Turn break, so the Turn goes on and keeps its bill.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-5.html" title=".7 · settled Asked row: Skipped" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-6"><header class="tsp-card-head"><span class="tsp-n">7.6</span><h3>.7 · settled Asked row: Not answered</h3><a class="tsp-open" href="_frame-7-6.html" target="_blank" aria-label="Open .7 · settled Asked row: Not answered alone">↗</a></header><p class="tsp-why">Unanswered: an interrupt, Send as a message instead, or a Codex async dismiss. No Answer message and no Turn break.</p><div class="tsp-stage" data-width="780"><iframe class="tsp-frame" src="_frame-7-6.html" title=".7 · settled Asked row: Not answered" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-7-7"><header class="tsp-card-head"><span class="tsp-n">7.7</span><h3>.7 · the Answer message leads a new Turn (not a baseline)</h3><a class="tsp-open" href="_frame-7-7.html" target="_blank" aria-label="Open .7 · the Answer message leads a new Turn (not a baseline) alone">↗</a></header><p class="tsp-why">The asking Turn has settled and folded, with no bill. The Answer-led Turn holds the bill, the recap and the diff. The ? pin opens the Answer message.</p><div class="tsp-stage" data-width="780" data-height="660"><iframe class="tsp-frame" src="_frame-7-7.html" title=".7 · the Answer message leads a new Turn (not a baseline)" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-8-1"><header class="tsp-card-head"><span class="tsp-n">8.1</span><h3>.8 · the Codex follow-up as an Answer message, no Steered badge</h3><a class="tsp-open" href="_frame-8-1.html" target="_blank" aria-label="Open .8 · the Codex follow-up as an Answer message, no Steered badge alone">↗</a></header><p class="tsp-why">Codex&#x27;s own “question\nanswer” follow-up (inputId async-question:…) renders as the Answer message. It has no Steered badge, even when it was sent mid-turn.</p><div class="tsp-stage" data-width="780" data-height="660"><iframe class="tsp-frame" src="_frame-8-1.html" title=".8 · the Codex follow-up as an Answer message, no Steered badge" loading="lazy"></iframe></div></article>
+
+</div>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>.9 · Phone</h2><span class="tsp-count">4</span></summary><div class="tsp-section-body">
+<div class="tsp-grid" style="--tsp-min:330px">
+
+<article class="tsp-card" id="d-9-1"><header class="tsp-card-head"><span class="tsp-n">9.1</span><h3>.9 · the keyboard-fold strip</h3><a class="tsp-open" href="_frame-9-1.html" target="_blank" aria-label="Open .9 · the keyboard-fold strip alone">↗</a></header><p class="tsp-why">A short screen (667) with the keyboard open. The dock draws as its strip (asker, question, expand; no chips). This is display only; Answer mode and the text stay.</p><div class="tsp-stage" data-width="390" data-height="667"><iframe class="tsp-frame" src="_frame-9-1.html" title=".9 · the keyboard-fold strip" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-9-2"><header class="tsp-card-head"><span class="tsp-n">9.2</span><h3>.9 · the async strip</h3><a class="tsp-open" href="_frame-9-2.html" target="_blank" aria-label="Open .9 · the async strip alone">↗</a></header><p class="tsp-why">No chips on phone. The composer stays the normal collapsed row until you expand.</p><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-9-2.html" title=".9 · the async strip" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-9-3"><header class="tsp-card-head"><span class="tsp-n">9.3</span><h3>.9 · the expanded dock with the keyboard open</h3><a class="tsp-open" href="_frame-9-3.html" target="_blank" aria-label="Open .9 · the expanded dock with the keyboard open alone">↗</a></header><p class="tsp-why">A tall screen (844), so the dock stays expanded while typing. The controls row is absent.</p><div class="tsp-stage" data-width="390" data-height="844"><iframe class="tsp-frame" src="_frame-9-3.html" title=".9 · the expanded dock with the keyboard open" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-9-4"><header class="tsp-card-head"><span class="tsp-n">9.4</span><h3>.9 · the primary keeps its text label (not a baseline)</h3><a class="tsp-open" href="_frame-9-4.html" target="_blank" aria-label="Open .9 · the primary keeps its text label (not a baseline) alone">↗</a></header><p class="tsp-why">The dock and options run full width. The composer stays expanded and the primary keeps its label (Next).</p><div class="tsp-stage" data-width="390" data-height="760"><iframe class="tsp-frame" src="_frame-9-4.html" title=".9 · the primary keeps its text label (not a baseline)" loading="lazy"></iframe></div></article>
+
+</div>
+</div></details>
+
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>Decisions</h2></summary><div class="tsp-section-body">
+<p>Each point the beads left open, resolved. The cards above follow these.</p>
+<ol>
+<li><strong>Primary label.</strong> The last question's primary reads "Submit", as the epic, .3, .4 and .9 now all say.</li>
+<li><strong>One-click submit and chips.</strong> A strip chip only expands the dock, with its option picked (6.7, 6.8). Clicking a dock option submits at once only when the request is exactly one single-select question.</li>
+<li><strong>"Single-select with one picked" (.3).</strong> The state a chip click leaves, with Answer enabled (3.1).</li>
+<li><strong>Selected option tone.</strong> ChoiceLabel's own selected state, with no added accent tone.</li>
+<li><strong>Dock width.</strong> The dock is full composer width and joined to the frame. Inset strips stacked above it (goal, usage, context, tray) keep their inset.</li>
+<li><strong>EditComposer under the dock.</strong> The edit strip runs full width and the edit frame is squared. Stop and the held Send are EditComposer's own (3.14).</li>
+<li><strong>Composer controls in Answer mode.</strong> Stop stays while the turn runs, after the send group as in today's composer. Set goal, the git identity and the account prefix are absent. An async dock whose Turn has ended has no Stop (6.5, 6.8).</li>
+<li><strong>Menu with no text.</strong> The primary and "Send as a message instead" are disabled; the menu trigger stays enabled. This includes custom: false before an option is picked.</li>
+<li><strong>Expanded async header.</strong> "Codex asks", with Dismiss as an X icon button (aria-label "Dismiss question").</li>
+<li><strong>Skip on strips.</strong> No strip has Skip, collapsed or folded, on any provider.</li>
+<li><strong>Chevron direction.</strong> Down collapses, up expands.</li>
+<li><strong>Options while submitting.</strong> They use their primitives' disabled state. The 55% opacity drawn here only stands in for it.</li>
+<li><strong>Error copy.</strong> Today's QuestionCard copy: "No response from server. You can try again, or send a follow-up message to continue."</li>
+<li><strong>Secret hint.</strong> None beyond the placeholder.</li>
+<li><strong>Asked-row note.</strong> Open notes ("Answer below", "Open") are right-aligned. Settled tails ("· Skipped", "· Not answered") are inline. "Open" is capitalised. The glyph is today's "?".</li>
+<li><strong>"Secret answer hidden".</strong> Dim.</li>
+<li><strong>Quote for a set question with no header.</strong> "Question n: &lt;q&gt;", matching the tabs' fallback.</li>
+<li><strong>Bill while Waiting.</strong> The normal Turn rules: the show bar keeps the bill while the Turn runs. Only the settled asking Turn drops it (.7).</li>
+<li><strong>Child-session asker.</strong> "&lt;Provider&gt; asks · &lt;child title&gt;", with the title dim (3.8, 3p.7).</li>
+<li><strong>The folded asking Turn.</strong> The plain folded header with a settled ? pin, and no count chip (7.7).</li>
+<li><strong>Asking row for a set.</strong> "Asking &lt;q&gt;" names the first question.</li>
+</ol>
+<p>The Turn header's "Waiting on you" and "? Needs you" pill are existing Turn header UI. This epic doesn't change them.</p>
+</div></details>
+
+</main>
+<footer class="tsp-foot">question-dock · 2026-12-21T15:22</footer>
+<script>(() => {
+  const root = document.documentElement, KEY = 'tsp-theme';
+  const frames = [...document.querySelectorAll('iframe.tsp-frame')];
+
+  // Theme: one choice shared by every tsp page, applied to the designs only; the chrome stays light.
+  // Each frame gets data-theme, plus color-scheme inline with !important so it beats a design's own
+  // `color-scheme: light dark`, which would otherwise make light-dark() follow the OS.
+  const theme = (d, t) => {
+    d.documentElement.dataset.theme = t;
+    d.documentElement.style.setProperty('color-scheme', t, 'important');
+  };
+  const paint = t => {
+    root.dataset.designTheme = t;
+    for (const f of frames) try { theme(f.contentDocument, t) } catch {}
+  };
+  const toggle = document.querySelector('.tsp-theme');
+  if (toggle && !frames.length && !document.querySelector('[data-theme-only]')) toggle.hidden = true;
+  toggle?.addEventListener('click', () => {
+    const t = root.dataset.designTheme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem(KEY, t);
+    paint(t);
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+    if (!localStorage.getItem(KEY)) paint(e.matches ? 'dark' : 'light');
+  });
+
+  // Collapse / expand all sections.
+  const sections = [...document.querySelectorAll('details.tsp-section')];
+  const all = document.querySelector('[data-tsp=toggle-all]');
+  if (all && sections.length > 1) {
+    const label = () => { all.textContent = sections.some(s => s.open) ? 'Collapse all' : 'Expand all' };
+    all.hidden = false;
+    all.addEventListener('click', () => {
+      const open = !sections.some(s => s.open);
+      sections.forEach(s => { s.open = open });
+      label();
+    });
+    sections.forEach(s => s.addEventListener('toggle', label));
+    label();
+  }
+
+  // The home link only resolves when served under /tsp/ (not in committed copies).
+  const home = document.querySelector('.tsp-home');
+  if (home && location.pathname.startsWith('/tsp/') && location.pathname.split('/').filter(Boolean).length > 1) home.hidden = false;
+
+  // Frames: height follows content (or data-height); data-width designs scale down to fit.
+  const fit = f => {
+    const stage = f.parentElement, avail = stage.clientWidth;
+    if (!avail) return;
+    const w = +stage.dataset.width || 0;
+    let h = +stage.dataset.height || 0;
+    if (!h) {
+      try {
+        const b = f.contentDocument.body;
+        h = Math.min(Math.ceil(Math.max(b.scrollHeight, b.getBoundingClientRect().height)), 6000) || 240;
+      } catch { h = 480 }
+    }
+    const s = w && avail < w ? avail / w : 1;
+    f.style.width = w ? `${w}px` : '100%';
+    f.style.marginInline = w && s === 1 ? 'auto' : '0';
+    f.style.height = `${h}px`;
+    f.style.transform = s < 1 ? `scale(${s})` : '';
+    stage.style.height = `${Math.ceil(h * s) + 2}px`;
+  };
+  const stages = new ResizeObserver(es => es.forEach(e => fit(e.target.querySelector('iframe.tsp-frame'))));
+  for (const f of frames) {
+    stages.observe(f.parentElement);
+    const ready = () => {
+      try {
+        const d = f.contentDocument;
+        theme(d, root.dataset.designTheme);
+        new f.contentWindow.ResizeObserver(() => fit(f)).observe(d.body);
+      } catch {}
+      fit(f);
+    };
+    f.addEventListener('load', ready);
+    try { if (f.contentDocument?.readyState === 'complete' && f.contentDocument.URL !== 'about:blank') ready() } catch {}
+  }
+})();
+</script>
+</body></html>
