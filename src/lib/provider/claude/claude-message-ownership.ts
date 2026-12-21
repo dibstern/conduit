@@ -25,7 +25,6 @@ export type ClaudeOwnershipInput =
 			readonly message: SDKMessage;
 			readonly receivedAt?: number;
 	  }
-	| { readonly kind: "live-tasks"; readonly taskIds: readonly string[] }
 	| {
 			readonly kind: "transcript";
 			readonly taskId: string;
@@ -121,6 +120,8 @@ function launcherInput(
 export function createClaudeMessageOwnership(deps: {
 	// The Child Session id for a task; stable for the same task.
 	readonly childSessionIdFor: (taskId: string, message: SDKMessage) => string;
+	// The SDK listed the task once and no longer does: its feed gets a final read.
+	readonly delisted: (taskId: string) => boolean;
 }): ClaudeMessageOwnership {
 	const parent: ClaudeMessageOwner = { kind: "parent" };
 	const issuers = new Map<
@@ -135,8 +136,6 @@ export function createClaudeMessageOwnership(deps: {
 	const tasks = new Map<string, string>();
 	const feeds = new Map<string, string>();
 	const finishedTasks = new Set<string>();
-	const listedTasks = new Set<string>();
-	let liveTasks = new Set<string>();
 	let ended = false;
 	const held: {
 		message: SDKMessage;
@@ -176,11 +175,6 @@ export function createClaudeMessageOwnership(deps: {
 						}),
 					),
 				);
-				return decisions;
-			}
-			if (input.kind === "live-tasks") {
-				liveTasks = new Set(input.taskIds);
-				for (const taskId of input.taskIds) listedTasks.add(taskId);
 				return decisions;
 			}
 			if (ended && input.kind === "sdk") {
@@ -347,10 +341,8 @@ export function createClaudeMessageOwnership(deps: {
 					...(receivedAt === undefined ? {} : { receivedAt }),
 				});
 				if (message.type === "result" && owner.kind === "parent") {
-					for (const taskId of feeds.keys()) {
-						if (listedTasks.has(taskId) && !liveTasks.has(taskId))
-							finalRead(taskId);
-					}
+					for (const taskId of feeds.keys())
+						if (deps.delisted(taskId)) finalRead(taskId);
 				}
 				if (message.type === "assistant") {
 					for (const block of message.message.content) {

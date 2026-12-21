@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { it as effectIt } from "@effect/vitest";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it, vi } from "vitest";
 import { accountsStateFromInstances } from "../../../../src/lib/account-directory.js";
@@ -24,10 +24,15 @@ import type {
 } from "../../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../../src/lib/provider/event-sink-errors.js";
 import { makeRunnerIdleExit } from "../../../../src/lib/provider/runner/runner-idle.js";
+import {
+	makeRunnerTaskTable,
+	type RunnerTaskTable,
+} from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type {
 	SessionCommand,
 	SessionOutput,
 } from "../../../../src/lib/provider/runner/session-runner.js";
+import { isRecord } from "../../../../src/lib/utils.js";
 import { provisionalRejectedLimit } from "../../../fixtures/claude-sdk-traces/provisional-usage-limit-turn.js";
 import {
 	createMockQuery,
@@ -99,15 +104,34 @@ const taskList = (taskTypes: readonly string[]): SessionOutput => ({
 	}),
 });
 
+/** One task per kind, listed by the provider and published, as the payload writes the runner's table (8.3). */
+const list = (
+	tasks: RunnerTaskTable,
+	kinds: readonly { readonly type: string; readonly ambient?: true }[],
+) => {
+	tasks.session("session-1").list(
+		kinds.map((kind, index) => ({
+			id: `task-${index}`,
+			description: "Task",
+			firstSeenAt: 0,
+			...kind,
+		})),
+	);
+	tasks.markListsKnown();
+};
+
 describe("Claude runner idle exit", () => {
 	it("excludes only the current send from rebind quiescence", () => {
 		let heldWork = false;
+		const tasks = makeRunnerTaskTable();
 		const idle = makeRunnerIdleExit(
 			vi.fn(),
 			null,
 			undefined,
 			null,
 			() => heldWork,
+			undefined,
+			tasks,
 		);
 		try {
 			idle.beginTurn();
@@ -119,9 +143,9 @@ describe("Claude runner idle exit", () => {
 			idle.setTurnInFlight(true);
 			expect(idle.isQuiescent(1)).toBe(false);
 			idle.setTurnInFlight(false);
-			idle.activity(taskList(["local_bash"]));
+			list(tasks, [{ type: "local_bash" }]);
 			expect(idle.isQuiescent(1)).toBe(false);
-			idle.activity(taskList([]));
+			list(tasks, []);
 			heldWork = true;
 			expect(idle.isQuiescent(1)).toBe(false);
 			heldWork = false;
@@ -159,13 +183,82 @@ describe("Claude runner idle exit", () => {
 	])("stays alive for %s tasks and starts the idle window when they finish", (type) => {
 		vi.useFakeTimers();
 		const onIdle = vi.fn();
-		const idle = makeRunnerIdleExit(onIdle, 100);
+		const tasks = makeRunnerTaskTable();
+		const idle = makeRunnerIdleExit(
+			onIdle,
+			100,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			tasks,
+		);
 		try {
-			idle.activity(taskList([type]));
+			list(tasks, [{ type }]);
 			vi.advanceTimersByTime(300);
 			expect(onIdle).not.toHaveBeenCalled();
 			expect(idle.quiescent).toBe(false);
-			idle.activity(taskList([]));
+			list(tasks, []);
+			expect(idle.quiescent).toBe(true);
+			vi.advanceTimersByTime(99);
+			expect(onIdle).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(1);
+			expect(onIdle).toHaveBeenCalledOnce();
+		} finally {
+			idle.close();
+			vi.useRealTimers();
+		}
+	});
+
+	// conduit-test-hyx7k.3: does anything still need this process? Kind and ambient alone answer.
+	it("is held by every listed kind but monitors and ambient tasks", () => {
+		const onIdle = vi.fn();
+		const tasks = makeRunnerTaskTable();
+		const idle = makeRunnerIdleExit(
+			onIdle,
+			100,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			tasks,
+		);
+		try {
+			list(tasks, [
+				{ type: "monitor" },
+				{ type: "local_bash", ambient: true },
+				{ type: "local_agent", ambient: true },
+			]);
+			expect(idle.quiescent).toBe(true);
+			// A runner cannot see linked servers, so a serving shell is a shell.
+			for (const type of ["local_bash", "local_workflow", "dream"]) {
+				list(tasks, [{ type }]);
+				expect(idle.quiescent).toBe(false);
+			}
+		} finally {
+			idle.close();
+		}
+	});
+
+	it("is held by a replaced query until the runner publishes a set, which starts the idle window", () => {
+		vi.useFakeTimers();
+		const onIdle = vi.fn();
+		const tasks = makeRunnerTaskTable();
+		const idle = makeRunnerIdleExit(
+			onIdle,
+			100,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			tasks,
+		);
+		try {
+			tasks.markListsUnknown();
+			vi.advanceTimersByTime(300);
+			expect(onIdle).not.toHaveBeenCalled();
+			expect(idle.quiescent).toBe(false);
+			list(tasks, []);
 			expect(idle.quiescent).toBe(true);
 			vi.advanceTimersByTime(99);
 			expect(onIdle).not.toHaveBeenCalled();
@@ -192,6 +285,110 @@ describe("Claude runner idle exit", () => {
 		}
 	});
 });
+
+const T0 = 1_700_000_000_000;
+const T1 = T0 + 60_000;
+
+type RunnerEvent = Extract<SessionOutput, { type: "event" }>["event"];
+
+/**
+ * One turn per SDK query, each at its own time: the next turn is sent once the last query's
+ * end has cleared its tasks and released its ownership. Resolves when `settled` holds.
+ */
+async function sendOnFreshQueries(
+	turns: readonly {
+		readonly at: number;
+		readonly messages: readonly object[];
+	}[],
+	settled: (events: readonly RunnerEvent[]) => boolean,
+): Promise<RunnerEvent[]> {
+	let now = T0;
+	// Only time reads follow the turns; sleeps run on the default clock.
+	const sleeper = Clock.Clock.defaultValue();
+	const clock: Clock.Clock = {
+		currentTimeMillisUnsafe: () => now,
+		currentTimeMillis: Effect.sync(() => now),
+		currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+		currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+		monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+		monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+		sleep: (duration) => sleeper.sleep(duration),
+	};
+	const queries = turns.map(({ messages }, n) =>
+		createMockQuery(
+			[...messages, makeSuccessResult()].map(
+				(message, i) =>
+					({
+						...message,
+						session_id: "sdk-parent",
+						uuid: `00000000-0000-0000-0000-0000000006${n}${i}`,
+					}) as unknown as SDKMessage,
+			),
+		),
+	);
+	const events: RunnerEvent[] = [];
+	const done = Deferred.makeUnsafe<void>();
+	let ended = Deferred.makeUnsafe<void>();
+	let cleared = false;
+	await Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const runner = yield* makeClaudeSessionRunner(
+					{
+						daemonConfigDir: getConfigDir(),
+						queryFactory: () => queries.shift() ?? createMockQuery([]),
+						capabilitiesService,
+						// Only the final reads.
+						subagentPollIntervalMs: 3_600_000,
+						subagentSdk: {
+							listSubagents: async () => [],
+							getSubagentMessages: async () => [
+								{
+									type: "user",
+									uuid: "00000000-0000-0000-0000-000000000700",
+									session_id: "sdk-parent",
+									message: { role: "user", content: "Audit auth" },
+									parent_tool_use_id: null,
+									parent_agent_id: null,
+								},
+							],
+						},
+						// A query's end reports this once its ownership has ended.
+						onTurnStateChanged: (_sessionId, inFlight) => {
+							if (!inFlight && cleared) Deferred.doneUnsafe(ended, Effect.void);
+						},
+					},
+					(output) =>
+						Effect.sync(() => {
+							if (output.type === "event") {
+								const { event } = roundTrip(output);
+								events.push(event);
+								if (event.type === "evidence.tasks_snapshot")
+									cleared = isDeepStrictEqual(event.data, {
+										label: "",
+										tasks: [],
+									});
+								if (settled(events)) Deferred.doneUnsafe(done, Effect.void);
+							}
+							return output.type === "read-subagent-transcript"
+								? { subagentTranscript: { messages: [], parts: [] } }
+								: {};
+						}),
+				);
+				const admission = yield* makeRunnerAdmission(runner, "claude");
+				for (const [n, { at }] of turns.entries()) {
+					now = at;
+					cleared = false;
+					ended = Deferred.makeUnsafe<void>();
+					yield* admitRunnerCommand(admission, runner, send(`turn-${n + 1}`));
+					yield* Deferred.await(ended);
+				}
+				yield* Deferred.await(done);
+			}),
+		).pipe(Effect.provideService(Clock.Clock, clock)),
+	);
+	return events;
+}
 
 describe("in-process Claude session runner", () => {
 	effectIt.effect(
@@ -645,6 +842,134 @@ describe("in-process Claude session runner", () => {
 					: [],
 			),
 		);
+	});
+
+	// conduit-test-hyx7k.3 review: a task's facts are its query's. The next query that resumes
+	// the same task id starts it afresh: no earlier outcome, start time or paused total.
+	it("starts a task resumed by the next query afresh", async () => {
+		const childSessionId = claudeSubagentSessionId({
+			parentConduitSessionId: "session-1",
+			parentClaudeSessionId: "sdk-parent",
+			sdkSubagentId: "agent-1",
+		});
+		const agentStarted = (n: number) => [
+			{
+				type: "stream_event",
+				parent_tool_use_id: null,
+				event: {
+					type: "content_block_start",
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: `tool-${n}`,
+						name: "Agent",
+						input: {},
+						caller: { type: "direct" },
+					},
+				},
+			},
+			{
+				type: "system",
+				subtype: "task_started",
+				task_id: "agent-1",
+				tool_use_id: `tool-${n}`,
+				description: "Audit auth",
+				task_type: "explore",
+			},
+		];
+		const childTurns = (events: readonly RunnerEvent[]) =>
+			events.flatMap((event) =>
+				event.sessionId === childSessionId && event.type.startsWith("turn.")
+					? [event.type]
+					: [],
+			);
+		const events = await sendOnFreshQueries(
+			[
+				{
+					at: T0,
+					messages: [
+						...agentStarted(1),
+						{
+							type: "system",
+							subtype: "task_updated",
+							task_id: "agent-1",
+							patch: { status: "running", total_paused_ms: 5_000 },
+						},
+						{
+							type: "system",
+							subtype: "task_notification",
+							task_id: "agent-1",
+							tool_use_id: "tool-1",
+							status: "completed",
+							output_file: "/tmp/agent-1.output",
+							summary: "Audited",
+						},
+					],
+				},
+				// Resumed under the same id, and its query ends with no report.
+				{
+					at: T1,
+					messages: [
+						...agentStarted(2),
+						{
+							type: "system",
+							subtype: "task_updated",
+							task_id: "agent-1",
+							patch: { status: "running" },
+						},
+					],
+				},
+			],
+			(events) => childTurns(events).length === 2,
+		);
+		// The first query's report completed its run; the second ended with none.
+		expect(childTurns(events)).toEqual(["turn.completed", "turn.interrupted"]);
+		const resumed = events.flatMap((event) =>
+			event.type === "tool.running" &&
+			isRecord(event.data) &&
+			event.data["partId"] === "tool-2" &&
+			isRecord(event.data["metadata"])
+				? [event.data["metadata"]]
+				: [],
+		);
+		expect(resumed).toContainEqual(
+			expect.objectContaining({ taskStartedAt: T1 }),
+		);
+		expect(resumed).not.toContainEqual(
+			expect.objectContaining({ taskStartedAt: T0 }),
+		);
+		expect(resumed).toContainEqual(expect.objectContaining({ pausedMs: 0 }));
+		expect(resumed).not.toContainEqual(
+			expect.objectContaining({ pausedMs: 5_000 }),
+		);
+	});
+
+	// conduit-test-hyx7k.3 review: a runner without a host first sees a task per query, as one
+	// with a host does. The next query that lists it again saw it first when it listed it.
+	it("dates a task the next query lists again from that list", async () => {
+		const listShell = {
+			type: "system",
+			subtype: "background_tasks_changed",
+			tasks: [
+				{ task_id: "shell-1", task_type: "local_bash", description: "Serve" },
+			],
+		};
+		const firstSeen = (events: readonly RunnerEvent[]) =>
+			events.flatMap((event) =>
+				event.type === "evidence.tasks_snapshot"
+					? (
+							event.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
+						).tasks.map((task) => task.firstSeenAt)
+					: [],
+			);
+		const events = await sendOnFreshQueries(
+			[
+				{ at: T0, messages: [listShell] },
+				{ at: T1, messages: [listShell] },
+			],
+			(events) => firstSeen(events).length === 2,
+		);
+		expect(firstSeen(events)).toEqual([T0, T1]);
 	});
 
 	it("sends turns, answers an approval and interrupts using only messages", async () => {

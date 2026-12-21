@@ -463,6 +463,7 @@ export const makeClaudeRunnerLaunch = (
 								: {}),
 							onSubagentFinalizationComplete: reportUpgradeState,
 							onSourceDelivery: callbacks.sourceDelivery,
+							tasks: callbacks.tasks,
 							isBackgroundBusy: () => callbacks.isBackgroundBusy(1),
 							onTurnStateChanged: (_sessionId, inFlight) =>
 								callbacks.turnStateChanged(inFlight),

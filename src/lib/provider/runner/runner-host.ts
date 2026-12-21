@@ -34,6 +34,10 @@ import {
 } from "./runner-registry.js";
 import { RunnerSendJournal } from "./runner-send-journal.js";
 import { RunnerSpool } from "./runner-spool.js";
+import {
+	makeRunnerTaskTable,
+	type RunnerTaskTable,
+} from "./runner-task-table.js";
 import type {
 	RunnerSourceDelivery,
 	RunnerUpgradeState,
@@ -92,6 +96,11 @@ export interface RunnerLaunchCallbacks {
 	/** A rebind excludes the executing send's own command and admitted turn. */
 	readonly isBackgroundBusy: (ignoredCommands?: number) => boolean;
 	readonly turnStateChanged: (inFlight: boolean) => void;
+	/**
+	 * The host's one task table: the payload writes it, the idle exit reads it, and the host only
+	 * marks its lists unknown at a replacement.
+	 */
+	readonly tasks: RunnerTaskTable;
 	/**
 	 * Every native query start (a Claude query, a Codex app-server child) after the host's first is a
 	 * replacement (CONTRACT 6.1); true for one.
@@ -375,6 +384,7 @@ export const runSessionRunner = (
 		const isReplacedQuery = (query: object | undefined) =>
 			query !== undefined && query !== currentQuery;
 		const querySeqs = new WeakMap<object, number>();
+		const tasks = makeRunnerTaskTable();
 		const spool = new RunnerSpool(`${socketPath}.spool`, () => querySeq);
 		// 8.3: the last task snapshot, empty included, so an attaching server learns the set without
 		// another SDK message.
@@ -471,6 +481,7 @@ export const runSessionRunner = (
 			},
 			isCandidate: () => role._tag === "Candidate",
 			isBackgroundBusy,
+			tasks,
 			turnStateChanged: (inFlight) => {
 				idle?.setTurnInFlight(inFlight);
 				reportUpgradeState();
@@ -483,7 +494,7 @@ export const runSessionRunner = (
 				if (replaced) {
 					querySeq++;
 					tasksSnapshot = undefined;
-					idle?.queryReplaced();
+					tasks.markListsUnknown();
 				}
 				currentQuery = query;
 				querySeqs.set(query, querySeq);
@@ -753,6 +764,7 @@ export const runSessionRunner = (
 											hostBusy(ignoredTurns) ||
 											spool.hasHeldWork,
 										config.daemonConfigDir,
+										tasks,
 									);
 								}
 								if (

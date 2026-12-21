@@ -16,12 +16,26 @@ import type {
 	SDKMessage,
 	SDKSystemLike,
 } from "../../../../src/lib/provider/claude/types.js";
+import {
+	makeRunnerTaskTable,
+	type QueryTasks,
+	type TaskFact,
+} from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { EventSink } from "../../../../src/lib/provider/types.js";
 import {
 	makeErrorResult,
 	makeSuccessResult,
 } from "../../../helpers/mock-sdk.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
+
+/** A session's slice of a fresh task table, seeded with facts. */
+function taskTable(
+	facts: Iterable<readonly [string, TaskFact]> = [],
+): QueryTasks {
+	const tasks = makeRunnerTaskTable().session("sess-1");
+	for (const [id, fact] of facts) tasks.facts.set(id, fact);
+	return tasks;
+}
 
 function setup(overrides: Partial<ClaudeSessionContext> = {}) {
 	const events: ProviderRuntimeEvent[] = [];
@@ -617,7 +631,7 @@ describe("ClaudeEventTranslator edges", () => {
 
 	it("carries a known task's description, type and workflow into its progress", async () => {
 		const { ctx, send, dataOf } = setup({
-			subagentTasks: new Map([
+			tasks: taskTable([
 				[
 					"task-1",
 					{
@@ -656,7 +670,7 @@ describe("ClaudeEventTranslator edges", () => {
 				},
 			},
 		]);
-		expect(ctx.subagentTasks?.get("task-1")).toEqual({
+		expect(ctx.tasks?.facts.get("task-1")).toEqual({
 			toolUseId: "tu-1",
 			parentMessageId: "pm-1",
 			description: "new",
@@ -666,7 +680,7 @@ describe("ClaudeEventTranslator edges", () => {
 	});
 
 	it("marks the tool running but records no task when progress names no task", async () => {
-		const { ctx, send, dataOf } = setup({ subagentTasks: new Map() });
+		const { ctx, send, dataOf } = setup({ tasks: taskTable() });
 		await send(
 			system({
 				subtype: "task_progress",
@@ -690,7 +704,7 @@ describe("ClaudeEventTranslator edges", () => {
 				},
 			},
 		]);
-		expect(ctx.subagentTasks?.size).toBe(0);
+		expect(ctx.tasks?.facts.size).toBe(0);
 	});
 
 	it("completes a task tool with its status when the task leaves no summary", async () => {
@@ -736,7 +750,7 @@ describe("ClaudeEventTranslator edges", () => {
 
 	it("flushes only buffered tools, filling a task's input from its task", async () => {
 		const { ctx, translator, dataOf } = setup({
-			subagentTasks: new Map([
+			tasks: taskTable([
 				[
 					"task-1",
 					{
@@ -899,6 +913,7 @@ describe("Claude task metadata", () => {
 			{ pausedAt: 100, pausedMs: 5 },
 		],
 	])("clocks %s", (_, patch, task, expected) => {
+		const tasks = taskTable(task ? [["t", { toolUseId: "t", ...task }]] : []);
 		expect(
 			claudeTaskUpdatedMetadata(
 				{
@@ -908,7 +923,7 @@ describe("Claude task metadata", () => {
 					patch,
 				} as unknown as Update,
 				1_000,
-				task,
+				tasks,
 			),
 		).toEqual({ providerTaskId: "t", ...expected });
 	});

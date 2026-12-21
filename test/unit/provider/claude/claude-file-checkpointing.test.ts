@@ -16,6 +16,7 @@ import type {
 	ClaudePreWarmSessionInput,
 	Options,
 } from "../../../../src/lib/provider/claude/types.js";
+import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { SessionCommand } from "../../../../src/lib/provider/runner/session-runner.js";
 
 const { queryFactory } = vi.hoisted(() => ({ queryFactory: vi.fn() }));
@@ -113,6 +114,7 @@ it.each([
 					isCandidate: () => false,
 					isBackgroundBusy: () => false,
 					turnStateChanged: () => {},
+					tasks: makeRunnerTaskTable(),
 					queryStarted: () => false,
 					isReplacedQuery: () => false,
 					markServer: () => Effect.succeed({ ok: true }),

@@ -1189,7 +1189,7 @@
 			"lib.project-folders.checkFolders": 11
 		},
 		"src/lib/provider/claude/claude-message-ownership.ts": {
-			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 84,
+			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 81,
 			"lib.provider.claude.claude-message-ownership.launcherInput": 11
 		},
 		"src/lib/provider/claude/claude-permission-service.ts": {
@@ -1216,8 +1216,8 @@
 			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 199
 		},
 		"src/lib/provider/claude/claude-runner-payload.ts": {
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 108,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 31,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 107,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 29,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 95,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.enqueueTurnEffect": 35,
@@ -1725,10 +1725,10 @@
 		"src/lib/provider/runner/runner-host.ts": {
 			"lib.provider.runner.runner-host.decideRunnerRole": 13,
 			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
-			"lib.provider.runner.runner-host.runSessionRunner": 272
+			"lib.provider.runner.runner-host.runSessionRunner": 271
 		},
 		"src/lib/provider/runner/runner-idle.ts": {
-			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 29
+			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 25
 		},
 		"src/lib/provider/runner/runner-protocol.ts": {
 			"lib.provider.runner.runner-protocol.runnerFailure": 12,

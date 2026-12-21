@@ -15,6 +15,7 @@ import type {
 	SDKMessage,
 	SessionMessage,
 } from "../../../../src/lib/provider/claude/types.js";
+import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
 
 type Raw = Record<string, unknown>;
 
@@ -57,25 +58,37 @@ const READS = JSON.parse(
 	readonly messages: readonly SessionMessage[];
 }[];
 
-const core = () =>
-	createClaudeMessageOwnership({
+// Ownership reads which tasks the SDK dropped from the runner's task table.
+const core = () => {
+	const tasks = makeRunnerTaskTable().session("s");
+	const ownership = createClaudeMessageOwnership({
 		childSessionIdFor: (taskId) => `child:${taskId}`,
+		delisted: tasks.delisted,
 	});
+	const list = (taskIds: readonly string[]) =>
+		tasks.list(
+			taskIds.map((id) => ({
+				id,
+				type: "local_agent",
+				description: id,
+				firstSeenAt: 0,
+			})),
+		);
+	return { ...ownership, list };
+};
 
 const feed = (
 	ownership: ReturnType<typeof core>,
 	messages: readonly SDKMessage[],
 ): ClaudeOwnershipDecision[] =>
-	messages.flatMap((message) => [
-		...(message.type === "system" &&
-		message.subtype === "background_tasks_changed"
-			? ownership.decide({
-					kind: "live-tasks",
-					taskIds: message.tasks.map((task) => task.task_id),
-				})
-			: []),
-		...ownership.decide({ kind: "sdk", message }),
-	]);
+	messages.flatMap((message) => {
+		if (
+			message.type === "system" &&
+			message.subtype === "background_tasks_changed"
+		)
+			ownership.list(message.tasks.map((task) => task.task_id));
+		return ownership.decide({ kind: "sdk", message });
+	});
 
 // Where each routed message went: "parent" or the Child Session id.
 const routedTo = (decisions: readonly ClaudeOwnershipDecision[]) =>
@@ -137,9 +150,7 @@ describe("Claude message ownership", () => {
 	it("final-reads a missing task without a finish at the next result while keeping the listed task", () => {
 		const ownership = core();
 		feed(ownership, lines(1, 85));
-		expect(ownership.decide({ kind: "live-tasks", taskIds: [TASK_B] })).toEqual(
-			[],
-		);
+		ownership.list([TASK_B]);
 		expect(ofKind(feed(ownership, [line(124)]), "final-read")).toEqual([
 			{ kind: "final-read", taskId: TASK_A, childSessionId: CHILD_A },
 		]);
@@ -152,7 +163,7 @@ describe("Claude message ownership", () => {
 	it("final-reads every remaining feed at end, including a missing task without a finish", () => {
 		const ownership = core();
 		feed(ownership, lines(1, 85));
-		ownership.decide({ kind: "live-tasks", taskIds: [TASK_B] });
+		ownership.list([TASK_B]);
 		expect(ofKind(ownership.decide({ kind: "end" }), "final-read")).toEqual([
 			{ kind: "final-read", taskId: TASK_A, childSessionId: CHILD_A },
 			{ kind: "final-read", taskId: TASK_B, childSessionId: CHILD_B },
@@ -201,7 +212,7 @@ describe("Claude message ownership", () => {
 	])("keeps a never-listed agent past its parent's result until %s and ignores duplicate starts", (ending) => {
 		const ownership = core();
 		feed(ownership, [line(43), line(46)]);
-		ownership.decide({ kind: "live-tasks", taskIds: [] });
+		ownership.list([]);
 		expect(ofKind(feed(ownership, [line(46)]), "start-feed")).toEqual([]);
 		expect(ofKind(feed(ownership, [line(85)]), "final-read")).toEqual([]);
 		expect(
@@ -220,9 +231,9 @@ describe("Claude message ownership", () => {
 		const ownership = core();
 		feed(ownership, [line(43), line(46)]);
 		expect(ofKind(feed(ownership, [line(85)]), "final-read")).toEqual([]);
-		ownership.decide({ kind: "live-tasks", taskIds: [TASK_A] });
+		ownership.list([TASK_A]);
 		expect(ofKind(feed(ownership, [line(124)]), "final-read")).toEqual([]);
-		ownership.decide({ kind: "live-tasks", taskIds: [] });
+		ownership.list([]);
 		expect(ofKind(feed(ownership, [line(124)]), "final-read")).toEqual([
 			{ kind: "final-read", taskId: TASK_A, childSessionId: CHILD_A },
 		]);
@@ -230,8 +241,8 @@ describe("Claude message ownership", () => {
 
 	it("remembers a live-list entry even when it arrives before task_started", () => {
 		const ownership = core();
-		ownership.decide({ kind: "live-tasks", taskIds: [TASK_A] });
-		ownership.decide({ kind: "live-tasks", taskIds: [] });
+		ownership.list([TASK_A]);
+		ownership.list([]);
 		feed(ownership, [line(43), line(46)]);
 		expect(ofKind(feed(ownership, [line(85)]), "final-read")).toEqual([
 			{ kind: "final-read", taskId: TASK_A, childSessionId: CHILD_A },
@@ -303,7 +314,7 @@ describe("Claude message ownership", () => {
 				ownership.decide({ kind: "transcript", taskId, messages }),
 			).toEqual([]);
 		}
-		ownership.decide({ kind: "live-tasks", taskIds: [TASK_A] });
+		ownership.list([TASK_A]);
 		expect(ownership.decide({ kind: "end" })).toEqual([]);
 	});
 

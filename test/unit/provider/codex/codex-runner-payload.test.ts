@@ -30,6 +30,8 @@ import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/provide
 import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/claude-sdk-env.js";
 import { makeCodexSessionRunner } from "../../../../src/lib/provider/codex/codex-runner-payload.js";
 import { writeCodexSessionIdentity } from "../../../../src/lib/provider/codex/codex-session-store.js";
+import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
+import { fixtureRows } from "../../../helpers/codex-app-server.js";
 import {
 	admitRunnerCommand,
 	makeRunnerAdmission,
@@ -1111,5 +1113,113 @@ describe("Codex runner preparation", () => {
 					),
 				).toEqual(["run run", "run run-steer"]);
 			}),
+	);
+
+	// conduit-test-hyx7k.3 review: the idle exit reads only the host's task table, so a
+	// terminal Codex lists holds the runner through that table.
+	it.live("keeps the terminals Codex lists in the runner's task table", () =>
+		Effect.gen(function* () {
+			const root = yield* Effect.acquireRelease(
+				Effect.sync(() =>
+					mkdtempSync(join(tmpdir(), "codex-runner-terminals-")),
+				),
+				(path) =>
+					Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+			);
+			// turn-command, its app-server up past the turn, whose end lists one terminal.
+			const recorded = fixtureRows("turn-command").filter(
+				(row) => row.dir !== "exit",
+			);
+			const completed = recorded.findIndex(
+				(row) => row.message?.method === "turn/completed",
+			);
+			const { at, message } = recorded[completed] ?? {};
+			recorded.splice(
+				completed,
+				0,
+				{
+					dir: "out",
+					at,
+					message: {
+						id: 901,
+						method: "thread/backgroundTerminals/list",
+						params: { threadId: message?.params?.["threadId"] },
+					},
+				},
+				{
+					dir: "in",
+					at,
+					message: {
+						id: 901,
+						result: {
+							data: [
+								{
+									itemId: "call_fixture",
+									processId: "26952",
+									command: "sleep 300",
+									cwd: "/workspace",
+									osPid: null,
+									cpuPercent: null,
+									rssKb: null,
+								},
+							],
+							nextCursor: null,
+						},
+					},
+				},
+			);
+			const trace = join(root, "terminals.jsonl");
+			writeFileSync(
+				trace,
+				`${recorded.map((row) => JSON.stringify(row)).join("\n")}\n`,
+			);
+			const tasks = makeRunnerTaskTable();
+			const listed = yield* Deferred.make<void>();
+			const runner = yield* makeCodexSessionRunner(
+				{
+					workspaceRoot: root,
+					daemonConfigDir: root,
+					environment: () => ({
+						CODEX_HOME: root,
+						NODE_ENV: "test",
+						CONDUIT_CODEX_APP_SERVER_TRACE: trace,
+					}),
+					tasks,
+				},
+				(output) =>
+					(output.type === "event" &&
+					output.event.type === "evidence.tasks_snapshot" &&
+					JSON.stringify(output.event.data).includes("26952")
+						? Deferred.succeed(listed, undefined)
+						: Effect.void
+					).pipe(Effect.as({})),
+			);
+			const admission = yield* makeRunnerAdmission(runner, "codex");
+			yield* admitRunnerCommand(admission, runner, {
+				type: "send-turn",
+				sinkId: "input",
+				aborted: false,
+				input: {
+					sessionId: "session",
+					inputId: "input",
+					runId: "run",
+					prompt: "Run a command",
+					history: [],
+					providerState: {},
+					workspaceRoot: root,
+					extraFolders: [],
+					configDir: configuredClaudeConfigDir(root),
+					folderSource: "account",
+					model: { providerId: "codex", modelId: "gpt-5.4" },
+					facts: {
+						_tag: "Codex",
+						skill: { _tag: "None" },
+						truncate: { _tag: "None" },
+					},
+				},
+			});
+			yield* Deferred.await(listed);
+			expect(tasks.held).toBe(true);
+		}),
 	);
 });

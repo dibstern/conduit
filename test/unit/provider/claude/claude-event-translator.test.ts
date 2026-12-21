@@ -29,6 +29,11 @@ import type {
 	SDKMessage,
 } from "../../../../src/lib/provider/claude/types.js";
 import { createProjectEventSink } from "../../../../src/lib/provider/project-event-sink.js";
+import {
+	makeRunnerTaskTable,
+	type QueryTasks,
+	type TaskFact,
+} from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { EventSink } from "../../../../src/lib/provider/types.js";
 import { makeEffectProjectionHarness } from "../../../helpers/effect-projection-harness.js";
 import {
@@ -104,6 +109,15 @@ function makeStubSink(): EventSink & { events: ProviderRuntimeEvent[] } {
 		resolvePermission: vi.fn(() => Effect.void),
 		resolveQuestion: vi.fn(() => Effect.void),
 	};
+}
+
+/** A session's slice of a fresh task table, seeded with facts. */
+function taskTable(
+	facts: Iterable<readonly [string, TaskFact]> = [],
+): QueryTasks {
+	const tasks = makeRunnerTaskTable().session("sess-1");
+	for (const [id, fact] of facts) tasks.facts.set(id, fact);
+	return tasks;
 }
 
 function makeCtx(
@@ -608,7 +622,7 @@ describe("ClaudeEventTranslator", () => {
 	});
 
 	it("ends a background shell with a terminal task_updated after progress follows its receipt", async () => {
-		const shellCtx = makeCtx({ subagentTasks: new Map(), eventSink: sink });
+		const shellCtx = makeCtx({ tasks: taskTable(), eventSink: sink });
 		const system = (fields: Record<string, unknown>) =>
 			runTranslate(translator, shellCtx, {
 				type: "system",
@@ -2208,12 +2222,14 @@ describe("ClaudeEventTranslator", () => {
 		"local_bash",
 		"local_agent",
 	])("keeps the first SDK receipt time when a nested %s start is held and duplicated", async (taskType) => {
+		const tasks = taskTable();
 		const ownership = createClaudeMessageOwnership({
 			childSessionIdFor: (taskId) => `claude-subagent-${taskId}`,
+			delisted: tasks.delisted,
 		});
 		const runtimeCtx = makeCtx({
 			messageOwnership: ownership,
-			subagentTasks: new Map(),
+			tasks,
 			eventSink: sink,
 		});
 		ownership.decide({
@@ -2362,12 +2378,14 @@ describe("ClaudeEventTranslator", () => {
 	});
 
 	it("keeps a held background nested launch open past its receipt until its task ends", async () => {
+		const tasks = taskTable();
 		const ownership = createClaudeMessageOwnership({
 			childSessionIdFor: (taskId) => `claude-subagent-${taskId}`,
+			delisted: tasks.delisted,
 		});
 		const runtimeCtx = makeCtx({
 			messageOwnership: ownership,
-			subagentTasks: new Map(),
+			tasks,
 			eventSink: sink,
 		});
 		const apply: Parameters<typeof decideClaudeMessageOwnershipEffect>[2] = (
@@ -2494,12 +2512,14 @@ describe("ClaudeEventTranslator", () => {
 		false,
 		true,
 	])("uses ingress time for a held nested pause (resumed while held=%s)", async (resumedWhileHeld) => {
+		const tasks = taskTable();
 		const ownership = createClaudeMessageOwnership({
 			childSessionIdFor: (taskId) => `claude-subagent-${taskId}`,
+			delisted: tasks.delisted,
 		});
 		const runtimeCtx = makeCtx({
 			messageOwnership: ownership,
-			subagentTasks: new Map(),
+			tasks,
 			eventSink: sink,
 		});
 		ownership.decide({
@@ -2753,7 +2773,7 @@ describe("ClaudeEventTranslator", () => {
 		seededToolPartIds = new Set(["paused-tool"]);
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
-			subagentTasks: new Map([["paused-task", { toolUseId: "paused-tool" }]]),
+			tasks: taskTable([["paused-task", { toolUseId: "paused-tool" }]]),
 		});
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -2794,7 +2814,7 @@ describe("ClaudeEventTranslator", () => {
 		seededToolPartIds = new Set(["paused-tool"]);
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
-			subagentTasks: new Map([["paused-task", { toolUseId: "paused-tool" }]]),
+			tasks: taskTable([["paused-task", { toolUseId: "paused-tool" }]]),
 		});
 		const metadata: Record<string, unknown> = {
 			providerTaskId: "paused-task",
@@ -2857,7 +2877,7 @@ describe("ClaudeEventTranslator", () => {
 		seededToolPartIds = new Set(["paused-tool"]);
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
-			subagentTasks: new Map([["paused-task", { toolUseId: "paused-tool" }]]),
+			tasks: taskTable([["paused-task", { toolUseId: "paused-tool" }]]),
 		});
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -2909,7 +2929,7 @@ describe("ClaudeEventTranslator", () => {
 		seededToolPartIds = new Set(["paused-tool"]);
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
-			subagentTasks: new Map([
+			tasks: taskTable([
 				["paused-task", { toolUseId: "paused-tool", background: true }],
 			]),
 		});
@@ -2980,7 +3000,7 @@ describe("ClaudeEventTranslator", () => {
 			},
 		});
 		const nestedCtx = makeCtx({
-			subagentTasks: new Map([
+			tasks: taskTable([
 				["agentA", { toolUseId: "launch-a" }],
 				["middle", { toolUseId: "launch-middle", parentTaskId: "agentA" }],
 				["deeper", { toolUseId: "launch-deeper", parentTaskId: "middle" }],
@@ -3056,10 +3076,12 @@ describe("ClaudeEventTranslator", () => {
 						latest.set(input.sessionId, input.tasks);
 				},
 			});
+			const tasks = taskTable();
 			const context = makeCtx({
-				subagentTasks: new Map(),
+				tasks,
 				messageOwnership: createClaudeMessageOwnership({
 					childSessionIdFor: (id) => `child-${id}`,
+					delisted: tasks.delisted,
 				}),
 			});
 			return { tasksOf: (id: string) => latest.get(id), instance, context };
@@ -3208,11 +3230,11 @@ describe("ClaudeEventTranslator", () => {
 					},
 				],
 			});
-			context.subagentTasks?.set("shell", {
+			context.tasks?.facts.set("shell", {
 				toolUseId: "launch",
 				parentTaskId: "agent",
 			});
-			context.subagentTasks?.set("agent", {
+			context.tasks?.facts.set("agent", {
 				toolUseId: "agent-launch",
 				childSessionId: "child-agent",
 			});
@@ -3237,7 +3259,7 @@ describe("ClaudeEventTranslator", () => {
 				kind: "sdk",
 				message: toolMessage("launch", "Bash", { command: "other session" }),
 			});
-			other.context.subagentTasks?.set("shell", { toolUseId: "launch" });
+			other.context.tasks?.facts.set("shell", { toolUseId: "launch" });
 			await runTranslate(other.instance, other.context, snapshot());
 			expect(other.tasksOf(other.context.sessionId)).toMatchObject([
 				{ detail: "other session" },
@@ -3275,7 +3297,7 @@ describe("ClaudeEventTranslator", () => {
 					kind: "sdk",
 					message: toolMessage(id, name, input),
 				});
-				context.subagentTasks?.set(id, { toolUseId: id });
+				context.tasks?.facts.set(id, { toolUseId: id });
 			}
 			context.messageOwnership?.decide({
 				kind: "sdk",

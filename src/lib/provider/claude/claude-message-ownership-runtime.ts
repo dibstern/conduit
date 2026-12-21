@@ -8,6 +8,7 @@ import {
 	ClaudeBoundaryError,
 	ClaudeRuntimeError,
 } from "../event-sink-errors.js";
+import type { TaskFact } from "../runner/runner-task-table.js";
 import type { EventSink } from "../types.js";
 import {
 	claudeTaskNotificationMetadata,
@@ -37,7 +38,6 @@ import {
 import type {
 	ClaudeSessionContext,
 	ClaudeSubagentLivePoller,
-	ClaudeSubagentTaskContext,
 	ClaudeSubagentTranscriptSnapshot,
 	SDKMessage,
 	SessionMessage,
@@ -185,21 +185,21 @@ function recordTaskStartReceipt(
 	receivedAt: number,
 ): void {
 	if (message.type !== "system" || message.subtype !== "task_started") return;
-	const known = ctx.subagentTasks?.get(message.task_id);
+	const known = ctx.tasks?.facts.get(message.task_id);
 	const toolUseId = message.tool_use_id ?? known?.toolUseId;
 	if (toolUseId === undefined) return;
-	ctx.subagentTasks?.set(message.task_id, {
+	ctx.tasks?.facts.set(message.task_id, {
 		...earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
 		...(message.is_backgrounded ? { background: true } : {}),
 	});
 }
 
 function earliestTaskStart(
-	known: ClaudeSubagentTaskContext | undefined,
+	known: TaskFact | undefined,
 	toolUseId: string,
 	receivedAt: number,
 	workflowName: string | undefined,
-): ClaudeSubagentTaskContext {
+): TaskFact {
 	return {
 		...known,
 		toolUseId,
@@ -215,8 +215,8 @@ function recordTerminalTaskReport(
 	if (decision.kind !== "route" || !decision.tool) return;
 	const report = terminalTaskReport(decision.message);
 	if (!report) return;
-	ctx.subagentTasks?.set(report.taskId, {
-		...ctx.subagentTasks.get(report.taskId),
+	ctx.tasks?.facts.set(report.taskId, {
+		...ctx.tasks.facts.get(report.taskId),
 		toolUseId: decision.tool.toolUseId,
 		...report.outcome,
 	});
@@ -240,7 +240,7 @@ function terminalTaskReport(message: SDKMessage) {
 function taskReport(
 	taskId: string,
 	status: string | undefined,
-	failure: Pick<ClaudeSubagentTaskContext, "failureMessage">,
+	failure: Pick<TaskFact, "failureMessage">,
 ) {
 	switch (status) {
 		case "completed":
@@ -308,7 +308,7 @@ type ToolRoute = Extract<ClaudeOwnershipDecision, { kind: "route" }> & {
 type OpenChild = Extract<ClaudeOwnershipDecision, { kind: "open-child" }>;
 
 type ChildTask = Pick<
-	ClaudeSubagentTaskContext,
+	TaskFact,
 	"toolUseId" | "parentMessageId" | "description" | "subagentType"
 >;
 
@@ -565,9 +565,9 @@ function taskStartedMetadataEffect(
 	ownerTaskId: string | undefined,
 ): Effect.Effect<Record<string, unknown>> {
 	return Effect.gen(function* () {
-		const known = ctx.subagentTasks?.get(message.task_id);
+		const known = ctx.tasks?.facts.get(message.task_id);
 		const startedAt = known?.startedAt ?? (yield* Clock.currentTimeMillis);
-		ctx.subagentTasks?.set(message.task_id, {
+		ctx.tasks?.facts.set(message.task_id, {
 			...known,
 			toolUseId,
 			...(ownerTaskId ? { parentTaskId: ownerTaskId } : {}),
@@ -584,20 +584,13 @@ function taskUpdatedMetadataEffect(
 	receivedAt: number | undefined,
 ): Effect.Effect<Record<string, unknown>> {
 	return Effect.gen(function* () {
-		const task = ctx.subagentTasks?.get(message.task_id);
-		const update = claudeTaskUpdatedMetadata(
-			message,
-			receivedAt ?? (yield* Clock.currentTimeMillis),
-			task,
-		);
-		ctx.subagentTasks?.set(message.task_id, {
-			...task,
+		const now = receivedAt ?? (yield* Clock.currentTimeMillis);
+		ctx.tasks?.facts.set(message.task_id, {
+			...ctx.tasks.facts.get(message.task_id),
 			toolUseId,
 			...(message.patch.is_backgrounded ? { background: true } : {}),
-			pausedAt: update.pausedAt,
-			pausedMs: update.pausedMs,
 		});
-		return update;
+		return claudeTaskUpdatedMetadata(message, now, ctx.tasks);
 	});
 }
 
@@ -626,8 +619,8 @@ function openClaudeChildSessionEffect(
 		// Ownership can discover a live child after its launching tool returned.
 		// Its status starts here regardless of that tool part's completion state.
 		yield* pushChildStatusEffect(ctx, childSessionId, "busy");
-		ctx.subagentTasks?.set(taskId, {
-			...ctx.subagentTasks.get(taskId),
+		ctx.tasks?.facts.set(taskId, {
+			...ctx.tasks.facts.get(taskId),
 			...task,
 			childSessionId,
 			...(issuer.kind === "child" ? { parentTaskId: issuer.taskId } : {}),
@@ -912,7 +905,7 @@ function childRunSettlement(
 	sessionId: string,
 	runId: string,
 ) {
-	const task = [...(ctx.subagentTasks?.values() ?? [])].find(
+	const task = [...(ctx.tasks?.facts.values() ?? [])].find(
 		(task) => task.childSessionId === sessionId,
 	);
 	const outcome = task?.outcome ?? "interrupted";
@@ -967,7 +960,7 @@ export function settleForegroundSubagentRunsEffect(
 	deps: SubagentDeps,
 	ctx: ClaudeSessionContext,
 ): Effect.Effect<void> {
-	const tasks = ctx.subagentTasks;
+	const tasks = ctx.tasks?.facts;
 	const children = [...(tasks ?? [])].flatMap(([taskId, task]) =>
 		task.childSessionId &&
 		![taskId, ...taskAncestors(ctx, taskId, task.parentTaskId)].some(

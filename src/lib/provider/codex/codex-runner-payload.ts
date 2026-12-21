@@ -28,6 +28,7 @@ import type {
 } from "../runner/runner-protocol.js";
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
+import type { RunnerTaskTable } from "../runner/runner-task-table.js";
 import type {
 	PreparedSessionTurn,
 	SessionCommand,
@@ -114,6 +115,8 @@ export interface CodexRunnerDeps {
 	readonly onAbandonedRun?: (inputId: string) => void;
 	/** The host's query count (CONTRACT 6.1): each app-server child after the first is a replacement; true for one. */
 	readonly queryStarted?: (child: object) => boolean;
+	/** The host's task table: the terminals each thread lists hold the runner (8.3). */
+	readonly tasks?: RunnerTaskTable;
 	/** The daemon's PortWatcher, reached over the runner socket (8.7 Declared). */
 	readonly markServer?: (
 		input: ServerMarkInput,
@@ -2119,6 +2122,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 			E
 		>,
 	) {
+		const table = this.deps.tasks;
 		return session.terminals.lock
 			.withPermits(1)(
 				Effect.gen(function* () {
@@ -2141,6 +2145,18 @@ export class CodexRunnerPayload implements RunnerPayload {
 					);
 					const sent = JSON.stringify(tasks);
 					if (sent === session.terminals.sent) return terminals;
+					// Each set it publishes is the runner table's too (8.3).
+					if (table) {
+						table.session(sessionId).list(
+							tasks.map(({ key, taskType, description, firstSeenAt }) => ({
+								id: key.taskId,
+								type: taskType,
+								description,
+								firstSeenAt,
+							})),
+						);
+						table.markListsKnown();
+					}
 					yield* sink.push({
 						eventId: createEventId(),
 						type: "evidence.tasks_snapshot",

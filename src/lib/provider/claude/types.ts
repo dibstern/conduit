@@ -19,6 +19,7 @@ import type { ProviderRuntimeEventPayloadMap } from "../../contracts/providers/p
 import type { NativeThread } from "../../persistence/effect/provider-state-effect.js";
 import type { SessionPermissionMode } from "../../shared-types.js";
 import type { ClaudeAdapterError } from "../event-sink-errors.js";
+import type { QueryTasks } from "../runner/runner-task-table.js";
 import type {
 	EventSink,
 	PermissionDecision,
@@ -190,26 +191,6 @@ export interface ToolInFlight {
 	bufferedInput?: Record<string, unknown>;
 }
 
-export interface ClaudeSubagentTaskContext {
-	readonly toolUseId: string;
-	readonly childSessionId?: string;
-	readonly parentMessageId?: string;
-	readonly description?: string;
-	readonly subagentType?: string;
-	readonly workflowName?: string;
-	/** The task that started this one, for a task started inside an agent. */
-	readonly parentTaskId?: string;
-	/** Epoch ms when conduit first saw task_started: a running task's clock. */
-	readonly startedAt?: number;
-	readonly pausedAt?: number | null;
-	readonly pausedMs?: number;
-	/** The task runs on in the background, so its tool's result is a launch receipt. */
-	readonly background?: true;
-	/** The task's terminal report, independent of transcript read success. */
-	readonly outcome?: "completed" | "error" | "interrupted";
-	readonly failureMessage?: string;
-}
-
 export interface ClaudeSubagentLivePoller {
 	readonly sdkSubagentId: string;
 	readonly childSessionId: string;
@@ -232,7 +213,8 @@ export interface ClaudeSessionController {
 	readonly messageRunIds: Map<string, string>;
 	readonly toolRunIds: Map<string, string>;
 	readonly toolMessageIds: Map<string, string>;
-	readonly subagentTasks: Map<string, ClaudeSubagentTaskContext>;
+	/** This controller's query record in the runner's task table, which outlives it. */
+	readonly tasks: QueryTasks;
 	readonly subagentPollers: Map<string, ClaudeSubagentLivePoller>;
 	readonly subagentTranscripts: Map<string, ClaudeSubagentTranscriptCursor>;
 	readonly failedSubagentSessions: Set<string>;
@@ -261,7 +243,7 @@ export interface ClaudeSessionContext {
 	readonly approvalResolvers: Map<string, ApprovalResolver>;
 	readonly questionResolvers: Map<string, QuestionResolver>;
 	readonly inFlightTools: Map<number, ToolInFlight>;
-	readonly subagentTasks?: Map<string, ClaudeSubagentTaskContext>;
+	readonly tasks?: QueryTasks;
 	readonly subagentPollers?: Map<string, ClaudeSubagentLivePoller>;
 	messageOwnership?: ClaudeMessageOwnership;
 	/** Serializes ownership decisions and their delivery across SDK and feed inputs. */

@@ -1,11 +1,12 @@
-import { Option, Schema } from "effect";
-import { TasksSnapshotPayloadSchema } from "../../contracts/stored-event.js";
 import {
 	DEFAULT_AUTO_SETTLE_AFTER_DAYS,
 	loadDaemonConfigResult,
 } from "../../daemon/config-persistence.js";
 import { DEFAULT_CONFIG_DIR } from "../../env.js";
-import { ledgerTask, type Task } from "../run-ledger/run-ledger-model.js";
+import {
+	makeRunnerTaskTable,
+	type RunnerTaskTable,
+} from "./runner-task-table.js";
 import type { SessionOutput } from "./session-runner.js";
 
 /** Reuse the daemon's inactivity setting without adding a runner-specific knob. */
@@ -16,31 +17,19 @@ export function makeRunnerIdleExit(
 	autoSettleAfterDays?: number | null,
 	hasHeldWork?: (ignoredTurns?: number) => boolean,
 	configDir = DEFAULT_CONFIG_DIR,
+	tasks: RunnerTaskTable = makeRunnerTaskTable(),
 ) {
 	let lastActivityAt = Date.now();
 	let turns = 0;
 	let sdkTurnInFlight = false;
-	// 8.3 (CONTRACT.md 2812-2814): the host's task certainty through the ledger's reducer. A fresh
-	// launch has none; a replaced query's tasks are unknown until its first snapshot.
-	let tasks:
-		| { readonly tag: "Unknown" }
-		| { readonly tag: "Known"; readonly tasks: readonly Task[] } = {
-		tag: "Known",
-		tasks: [],
-	};
-	// Unknown tasks may still act; monitoring (ambient or a monitor) is not activity.
-	const backgroundWork = () =>
-		tasks.tag === "Unknown" ||
-		tasks.tasks.some((task) => task.class === "work");
 	const isQuiescent = (ignoredTurns = 0) =>
 		turns <= ignoredTurns &&
 		!sdkTurnInFlight &&
-		!backgroundWork() &&
+		!tasks.held &&
 		!hasHeldWork?.(ignoredTurns);
 	const timer = setInterval(
 		() => {
-			if (turns > 0 || sdkTurnInFlight || backgroundWork() || hasHeldWork?.())
-				return;
+			if (turns > 0 || sdkTurnInFlight || tasks.held || hasHeldWork?.()) return;
 			let days = autoSettleAfterDays;
 			// Only an older daemon can launch us without a snapshot. Keep that
 			// peer's disk-based sweep until it supplies one, rather than guessing.
@@ -63,7 +52,7 @@ export function makeRunnerIdleExit(
 						: (days ?? DEFAULT_AUTO_SETTLE_AFTER_DAYS) * dayMs;
 			if (
 				idleWindowMs !== null &&
-				Date.now() - lastActivityAt >= idleWindowMs
+				Date.now() - Math.max(lastActivityAt, tasks.heldAt) >= idleWindowMs
 			) {
 				clearInterval(timer);
 				onIdle();
@@ -91,23 +80,13 @@ export function makeRunnerIdleExit(
 			lastActivityAt = Date.now();
 		},
 		activity(output?: SessionOutput) {
-			const snapshot =
+			// 8.3: a published task set holds the process through the payload's table, not as activity.
+			if (
 				output?.type === "event" &&
 				output.event.type === "evidence.tasks_snapshot"
-					? Schema.decodeUnknownOption(TasksSnapshotPayloadSchema)(
-							output.event.data,
-						)
-					: Option.none();
-			if (Option.isSome(snapshot)) {
-				const held = backgroundWork();
-				tasks = { tag: "Known", tasks: snapshot.value.tasks.map(ledgerTask) };
-				// A list without work after one without work is not activity.
-				if (!held && !backgroundWork()) return;
-			}
+			)
+				return;
 			lastActivityAt = Date.now();
-		},
-		queryReplaced() {
-			tasks = { tag: "Unknown" };
 		},
 		close() {
 			clearInterval(timer);

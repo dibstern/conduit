@@ -42,6 +42,13 @@ import {
 } from "../conduit-tools.js";
 import type { EventSinkError } from "../event-sink-errors.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
+import {
+	type ListedTask,
+	type PauseClock,
+	pauseClock,
+	type QueryTasks,
+	type TaskFact,
+} from "../runner/runner-task-table.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
 import { isSameModelIdentity } from "./claude-api-model-id.js";
@@ -56,7 +63,6 @@ import { normalizeToolInput } from "./normalize-tool-input.js";
 import { fromSdkPermissionMode } from "./permission-mode-map.js";
 import type {
 	ClaudeSessionContext,
-	ClaudeSubagentTaskContext,
 	SDKAssistantMessage,
 	SDKMessage,
 	SDKPartialAssistantMessage,
@@ -184,49 +190,25 @@ export function claudeTaskNotificationMetadata(
 	};
 }
 
-type TaskPatch = (SDKSystemLike & { subtype: "task_updated" })["patch"];
-type PauseClock = { pausedAt: number | null; pausedMs: number };
-
-/** A foreground task moved to the background, a status change, or its end. */
+/** A foreground task moved to the background, a status change, or its end; `tasks` clocks its pauses. */
 export function claudeTaskUpdatedMetadata(
 	message: SDKSystemLike & { subtype: "task_updated" },
 	now: number,
-	task?: Pick<ClaudeSubagentTaskContext, "pausedAt" | "pausedMs">,
+	tasks?: Pick<QueryTasks, "clockPause">,
 ): Record<string, unknown> & PauseClock {
 	const { patch } = message;
-	const ended = claudeTaskOutcome(patch.status) !== undefined;
+	const report = {
+		status: patch.status,
+		totalPausedMs: patch.total_paused_ms,
+		endTime: patch.end_time,
+		ended: claudeTaskOutcome(patch.status) !== undefined,
+	};
 	return {
 		providerTaskId: message.task_id,
-		...taskPauseClock(patch, now, ended, task),
+		...(tasks?.clockPause(message.task_id, report, now) ??
+			pauseClock(report, now)),
 		...(patch.end_time !== undefined ? { endTime: patch.end_time } : {}),
 	};
-}
-
-/** A pause starts its clock once; a resume or an end adds the pause to the total. */
-function taskPauseClock(
-	patch: TaskPatch,
-	now: number,
-	ended: boolean,
-	{ pausedAt = null, pausedMs: knownPausedMs }: Partial<PauseClock> = {},
-): PauseClock {
-	const pausedMs = patch.total_paused_ms ?? knownPausedMs ?? 0;
-	if (patch.status === "paused") return { pausedAt: pausedAt ?? now, pausedMs };
-	if (!ended && patch.status !== "running") return { pausedAt, pausedMs };
-	return {
-		pausedAt: null,
-		pausedMs: pausedMsAfterResume(patch, now, pausedAt, pausedMs),
-	};
-}
-
-/** Adds the pause that just ended, unless the SDK's own total already counts it. */
-function pausedMsAfterResume(
-	patch: TaskPatch,
-	now: number,
-	pausedAt: number | null,
-	pausedMs: number,
-): number {
-	if (patch.total_paused_ms !== undefined || pausedAt === null) return pausedMs;
-	return pausedMs + Math.max(0, (patch.end_time ?? now) - pausedAt);
 }
 
 export function claudeToolProgressMetadata(
@@ -535,14 +517,6 @@ function apiRetryReason(
 	].join(" · ");
 }
 
-type LiveBackgroundTask = {
-	readonly id: string;
-	readonly type: string;
-	readonly description: string;
-	readonly firstSeenAt: number;
-	readonly ambient?: true;
-};
-
 const TOOL_DETAIL_FIELDS = new Map([
 	["Bash", "command"],
 	["Monitor", "command"],
@@ -552,12 +526,16 @@ const TOOL_DETAIL_FIELDS = new Map([
 
 function publishedBackgroundTask(
 	ctx: ClaudeSessionContext,
-	task: LiveBackgroundTask,
+	task: ListedTask,
 ): BackgroundTask {
-	const known = ctx.subagentTasks?.get(task.id);
+	const known = ctx.tasks?.facts.get(task.id);
 	const ancestorTaskIds = taskAncestors(ctx, task.id, known?.parentTaskId);
+	// Fields in a fixed order: the publish memo compares JSON.
 	return {
-		...task,
+		id: task.id,
+		type: task.type,
+		description: task.description,
+		...(task.ambient ? { ambient: true as const } : {}),
 		firstSeenAt: Math.min(
 			task.firstSeenAt,
 			known?.startedAt ?? task.firstSeenAt,
@@ -571,7 +549,7 @@ function publishedBackgroundTask(
 function backgroundTaskDetail(
 	ctx: ClaudeSessionContext,
 	type: string,
-	known: ClaudeSubagentTaskContext | undefined,
+	known: TaskFact | undefined,
 ): { readonly detail?: string } {
 	const tool = known && ctx.messageOwnership?.toolInputFor(known.toolUseId);
 	if (!tool) return {};
@@ -588,7 +566,7 @@ function toolDetail(tool: {
 	return field && isRecord(tool.input) ? tool.input[field] : undefined;
 }
 
-function knownTaskLinks(known: ClaudeSubagentTaskContext | undefined): {
+function knownTaskLinks(known: TaskFact | undefined): {
 	readonly childSessionId?: string;
 	readonly parentTaskId?: string;
 } {
@@ -600,7 +578,7 @@ function knownTaskLinks(known: ClaudeSubagentTaskContext | undefined): {
 
 /** The task's parent chain, nearest first, stopping at a cycle. */
 export function taskAncestors(
-	ctx: Pick<ClaudeSessionContext, "subagentTasks">,
+	ctx: Pick<ClaudeSessionContext, "tasks">,
 	taskId: string,
 	parentTaskId: string | undefined,
 ): string[] {
@@ -609,7 +587,7 @@ export function taskAncestors(
 	for (let parent = parentTaskId; parent && !seen.has(parent); ) {
 		seen.add(parent);
 		ancestors.push(parent);
-		parent = ctx.subagentTasks?.get(parent)?.parentTaskId;
+		parent = ctx.tasks?.facts.get(parent)?.parentTaskId;
 	}
 	return ancestors;
 }
@@ -707,10 +685,10 @@ function stringMetadata(
 
 /** Whether a tool launched a task that runs on in the background, so its result is a receipt, not its end. */
 export function isBackgroundLaunch(
-	ctx: Pick<ClaudeSessionContext, "subagentTasks">,
+	ctx: Pick<ClaudeSessionContext, "tasks">,
 	toolUseId: string,
 ): boolean {
-	for (const task of ctx.subagentTasks?.values() ?? [])
+	for (const task of ctx.tasks?.facts.values() ?? [])
 		if (task.toolUseId === toolUseId && task.background) return true;
 	return false;
 }
@@ -775,11 +753,8 @@ export class ClaudeEventTranslator {
 	private readonly lastOutputAt = new WeakMap<ClaudeSessionContext, number>();
 	private bufferedWrites: Effect.Effect<void, EventSinkError>[] | undefined;
 	private announcedMessageIds = new Set<string>();
-	// The SDK's last live set. firstSeenAt: the runner outlives server
-	// restarts, and the SDK provides no start time.
-	private backgroundTasks: readonly LiveBackgroundTask[] = [];
-	// The set last published, as JSON; undefined until the SDK's first list. A translator
-	// lives for one query.
+	// The set last published, as JSON; undefined until this query's first SDK list. A translator
+	// lives for one query; the task table it publishes from outlives it.
 	private publishedTasks: string | undefined;
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
@@ -1215,18 +1190,13 @@ export class ClaudeEventTranslator {
 		receivedAt?: number,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			const task = ctx.subagentTasks?.get(message.task_id);
+			const task = ctx.tasks?.facts.get(message.task_id);
 			if (!task) return;
 			const metadata = claudeTaskUpdatedMetadata(
 				message,
 				receivedAt ?? (yield* Clock.currentTimeMillis),
-				task,
+				ctx.tasks,
 			);
-			ctx.subagentTasks?.set(message.task_id, {
-				...task,
-				pausedAt: metadata.pausedAt,
-				pausedMs: metadata.pausedMs,
-			});
 			yield* this.pushTaskMetadata(
 				ctx,
 				task.toolUseId,
@@ -1250,7 +1220,7 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			const now = yield* Clock.currentTimeMillis;
-			this.backgroundTasks = message.tasks
+			const listed = message.tasks
 				.filter(
 					(task) => task.task_type !== "plan" && task.task_type !== "plan_mode",
 				)
@@ -1260,10 +1230,11 @@ export class ClaudeEventTranslator {
 					description: task.description,
 					...(task.ambient ? { ambient: true as const } : {}),
 					firstSeenAt:
-						this.backgroundTasks.find(({ id }) => id === task.task_id)
+						ctx.tasks?.listed?.find(({ id }) => id === task.task_id)
 							?.firstSeenAt ?? now,
 				}));
-			yield* this.publishBackgroundTasks(ctx);
+			ctx.tasks?.list(listed);
+			yield* this.publishBackgroundTasks(ctx, listed);
 		});
 	}
 
@@ -1276,20 +1247,20 @@ export class ClaudeEventTranslator {
 		ctx: ClaudeSessionContext,
 	): Effect.Effect<void, EventSinkError> {
 		const published = this.publishedTasks;
-		return published === undefined
+		const listed = ctx.tasks?.listed;
+		return published === undefined || listed === undefined
 			? Effect.void
-			: this.publishBackgroundTasks(ctx, published);
+			: this.publishBackgroundTasks(ctx, listed, published);
 	}
 
 	/** The live set with what ownership knows of each task now, unless that is `unchanged`. */
 	private publishBackgroundTasks(
 		ctx: ClaudeSessionContext,
+		listed: readonly ListedTask[],
 		unchanged?: string,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			const tasks = this.backgroundTasks.map((task) =>
-				publishedBackgroundTask(ctx, task),
-			);
+			const tasks = listed.map((task) => publishedBackgroundTask(ctx, task));
 			const json = JSON.stringify(tasks);
 			if (json === unchanged) return;
 			this.publishedTasks = json;
@@ -1398,7 +1369,7 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			if (!message.tool_use_id) return;
 			const startedAt =
-				ctx.subagentTasks?.get(message.task_id)?.startedAt ??
+				ctx.tasks?.facts.get(message.task_id)?.startedAt ??
 				(yield* Clock.currentTimeMillis);
 			yield* this.pushTaskMetadata(
 				ctx,
@@ -1406,8 +1377,8 @@ export class ClaudeEventTranslator {
 				claudeTaskStartedMetadata(message, startedAt),
 				message.is_backgrounded === true,
 			);
-			const task = ctx.subagentTasks?.get(message.task_id);
-			if (task) ctx.subagentTasks?.set(message.task_id, { ...task, startedAt });
+			const task = ctx.tasks?.facts.get(message.task_id);
+			if (task) ctx.tasks?.facts.set(message.task_id, { ...task, startedAt });
 		});
 	}
 
@@ -1475,14 +1446,14 @@ export class ClaudeEventTranslator {
 			const taskId =
 				typeof providerTaskId === "string" ? providerTaskId : undefined;
 			const task =
-				taskId === undefined ? undefined : ctx.subagentTasks?.get(taskId);
+				taskId === undefined ? undefined : ctx.tasks?.facts.get(taskId);
 			const parentMessageId = this.latestAssistantMessageId(
 				ctx,
 				task?.parentMessageId,
 			);
 			const mergedMetadata = { ...taskIdentity(task ?? {}), ...metadata };
 			if (taskId !== undefined)
-				ctx.subagentTasks?.set(taskId, {
+				ctx.tasks?.facts.set(taskId, {
 					...task,
 					toolUseId: parentToolUseId,
 					...(parentMessageId ? { parentMessageId } : {}),
@@ -1623,9 +1594,7 @@ export class ClaudeEventTranslator {
 		ctx: ClaudeSessionContext,
 		parentToolUseId: string,
 	): Record<string, unknown> | undefined {
-		const tasks = ctx.subagentTasks;
-		if (!tasks) return undefined;
-		for (const [providerTaskId, task] of tasks) {
+		for (const [providerTaskId, task] of ctx.tasks?.facts ?? []) {
 			if (task.toolUseId !== parentToolUseId) continue;
 			return {
 				providerTaskId,

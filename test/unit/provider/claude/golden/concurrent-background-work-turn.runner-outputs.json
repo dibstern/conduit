@@ -1,0 +1,3853 @@
+[
+	{
+		"type": "place-user-message",
+		"sinkId": "turn-1",
+		"input": {
+			"sessionId": "session-1",
+			"inputId": "turn-1",
+			"text": "turn-1"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.model_resolved",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"requestedModel": "sonnet",
+				"actualModel": "claude-opus-5-5"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.permission_mode_changed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"mode": "full"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "workspace.changed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"path": "/private/tmp/conduit-process-ytBA0b/process-test",
+				"source": "start"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"role": "assistant",
+				"sessionId": "session-1"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"toolName": "Bash",
+				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"input": {
+					"tool": "Bash",
+					"command": "sleep 40; echo top-shell-done",
+					"description": "Sleep 40 seconds then print done marker"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"providerTaskId": "b66c4l9s4"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"metadata": {
+					"providerTaskId": "b66c4l9s4",
+					"status": "running",
+					"taskStartedAt": 1700000026000,
+					"description": "Sleep 40 seconds then print done marker",
+					"subagentType": "local_bash"
+				},
+				"background": true
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"result": "Command running in background with ID: b66c4l9s4. Output is being written to: /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b66c4l9s4.output. You will be notified when it completes. To check interim output, use Read on that file path."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"toolName": "Task",
+				"callId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"input": {
+					"tool": "Task",
+					"description": "agent A",
+					"prompt": "Start this Bash command in the background (run_in_background: true): sleep 15; echo nested-shell-done. Then run `echo a-working` in the foreground. Then wait for the background command to finish and reply with only: A done.",
+					"subagentType": "general-purpose"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "ensure-subagent-session",
+		"sinkId": "turn-1",
+		"input": {
+			"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"parentSessionId": "session-1",
+			"providerSessionId": "ab898d312e2e126b5",
+			"title": "agent A"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "agent A",
+					"subagentType": "local_agent",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"taskStartedAt": 1700000045000,
+					"prompt": "Start this Bash command in the background (run_in_background: true): sleep 15; echo nested-shell-done. Then run `echo a-working` in the foreground. Then wait for the background command to finish and reply with only: A done."
+				},
+				"background": true
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "6f5c7eb5-094b-4090-8321-7dfd68ab5479",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "6f5c7eb5-094b-4090-8321-7dfd68ab5479",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "agent A",
+					"subagentType": "local_agent",
+					"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+					"sdkSubagentId": "ab898d312e2e126b5",
+					"providerTaskId": "ab898d312e2e126b5"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"result": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: ab898d312e2e126b5 (internal ID - do not mention to user. Use SendMessage with to: 'ab898d312e2e126b5', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/ab898d312e2e126b5.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"toolName": "Task",
+				"callId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"input": {
+					"tool": "Task",
+					"description": "agent B",
+					"prompt": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done.",
+					"subagentType": "general-purpose"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "ensure-subagent-session",
+		"sinkId": "turn-1",
+		"input": {
+			"childSessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"parentSessionId": "session-1",
+			"providerSessionId": "ab4839874dc3ac775",
+			"title": "agent B"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"providerTaskId": "ab4839874dc3ac775"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"metadata": {
+					"description": "agent B",
+					"subagentType": "local_agent",
+					"providerTaskId": "ab4839874dc3ac775",
+					"status": "running",
+					"taskStartedAt": 1700000062000,
+					"prompt": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done."
+				},
+				"background": true
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "1f8d72be-f3e2-469c-a349-0a1b97a3b839",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"providerTaskId": "ab4839874dc3ac775"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "1f8d72be-f3e2-469c-a349-0a1b97a3b839",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"metadata": {
+					"description": "agent B",
+					"subagentType": "local_agent",
+					"childSessionId": "claude-subagent-753a3de57e36330853fe9edd",
+					"sdkSubagentId": "ab4839874dc3ac775",
+					"providerTaskId": "ab4839874dc3ac775"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"result": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: ab4839874dc3ac775 (internal ID - do not mention to user. Use SendMessage with to: 'ab4839874dc3ac775', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/ab4839874dc3ac775.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "<minted-0>",
+				"text": "launched."
+			}
+		}
+	},
+	{
+		"type": "read-subagent-transcript",
+		"sinkId": "turn-1",
+		"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"toolName": "Bash",
+				"callId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"input": {
+					"tool": "Bash",
+					"command": "sleep 15; echo nested-shell-done",
+					"description": "Sleep 15 seconds then print a marker"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Running Sleep 15 seconds then print a marker",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "Running Sleep 15 seconds then print a marker",
+					"totalTokens": 16485,
+					"toolUses": 1,
+					"durationMs": 1892,
+					"lastToolName": "Bash"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					},
+					{
+						"key": {
+							"taskId": "b1oikywh4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 15 seconds then print a marker",
+						"firstSeenAt": 1700000076000
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"providerTaskId": "b1oikywh4"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"metadata": {
+					"providerTaskId": "b1oikywh4",
+					"status": "running",
+					"taskStartedAt": 1700000077000,
+					"description": "Sleep 15 seconds then print a marker",
+					"subagentType": "local_bash"
+				},
+				"background": true
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					},
+					{
+						"key": {
+							"taskId": "b1oikywh4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 15 seconds then print a marker",
+						"firstSeenAt": 1700000076000,
+						"detail": "sleep 15; echo nested-shell-done",
+						"parentTaskId": "ab898d312e2e126b5"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"result": "Command running in background with ID: b1oikywh4. Output is being written to: /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output. You will be notified when it completes. To check interim output, use Read on that file path."
+			}
+		}
+	},
+	{
+		"type": "read-subagent-transcript",
+		"sinkId": "turn-1",
+		"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"role": "assistant",
+				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"providerToolUseId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"partId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"toolName": "Bash",
+				"callId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"input": {
+					"tool": "Bash",
+					"command": "sleep 20; echo b-done",
+					"description": "Wait 20 seconds then print b-done"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"providerTaskId": "ab4839874dc3ac775"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"metadata": {
+					"description": "Running Wait 20 seconds then print b-done",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab4839874dc3ac775",
+					"status": "running",
+					"currentStep": "Running Wait 20 seconds then print b-done",
+					"totalTokens": 16417,
+					"toolUses": 1,
+					"durationMs": 1566,
+					"lastToolName": "Bash"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c",
+				"providerToolUseId": "toolu_01NxGrnWrf5nvyX9Ea8ZdSWG"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c",
+				"partId": "toolu_01NxGrnWrf5nvyX9Ea8ZdSWG",
+				"toolName": "Bash",
+				"callId": "toolu_01NxGrnWrf5nvyX9Ea8ZdSWG",
+				"input": {
+					"tool": "Bash",
+					"command": "echo a-working",
+					"description": "Print a working marker"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Running Print a working marker",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "Running Print a working marker",
+					"totalTokens": 18506,
+					"toolUses": 2,
+					"durationMs": 3071,
+					"lastToolName": "Bash"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c",
+				"providerToolUseId": "toolu_01NxGrnWrf5nvyX9Ea8ZdSWG"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "0f8494dd-fd8a-4611-9bbf-b446b89cf07c",
+				"partId": "toolu_01NxGrnWrf5nvyX9Ea8ZdSWG",
+				"result": "a-working",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"providerCostTotalUsd": 0.2982432,
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"contextTokens": 26827,
+				"tokens": {
+					"input": 4,
+					"output": 470,
+					"cacheRead": 36666,
+					"cacheWrite": 15503,
+					"contextWindow": 1000000
+				},
+				"duration": 7368,
+				"providerStateUpdates": [
+					{
+						"key": "nativeThread:claude",
+						"value": "{\"configDir\":{\"_tag\":\"Configured\",\"path\":\"/tmp/claude-account\"},\"resumeSessionId\":\"ecb50e44-f167-45a3-9aa4-573f828424c1\",\"firstSequence\":0,\"deliveredThrough\":0}"
+					},
+					{
+						"key": "claudeAgent:claude",
+						"value": ""
+					},
+					{
+						"key": "lastAssistantUuid",
+						"value": "43cc0561-4564-499c-819d-a4c4ac760709"
+					},
+					{
+						"key": "turnCount",
+						"value": "1"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "01f01b22-16ae-4978-bf9c-469cba602b14"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "01f01b22-16ae-4978-bf9c-469cba602b14",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.start",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "01f01b22-16ae-4978-bf9c-469cba602b14",
+				"providerToolUseId": "01f01b22-16ae-4978-bf9c-469cba602b14-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "01f01b22-16ae-4978-bf9c-469cba602b14",
+				"partId": "01f01b22-16ae-4978-bf9c-469cba602b14-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.end",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "01f01b22-16ae-4978-bf9c-469cba602b14",
+				"providerToolUseId": "01f01b22-16ae-4978-bf9c-469cba602b14-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "01f01b22-16ae-4978-bf9c-469cba602b14",
+				"partId": "01f01b22-16ae-4978-bf9c-469cba602b14-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a",
+				"providerToolUseId": "toolu_01FWRYWsFJmvjPSEZ5HtVHA2"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a",
+				"partId": "toolu_01FWRYWsFJmvjPSEZ5HtVHA2",
+				"toolName": "ToolSearch",
+				"callId": "toolu_01FWRYWsFJmvjPSEZ5HtVHA2",
+				"input": {
+					"tool": "Unknown",
+					"name": "ToolSearch",
+					"raw": {
+						"query": "select:Monitor",
+						"max_results": 1
+					}
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "agent A",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "agent A",
+					"totalTokens": 18831,
+					"toolUses": 3,
+					"durationMs": 4735,
+					"lastToolName": "ToolSearch"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a",
+				"providerToolUseId": "toolu_01FWRYWsFJmvjPSEZ5HtVHA2"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "6870f8cd-8ead-4458-b015-aa62f4a14e6a",
+				"partId": "toolu_01FWRYWsFJmvjPSEZ5HtVHA2",
+				"result": "",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"providerToolUseId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"providerTaskId": "b1iy1zcfh"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"partId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"metadata": {
+					"providerTaskId": "b1iy1zcfh",
+					"status": "running",
+					"taskStartedAt": 1700000089000,
+					"description": "Wait 20 seconds then print b-done",
+					"subagentType": "local_bash"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"toolName": "Monitor",
+				"callId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"input": {
+					"tool": "Unknown",
+					"name": "Monitor",
+					"raw": {
+						"command": "until grep -q nested-shell-done /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output 2>/dev/null; do sleep 0.5; done; echo background-finished",
+						"description": "wait for nested-shell-done in background task output",
+						"timeout_ms": 60000
+					}
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Monitoring: wait for nested-shell-done in background task output",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "Monitoring: wait for nested-shell-done in background task output",
+					"totalTokens": 21877,
+					"toolUses": 4,
+					"durationMs": 6914,
+					"lastToolName": "Monitor"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					},
+					{
+						"key": {
+							"taskId": "b1oikywh4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 15 seconds then print a marker",
+						"firstSeenAt": 1700000076000,
+						"detail": "sleep 15; echo nested-shell-done",
+						"parentTaskId": "ab898d312e2e126b5"
+					},
+					{
+						"key": {
+							"taskId": "bpdadyngc"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "wait for nested-shell-done in background task output",
+						"firstSeenAt": 1700000092000
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"providerTaskId": "bpdadyngc"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"metadata": {
+					"providerTaskId": "bpdadyngc",
+					"status": "running",
+					"taskStartedAt": 1700000093000,
+					"description": "wait for nested-shell-done in background task output",
+					"subagentType": "local_bash"
+				},
+				"background": true
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					},
+					{
+						"key": {
+							"taskId": "b1oikywh4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 15 seconds then print a marker",
+						"firstSeenAt": 1700000076000,
+						"detail": "sleep 15; echo nested-shell-done",
+						"parentTaskId": "ab898d312e2e126b5"
+					},
+					{
+						"key": {
+							"taskId": "bpdadyngc"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "wait for nested-shell-done in background task output",
+						"firstSeenAt": 1700000092000,
+						"detail": "until grep -q nested-shell-done /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output 2>/dev/null; do sleep 0.5; done; echo background-finished",
+						"parentTaskId": "ab898d312e2e126b5"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"result": "Monitor started (task bpdadyngc, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.start",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7",
+				"providerToolUseId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7",
+				"partId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.end",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7",
+				"providerToolUseId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7",
+				"partId": "a9fc2c3e-6e41-439c-b3fd-83f930910fd7-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "ca2466f6-ea15-4039-850d-c9785074bf00"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "ca2466f6-ea15-4039-850d-c9785074bf00",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "ca2466f6-ea15-4039-850d-c9785074bf00",
+				"providerToolUseId": "toolu_01M6Z7Yv55rkaNEU48FFhXgk"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "ca2466f6-ea15-4039-850d-c9785074bf00",
+				"partId": "toolu_01M6Z7Yv55rkaNEU48FFhXgk",
+				"toolName": "Read",
+				"callId": "toolu_01M6Z7Yv55rkaNEU48FFhXgk",
+				"input": {
+					"tool": "Read",
+					"filePath": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Reading b1oikywh4",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "Reading b1oikywh4",
+					"totalTokens": 22548,
+					"toolUses": 5,
+					"durationMs": 11061,
+					"lastToolName": "Read"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "ca2466f6-ea15-4039-850d-c9785074bf00",
+				"providerToolUseId": "toolu_01M6Z7Yv55rkaNEU48FFhXgk"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "ca2466f6-ea15-4039-850d-c9785074bf00",
+				"partId": "toolu_01M6Z7Yv55rkaNEU48FFhXgk",
+				"result": "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.start",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d",
+				"providerToolUseId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d",
+				"partId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.end",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d",
+				"providerToolUseId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d-0"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d",
+				"partId": "f32aa36c-bd64-4928-a7ca-57b1239a6f8d-0"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f0922f34-d249-4817-b57a-0f2a423bba3f"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
+				"providerToolUseId": "toolu_01DTgUQR71WGKesmEMMov8VF"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
+				"partId": "toolu_01DTgUQR71WGKesmEMMov8VF",
+				"toolName": "Bash",
+				"callId": "toolu_01DTgUQR71WGKesmEMMov8VF",
+				"input": {
+					"tool": "Bash",
+					"command": "until grep -q nested-shell-done /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output 2>/dev/null; do sleep 0.5; done; cat /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output",
+					"description": "Wait until the background task prints its marker",
+					"timeoutMs": 60000
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Running Wait until the background task prints its marker",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "running",
+					"currentStep": "Running Wait until the background task prints its marker",
+					"totalTokens": 23059,
+					"toolUses": 6,
+					"durationMs": 16022,
+					"lastToolName": "Bash"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					},
+					{
+						"key": {
+							"taskId": "bpdadyngc"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "wait for nested-shell-done in background task output",
+						"firstSeenAt": 1700000092000,
+						"detail": "until grep -q nested-shell-done /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output 2>/dev/null; do sleep 0.5; done; echo background-finished",
+						"parentTaskId": "ab898d312e2e126b5"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"providerTaskId": "b1oikywh4"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"metadata": {
+					"providerTaskId": "b1oikywh4",
+					"pausedAt": null,
+					"pausedMs": 0,
+					"endTime": 1791586922444
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"providerTaskId": "b1oikywh4"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"metadata": {
+					"providerTaskId": "b1oikywh4",
+					"status": "completed",
+					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output",
+					"summary": "Background command \"Sleep 15 seconds then print a marker\" completed (exit code 0)"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
+				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
+				"providerToolUseId": "toolu_01DTgUQR71WGKesmEMMov8VF"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
+				"partId": "toolu_01DTgUQR71WGKesmEMMov8VF",
+				"result": "nested-shell-done\n\n[exited with code 0]",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab898d312e2e126b5"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent A",
+						"firstSeenAt": 1700000044000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"providerTaskId": "bpdadyngc"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"metadata": {
+					"providerTaskId": "bpdadyngc",
+					"pausedAt": null,
+					"pausedMs": 0,
+					"endTime": 1791586923002
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"providerTaskId": "bpdadyngc"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"metadata": {
+					"providerTaskId": "bpdadyngc",
+					"status": "completed",
+					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/bpdadyngc.output",
+					"summary": "Monitor \"wait for nested-shell-done in background task output\" stream ended"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
+				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "118ccaef-03ed-405d-8641-5b0f9acecb9c"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "118ccaef-03ed-405d-8641-5b0f9acecb9c",
+				"role": "assistant",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "118ccaef-03ed-405d-8641-5b0f9acecb9c"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "118ccaef-03ed-405d-8641-5b0f9acecb9c",
+				"partId": "118ccaef-03ed-405d-8641-5b0f9acecb9c-0",
+				"text": "A done."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					},
+					{
+						"key": {
+							"taskId": "ab4839874dc3ac775"
+						},
+						"taskType": "local_agent",
+						"ambient": false,
+						"description": "agent B",
+						"firstSeenAt": 1700000061000,
+						"detail": "general-purpose",
+						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Running Wait until the background task prints its marker",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"pausedAt": null,
+					"pausedMs": 0,
+					"endTime": 1791586923639
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "<minted-1>"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "<minted-1>",
+				"role": "user",
+				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+			},
+			"runId": "evt_<minted-2>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "run.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"inputId": "<minted-1>",
+				"requestedRunId": "evt_<minted-2>"
+			},
+			"runId": "evt_<minted-2>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {
+				"providerMessageId": "<minted-1>"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "<minted-1>",
+				"partId": "<minted-1>-0",
+				"text": "Start this Bash command in the background (run_in_background: true): sleep 15; echo nested-shell-done. Then run `echo a-working` in the foreground. Then wait for the background command to finish and reply with only: A done."
+			},
+			"runId": "evt_<minted-2>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": ""
+			},
+			"runId": "evt_<minted-2>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"wakeTask": {
+					"taskId": "ab898d312e2e126b5"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"providerTaskId": "ab898d312e2e126b5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"metadata": {
+					"description": "Running Wait until the background task prints its marker",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab898d312e2e126b5",
+					"status": "completed",
+					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/ab898d312e2e126b5.output",
+					"summary": "A done.",
+					"totalTokens": 23551,
+					"toolUses": 6,
+					"durationMs": 18177,
+					"taskDurationMs": 18177,
+					"taskTotalTokens": 23551,
+					"taskToolUses": 6
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.model_resolved",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"requestedModel": "sonnet",
+				"actualModel": "claude-opus-5-5"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVk8dQemFquExeySJL5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
+				"role": "assistant",
+				"sessionId": "session-1"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVk8dQemFquExeySJL5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
+				"partId": "<minted-3>",
+				"text": "Agent A finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"providerMessageId": "msg_011CfsVk8dQemFquExeySJL5"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
+				"providerCostTotalUsd": 0.37888,
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"contextTokens": 27383,
+				"tokens": {
+					"input": 2,
+					"output": 9,
+					"cacheRead": 26825,
+					"cacheWrite": 556,
+					"contextWindow": 1000000
+				},
+				"duration": 4246,
+				"providerStateUpdates": [
+					{
+						"key": "nativeThread:claude",
+						"value": "{\"configDir\":{\"_tag\":\"Configured\",\"path\":\"/tmp/claude-account\"},\"resumeSessionId\":\"ecb50e44-f167-45a3-9aa4-573f828424c1\",\"firstSequence\":0,\"deliveredThrough\":0}"
+					},
+					{
+						"key": "claudeAgent:claude",
+						"value": ""
+					},
+					{
+						"key": "lastAssistantUuid",
+						"value": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0"
+					},
+					{
+						"key": "turnCount",
+						"value": "2"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_ended",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"result": {
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"providerToolUseId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"providerTaskId": "b1iy1zcfh"
+			},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"partId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"metadata": {
+					"providerTaskId": "b1iy1zcfh",
+					"status": "completed",
+					"outputFile": "",
+					"summary": "Wait 20 seconds then print b-done"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"providerToolUseId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "2780dfcb-39c3-4d9c-83c4-0e372d0b4337",
+				"partId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS",
+				"result": "b-done",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "4f8aa775-e00d-4990-93e8-6677c7dbc79d"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "4f8aa775-e00d-4990-93e8-6677c7dbc79d",
+				"role": "assistant",
+				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "4f8aa775-e00d-4990-93e8-6677c7dbc79d"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "4f8aa775-e00d-4990-93e8-6677c7dbc79d",
+				"partId": "4f8aa775-e00d-4990-93e8-6677c7dbc79d-0",
+				"text": "B done."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": [
+					{
+						"key": {
+							"taskId": "b66c4l9s4"
+						},
+						"taskType": "local_bash",
+						"ambient": false,
+						"description": "Sleep 40 seconds then print done marker",
+						"firstSeenAt": 1700000025000,
+						"detail": "sleep 40; echo top-shell-done"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"providerTaskId": "ab4839874dc3ac775"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"metadata": {
+					"description": "Running Wait 20 seconds then print b-done",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab4839874dc3ac775",
+					"pausedAt": null,
+					"pausedMs": 0,
+					"endTime": 1791586928796
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "<minted-4>"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "<minted-4>",
+				"role": "user",
+				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
+			},
+			"runId": "evt_<minted-5>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "run.started",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"inputId": "<minted-4>",
+				"requestedRunId": "evt_<minted-5>"
+			},
+			"runId": "evt_<minted-5>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {
+				"providerMessageId": "<minted-4>"
+			},
+			"rawSource": {
+				"kind": "claude.subagent.transcript"
+			},
+			"data": {
+				"messageId": "<minted-4>",
+				"partId": "<minted-4>-0",
+				"text": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done."
+			},
+			"runId": "evt_<minted-5>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"messageId": ""
+			},
+			"runId": "evt_<minted-5>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"wakeTask": {
+					"taskId": "ab4839874dc3ac775"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"providerTaskId": "ab4839874dc3ac775"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"metadata": {
+					"description": "Running Wait 20 seconds then print b-done",
+					"subagentType": "general-purpose",
+					"providerTaskId": "ab4839874dc3ac775",
+					"status": "completed",
+					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/ab4839874dc3ac775.output",
+					"summary": "B done.",
+					"totalTokens": 18298,
+					"toolUses": 1,
+					"durationMs": 22498,
+					"taskDurationMs": 22498,
+					"taskTotalTokens": 18298,
+					"taskToolUses": 1
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.model_resolved",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"requestedModel": "sonnet",
+				"actualModel": "claude-opus-5-5"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVkWgxx9BEJXzuyJGmf"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
+				"role": "assistant",
+				"sessionId": "session-1"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVkWgxx9BEJXzuyJGmf"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
+				"partId": "<minted-6>",
+				"text": "Agent B finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"providerMessageId": "msg_011CfsVkWgxx9BEJXzuyJGmf"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
+				"providerCostTotalUsd": 0.402294,
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"contextTokens": 27940,
+				"tokens": {
+					"input": 2,
+					"output": 9,
+					"cacheRead": 27316,
+					"cacheWrite": 622,
+					"contextWindow": 1000000
+				},
+				"duration": 4205,
+				"providerStateUpdates": [
+					{
+						"key": "nativeThread:claude",
+						"value": "{\"configDir\":{\"_tag\":\"Configured\",\"path\":\"/tmp/claude-account\"},\"resumeSessionId\":\"ecb50e44-f167-45a3-9aa4-573f828424c1\",\"firstSequence\":0,\"deliveredThrough\":0}"
+					},
+					{
+						"key": "claudeAgent:claude",
+						"value": ""
+					},
+					{
+						"key": "lastAssistantUuid",
+						"value": "d3361a49-1682-4ff5-99a9-53d6a0f59301"
+					},
+					{
+						"key": "turnCount",
+						"value": "3"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_ended",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"result": {
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": []
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"toolName": "Bash",
+				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"input": {
+					"tool": "Bash",
+					"command": "Sleep 40 seconds then print done marker"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"providerTaskId": "b66c4l9s4"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"metadata": {
+					"description": "Sleep 40 seconds then print done marker",
+					"subagentType": "local_bash",
+					"providerTaskId": "b66c4l9s4",
+					"pausedAt": null,
+					"pausedMs": 0,
+					"endTime": 1791586944442
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"result": null,
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"wakeTask": {
+					"taskId": "b66c4l9s4"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.started",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"toolName": "Bash",
+				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"input": {
+					"tool": "Bash",
+					"command": "Sleep 40 seconds then print done marker"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.running",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"providerTaskId": "b66c4l9s4"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"metadata": {
+					"description": "Sleep 40 seconds then print done marker",
+					"subagentType": "local_bash",
+					"providerTaskId": "b66c4l9s4",
+					"status": "completed",
+					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b66c4l9s4.output",
+					"summary": "Background command \"Sleep 40 seconds then print done marker\" completed (exit code 0)"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "tool.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"result": "Background command \"Sleep 40 seconds then print done marker\" completed (exit code 0)",
+				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.model_resolved",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"requestedModel": "sonnet",
+				"actualModel": "claude-opus-5-5"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "message.created",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"role": "assistant",
+				"sessionId": "session-1"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "busy"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.start",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"providerToolUseId": "<minted-7>"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"partId": "<minted-7>"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "thinking.end",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"providerToolUseId": "<minted-7>"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"partId": "<minted-7>"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"partId": "<minted-8>",
+				"text": "The top-level "
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "text.delta",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"partId": "<minted-8>",
+				"text": "40-second shell finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "turn.completed",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1"
+			},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
+				"providerCostTotalUsd": 0.4127606,
+				"providerSessionId": "ecb50e44-f167-45a3-9aa4-573f828424c1",
+				"contextTokens": 28393,
+				"tokens": {
+					"input": 2,
+					"output": 37,
+					"cacheRead": 27873,
+					"cacheWrite": 518,
+					"contextWindow": 1000000
+				},
+				"duration": 4457,
+				"providerStateUpdates": [
+					{
+						"key": "nativeThread:claude",
+						"value": "{\"configDir\":{\"_tag\":\"Configured\",\"path\":\"/tmp/claude-account\"},\"resumeSessionId\":\"ecb50e44-f167-45a3-9aa4-573f828424c1\",\"firstSequence\":0,\"deliveredThrough\":0}"
+					},
+					{
+						"key": "claudeAgent:claude",
+						"value": ""
+					},
+					{
+						"key": "lastAssistantUuid",
+						"value": "f9ed1fd0-dee3-4fd9-a142-c1856a48d316"
+					},
+					{
+						"key": "turnCount",
+						"value": "4"
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "session.status",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.sdk.translator"
+			},
+			"data": {
+				"sessionId": "session-1",
+				"status": "idle"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.turn_ended",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"result": {
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.tasks_snapshot",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"tasks": []
+			}
+		}
+	},
+	{
+		"type": "release-sink",
+		"sinkId": "turn-1"
+	}
+]

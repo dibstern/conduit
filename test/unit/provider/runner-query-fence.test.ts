@@ -6,8 +6,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Deferred, Effect, Exit, Fiber } from "effect";
+import { isDeepStrictEqual } from "node:util";
+import { Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { expect, it, vi } from "vitest";
+import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
 import { getConfigDir } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	type ClaudeProviderInstanceDeps,
@@ -16,6 +18,7 @@ import {
 import { makeClaudeRunnerLaunch } from "../../../src/lib/provider/claude/claude-runner-launch.js";
 import type { ClaudeSessionRunnerDeps } from "../../../src/lib/provider/claude/claude-runner-payload.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
+import { claudeSubagentSessionId } from "../../../src/lib/provider/claude/claude-subagent-materializer.js";
 import type {
 	CanUseTool,
 	SDKMessage,
@@ -44,6 +47,7 @@ import {
 	type SessionOutput,
 	type SessionOutputReply,
 } from "../../../src/lib/provider/runner/session-runner.js";
+import { isRecord } from "../../../src/lib/utils.js";
 import {
 	createMockQuery,
 	makeErrorResult,
@@ -135,6 +139,11 @@ const event = (
 const label = (frame: OutputFrame) =>
 	`${frame.output.type === "event" ? frame.output.event.eventId : frame.output.type}@${frame.querySeq}`;
 
+/** Waits until the outputs received so far satisfy `done`. */
+type UntilOutputs = (
+	done: (outputs: readonly OutputFrame[]) => boolean,
+) => Effect.Effect<void>;
+
 /** One in-process runner host on a payload (a fake by default) whose test emits under a chosen query. */
 const withHost = (
 	body: (host: {
@@ -146,6 +155,7 @@ const withHost = (
 			output: SessionOutput,
 		) => Effect.Effect<SessionOutputReply, SessionFailure>;
 		readonly outputs: () => readonly OutputFrame[];
+		readonly untilOutputs: UntilOutputs;
 		readonly connect: (
 			acknowledgedSequence: number,
 			replies: boolean,
@@ -268,6 +278,7 @@ const withHost = (
 		yield* Effect.raceFirst(Deferred.await(listening), Fiber.join(host));
 		const callbacks = yield* Deferred.await(launched);
 		const received: OutputFrame[] = [];
+		let arrived = Deferred.makeUnsafe<void>();
 		let current: { client: RunnerSocket; closed: Deferred.Deferred<void> } =
 			undefined as never;
 		const connect = (acknowledgedSequence: number, replies: boolean) =>
@@ -288,6 +299,8 @@ const withHost = (
 							Deferred.doneUnsafe(replayed, Effect.void);
 						if (message.type !== "output") return;
 						received.push(message);
+						Deferred.doneUnsafe(arrived, Effect.void);
+						arrived = Deferred.makeUnsafe<void>();
 						if (replies && !socket.writableEnded)
 							client.write({
 								type: "output-reply",
@@ -334,6 +347,10 @@ const withHost = (
 			emitUnder: (query, output) =>
 				emit(output).pipe(Effect.provideService(currentRunnerQuery, query)),
 			outputs: () => received,
+			untilOutputs: (done) =>
+				Effect.gen(function* () {
+					while (!done(received)) yield* Deferred.await(arrived);
+				}),
 			connect,
 			disconnect: disconnectClient,
 		});
@@ -491,15 +508,23 @@ const claudeTurn = (
 	},
 });
 
-/** The real Claude payload on SDK queries that answer each prompt with a result (by default, success). */
+/** The real Claude payload on SDK queries that answer each prompt (by default, with success). */
 const withClaudeHost = (
 	body: (host: {
 		readonly runner: NativeSessionRunner;
 		readonly outputs: () => readonly OutputFrame[];
+		readonly untilOutputs: UntilOutputs;
 		readonly queries: readonly { readonly canUseTool?: CanUseTool }[];
+		readonly tasks: RunnerLaunchCallbacks["tasks"];
 	}) => Effect.Effect<void, unknown, import("effect").Scope.Scope>,
 	options: {
-		readonly answer?: (query: number) => SDKMessage;
+		/** The query's answer to its `turn`th prompt. */
+		readonly answer?: (
+			query: number,
+			turn: number,
+		) => SDKMessage | readonly SDKMessage[];
+		/** Each query's CLI exits once it has answered one prompt. */
+		readonly exitAfterAnswer?: true;
 		readonly prepareQuery?: ClaudeSessionRunnerDeps["prepareQuery"];
 	} = {},
 ) => {
@@ -510,15 +535,19 @@ const withClaudeHost = (
 		const index = queries.length;
 		queries.push(query?.canUseTool ? { canUseTool: query.canUseTool } : {});
 		const stream = (async function* (): AsyncGenerator<SDKMessage> {
-			for await (const _message of prompt)
-				yield options.answer?.(index) ?? makeSuccessResult();
+			let turn = 0;
+			for await (const _message of prompt) {
+				yield* [options.answer?.(index, turn++) ?? makeSuccessResult()].flat();
+				if (options.exitAfterAnswer) return;
+			}
 		})();
 		return Object.assign(createMockQuery([]), {
 			[Symbol.asyncIterator]: () => stream,
 		});
 	};
 	return withHost(
-		({ runner, outputs }) => body({ runner, outputs, queries }),
+		({ runner, outputs, untilOutputs, callbacks }) =>
+			body({ runner, outputs, untilOutputs, queries, tasks: callbacks.tasks }),
 		(callbacks, emit) =>
 			makeClaudeSessionRunner(
 				{
@@ -533,6 +562,8 @@ const withClaudeHost = (
 								}),
 							),
 					},
+					// The host's table, as the Claude launch passes it.
+					tasks: callbacks.tasks,
 					onQueryStarted: callbacks.queryStarted,
 					...(options.prepareQuery
 						? { prepareQuery: options.prepareQuery }
@@ -705,6 +736,350 @@ it("never warms a query while another query for the session is live or setting u
 									first ? Deferred.await(prepared) : Effect.void,
 								),
 							),
+						),
+				},
+			),
+		),
+	);
+});
+
+/** One SDK answer: `messages`, then a success result, all of one native session. */
+const sdkAnswer = (
+	query: number,
+	turn: number,
+	messages: readonly object[] = [],
+): SDKMessage[] =>
+	[...messages, makeSuccessResult()].map(
+		(message, i) =>
+			({
+				...message,
+				session_id: "sdk-parent",
+				uuid: `00000000-0000-0000-0000-000000007${query}${turn}${i}`,
+			}) as unknown as SDKMessage,
+	);
+
+const backgroundTasks = (
+	tasks: readonly {
+		readonly task_id: string;
+		readonly task_type: string;
+		readonly ambient?: true;
+	}[],
+) => ({
+	type: "system",
+	subtype: "background_tasks_changed",
+	tasks: tasks.map((task) => ({ description: task.task_id, ...task })),
+});
+
+/** Each published task set, as its tasks. */
+const taskSets = (frames: readonly OutputFrame[]) =>
+	frames.flatMap(({ output }) =>
+		output.type === "event" && output.event.type === "evidence.tasks_snapshot"
+			? [
+					(
+						output.event
+							.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
+					).tasks,
+				]
+			: [],
+	);
+
+// conduit-test-hyx7k.3 review: only the provider's lists change task membership. A quiet
+// rebind publishes empty sets for the query it retires, which delist nothing.
+it("keeps a listed ambient agent's feed across a quiet rebind until the provider delists it", async () => {
+	const childSessionId = claudeSubagentSessionId({
+		parentConduitSessionId: "session-1",
+		parentClaudeSessionId: "sdk-parent",
+		sdkSubagentId: "agent-1",
+	});
+	const childIdle = ({ output }: OutputFrame) =>
+		output.type === "event" &&
+		output.event.sessionId === childSessionId &&
+		output.event.type === "session.status" &&
+		isRecord(output.event.data) &&
+		output.event.data["status"] === "idle";
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, outputs, untilOutputs }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(
+							admission,
+							runner,
+							claudeTurn("turn-1", { shellConfig: { interactive: false } }),
+						);
+						// A settings change rebinds the quiet query, keeping its ownership.
+						yield* admitRunnerCommand(
+							admission,
+							runner,
+							claudeTurn("turn-2", { shellConfig: { interactive: true } }),
+						);
+						expect(completions(outputs())).toEqual([0, 1]);
+						// The provider's own list delists it.
+						yield* admitRunnerCommand(
+							admission,
+							runner,
+							claudeTurn("turn-3", { shellConfig: { interactive: true } }),
+						);
+						yield* untilOutputs((frames) => frames.some(childIdle));
+						// Its feed stopped at turn 3, not at turn 2's result.
+						const frames = outputs();
+						expect(frames.findIndex(childIdle)).toBeGreaterThan(
+							frames.findIndex(
+								({ output }) =>
+									output.type === "place-user-message" &&
+									output.input.inputId === "turn-3",
+							),
+						);
+					}),
+				{
+					answer: (query, turn) =>
+						sdkAnswer(
+							query,
+							turn,
+							query === 0
+								? [
+										{
+											type: "stream_event",
+											parent_tool_use_id: null,
+											event: {
+												type: "content_block_start",
+												index: 0,
+												content_block: {
+													type: "tool_use",
+													id: "tool-1",
+													name: "Agent",
+													input: {},
+													caller: { type: "direct" },
+												},
+											},
+										},
+										{
+											type: "system",
+											subtype: "task_started",
+											task_id: "agent-1",
+											tool_use_id: "tool-1",
+											description: "Audit auth",
+											task_type: "local_agent",
+										},
+										backgroundTasks([
+											{
+												task_id: "agent-1",
+												task_type: "local_agent",
+												ambient: true,
+											},
+										]),
+									]
+								: turn === 1
+									? [backgroundTasks([])]
+									: [],
+						),
+				},
+			),
+		),
+	);
+});
+
+// conduit-test-hyx7k.3 review: a hosted runner first sees a task per query, as one without a
+// host does (claude-session-runner.test.ts).
+it("dates a task a replacing query lists again from that list", async () => {
+	const T0 = 1_700_000_000_000;
+	const T1 = T0 + 60_000;
+	let now = T0;
+	// Only time reads are set; sleeps run on the default clock.
+	const sleeper = Clock.Clock.defaultValue();
+	const clock: Clock.Clock = {
+		currentTimeMillisUnsafe: () => now,
+		currentTimeMillis: Effect.sync(() => now),
+		currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+		currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+		monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+		monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+		sleep: (duration) => sleeper.sleep(duration),
+	};
+	const firstSeen = (frames: readonly OutputFrame[]) =>
+		taskSets(frames).flatMap((tasks) => tasks.map((task) => task.firstSeenAt));
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, outputs, untilOutputs }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
+						// The first query's end clears its set.
+						yield* untilOutputs((frames) => taskSets(frames).length === 2);
+						now = T1;
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
+						expect(firstSeen(outputs())).toEqual([T0, T1]);
+					}),
+				{
+					answer: (query, turn) =>
+						sdkAnswer(query, turn, [
+							backgroundTasks([
+								{ task_id: "shell-1", task_type: "local_bash" },
+							]),
+						]),
+					exitAfterAnswer: true,
+				},
+			),
+		).pipe(Effect.provideService(Clock.Clock, clock)),
+	);
+});
+
+// conduit-test-hyx7k.3 review: the payload alone keeps the table the idle exit reads.
+it("frees the runner from a query's tasks at its end and holds it while a replacing query starts", async () => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, untilOutputs, queries, tasks }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
+						// The query listed a serving shell, then ended.
+						yield* untilOutputs((frames) =>
+							isDeepStrictEqual(
+								taskSets(frames).map((set) => set.map(({ key }) => key.taskId)),
+								[["shell-1"], []],
+							),
+						);
+						expect(tasks.held).toBe(false);
+						// A query warmed after it replaces it: unknown until it starts.
+						yield* runner.executeEffect({
+							type: "pre-warm",
+							sessionId: "session-1",
+							input: claudeTurn("warm").input,
+						});
+						expect(queries).toHaveLength(2);
+						expect(tasks.held).toBe(true);
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
+						expect(tasks.held).toBe(false);
+					}),
+				{
+					answer: (query, turn) =>
+						sdkAnswer(
+							query,
+							turn,
+							query === 0
+								? [
+										backgroundTasks([
+											{ task_id: "shell-1", task_type: "local_bash" },
+										]),
+									]
+								: [],
+						),
+					exitAfterAnswer: true,
+				},
+			),
+		),
+	);
+});
+
+// conduit-test-hyx7k.3 review round 2: every set the runner publishes settles a replaced query's
+// lists, as main's idle settled on every snapshot, so a replacement that never starts holds nothing.
+it("frees the runner when a send retires a warmed replacement and its own query cannot start", async () => {
+	let refusePrepare = false;
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, outputs, untilOutputs, queries, tasks }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
+						yield* untilOutputs((frames) => taskSets(frames).length === 1);
+						yield* runner.executeEffect({
+							type: "pre-warm",
+							sessionId: "session-1",
+							input: claudeTurn("warm").input,
+						});
+						expect(queries).toHaveLength(2);
+						expect(tasks.held).toBe(true);
+						// The send retires the ended query, which discards the warm one, then fails.
+						refusePrepare = true;
+						const sent = yield* admitRunnerCommand(
+							admission,
+							runner,
+							claudeTurn("turn-2"),
+						).pipe(Effect.exit);
+						expect(sent._tag).toBe("Failure");
+						expect(queries).toHaveLength(2);
+						expect(taskSets(outputs())).toEqual([[], []]);
+						expect(tasks.held).toBe(false);
+					}),
+				{
+					exitAfterAnswer: true,
+					prepareQuery: () =>
+						refusePrepare
+							? Promise.reject(new Error("prepare refused"))
+							: Promise.resolve(),
+				},
+			),
+		),
+	);
+});
+
+// conduit-test-hyx7k.3 review round 2: a set republished for what ownership learned settles the
+// lists too, though no list wrote it.
+it("frees the runner when it republishes a listed agent with what ownership learned", async () => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, outputs, untilOutputs, tasks }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
+						expect(taskSets(outputs())).toHaveLength(1);
+						// As a replacing query's start would.
+						tasks.markListsUnknown();
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
+						yield* untilOutputs((frames) => taskSets(frames).length === 2);
+						expect(taskSets(outputs())[1]).toEqual([
+							expect.objectContaining({
+								key: { taskId: "agent-1" },
+								childSessionId: expect.any(String),
+							}),
+						]);
+						expect(tasks.held).toBe(false);
+					}),
+				{
+					answer: (query, turn) =>
+						sdkAnswer(
+							query,
+							turn,
+							turn === 0
+								? [
+										backgroundTasks([
+											{
+												task_id: "agent-1",
+												task_type: "local_agent",
+												ambient: true,
+											},
+										]),
+									]
+								: [
+										{
+											type: "stream_event",
+											parent_tool_use_id: null,
+											event: {
+												type: "content_block_start",
+												index: 0,
+												content_block: {
+													type: "tool_use",
+													id: "tool-1",
+													name: "Agent",
+													input: {},
+													caller: { type: "direct" },
+												},
+											},
+										},
+										{
+											type: "system",
+											subtype: "task_started",
+											task_id: "agent-1",
+											tool_use_id: "tool-1",
+											description: "Audit auth",
+											task_type: "local_agent",
+										},
+									],
 						),
 				},
 			),

@@ -1077,7 +1077,7 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 			);
 			const ctx = getClaudeRuntimeSessionForTest(instance, parentSessionId);
 			expect(
-				ctx?.subagentTasks?.get(sdkSubagentId)?.childSessionId,
+				ctx?.tasks?.facts.get(sdkSubagentId)?.childSessionId,
 			).toBeUndefined();
 			expect(ctx?.subagentPollers?.has(sdkSubagentId)).toBe(false);
 

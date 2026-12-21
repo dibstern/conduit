@@ -61,6 +61,10 @@ import { makeInProcessSessionRunner } from "../runner/in-process-session-runner.
 import type { LiveSettings, RunnerPayload } from "../runner/runner-payload.js";
 import type { RunnerProviderInstanceDeps } from "../runner/runner-provider-instance.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
+import {
+	makeRunnerTaskTable,
+	type RunnerTaskTable,
+} from "../runner/runner-task-table.js";
 import { makeSendAdmissionWait } from "../runner/send-admission.js";
 import {
 	currentRunnerQuery,
@@ -282,6 +286,8 @@ export type ClaudeSessionRunnerDeps = Pick<
 	readonly onSubagentFinalizationComplete?: () => void;
 	readonly onTurnStateChanged?: (sessionId: string, inFlight: boolean) => void;
 	readonly onSourceDelivery?: import("../runner/runner-host.js").RunnerLaunchCallbacks["sourceDelivery"];
+	/** The host's task table; a runner without a host keeps its own. */
+	readonly tasks?: RunnerTaskTable;
 	readonly onAbandonedRun?: (inputId: string) => void;
 	readonly onNativeSessionId?: (
 		sessionId: string,
@@ -476,6 +482,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	>();
 	private readonly endingOwnership = new WeakSet<ClaudeSessionContext>();
 	private readonly controllers = new Map<string, ClaudeSessionController>();
+	/** Every task of every session, kept for the runner's lifetime. */
+	private readonly tasks: RunnerTaskTable;
 	/** Native commands a launch sends before its prompt (8.5): its query's first inputs. */
 	private readonly launchFirst = new Map<
 		string,
@@ -517,6 +525,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		this.queryFactory =
 			deps.queryFactory ??
 			(sdkQuery as NonNullable<ClaudeProviderInstanceDeps["queryFactory"]>);
+		this.tasks = deps.tasks ?? makeRunnerTaskTable();
 	}
 
 	hasPendingSubagentFinalizers(sessionId: string): boolean {
@@ -897,16 +906,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				launched = ctx;
 				warmed.bindContext(ctx);
 				yield* setSession(this.stateRef, sessionId, ctx);
-				// A replacing query lists no background tasks, as a send's launch reports.
-				if (warmed.replaced)
-					yield* eventSink
-						.push(
-							claudeRuntimeEvent("evidence.tasks_snapshot", sessionId, {
-								label: "",
-								tasks: [],
-							}),
-						)
-						.pipe(Effect.ignore);
+				if (warmed.replaced) yield* this.beginReplacingQueryEffect(ctx);
 				yield* this.runStreamEffect(ctx);
 				yield* warmed.promptQueue
 					.enqueue(nativeCommandMessage(commandId, text))
@@ -945,9 +945,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		goalState: ClaudeSendTurnInput["goalState"],
 	): Effect.Effect<ClaudeSessionController> {
 		return Effect.gen({ self: this }, function* () {
-			const controller: ClaudeSessionController = this.controllers.get(
-				sessionId,
-			) ?? {
+			const existing = this.controllers.get(sessionId);
+			if (existing) return existing;
+			// A new controller is a new query: what an earlier one learned stays in its record.
+			const tasks = this.tasks.open(sessionId);
+			const controller: ClaudeSessionController = {
 				goalTracker: new ClaudeGoalTracker(sessionId, goalState),
 				approvalResolvers: new Map(),
 				questionResolvers: new Map(),
@@ -958,12 +960,13 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							parentClaudeSessionId: message.session_id ?? "",
 							sdkSubagentId: taskId,
 						}),
+					delisted: tasks.delisted,
 				}),
 				messageOwnershipPermit: yield* Semaphore.make(1),
 				messageRunIds: new Map(),
 				toolRunIds: new Map(),
 				toolMessageIds: new Map(),
-				subagentTasks: new Map(),
+				tasks,
 				subagentPollers: new Map(),
 				subagentTranscripts: new Map(),
 				failedSubagentSessions: new Set(),
@@ -1073,6 +1076,44 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		).pipe(Effect.asVoid);
 	}
 
+	/**
+	 * A replacing query is a new CLI process, which lists no background tasks at startup (sdk.d.ts
+	 * background_tasks_changed): its record starts over, and its set starts empty under its own
+	 * label. The host keeps that set and replays it on attach, settling a reattach after a replaced
+	 * query (CONTRACT.md 2805, 2810-2814).
+	 */
+	private beginReplacingQueryEffect(
+		ctx: ClaudeSessionContext,
+	): Effect.Effect<void> {
+		return Effect.suspend(() => {
+			ctx.tasks?.begin();
+			return this.publishTasksEffect(ctx, []);
+		});
+	}
+
+	/**
+	 * Every task set the runner publishes goes through here: each settles a replaced query's
+	 * lists (8.3), as each snapshot settled main's idle.
+	 */
+	private publishTasksEffect(
+		ctx: ClaudeSessionContext,
+		tasks: ProviderRuntimeEventPayloadMap["evidence.tasks_snapshot"]["tasks"],
+	): Effect.Effect<void> {
+		const sink = ctx.eventSink;
+		if (!sink) return Effect.void;
+		return Effect.suspend(() => {
+			this.tasks.markListsKnown();
+			return sink
+				.push(
+					claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
+						label: "",
+						tasks,
+					}),
+				)
+				.pipe(Effect.ignore);
+		});
+	}
+
 	/** `ended`: the context of a query that has just ended, already gone from the session map. */
 	private recordBackgroundTaskEffect(
 		transition: BackgroundTaskTransition,
@@ -1088,21 +1129,19 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					(task) => !task.ambient,
 				).length;
 			// 8.2, 8.3: the ledger's task set, labelled by the daemon. A query's end clears its
-			// stream's tasks (CONTRACT.md 2825-2826), so it reports an empty set.
-			if (ctx?.eventSink)
-				yield* ctx.eventSink
-					.push(
-						claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
-							label: "",
-							tasks: tasks.map(({ id, type, ambient, ...display }) => ({
-								key: { taskId: id },
-								taskType: type,
-								ambient: ambient === true,
-								...display,
-							})),
-						}),
-					)
-					.pipe(Effect.ignore);
+			// stream's tasks (CONTRACT.md 2825-2826), so it reports an empty set; its record only
+			// ends, so the provider's lists alone decide which tasks it delisted.
+			if (transition.kind === "session-ended") ctx?.tasks?.end();
+			if (ctx)
+				yield* this.publishTasksEffect(
+					ctx,
+					tasks.map(({ id, type, ambient, ...display }) => ({
+						key: { taskId: id },
+						taskType: type,
+						ambient: ambient === true,
+						...display,
+					})),
+				);
 		});
 	}
 
@@ -1823,19 +1862,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						}),
 					)
 					.pipe(Effect.ignore);
-				// A replacing query is a new CLI process, which lists no background tasks at
-				// startup (sdk.d.ts background_tasks_changed), so its set starts empty under its
-				// own label. The host keeps it and replays it on attach, settling a reattach after
-				// a replaced query (CONTRACT.md 2805, 2810-2814). A first query is already empty.
-				if (replaced)
-					yield* input.eventSink
-						.push(
-							claudeRuntimeEvent("evidence.tasks_snapshot", sessionId, {
-								label: "",
-								tasks: [],
-							}),
-						)
-						.pipe(Effect.ignore);
+				// A first query is already empty.
+				if (replaced) yield* this.beginReplacingQueryEffect(ctx);
 
 				streamFiber = yield* this.runStreamEffect(ctx);
 			});
@@ -2542,24 +2570,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					);
 					break;
 				}
-				if (
-					decodedMessage.type === "system" &&
-					decodedMessage.subtype === "background_tasks_changed"
-				) {
-					yield* decideClaudeMessageOwnershipEffect(
-						ctx,
-						{
-							kind: "live-tasks",
-							taskIds: decodedMessage.tasks.map((task) => task.task_id),
-						},
-						(decisions) =>
-							this.applyClaudeOwnershipDecisionsEffect(
-								ctx,
-								translator,
-								decisions,
-							),
-					);
-				}
 				yield* decideClaudeMessageOwnershipEffect(
 					ctx,
 					{
@@ -2794,12 +2804,13 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						) {
 							// Retain the parent's interruption after its result clears the
 							// transient interrupt flag and child final reads run separately.
-							for (const [taskId, task] of ctx.subagentTasks ?? [])
-								if (!task.outcome)
-									ctx.subagentTasks?.set(taskId, {
-										...task,
-										outcome: "interrupted",
-									});
+							if (ctx.tasks)
+								for (const [taskId, task] of ctx.tasks.facts)
+									if (!task.outcome)
+										ctx.tasks.facts.set(taskId, {
+											...task,
+											outcome: "interrupted",
+										});
 							// An open tool ends with its Run, not a completion (ADR-0017 4).
 							ctx.inFlightTools.clear();
 							yield* this.cancelInteractionsEffect(
@@ -2927,7 +2938,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	) {
 		return Effect.gen({ self: this }, function* () {
 			if (
-				ctx.subagentTasks?.size &&
+				ctx.tasks?.facts.size &&
 				!ctx.stopped &&
 				(yield* isCurrentSession(this.stateRef, ctx)) &&
 				!(yield* isStreamEnded(this.stateRef, ctx.sessionId))

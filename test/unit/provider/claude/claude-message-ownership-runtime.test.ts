@@ -32,11 +32,14 @@ import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/c
 import type {
 	ClaudeSessionContext,
 	ClaudeSubagentLivePoller,
-	ClaudeSubagentTaskContext,
 	SDKMessage,
 	SessionMessage,
 } from "../../../../src/lib/provider/claude/types.js";
 import { ClaudeRuntimeError } from "../../../../src/lib/provider/event-sink-errors.js";
+import {
+	makeRunnerTaskTable,
+	type TaskFact,
+} from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { EventSink } from "../../../../src/lib/provider/types.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
 
@@ -124,7 +127,7 @@ function session(overrides: Partial<ClaudeSessionContext> = {}) {
 		configDir,
 		eventSink: partialFake<EventSink>({ push }),
 		stopped: false,
-		subagentTasks: new Map<string, ClaudeSubagentTaskContext>(),
+		tasks: makeRunnerTaskTable().session("parent"),
 		...overrides,
 	});
 	return { ctx, events, push };
@@ -260,10 +263,10 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 		["a start with no tool", undefined, {}, undefined],
 	])("records %s's receipt before ownership sees it", async (_name, known, fields, expected) => {
 		const { ctx } = session();
-		if (known) ctx.subagentTasks?.set("task-2", known);
+		if (known) ctx.tasks?.facts.set("task-2", known);
 		const seen: unknown[] = [];
 		owning(ctx, () => {
-			seen.push(ctx.subagentTasks?.get("task-2"));
+			seen.push(ctx.tasks?.facts.get("task-2"));
 			return [];
 		});
 		await run(
@@ -290,14 +293,14 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 			kind: "sdk",
 			message: sdk({ type: "user", task_id: "task-2" }),
 		});
-		expect(ctx.subagentTasks?.size).toBe(0);
+		expect(ctx.tasks?.facts.size).toBe(0);
 		const untracked = session().ctx;
-		Reflect.deleteProperty(untracked, "subagentTasks");
+		Reflect.deleteProperty(untracked, "tasks");
 		await decide(untracked, {
 			kind: "sdk",
 			message: system("task_started", { tool_use_id: "tool-2" }),
 		});
-		expect(untracked.subagentTasks).toBeUndefined();
+		expect(untracked.tasks).toBeUndefined();
 	});
 
 	it.each([
@@ -333,12 +336,12 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 		],
 	])("records %s's outcome before delivery", async (_name, message, outcome) => {
 		const { ctx } = session();
-		ctx.subagentTasks?.set("task-2", { toolUseId: "old", description: "d" });
+		ctx.tasks?.facts.set("task-2", { toolUseId: "old", description: "d" });
 		owning(ctx, () => [route(message, { tool })]);
 		const seen: unknown[] = [];
 		await run(
 			decideClaudeMessageOwnershipEffect(ctx, { kind: "end" }, () =>
-				Effect.sync(() => seen.push(ctx.subagentTasks?.get("task-2"))),
+				Effect.sync(() => seen.push(ctx.tasks?.facts.get("task-2"))),
 			),
 		);
 		expect(seen).toEqual([
@@ -384,7 +387,7 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 	])("records no outcome for %s", async (_name, decision) => {
 		const { ctx } = session();
 		await decide(ctx, { kind: "end" }, [decision]);
-		expect(ctx.subagentTasks?.size).toBe(0);
+		expect(ctx.tasks?.facts.size).toBe(0);
 	});
 });
 
@@ -493,11 +496,11 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 	])("settles a run opened while ownership closes, after %s", async (_name, report, type, data) => {
 		const { ctx, events, push } = session();
 		if (report)
-			ctx.subagentTasks?.set("task-1", {
+			ctx.tasks?.facts.set("task-1", {
 				toolUseId: "tool-1",
 				childSessionId: "child",
 				...report,
-			} as ClaudeSubagentTaskContext);
+			} as TaskFact);
 		push.mockImplementationOnce((event) =>
 			Effect.sync(() => {
 				events.push(event);
@@ -626,10 +629,10 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 	const progress = async (
 		message: SDKMessage,
 		extra: object = { tool },
-		known?: ClaudeSubagentTaskContext,
+		known?: TaskFact,
 	) => {
 		const { ctx, events } = session();
-		if (known) ctx.subagentTasks?.set("task-2", known);
+		if (known) ctx.tasks?.facts.set("task-2", known);
 		await apply(ctx, route(message, extra));
 		return { ctx, events };
 	};
@@ -691,7 +694,7 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 				startedAt: 7,
 			},
 		);
-		expect(ctx.subagentTasks?.get("task-2")).toEqual({
+		expect(ctx.tasks?.facts.get("task-2")).toEqual({
 			toolUseId: "tool-2",
 			parentTaskId: "task-1",
 			startedAt: 7,
@@ -704,7 +707,7 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 	it("starts an unknown nested task's clock now", async () => {
 		const before = Date.now();
 		const { ctx } = await progress(system("task_started"));
-		expect(ctx.subagentTasks?.get("task-2")?.startedAt).toBeGreaterThanOrEqual(
+		expect(ctx.tasks?.facts.get("task-2")?.startedAt).toBeGreaterThanOrEqual(
 			before,
 		);
 	});
@@ -718,7 +721,7 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 			known,
 		);
 		const update = claudeTaskUpdatedMetadata(message as never, 40);
-		expect(ctx.subagentTasks?.get("task-2")).toEqual({
+		expect(ctx.tasks?.facts.get("task-2")).toEqual({
 			toolUseId: "tool-2",
 			description: "d",
 			pausedAt: 40,
@@ -732,7 +735,7 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 		const { ctx } = await progress(
 			system("task_updated", { patch: { status: "paused" } }),
 		);
-		expect(ctx.subagentTasks?.get("task-2")?.pausedAt).toBeGreaterThanOrEqual(
+		expect(ctx.tasks?.facts.get("task-2")?.pausedAt).toBeGreaterThanOrEqual(
 			before,
 		);
 	});
@@ -803,7 +806,7 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 		).resolves.toBeUndefined();
 		expect(ctx.failedSubagentSessions?.has("child")).toBe(true);
 		expect(events).toEqual([]);
-		expect(ctx.subagentTasks?.size).toBe(0);
+		expect(ctx.tasks?.facts.size).toBe(0);
 	});
 
 	it("marks a parent's child busy and returns its link to publish after the route", async () => {
@@ -828,7 +831,7 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 				data: { sessionId: "child", status: "busy" },
 			}),
 		]);
-		expect(ctx.subagentTasks?.get("task-1")).toEqual({
+		expect(ctx.tasks?.facts.get("task-1")).toEqual({
 			toolUseId: "tool-1",
 			parentMessageId: "issuer-msg",
 			description: "Audit",
@@ -893,7 +896,7 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 			["tool.running", "issuer-child", undefined],
 		]);
 		expect(events[1]?.data).toMatchObject({ messageId: "" });
-		expect(ctx.subagentTasks?.get("task-1")).toMatchObject({
+		expect(ctx.tasks?.facts.get("task-1")).toMatchObject({
 			parentTaskId: "task-0",
 		});
 	});
@@ -931,7 +934,7 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 	it("opens a child with no sink", async () => {
 		const { ctx } = session({ eventSink: undefined });
 		await expect(apply(ctx, openChild())).resolves.toBeUndefined();
-		expect(ctx.subagentTasks?.get("task-1")?.childSessionId).toBe("child");
+		expect(ctx.tasks?.facts.get("task-1")?.childSessionId).toBe("child");
 	});
 });
 
@@ -1090,7 +1093,7 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 				["other", "run-2"],
 			]),
 		});
-		ctx.subagentTasks?.set("task-1", {
+		ctx.tasks?.facts.set("task-1", {
 			toolUseId: "tool-1",
 			childSessionId: "child",
 			outcome: "completed",
