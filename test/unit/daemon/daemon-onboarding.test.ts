@@ -15,11 +15,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
 	DaemonLifecycleContext,
-	OnboardingServerStartConfig,
+	OnboardingServerDeps,
 } from "../../../src/lib/daemon/daemon-lifecycle.js";
 import {
-	closeOnboardingServer,
-	startOnboardingServer,
+	closeServerHandle,
+	createOnboardingServer,
 } from "../../../src/lib/daemon/daemon-lifecycle.js";
 
 function makeTmpDir(prefix: string): string {
@@ -81,7 +81,7 @@ function httpGet(
 	});
 }
 
-describe("startOnboardingServer", () => {
+describe("the onboarding server", () => {
 	let tmpDir: string;
 	let staticDir: string;
 	let caPath: string;
@@ -125,33 +125,38 @@ describe("startOnboardingServer", () => {
 			upgradeServer: null,
 			onboardingServer: null,
 			clientCount: 0,
+			mainPort: 9200,
+			onboardingPort: null,
 			socketPath: join(tmpDir, "unused.sock"),
 			router: null,
 		};
 	}
 
-	function startConfig(
-		overrides: Partial<OnboardingServerStartConfig> = {},
-	): OnboardingServerStartConfig {
-		return {
-			httpsPort: 9200,
-			listenPort: 0,
-			host: "127.0.0.1",
-			...overrides,
-		};
+	/** Listen the way the Keeper link does: on the server the context created. */
+	async function startOnboardingServer(
+		ctx: DaemonLifecycleContext,
+		deps: OnboardingServerDeps,
+	): Promise<void> {
+		await createOnboardingServer(ctx, deps);
+		await new Promise<void>((resolve) =>
+			ctx.onboardingServer?.listen(0, "127.0.0.1", resolve),
+		);
+		ctx.onboardingPort = getOnboardingPort(ctx);
+	}
+
+	async function closeOnboardingServer(
+		ctx: DaemonLifecycleContext,
+	): Promise<void> {
+		if (ctx.onboardingServer) await closeServerHandle(ctx.onboardingServer);
 	}
 
 	it("GET /ca/download returns CA PEM with correct headers", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		const port = getOnboardingPort(ctx);
 
 		const { status, body, headers } = await httpGet(port, "/ca/download");
@@ -165,15 +170,11 @@ describe("startOnboardingServer", () => {
 
 	it("GET /ca/download returns 404 when caRootPath is null", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: null,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: null,
+			caCertDer: null,
+			staticDir,
+		});
 		const port = getOnboardingPort(ctx);
 
 		const { status } = await httpGet(port, "/ca/download");
@@ -184,15 +185,11 @@ describe("startOnboardingServer", () => {
 
 	it("GET /setup returns index.html", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		const port = getOnboardingPort(ctx);
 
 		const { status, body, headers } = await httpGet(port, "/setup");
@@ -206,15 +203,11 @@ describe("startOnboardingServer", () => {
 	it("GET /api/setup-info returns JSON with correct port values", async () => {
 		// Use a known main port so we can verify the URLs use different ports
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		expect(ctx.onboardingServer).not.toBeNull();
 		const port = getOnboardingPort(ctx);
 
@@ -234,15 +227,11 @@ describe("startOnboardingServer", () => {
 
 	it("GET /api/setup-info returns lanMode true when ?mode=lan", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		const port = getOnboardingPort(ctx);
 
 		const { status, body } = await httpGet(port, "/api/setup-info?mode=lan");
@@ -255,15 +244,11 @@ describe("startOnboardingServer", () => {
 
 	it("serves static assets needed by the SPA", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		const port = getOnboardingPort(ctx);
 
 		const js = await httpGet(port, "/app.abc12345.js");
@@ -281,15 +266,11 @@ describe("startOnboardingServer", () => {
 
 	it("unknown routes 302-redirect to HTTPS setup URL", async () => {
 		const ctx = makeCtx();
-		await startOnboardingServer(
-			ctx,
-			{
-				caRootPath: caPath,
-				caCertDer: null,
-				staticDir,
-			},
-			startConfig(),
-		);
+		await startOnboardingServer(ctx, {
+			caRootPath: caPath,
+			caCertDer: null,
+			staticDir,
+		});
 		expect(ctx.onboardingServer).not.toBeNull();
 		const port = getOnboardingPort(ctx);
 

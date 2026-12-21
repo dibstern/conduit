@@ -108,10 +108,10 @@ describe("DaemonLifecycleLayerError", () => {
 	it.effect("message getter produces readable string from Error cause", () =>
 		Effect.sync(() => {
 			const err = new DaemonLifecycleLayerError({
-				operation: "startHttpServer",
+				operation: "listen on the main port",
 				cause: new Error("EADDRINUSE"),
 			});
-			expect(err.message).toBe("startHttpServer failed: EADDRINUSE");
+			expect(err.message).toBe("listen on the main port failed: EADDRINUSE");
 		}),
 	);
 

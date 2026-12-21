@@ -1,9 +1,7 @@
 //
 // Tests cover:
-// 1. daemon-lifecycle.ts: startHttpServer creates HTTPS server when TLS certs provided
-// 2. daemon-lifecycle.ts: startHttpServer still creates HTTP without TLS (regression)
-// 3. daemon.ts: Daemon with tlsEnabled calls ensureCerts and serves HTTPS
-// 4. daemon.ts: Daemon with tlsEnabled wires caRootPath so /ca/download works
+// 1. daemon.ts: Daemon with tlsEnabled calls ensureCerts and serves HTTPS
+// 2. daemon.ts: Daemon with tlsEnabled wires caRootPath so /ca/download works
 
 import { execSync } from "node:child_process";
 import {
@@ -18,9 +16,6 @@ import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { DaemonLifecycleContext } from "../../../src/lib/daemon/daemon-lifecycle.js";
-import { startHttpServer } from "../../../src/lib/daemon/daemon-lifecycle.js";
-
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 
 // Generate test certs (same pattern as server.pbt.test.ts)
@@ -136,78 +131,6 @@ function httpGet(
 		req.end();
 	});
 }
-
-describe("startHttpServer TLS support", () => {
-	it.skipIf(!opensslAvailable)(
-		"creates HTTPS server when tls certs are provided in context",
-		async () => {
-			const ctx: DaemonLifecycleContext = {
-				httpServer: null,
-				upgradeServer: null,
-				onboardingServer: null,
-				clientCount: 0,
-				socketPath: "/tmp/unused.sock",
-				router: {
-					handleRequest: async (_req, res) => {
-						res.writeHead(200, { "Content-Type": "application/json" });
-						res.end(JSON.stringify({ ok: true, tls: true }));
-					},
-				},
-			};
-
-			const port = await startHttpServer(ctx, {
-				port: 0,
-				host: "127.0.0.1",
-				tls: { key: testKey, cert: testCert },
-			});
-			expect(port).toBeGreaterThan(0);
-
-			// HTTPS request should succeed
-			const { status, body } = await httpsGet(port, "/health");
-			expect(status).toBe(200);
-			const parsed = JSON.parse(body);
-			expect(parsed.tls).toBe(true);
-
-			// Clean up
-			await new Promise<void>((resolve) => {
-				ctx.httpServer?.close(() => resolve());
-			});
-		},
-	);
-
-	it.skipIf(!opensslAvailable)(
-		"still creates HTTP server when no tls in context (regression)",
-		async () => {
-			const ctx: DaemonLifecycleContext = {
-				httpServer: null,
-				upgradeServer: null,
-				onboardingServer: null,
-				clientCount: 0,
-				socketPath: "/tmp/unused.sock",
-				router: {
-					handleRequest: async (_req, res) => {
-						res.writeHead(200, { "Content-Type": "application/json" });
-						res.end(JSON.stringify({ ok: true, tls: false }));
-					},
-				},
-			};
-
-			const port = await startHttpServer(ctx, { port: 0, host: "127.0.0.1" });
-			expect(port).toBeGreaterThan(0);
-
-			// HTTP request should succeed
-			const { status, body } = await httpGet(port, "/health");
-			expect(status).toBe(200);
-			const parsed = JSON.parse(body);
-			expect(parsed.tls).toBe(false);
-
-			// Clean up
-			await new Promise<void>((resolve) => {
-				ctx.httpServer?.close(() => resolve());
-			});
-		},
-	);
-});
 
 describe("Daemon TLS integration", () => {
 	let tmpDir: string;

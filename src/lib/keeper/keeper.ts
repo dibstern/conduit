@@ -15,6 +15,7 @@ import {
 } from "node:net";
 import {
 	type DaemonMessage,
+	describeBindError,
 	isLinkMessage,
 	KEEPER_DAEMON_ENV,
 	type KeeperEndpoint,
@@ -60,8 +61,8 @@ const listen = (
 
 /**
  * Serves one Daemon Generation and resolves the Keeper's exit code: the
- * daemon's own, or 1 when a server is already running or the main port can't
- * be bound. Until Step-down, SIGTERM goes to the daemon and SIGINT is ignored,
+ * daemon's own (1 when a port can't be bound), or 1 when a server is already
+ * running. Until Step-down, SIGTERM goes to the daemon and SIGINT is ignored,
  * as the terminal already delivers it to the whole process group.
  */
 export async function runKeeper({
@@ -86,7 +87,6 @@ export async function runKeeper({
 	const held: Array<{ endpoint: KeeperEndpoint; socket: Socket }> = [];
 	let daemon: ChildProcess | undefined;
 	let routing = false;
-	let bindFailed = false;
 
 	const pass = (endpoint: KeeperEndpoint, socket: Socket) => {
 		const message: KeeperMessage = { keeper: "connection", endpoint };
@@ -131,23 +131,14 @@ export async function runKeeper({
 				const server = await bind(endpoint, request);
 				bindings[endpoint] = { port: (server.address() as AddressInfo).port };
 			} catch (error) {
-				bindings[endpoint] = {
-					bindError:
-						(error as NodeJS.ErrnoException).code === "EADDRINUSE"
-							? `port ${request.port} is already in use (${request.host})`
-							: String(error),
-				};
+				bindings[endpoint] = { bindError: describeBindError(error, request) };
 			}
 		}
 		// Always before the first connection, so the daemon knows its ports.
 		send({ keeper: "listening", endpoints: bindings });
-		const main = bindings.main;
-		if (main && "bindError" in main) {
-			stderr.write(`Server failed: ${main.bindError}\n`);
-			bindFailed = true;
-			daemon?.kill("SIGTERM");
+		// The daemon fails its start on a bind error and exits; until then nothing is routed.
+		if (Object.values(bindings).some((binding) => "bindError" in binding))
 			return;
-		}
 		routing = true;
 		for (const { endpoint, socket } of held.splice(0)) pass(endpoint, socket);
 	};
@@ -170,14 +161,13 @@ export async function runKeeper({
 			if (message.keeper === "warmed") send({ keeper: "takeOver" });
 			else if (message.keeper === "serving") void serve(message.endpoints);
 		});
-		const exitCode = await new Promise<number>((resolve) => {
+		return await new Promise<number>((resolve) => {
 			child.once("exit", (code) => resolve(code ?? 1));
 			child.once("error", (error) => {
 				stderr.write(`Could not start the daemon: ${error.message}\n`);
 				resolve(1);
 			});
 		});
-		return bindFailed ? 1 : exitCode;
 	} finally {
 		process.off("SIGTERM", forwardTerm);
 		process.off("SIGINT", ignoreInterrupt);

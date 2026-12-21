@@ -37,6 +37,15 @@ export type KeeperMessage =
 	| { readonly keeper: "connection"; readonly endpoint: KeeperEndpoint }
 	| { readonly keeper: "stepDown"; readonly keepChildren: boolean };
 
+/** Why an endpoint could not be bound, as the daemon reports it. */
+export const describeBindError = (
+	error: unknown,
+	{ port, host }: PortRequest,
+): string =>
+	error instanceof Error && "code" in error && error.code === "EADDRINUSE"
+		? `port ${port} is already in use (${host})`
+		: String(error);
+
 /** Narrows an IPC message to the link's own; the sender decides which side's. */
 export const isLinkMessage = <M extends DaemonMessage | KeeperMessage>(
 	message: unknown,

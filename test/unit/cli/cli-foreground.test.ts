@@ -307,20 +307,6 @@ describe("serve handler", () => {
 		expect(io.exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
-	it("reports a bound port without shutting down the existing server", async () => {
-		const io = createMockIO();
-		io.isDaemonRunning.mockResolvedValue(true);
-		mockStartForegroundDaemon.mockRejectedValueOnce(
-			Object.assign(new Error("Port 2633 is already in use"), {
-				code: "EADDRINUSE",
-			}),
-		);
-		await run(["serve"], io);
-		expect(io.errors.join("")).toContain("already in use");
-		expect(io.exit).toHaveBeenCalledExactlyOnceWith(1);
-		expect(io.sendRPC).not.toHaveBeenCalled();
-	});
-
 	it("exits with failure when startup fails", async () => {
 		const io = createMockIO();
 		mockStartForegroundDaemon.mockRejectedValueOnce(

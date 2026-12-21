@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -26,7 +25,6 @@ import type {
 	DaemonOptions,
 	DaemonStatus,
 } from "../../../daemon/daemon-types.js";
-import { isDaemonRunning } from "../../../daemon/daemon-utils.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { DEFAULT_CONFIG_DIR, DEFAULT_PORT } from "../../../env.js";
 import { formatErrorDetail } from "../../../errors.js";
@@ -55,6 +53,7 @@ import {
 	persistInstanceState,
 	requestManagedOpenCodeShutdown,
 } from "../Services/instance-manager-service.js";
+import { type KeeperLink, selfListen } from "../Services/keeper-link.js";
 import { OpenCodeUnavailableError } from "../Services/opencode-smart-default.js";
 import {
 	normalizeProjectDirectory,
@@ -216,6 +215,8 @@ type ForegroundRuntimeRequirements =
 
 export async function startForegroundDaemon(
 	options: DaemonOptions,
+	/** Under a Keeper, fromKeeper; an in-process daemon listens for itself. */
+	keeperLink: (socketPath: string) => Layer.Layer<KeeperLink> = selfListen,
 ): Promise<ForegroundDaemonHandle> {
 	if (options.logLevel) setLogLevel(options.logLevel);
 	if (options.logFormat) setLogFormat(options.logFormat);
@@ -232,27 +233,6 @@ export async function startForegroundDaemon(
 	const persisted = Result.isSuccess(loaded) ? loaded.success.config : null;
 	const initialConfig = buildInitialRuntimeConfig(options, persisted);
 	const socketPath = options.socketPath ?? join(configDir, "relay.sock");
-	// Check before acquiring runtime resources or replacing a stale RPC socket.
-	await new Promise<void>((ready, fail) => {
-		const probe = createServer();
-		probe.once("error", (error: NodeJS.ErrnoException) => {
-			fail(
-				error.code === "EADDRINUSE"
-					? new ForegroundDaemonStartError({
-							reason: `port ${initialConfig.port} is already in use (${initialConfig.host})`,
-						})
-					: error,
-			);
-		});
-		probe.listen(initialConfig.port, initialConfig.host, () => {
-			probe.close((error) => (error ? fail(error) : ready()));
-		});
-	});
-	if (await isDaemonRunning(socketPath)) {
-		throw new ForegroundDaemonStartError({
-			reason: `a server is already running for ${configDir}`,
-		});
-	}
 	mkdirSync(configDir, { recursive: true });
 	setLogFile(join(configDir, "daemon.log"));
 
@@ -420,9 +400,11 @@ export async function startForegroundDaemon(
 		),
 	);
 	runtime = ManagedRuntime.make(
-		makeDaemonLive({ ...liveOptions, serverLease }).pipe(
-			Layer.provide(NodePath.layer),
-		),
+		makeDaemonLive({
+			...liveOptions,
+			serverLease,
+			keeperLink: keeperLink(socketPath),
+		}).pipe(Layer.provide(NodePath.layer)),
 	);
 	try {
 		handle = await runRuntimeEffect(runtime, DaemonHandleTag);

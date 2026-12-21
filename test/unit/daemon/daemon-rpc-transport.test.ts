@@ -28,6 +28,7 @@ import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 
+import { selfListen } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { ReadRequest } from "../../../src/lib/domain/daemon/Services/read-request.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
@@ -336,7 +337,7 @@ describe("daemon Unix RPC transport", () => {
 							Effect.sync(() => {
 								shutdownCallbacks.push(tag);
 							}).pipe(Effect.andThen(shutdownDrain)),
-					}),
+					}).pipe(Layer.provide(selfListen(path))),
 				),
 			),
 		);

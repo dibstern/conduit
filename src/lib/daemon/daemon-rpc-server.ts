@@ -1,18 +1,16 @@
-import { lstatSync, unlinkSync } from "node:fs";
-import { chmod, lstat, rename, rm, writeFile } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
 import type { Socket as NetSocket } from "node:net";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { Context, Effect, Layer, Option } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { WsRpcGroup } from "../contracts/ws-rpc.js";
+import { KeeperLink } from "../domain/daemon/Services/keeper-link.js";
 import { withReadRequestContext } from "../domain/daemon/Services/read-request.js";
 import { SERVER_BUILD_ID } from "../server/build-update.js";
 import type { WsRpcServerLayer } from "../server/ws-rpc.js";
 import { RpcCaller } from "../server/ws-rpc.js";
-import { isRecord } from "../utils.js";
-import { daemonBuildPath, isDaemonRunning } from "./daemon-utils.js";
+import { daemonBuildPath } from "./daemon-utils.js";
 
 type ShutdownTag = "Shutdown" | "RestartWithConfig";
 
@@ -100,7 +98,7 @@ export class DaemonRpcSocketTag extends Context.Service<
 	DaemonRpcSocket
 >()("DaemonRpcSocket") {}
 
-/** Acquires one local Unix listener and its RPC loop in the parent scope. */
+/** Runs the RPC loop on the Keeper link's CLI socket, in the parent scope. */
 export const makeDaemonRpcSocketLayer = <R>(
 	socketPath: string,
 	handlerLayer: Layer.Layer<Layer.Success<typeof WsRpcServerLayer>, never, R>,
@@ -108,49 +106,14 @@ export const makeDaemonRpcSocketLayer = <R>(
 		readonly onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse;
 		readonly onClientCountChange?: (count: number) => void;
 	} = {},
-): Layer.Layer<DaemonRpcSocketTag, unknown, Exclude<R, RpcCaller>> =>
+): Layer.Layer<
+	DaemonRpcSocketTag,
+	unknown,
+	Exclude<R, RpcCaller> | KeeperLink
+> =>
 	Layer.effect(
 		DaemonRpcSocketTag,
 		Effect.gen(function* () {
-			const existing = yield* Effect.tryPromise({
-				try: () => lstat(socketPath),
-				catch: (cause) => cause,
-			}).pipe(
-				Effect.catch((cause) =>
-					isRecord(cause) && cause["code"] === "ENOENT"
-						? Effect.succeed(null)
-						: Effect.fail(cause),
-				),
-			);
-			if (existing !== null) {
-				const listening = yield* Effect.tryPromise({
-					try: () => isDaemonRunning(socketPath),
-					catch: (cause) => cause,
-				});
-				if (listening) {
-					return yield* Effect.fail(
-						new Error(
-							`A Conduit server is already listening at ${socketPath}.`,
-						),
-					);
-				}
-				yield* Effect.try({
-					try: () => {
-						try {
-							const current = lstatSync(socketPath);
-							if (
-								current.dev === existing.dev &&
-								current.ino === existing.ino &&
-								current.ctimeMs === existing.ctimeMs
-							)
-								unlinkSync(socketPath);
-						} catch (cause) {
-							if (!isRecord(cause) || cause["code"] !== "ENOENT") throw cause;
-						}
-					},
-					catch: (cause) => cause,
-				});
-			}
 			// The CLI reads this before any RPC to refuse a mismatched build, so it
 			// lands atomically before the socket listens; the pid covers a crash.
 			const buildPath = daemonBuildPath(socketPath);
@@ -169,17 +132,12 @@ export const makeDaemonRpcSocketLayer = <R>(
 			yield* Effect.addFinalizer(() =>
 				Effect.promise(() => rm(buildPath, { force: true }).catch(() => {})),
 			);
-			const server = yield* NodeSocketServer.make({ path: socketPath });
+			const server = yield* (yield* KeeperLink).cliServer;
 			const clients = new Set<NetSocket>();
 			const drain = Effect.sync(() => {
 				for (const client of clients) client.destroy();
 			});
-			// Closing the acquired net.Server removes its own Unix socket.
 			yield* Effect.addFinalizer(() => drain);
-			yield* Effect.tryPromise({
-				try: () => chmod(socketPath, 0o600),
-				catch: (cause) => cause,
-			});
 			const trackedServer = SocketServer.SocketServer.of({
 				address: server.address,
 				run: (handle) =>

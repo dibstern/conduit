@@ -24,13 +24,9 @@ import {
 } from "../../../daemon/config-persistence.js";
 import {
 	closeHttpServer,
-	closeOnboardingServer,
-	type DaemonLifecycleContext,
-	type HttpServerStartConfig,
-	type OnboardingServerDeps,
-	type OnboardingServerStartConfig,
-	startHttpServer,
-	startOnboardingServer,
+	closeServerHandle,
+	createHttpServer,
+	createOnboardingServer,
 } from "../../../daemon/daemon-lifecycle.js";
 import { makeDaemonRpcSocketLayer } from "../../../daemon/daemon-rpc-server.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
@@ -118,6 +114,7 @@ import {
 	ManagedOpenCodeLifecycleLive,
 	makeInstanceManagerStateLive,
 } from "../Services/instance-manager-service.js";
+import { KeeperLink, selfListen } from "../Services/keeper-link.js";
 import { McpAccessLive } from "../Services/mcp-access.js";
 import {
 	type OpenCodeInstances,
@@ -376,68 +373,100 @@ export const SessionToolsWiringLive: Layer.Layer<
 );
 
 /**
- * HTTP(S) server layer — starts the HTTP (or TLS protocol-detection) server
- * and tears it down gracefully on scope close.
+ * The daemon's HTTP endpoints: the main server (TLS with its plain-HTTP
+ * redirect when certs exist) and, with TLS, the onboarding server on the next
+ * port. The Keeper link puts them on their ports; a port it can't get fails
+ * the start.
  */
-export const HttpServerLive = Layer.effectDiscard(
-	Effect.gen(function* () {
-		const ctx = yield* DaemonLifecycleContextTag;
-		const settings = yield* DaemonSettings;
-		const httpServerRef = yield* HttpServerRefTag;
-		const requestHandler = yield* DaemonHttpRequestHandlerTag;
-		const tls = yield* TlsCertTag;
-		const config = yield* settings.get;
+export const HttpServersLive = (staticDir: string) =>
+	Layer.effectDiscard(
+		Effect.gen(function* () {
+			const ctx = yield* DaemonLifecycleContextTag;
+			const settings = yield* DaemonSettings;
+			const httpServerRef = yield* HttpServerRefTag;
+			const tls = yield* TlsCertTag;
+			const link = yield* KeeperLink;
+			const config = yield* settings.get;
 
-		const startConfig: HttpServerStartConfig = {
-			port: config.port,
-			host: config.host,
-		};
-		if (tls.certs) {
-			startConfig.tls = {
-				key: tls.certs.key,
-				cert: tls.certs.caCertPem
-					? Buffer.concat([
-							tls.certs.cert,
-							Buffer.from("\n"),
-							tls.certs.caCertPem,
-						])
-					: tls.certs.cert,
-			};
-		}
-
-		ctx.router = requestHandler;
-		const actualPort = yield* Effect.tryPromise({
-			try: () => startHttpServer(ctx, startConfig),
-			catch: (cause) =>
-				new DaemonLifecycleLayerError({
-					operation: "startHttpServer",
-					cause,
-				}),
-		}).pipe(
-			Effect.catch((error) =>
-				Effect.sync(() => {
-					ctx.router = null;
-				}).pipe(Effect.andThen(Effect.fail(error))),
-			),
-		);
-		yield* Ref.set(httpServerRef, ctx.upgradeServer ?? ctx.httpServer);
-		yield* Effect.addFinalizer(() =>
-			closeLifecycleServer("closeHttpServer", () => closeHttpServer(ctx)).pipe(
-				Effect.andThen(Ref.set(httpServerRef, null)),
-				Effect.andThen(
-					Effect.sync(() => {
-						ctx.router = null;
-					}),
+			ctx.router = yield* DaemonHttpRequestHandlerTag;
+			const main = createHttpServer(
+				ctx,
+				tls.certs
+					? {
+							key: tls.certs.key,
+							cert: tls.certs.caCertPem
+								? Buffer.concat([
+										tls.certs.cert,
+										Buffer.from("\n"),
+										tls.certs.caCertPem,
+									])
+								: tls.certs.cert,
+						}
+					: undefined,
+			);
+			yield* Ref.set(httpServerRef, ctx.upgradeServer ?? main);
+			yield* Effect.addFinalizer(() =>
+				closeLifecycleServer("closeHttpServer", () =>
+					closeHttpServer(ctx),
+				).pipe(
+					Effect.andThen(Ref.set(httpServerRef, null)),
+					Effect.andThen(
+						Effect.sync(() => {
+							ctx.router = null;
+						}),
+					),
 				),
-			),
-		);
-		yield* settings.update((c) => ({ ...c, port: actualPort }));
-	}),
-);
+			);
+			const onboarding = tls.certs
+				? yield* Effect.tryPromise({
+						try: () =>
+							createOnboardingServer(ctx, {
+								staticDir,
+								caRootPath: tls.caRootPath,
+								caCertDer: tls.caCertDer,
+							}),
+						catch: (cause) =>
+							new DaemonLifecycleLayerError({
+								operation: "createOnboardingServer",
+								cause,
+							}),
+					})
+				: null;
+			if (onboarding) {
+				yield* Effect.addFinalizer(() =>
+					closeLifecycleServer("closeOnboardingServer", () =>
+						closeServerHandle(onboarding).then(() => {
+							ctx.onboardingServer = null;
+						}),
+					),
+				);
+			}
 
-export const makeHttpServerLive = (ctx: DaemonLifecycleContext) =>
-	HttpServerLive.pipe(
-		Layer.provide(Layer.succeed(DaemonLifecycleContextTag, ctx)),
+			const bindings = yield* link.serve({
+				main: { server: main, port: config.port, host: config.host },
+				...(onboarding && {
+					onboarding: {
+						server: onboarding,
+						port: config.port === 0 ? 0 : config.port + 1,
+						host: config.host,
+					},
+				}),
+			});
+			for (const [endpoint, binding] of Object.entries(bindings)) {
+				if ("bindError" in binding)
+					return yield* new DaemonLifecycleLayerError({
+						operation: `listen on the ${endpoint} port`,
+						cause: new Error(binding.bindError),
+					});
+			}
+			ctx.mainPort =
+				bindings.main && "port" in bindings.main ? bindings.main.port : 0;
+			ctx.onboardingPort =
+				bindings.onboarding && "port" in bindings.onboarding
+					? bindings.onboarding.port
+					: null;
+			yield* settings.update((c) => ({ ...c, port: ctx.mainPort }));
+		}),
 	);
 
 /** Local clients use the browser RPC contract and handler layer. */
@@ -472,54 +501,6 @@ export const DaemonRpcServerLive = Layer.effectDiscard(
 		);
 	}),
 );
-
-/**
- * Onboarding server layer — starts an HTTP-only onboarding server when TLS is
- * active and tears it down gracefully on scope close.
- */
-export const OnboardingServerLive = (staticDir: string) =>
-	Layer.effectDiscard(
-		Effect.gen(function* () {
-			const ctx = yield* DaemonLifecycleContextTag;
-			const tls = yield* TlsCertTag;
-			const config = yield* (yield* DaemonSettings).get;
-
-			if (!tls.certs) return;
-
-			const startConfig: OnboardingServerStartConfig = {
-				httpsPort: config.port,
-				listenPort: config.port === 0 ? 0 : config.port + 1,
-				host: config.host,
-			};
-			const effectiveDeps: OnboardingServerDeps = {
-				staticDir,
-				caRootPath: tls.caRootPath,
-				caCertDer: tls.caCertDer,
-			};
-
-			yield* Effect.tryPromise({
-				try: () => startOnboardingServer(ctx, effectiveDeps, startConfig),
-				catch: (cause) =>
-					new DaemonLifecycleLayerError({
-						operation: "startOnboardingServer",
-						cause,
-					}),
-			});
-			yield* Effect.addFinalizer(() =>
-				closeLifecycleServer("closeOnboardingServer", () =>
-					closeOnboardingServer(ctx),
-				),
-			);
-		}),
-	);
-
-export const makeOnboardingServerLive = (
-	ctx: DaemonLifecycleContext,
-	staticDir: string,
-) =>
-	OnboardingServerLive(staticDir).pipe(
-		Layer.provide(Layer.succeed(DaemonLifecycleContextTag, ctx)),
-	);
 
 /**
  * Options for composing the full DaemonLive layer.
@@ -557,6 +538,8 @@ export interface DaemonLiveOptions {
 	persistedConfigNeedsMigration?: boolean;
 	/** Taken first at Takeover, before the store opens. In-process test daemons share no lease. */
 	serverLease?: Layer.Layer<never, unknown>;
+	/** How the daemon reaches its fixed endpoints: fromKeeper under a Keeper; selfListen by default. */
+	keeperLink?: Layer.Layer<KeeperLink>;
 	/** Test seam: an in-process Claude SDK for the provider adapters and every project. */
 	claudeSdk?: ClaudeSdkSeam;
 	/** Test seam: stands in for every OpenCode server the daemon reaches. */
@@ -580,9 +563,14 @@ const claudeProbeQuery = (sdk: ClaudeSdkSeam | undefined) =>
  * any other Takeover service. Types can't see a layer that opens a file, socket or
  * child process itself, so this list admits only in-process state.
  */
-const makeDaemonWarmUpLive = ({ configDir, socketPath }: DaemonLiveOptions) =>
+const makeDaemonWarmUpLive = ({
+	configDir,
+	socketPath,
+	keeperLink,
+}: DaemonLiveOptions) =>
 	Layer.mergeAll(
 		PinoLoggerLive,
+		keeperLink ?? selfListen(socketPath),
 		SessionActivityDaemonLive.pipe(
 			Layer.provideMerge(Layer.merge(DaemonEventBusLive, SessionEventBusLive)),
 		),
@@ -625,7 +613,7 @@ const makeDaemonWarmUpLive = ({ configDir, socketPath }: DaemonLiveOptions) =>
  * layers; without a Keeper the two run back to back.
  */
 export const makeDaemonLive = (options: DaemonLiveOptions) => {
-	const { configDir, socketPath } = options;
+	const { configDir } = options;
 	const launchLogin =
 		options.launchLogin ?? captureClaudeLaunchLogin(process.env);
 	const accountsState = accountsStateFromConfig(
@@ -647,7 +635,18 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		options.persistedConfig ?? defaultDaemonConfig(),
 	).pipe(
 		Layer.provideMerge(configMigration),
-		Layer.provide(options.serverLease ?? Layer.empty),
+		// The lease is taken once the Keeper says to take over; without one, at once.
+		Layer.provide(
+			(options.serverLease ?? Layer.empty).pipe(
+				Layer.provide(
+					Layer.effectDiscard(
+						Effect.gen(function* () {
+							yield* (yield* KeeperLink).takeOver;
+						}),
+					),
+				),
+			),
+		),
 	);
 
 	// Tier 0: Foundation (no inter-dependencies)
@@ -1059,14 +1058,12 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const httpRequestHandler = makeDaemonHttpRouterLive(options.staticDir);
 	// The listening server is the server layer's, as t3code's HTTP layer owns
 	// its server (apps/server/src/server.ts:305-320).
-	const http = HttpServerLive.pipe(Layer.provideMerge(httpRequestHandler));
-
-	const tailscale = TailscaleServeLive.pipe(
+	const http = HttpServersLive(options.staticDir).pipe(
+		Layer.provideMerge(httpRequestHandler),
+	);
+	const servers = TailscaleServeLive.pipe(
 		Layer.provideMerge(http),
 		Layer.provideMerge(withLaunchRecovery),
-	);
-	const servers = OnboardingServerLive(options.staticDir).pipe(
-		Layer.provideMerge(tailscale),
 	);
 
 	const withDaemonWiring = Layer.mergeAll(

@@ -639,7 +639,8 @@ fsPromises.rename = async (source, destination) => {
   return rename(source, destination);
 };
 syncBuiltinESMExports();
-process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// The fixture loads in the Keeper too, which ignores SIGINT; mark only the daemon's.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1") process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
 const create = ClaudeDriver.create;
 const waitForGate = (gate, workspaceRoot) => Effect.promise(async () => {
   if (existsSync(gate)) {
@@ -1431,6 +1432,8 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 					LOG_LEVEL: this.logLevel ?? this.claudeReplay?.logLevel ?? "error",
 				}),
 				stdio: ["ignore", "pipe", "pipe", "ipc"],
+				// The Keeper's own process group, which a terminal's Ctrl-C reaches.
+				detached: this.foregroundCli,
 			},
 		);
 		this.child = child;
@@ -2133,9 +2136,20 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		// the server open until the harness deadline kills it before runner cleanup.
 		if (signal !== "SIGKILL")
 			for (const browser of this.browsers) await browser.close();
-		child.kill(signal);
+		// Under the Keeper, Ctrl-C and a crash reach its whole process group;
+		// SIGTERM, as a service manager sends it, reaches the Keeper alone.
+		const signalServer = (sent: NodeJS.Signals) => {
+			if (!this.foregroundCli || sent === "SIGTERM" || child.pid === undefined)
+				return child.kill(sent);
+			try {
+				return process.kill(-child.pid, sent);
+			} catch {
+				return false;
+			}
+		};
+		signalServer(signal);
 		// Bound server disposal even if an independent runner is unresponsive.
-		const force = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+		const force = setTimeout(() => signalServer("SIGKILL"), timeoutMs);
 		try {
 			await this.exit;
 		} finally {

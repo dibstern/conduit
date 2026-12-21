@@ -418,7 +418,8 @@ describe("foreground conduit serve", () => {
 			);
 			const replacement = harness.generations.at(-1);
 			if (!replacement) throw new Error("Missing replacement generation");
-			process.kill(replacement.pid, "SIGINT");
+			// Ctrl-C reaches the Keeper's whole process group.
+			process.kill(-replacement.pid, "SIGINT");
 			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true));
 			const response = await sendRpcRequest(
 				join(harness.configDir, "relay.sock"),
@@ -1499,17 +1500,17 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		const server = harness.generations[0];
 		if (!server) throw new Error("Server generation missing");
 		pids.add(server.pid);
-		const socketPath = join(harness.configDir, "relay.sock");
+		const interruptMarker = join(harness.root, "sigint-observed");
 		const shutdown = harness.signal("SIGINT");
 		try {
-			// Socket removal proves that graceful disposal has begun.
-			await vi.waitFor(() => expect(existsSync(socketPath)).toBe(false), {
+			// The daemon's SIGINT handlers ran, so graceful disposal has begun.
+			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true), {
 				interval: 10,
 				timeout: 2000,
 			});
 			expect(alive(server.pid)).toBe(true);
 			const secondAt = performance.now();
-			process.kill(server.pid, "SIGINT");
+			process.kill(-server.pid, "SIGINT");
 			await shutdown;
 			const elapsedMs = performance.now() - secondAt;
 			expect(server.exitCode).toBe(0);

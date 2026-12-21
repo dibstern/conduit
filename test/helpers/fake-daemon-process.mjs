@@ -41,6 +41,12 @@ process.on("message", (message, socket) => {
 		process.send({
 			mark: record("listening", { endpoints: message.endpoints }),
 		});
+		// Like the real daemon, a port it could not get fails its start.
+		const failed = Object.values(message.endpoints).find((b) => b.bindError);
+		if (failed) {
+			process.stderr.write(`Server failed: ${failed.bindError}\n`);
+			process.exit(1);
+		}
 	} else if (message?.keeper === "connection") {
 		// A probe may hang up before its answer is written.
 		socket.on("error", () => socket.destroy());
