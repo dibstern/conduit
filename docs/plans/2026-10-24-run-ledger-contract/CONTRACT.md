@@ -3019,7 +3019,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - `snapshotEntry` is the 1-based count of changes to what the task view reads (D45): `tasks_snapshot`
   evidence, `process_started` settlements, and the decision that raises the current process's
   latest `querySeq` (a query replacement, after which tasks are unknown), excluding older labels.
-  Any of them that leaves a pending confirm open refreshes `snapshotEntry` only (D3), so a
+  A `tasks_snapshot` equal to the list its label already holds changes nothing, so it counts
+  nothing and decides no event (conduit-test-hyx7k.2). Any of them that leaves a pending confirm open refreshes `snapshotEntry` only (D3), so a
   confirm copied before it is stale. Callers copy it from `pendingConfirm`, never compute it.
 - With an active Run, `end` stops the Run (5.1), through a Stop commit (L6), then issues
   `end_session` once the Run is Ended or U2's deadline step has retired its owner runs (L6); with

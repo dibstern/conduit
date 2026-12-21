@@ -778,6 +778,9 @@ export class ClaudeEventTranslator {
 	// The SDK's last live set. firstSeenAt: the runner outlives server
 	// restarts, and the SDK provides no start time.
 	private backgroundTasks: readonly LiveBackgroundTask[] = [];
+	// The set last published, as JSON; undefined until the SDK's first list. A translator
+	// lives for one query.
+	private publishedTasks: string | undefined;
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
 	// reads re-count the whole prompt per tool round), so it wildly overstates
@@ -1264,6 +1267,41 @@ export class ClaudeEventTranslator {
 		});
 	}
 
+	/**
+	 * Ownership learns a listed task's detail, Child Session and parent after the SDK lists it,
+	 * so the runner calls this after ownership decisions. It publishes only a set the SDK has
+	 * listed whose facts changed since (conduit-test-hyx7k.2).
+	 */
+	publishTaskFacts(
+		ctx: ClaudeSessionContext,
+	): Effect.Effect<void, EventSinkError> {
+		const published = this.publishedTasks;
+		return published === undefined
+			? Effect.void
+			: this.publishBackgroundTasks(ctx, published);
+	}
+
+	/** The live set with what ownership knows of each task now, unless that is `unchanged`. */
+	private publishBackgroundTasks(
+		ctx: ClaudeSessionContext,
+		unchanged?: string,
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const tasks = this.backgroundTasks.map((task) =>
+				publishedBackgroundTask(ctx, task),
+			);
+			const json = JSON.stringify(tasks);
+			if (json === unchanged) return;
+			this.publishedTasks = json;
+			const published = this.deps.onBackgroundTask?.({
+				sessionId: ctx.sessionId,
+				kind: "snapshot",
+				tasks,
+			});
+			if (published) yield* published;
+		});
+	}
+
 	private translateInit(
 		ctx: ClaudeSessionContext,
 		message: SDKSystemLike & { subtype: "init" },
@@ -1351,24 +1389,6 @@ export class ClaudeEventTranslator {
 				),
 			);
 		});
-	}
-
-	/**
-	 * Publishes the live set with what ownership knows of each task: its Child
-	 * Session and the task that started it. The SDK often lists a task before
-	 * its task_started, so this runs again once each task is known.
-	 */
-	publishBackgroundTasks(
-		ctx: ClaudeSessionContext,
-	): Effect.Effect<void, EventSinkError> {
-		const transition = this.deps.onBackgroundTask?.({
-			sessionId: ctx.sessionId,
-			kind: "snapshot",
-			tasks: this.backgroundTasks.map((task) =>
-				publishedBackgroundTask(ctx, task),
-			),
-		});
-		return transition ?? Effect.void;
 	}
 
 	private translateTaskStarted(

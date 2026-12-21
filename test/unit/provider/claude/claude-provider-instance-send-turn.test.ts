@@ -1092,6 +1092,110 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 		}
 	});
 
+	// conduit-test-hyx7k.2: the SDK can list a task before task_started ties it to its Task call.
+	// With no later list change, the facts that arrive after the listing must still be published.
+	it("publishes a listed task's Child Session and detail that arrive after its listing", async () => {
+		const parentSessionId = "parent-late-task-facts";
+		const parentClaudeSessionId = "sdk-parent-late-task-facts";
+		const sdkSubagentId = "task-late-facts";
+		const taskToolUseId = "task-tool-late-facts";
+		const gen = (async function* () {
+			yield {
+				type: "stream_event",
+				event: {
+					type: "content_block_start",
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: taskToolUseId,
+						name: "Task",
+						input: { description: "Audit auth", subagent_type: "explore" },
+						caller: { type: "direct" },
+					},
+				},
+				parent_tool_use_id: null,
+				uuid: "00000000-0000-0000-0000-000000000640",
+				session_id: parentClaudeSessionId,
+			} satisfies SDKPartialAssistantMessage;
+			yield {
+				type: "system",
+				subtype: "background_tasks_changed",
+				tasks: [
+					{
+						task_id: sdkSubagentId,
+						task_type: "local_agent",
+						description: "Audit auth",
+					},
+				],
+				session_id: parentClaudeSessionId,
+				uuid: "00000000-0000-0000-0000-000000000641",
+			} as unknown as SDKMessage;
+			yield {
+				type: "stream_event",
+				event: { type: "content_block_stop", index: 0 },
+				parent_tool_use_id: null,
+				uuid: "00000000-0000-0000-0000-000000000642",
+				session_id: parentClaudeSessionId,
+			} as SDKMessage;
+			yield {
+				type: "system",
+				subtype: "task_started",
+				task_id: sdkSubagentId,
+				tool_use_id: taskToolUseId,
+				session_id: parentClaudeSessionId,
+				uuid: "00000000-0000-0000-0000-000000000643",
+				description: "Audit auth",
+				task_type: "local_agent",
+			} as unknown as SDKMessage;
+			yield makeSuccessResult({
+				session_id: parentClaudeSessionId,
+				uuid: "00000000-0000-0000-0000-000000000644" as `${string}-${string}-${string}-${string}-${string}`,
+			}) as SDKMessage;
+		})();
+		queryFactorySpy = vi.fn(() => createQueryFromGenerator(gen));
+		const instance = makeTestClaudeProviderInstance({
+			queryFactory: queryFactorySpy,
+			subagentSdk: {
+				listSubagents: vi.fn(async () => [sdkSubagentId]),
+				getSubagentMessages: vi.fn(async () => []),
+			},
+		});
+		const sink = createMockEventSink();
+		try {
+			await Effect.runPromise(
+				instance.sendTurnEffect(
+					makeBaseSendTurnInput({
+						sessionId: parentSessionId,
+						workspaceRoot: workspace,
+						eventSink: sink,
+					}),
+				),
+			);
+			expect(
+				vi
+					.mocked(sink.push)
+					.mock.calls.flatMap(([event]) =>
+						event.type === "evidence.tasks_snapshot" ? [event.data] : [],
+					),
+			).toContainEqual({
+				label: "",
+				tasks: [
+					expect.objectContaining({
+						key: { taskId: sdkSubagentId },
+						detail: "explore",
+						childSessionId: claudeSubagentSessionId({
+							parentConduitSessionId: parentSessionId,
+							parentClaudeSessionId,
+							sdkSubagentId,
+						}),
+					}),
+				],
+			});
+		} finally {
+			await Effect.runPromise(instance.shutdownEffect());
+		}
+	});
+
 	it("final-reads the child and stops polling when the SDK stream ends without a result", async () => {
 		const parentClaudeSessionId = "sdk-parent-no-result";
 		const sdkSubagentId = "task-no-result";
@@ -1364,15 +1468,17 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 						.mock.calls.some(([event]) => event.type === "turn.interrupted"),
 				).toBe(true);
 			}
-			// The ended query's tasks can never report again: its list empties.
-			expect(
-				vi
-					.mocked(sink.push)
-					.mock.calls.flatMap(([event]) =>
-						event.type === "evidence.tasks_snapshot" ? [event.data] : [],
-					)
-					.at(-1),
-			).toEqual({ label: "", tasks: [] });
+			// The ended query's tasks can never report again: its list empties, once. Gap: a
+			// stream end that fails the turn reports no list to the turn's sink. It never did; the
+			// routed messages' republish hid that until conduit-test-hyx7k.2 deleted it.
+			if (ending !== "stream-end")
+				expect(
+					vi
+						.mocked(sink.push)
+						.mock.calls.flatMap(([event]) =>
+							event.type === "evidence.tasks_snapshot" ? [event.data] : [],
+						),
+				).toEqual([{ label: "", tasks: [] }]);
 			await clock.runPromise(TestClock.adjust("99 millis"));
 			expect(runner?.hasPendingSubagentFinalizers?.(ctx.sessionId)).toBe(true);
 			expect(finalized).not.toHaveBeenCalled();

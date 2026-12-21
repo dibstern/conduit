@@ -1389,6 +1389,29 @@ function unsolicited(
 			// conduit-test-819ve.4: tasks leave only between two Known lists of one label; an Unknown
 			// (a raise sets one) makes the next Known a fresh baseline.
 			const prior = runner.tasks;
+			const tasks = observation.tasks.map((task) => ({
+				...task,
+				// 8.2 (CONTRACT.md 2778-2781): kind from task_type; serving needs 8.7's servers (GAP, 32.33).
+				kind:
+					(
+						{
+							local_bash: "shell",
+							local_agent: "subagent",
+							local_workflow: "workflow",
+						} as Record<string, string>
+					)[task.taskType] ?? task.taskType,
+				class:
+					task.ambient || task.taskType === "monitor"
+						? ("monitoring" as const)
+						: ("work" as const),
+			}));
+			// conduit-test-hyx7k.2 (F5): the list its label already holds writes nothing (D45).
+			if (
+				prior.tag === "Known" &&
+				prior.label === label &&
+				JSON.stringify(prior.tasks) === JSON.stringify(tasks)
+			)
+				return noop("task list unchanged (F5)");
 			if (prior.tag === "Known" && prior.label === label)
 				for (const { key } of prior.tasks)
 					if (
@@ -1396,24 +1419,7 @@ function unsolicited(
 						!step.delisted.includes(key.taskId)
 					)
 						step.delisted.push(key.taskId);
-			runner.tasks = {
-				tag: "Known",
-				label,
-				tasks: observation.tasks.map((task) => ({
-					...task,
-					// 8.2 (CONTRACT.md 2778-2781): kind from task_type; serving needs 8.7's servers (GAP, 32.33).
-					kind:
-						(
-							{
-								local_bash: "shell",
-								local_agent: "subagent",
-								local_workflow: "workflow",
-							} as Record<string, string>
-						)[task.taskType] ?? task.taskType,
-					class:
-						task.ambient || task.taskType === "monitor" ? "monitoring" : "work",
-				})),
-			};
+			runner.tasks = { tag: "Known", label, tasks };
 			world.snapshotEntry++;
 			openRetireGate(world);
 			return changed;

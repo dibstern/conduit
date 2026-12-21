@@ -1216,7 +1216,7 @@
 			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 199
 		},
 		"src/lib/provider/claude/claude-runner-payload.ts": {
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 120,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 108,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 31,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 95,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,

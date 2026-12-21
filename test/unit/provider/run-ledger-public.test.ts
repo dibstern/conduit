@@ -17,6 +17,10 @@ import type {
 } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 
 const token = "host-1" as SendToken;
+type SnapshotTask = Extract<
+	Observation,
+	{ kind: "tasks_snapshot" }
+>["tasks"][number];
 
 describe("Run Ledger public model", () => {
 	it.each<ProviderKind>([
@@ -117,6 +121,77 @@ describe("Run Ledger public model", () => {
 		}
 		expect(newId).not.toHaveBeenCalled();
 		expect([].reduce(evolve, state)).toBe(state);
+	});
+
+	// conduit-test-hyx7k.2 (F5): an unchanged list repeated on every routed message wrote a
+	// decision each time, 273k in one session. Repeating a list writes nothing.
+	it("writes nothing for a task list the ledger already holds, and one decision for a change", () => {
+		const ctx: DecideContext = {
+			now: 100,
+			sequence: 1,
+			newId: () => "unused",
+			policy: { settleMs: 7_000, probeMs: 10, nativeCommandMs: 30 },
+		};
+		const listed = (label: string, tasks: readonly SnapshotTask[]) =>
+			({
+				verb: "observe",
+				observation: {
+					tag: "Unsolicited",
+					label,
+					eventId: "snapshot",
+					kind: "tasks_snapshot",
+					tasks,
+				},
+			}) as const;
+		const shell = {
+			key: { taskId: "shell-1" },
+			taskType: "local_bash",
+			description: "sleep 40",
+			ambient: false,
+		};
+		const agent = {
+			key: { taskId: "agent-1" },
+			taskType: "local_agent",
+			subagentType: "general-purpose",
+			description: "Explore",
+			ambient: false,
+		};
+		const state = [
+			{
+				verb: "settle",
+				settlement: {
+					kind: "process_started",
+					label: "host:7",
+					reattached: false,
+				},
+			} as const,
+			listed("host:7", [shell, agent]),
+		].reduce(
+			(prior, command) => {
+				const decision = decide(prior, command, ctx);
+				assert(decision.tag === "Accepted");
+				return decision.events.reduce(evolve, prior);
+			},
+			initialSessionLedgerState("session", "claude"),
+		);
+		const events = (command: LedgerCommand) => {
+			const decision = decide(state, command, ctx);
+			assert(decision.tag === "Accepted");
+			return decision.events;
+		};
+		expect(events(listed("host:7", [shell, agent]))).toEqual([]);
+		for (const tasks of [
+			[shell],
+			[shell, agent, { ...shell, key: { taskId: "shell-2" } }],
+			[shell, { ...agent, description: "Explore again" }],
+			[shell, { ...agent, subagentType: "Plan" }],
+			[shell, { ...agent, ambient: true }],
+			[{ ...shell, taskType: "monitor" }, agent],
+			[{ ...shell, key: { taskId: "shell-1", runId: "run-2" } }, agent],
+		])
+			expect(events(listed("host:7", tasks))).toHaveLength(1);
+		// A newer query's first list is news though it repeats the last one.
+		expect(events(listed("host:8", [shell, agent]))).toHaveLength(1);
 	});
 
 	it("types the observation, effect and policy seams", () => {

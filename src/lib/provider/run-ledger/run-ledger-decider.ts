@@ -2114,6 +2114,33 @@ function dispatched(
 	return changed;
 }
 
+/**
+ * 8.3: a snapshot replaces its label's set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
+ * serving is derived from linked servers at view time (taskView). conduit-test-hyx7k.2 (F5): the
+ * list its label already holds changes nothing the task view reads (D45), so it writes nothing.
+ */
+function replaceTasks(
+	book: Book,
+	step: Step,
+	runner: { tasks: TaskState },
+	label: Label,
+	listed: Extract<Evidence, { readonly kind: "tasks_snapshot" }>["tasks"],
+	unchanged: (diagnostic: string) => Outcome,
+): Outcome {
+	const tasks = listed.map(ledgerTask);
+	if (
+		runner.tasks.tag === "Known" &&
+		runner.tasks.label === label &&
+		JSON.stringify(runner.tasks.tasks) === JSON.stringify(tasks)
+	)
+		return unchanged("task list unchanged (F5)");
+	step.delisted.push(...delisted(runner.tasks, label, listed));
+	runner.tasks = { tag: "Known", label, tasks };
+	book.snapshotEntry++;
+	openRetireGate(book);
+	return changed;
+}
+
 /** 3.4, 3.10, 8.3: evidence no send produced, under the label it names. */
 function unsolicited(
 	book: Book,
@@ -2170,17 +2197,14 @@ function unsolicited(
 			// runner.retired narrows; older already includes it.
 			if (runner.retired || older)
 				return unchanged("older-label snapshot (L1.4)");
-			step.delisted.push(...delisted(runner.tasks, label, observation.tasks));
-			// 8.3: a snapshot replaces the set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
-			// serving is derived from linked servers at view time (taskView).
-			runner.tasks = {
-				tag: "Known",
+			return replaceTasks(
+				book,
+				step,
+				runner,
 				label,
-				tasks: observation.tasks.map(ledgerTask),
-			};
-			book.snapshotEntry++;
-			openRetireGate(book);
-			return changed;
+				observation.tasks,
+				unchanged,
+			);
 		case "task_event":
 			// 8.3: a notification names the waking task.
 			if (observation.event === "notification")

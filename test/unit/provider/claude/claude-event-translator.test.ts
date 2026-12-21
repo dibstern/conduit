@@ -3078,7 +3078,6 @@ describe("ClaudeEventTranslator", () => {
 					yield* TestClock.setTime(500);
 					if (snapshotFirst) yield* instance.translate(context, start());
 					else yield* instance.translate(context, snapshot());
-					yield* instance.publishBackgroundTasks(context);
 				}).pipe(
 					Effect.provide(Layer.mergeAll(TestConsole.layer, TestClock.layer()), {
 						local: true,
@@ -3133,7 +3132,7 @@ describe("ClaudeEventTranslator", () => {
 			expect(tasksOf(context.sessionId)).toMatchObject([{ detail: command }]);
 		});
 
-		it("fills late streamed input and retains it after completion without an assistant snapshot", async () => {
+		it("fills late streamed input at the next list and retains it after completion without an assistant snapshot", async () => {
 			const { tasksOf, instance, context } = setup();
 			await runTranslate(instance, context, start());
 			await runTranslate(instance, context, snapshot());
@@ -3167,7 +3166,7 @@ describe("ClaudeEventTranslator", () => {
 				context,
 				makeStreamEvent({ type: "content_block_stop", index: 0 }),
 			);
-			await Effect.runPromise(instance.publishBackgroundTasks(context));
+			await runTranslate(instance, context, snapshot());
 			expect(tasksOf(context.sessionId)).toMatchObject([{ detail: command }]);
 			context.inFlightTools.clear();
 			await runTranslate(instance, context, snapshot());

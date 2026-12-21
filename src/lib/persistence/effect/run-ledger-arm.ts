@@ -30,6 +30,7 @@ import {
 } from "../../provider/run-ledger/run-ledger-decider.js";
 import type {
 	DecideContext,
+	Decision,
 	LedgerCommand,
 	LedgerView,
 	ProviderKind,
@@ -1166,6 +1167,23 @@ const endThinking = (runs: readonly string[], ctx: ProjectionContext) =>
 		);
 	});
 
+/**
+ * 8.1: a fact that moves no entry hands the view over on its session's first touch in this
+ * process. conduit-test-hyx7k.2 (F5): a repeat of the live list moves none either, yet its display
+ * (detail, Child Session, parent task) can be newer than the one last handed over.
+ */
+const handsOverUnmoved = (
+	event: StoredEvent,
+	decision: Decision<unknown>,
+	view: LedgerView,
+	handedOver: ReadonlySet<string>,
+) =>
+	!handedOver.has(event.sessionId) ||
+	(decision.tag === "Accepted" &&
+		event.type === "evidence.tasks_snapshot" &&
+		view.tasks.tag === "live" &&
+		view.tasks.label === event.data.label);
+
 /** A function declaration: projectors-effect imports it while this module imports that one. */
 export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 	readonly handles: typeof HANDLES;
@@ -1266,8 +1284,8 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						{ events: [], alarmAt: ledger.row?.alarmAt ?? undefined },
 						{ event: event.sequence },
 					);
-					if (!handedOver.has(event.sessionId)) {
-						const view = viewLedger(ledger.state);
+					const view = viewLedger(ledger.state);
+					if (handsOverUnmoved(event, decision, view, handedOver))
 						handOver(
 							event.sessionId,
 							view,
@@ -1277,7 +1295,6 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 								event.sequence,
 							),
 						);
-					}
 					return untouched;
 				}
 				const before = viewLedger(ledger.state);

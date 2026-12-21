@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { it as effectIt } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it, vi } from "vitest";
 import { accountsStateFromInstances } from "../../../../src/lib/account-directory.js";
 import { AccountUnroutable } from "../../../../src/lib/contracts/limit-recovery.js";
+import { decodeClaudeSDKMessage } from "../../../../src/lib/contracts/providers/claude-agent-sdk.js";
+import type { CanonicalEvent } from "../../../../src/lib/contracts/stored-event.js";
 import { getConfigDir } from "../../../../src/lib/daemon/config-persistence.js";
 import {
 	type ClaudeProviderInstanceDeps,
@@ -547,6 +552,97 @@ describe("in-process Claude session runner", () => {
 					expect(taskLists().at(-1)).toEqual({ label: "", tasks: [] });
 					expect(ensureClaudeSubagentSession).not.toHaveBeenCalled();
 				}),
+			),
+		);
+	});
+
+	// conduit-test-hyx7k.2 (F5): with subagents running, every routed message republished the
+	// unchanged list, and each copy was stored. Only a changed list publishes now.
+	it("publishes the task list only when it changes while subagents run", async () => {
+		const trace = readFileSync(
+			join(
+				import.meta.dirname,
+				"../../../fixtures/claude-sdk-traces/concurrent-background-work-turn.jsonl",
+			),
+			"utf8",
+		)
+			.trim()
+			.split("\n")
+			.map((line) => decodeClaudeSDKMessage(JSON.parse(line)) as SDKMessage);
+		const outputs: SessionOutput[] = [];
+		let completed = 0;
+		await Effect.runPromise(
+			Effect.scoped(
+				Effect.gen(function* () {
+					// The query's end clears its tasks after the trace's fourth result.
+					const queryEnded = yield* Deferred.make<void>();
+					const runner = yield* makeClaudeSessionRunner(
+						{
+							daemonConfigDir: getConfigDir(),
+							queryFactory: () => createMockQuery(trace),
+							capabilitiesService,
+							subagentSdk: {
+								listSubagents: async () => [],
+								getSubagentMessages: async () => [],
+							},
+						},
+						(output) =>
+							Effect.gen(function* () {
+								outputs.push(roundTrip(output));
+								if (output.type === "event") {
+									if (output.event.type === "turn.completed") completed++;
+									if (
+										completed === 4 &&
+										output.event.type === "evidence.tasks_snapshot"
+									)
+										yield* Deferred.succeed(queryEnded, undefined);
+								}
+								return output.type === "read-subagent-transcript"
+									? { subagentTranscript: { messages: [], parts: [] } }
+									: {};
+							}),
+					);
+					const admission = yield* makeRunnerAdmission(runner, "claude");
+					yield* admitRunnerCommand(
+						admission,
+						runner,
+						roundTrip(send("turn-1")),
+					);
+					yield* Deferred.await(queryEnded);
+				}),
+			),
+		);
+		const published = outputs.flatMap((output) =>
+			output.type === "event" && output.event.type === "evidence.tasks_snapshot"
+				? [
+						output.event
+							.data as CanonicalEvent<"evidence.tasks_snapshot">["data"],
+					]
+				: [],
+		);
+		// The query's end clears its tasks (CONTRACT.md 2825-2826).
+		expect(published.at(-1)).toEqual({ label: "", tasks: [] });
+		const listed = published.slice(0, -1);
+		// Ownership's later facts (detail, Child Session, parent) publish only when they change
+		// the set, so no publish repeats the one before it.
+		expect(
+			listed.filter(
+				(data, i) => i > 0 && isDeepStrictEqual(data, listed[i - 1]),
+			),
+		).toEqual([]);
+		// Every SDK list is forwarded in order (no two in this trace list the same tasks).
+		expect(
+			listed
+				.map(({ tasks }) => tasks.map(({ key }) => key.taskId))
+				.filter(
+					(ids, i, all) => i === 0 || !isDeepStrictEqual(ids, all[i - 1]),
+				),
+		).toEqual(
+			trace.flatMap((message) =>
+				message.type === "system" &&
+				message.subtype === "background_tasks_changed"
+					? [message.tasks.map((task) => task.task_id)]
+					: [],
 			),
 		);
 	});

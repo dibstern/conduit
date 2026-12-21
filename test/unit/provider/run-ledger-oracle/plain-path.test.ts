@@ -3560,7 +3560,9 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 				expect(endSessions(d)).toHaveLength(1);
 				expect(d.view().pendingConfirm).toBeUndefined();
 				// Used once, so it is then an entry no confirm holds: a later close carrying it asks
-				// again (failure modes 2 and 3).
+				// again once the list changes (failure modes 2 and 3). A repeat list moves no entry
+				// (conduit-test-hyx7k.2), so the change is real.
+				snapshot(d, [{ ...shell, description: "build --watch" }]);
 				close("end-again", asked);
 				expect(endSessions(d)).toHaveLength(1);
 				expect(d.view().pendingConfirm?.step).toBe("end_session");

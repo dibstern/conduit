@@ -44,6 +44,8 @@
 //     lands on a row already ended;
 // 29. a final outcome cannot end a row already retryable at that transmission (refusal, Stop);
 // 30. an ended row keeps its images, or a retryable one loses them.
+// Task lists (8.3, conduit-test-hyx7k.2). How they could fail:
+// 31. a repeated list writes an entry, or its newer display never reaches the reader.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,6 +70,7 @@ import {
 	ENDED_ROW_COLUMNS,
 	type EndedOutboxRow,
 	endedRowOutcome,
+	ledgerTasksWakes,
 	makeRunLedgerArm,
 } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
 import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
@@ -1475,6 +1478,62 @@ describe("Run Ledger arm", () => {
 							alarm_at: null,
 						},
 					]);
+				}),
+			),
+	);
+
+	it.effect(
+		"writes no entry for a repeated task list, yet hands its newer display over (31)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					const handed: unknown[] = [];
+					ledgerTasksWakes.set(
+						yield* SqlClient.SqlClient,
+						new Set([
+							(_session, _tasks, snapshot) => void handed.push(snapshot),
+						]),
+					);
+					const listed = (createdAt: number, detail?: string) =>
+						canonicalEvent(
+							"evidence.tasks_snapshot",
+							"s1",
+							{
+								label: "rn:1",
+								tasks: [
+									{
+										key: { taskId: "shell-1" },
+										taskType: "local_bash",
+										description: "Watch tests",
+										ambient: false,
+										...(detail ? { detail } : {}),
+									},
+								],
+							},
+							at(createdAt, {}, "claude"),
+						);
+					yield* commit([
+						makeSessionCreatedEvent("s1", {
+							provider: "claude",
+							createdAt: 1000,
+						}),
+						canonicalEvent(
+							"evidence.process_started",
+							"s1",
+							{ runnerId: "rn", label: "rn:1", reattached: false },
+							at(1001, {}, "claude"),
+						),
+						listed(1002),
+					]);
+					const { entries } = yield* ledgerRows;
+					// The list again, now with the command its task_started brought.
+					yield* commit([listed(1003, "pnpm test --watch")]);
+					expect((yield* ledgerRows).entries).toEqual(entries);
+					expect(handed.at(-1)).toEqual({
+						tasks: [expect.objectContaining({ detail: "pnpm test --watch" })],
+						at: 1003,
+					});
 				}),
 			),
 	);
