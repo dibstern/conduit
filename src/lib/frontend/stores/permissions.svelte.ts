@@ -8,17 +8,13 @@ import {
 	reduce,
 	type SubscriptionState,
 } from "../transport/subscription-state.js";
-import type {
-	AskUserQuestion,
-	PermissionRequest,
-	QuestionRequest,
-} from "../types.js";
+import type { PermissionRequest, QuestionRequest } from "../types.js";
 import { sessionState } from "./session.svelte.js";
 
 // Every pending entry is a request reported by the approvals subscription
 // (ni8.9), its only writer. The client half is the answers this page sent
-// (sendAnswer). Which option the user has highlighted lives in the card
-// component until it is submitted.
+// (sendAnswer). The answer in progress lives in the answering store
+// (answering.svelte.ts) until it is submitted.
 
 export const permissionsState = $state({
 	pendingPermissions: [] as (PermissionRequest & { id: string })[],
@@ -255,47 +251,6 @@ export function getRemotePermissions(
 			!descendants.has(p.sessionId) &&
 			p.sessionId !== "",
 	);
-}
-
-/** Build the answer payload for a question response.
- *  Keys are numeric string indices ("0", "1", ...) — NOT the question text.
- */
-export function buildAnswerPayload(
-	selections: Map<number, string>,
-	questions: AskUserQuestion[],
-): Record<string, string> {
-	const answers: Record<string, string> = {};
-	for (const [idx, value] of selections) {
-		if (idx < questions.length) {
-			answers[String(idx)] = value;
-		}
-	}
-	return answers;
-}
-
-/** Check if all questions can be auto-submitted (single option each). */
-export function shouldAutoSubmit(questions: AskUserQuestion[]): boolean {
-	return questions.every(
-		(q) => q.options.length === 1 && !q.multiSelect && !q.custom,
-	);
-}
-
-/** Check if all required questions have been answered. */
-export function isValidSubmission(
-	selections: Map<number, string>,
-	questions: AskUserQuestion[],
-): boolean {
-	for (let i = 0; i < questions.length; i++) {
-		if (!selections.has(i)) return false;
-	}
-	return true;
-}
-
-/** Format a question header for display. */
-export function formatQuestionHeader(header: string): string {
-	// Capitalize first letter
-	if (!header) return "";
-	return header.charAt(0).toUpperCase() + header.slice(1);
 }
 
 /** Clear all pending items (e.g. on disconnect).

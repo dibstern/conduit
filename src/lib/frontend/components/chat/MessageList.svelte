@@ -29,6 +29,7 @@
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
 	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
+	import { dockedRequests } from "../../stores/answering.svelte.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
 	import {
 		noteScrollGesture,
@@ -418,20 +419,11 @@
 		return ids;
 	});
 	// Pending questions outlive session switches so family replays survive;
-	// only the viewed family's belong in this transcript. An optimistic switch
-	// renders before its family arrives, so a family without the current
-	// session is someone else's.
-	const familyIds = $derived.by(() => {
-		// A secondary pane owns only its child's orphan cards, not the family's.
-		if (!primary) return new Set([viewedSessionId]);
-		const currentId = viewedSessionId;
-		const ids = new Set(sessionState.familySessions.map((session) => session.id));
-		return currentId && ids.has(currentId) ? ids : new Set([currentId]);
-	});
+	// only the viewed family's belong in this transcript, and a secondary pane
+	// owns only its child's orphan cards, not the family's.
 	const orphanQuestions = $derived(
-		permissionsState.pendingQuestions.filter(
+		dockedRequests(viewedSessionId, primary ? "family" : "session").filter(
 			(question) =>
-				familyIds.has(question.sessionId) &&
 				!transcriptToolIds.has(question.toolId) &&
 				(!question.toolUseId || !transcriptToolIds.has(question.toolUseId)),
 		),

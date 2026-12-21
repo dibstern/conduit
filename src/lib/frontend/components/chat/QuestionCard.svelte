@@ -9,18 +9,17 @@
 	import Checkbox from "../ui/Checkbox.svelte";
 	import Radio from "../ui/Radio.svelte";
 	import TextInput from "../ui/TextInput.svelte";
-	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { failureLine, isPromptSettled, toastFailure } from "../../transport/rpc-errors.js";
+	import { answerFor, answerKey } from "../../stores/permissions.svelte.js";
 	import {
-		answerFor,
-		answerKey,
-		buildAnswerPayload,
-		formatQuestionHeader,
-		isValidSubmission,
-		sendAnswer,
-	} from "../../stores/permissions.svelte.js";
+		answerState,
+		chooseOption,
+		declineQuestion,
+		questionHeader,
+		submitAnswers,
+		writeText,
+	} from "../../stores/answering.svelte.js";
 
 	let { request, inline = false, synthetic = false }: {
 		request: QuestionRequest;
@@ -35,111 +34,19 @@
 
 	const answer = $derived(answerFor(answerKey(request)));
 	const resolved = $derived(answer?.answer === "submitted" && !answer.sent ? "submitting" : answer?.answer);
+	const progress = $derived(answerState(request));
 
 	/** Error message from the server when answer delivery fails. */
 	let errorMessage = $state<string | null>(null);
 
-	// Selection state: question index -> selected value(s)
-	let selections = $state(new Map<number, string>());
-
-	// Custom text input values per question index
-	let customTexts = $state(new Map<number, string>());
-
-	// For multi-select: track checked options per question
-	let multiChecked = $state(new Map<number, Set<string>>());
-
-	// For single-select: track which option is selected per question
-	let singleSelected = $state(new Map<number, string>());
-
-	const canSubmit = $derived(isValidSubmission(selections, request.questions));
 	const isAsync = $derived(request.delivery === "async");
 	const canSkip = $derived(
 		getDriverTraits(request.providerId)?.supportsQuestionSkip ?? true,
 	);
 
-	function rebuildSelections() {
-		const next = new Map<number, string>();
-		for (const [qIdx, q] of request.questions.entries()) {
-			if (q.multiSelect) {
-				const checked = multiChecked.get(qIdx) ?? new Set();
-				const values: string[] = [];
-				for (const v of checked) {
-					if (v === "__custom__") {
-						const customVal = (customTexts.get(qIdx) ?? "").trim();
-						if (customVal) values.push(customVal);
-					} else {
-						values.push(v);
-					}
-				}
-				if (values.length > 0) {
-					next.set(qIdx, values.join(", "));
-				}
-			} else {
-				const selected = singleSelected.get(qIdx);
-				if (selected === "__custom__") {
-					const customVal = (customTexts.get(qIdx) ?? "").trim();
-					if (customVal) {
-						next.set(qIdx, customVal);
-					}
-				} else if (selected) {
-					next.set(qIdx, selected);
-				}
-			}
-		}
-		selections = next;
-	}
-
-	function handleRadioChange(qIdx: number, value: string) {
-		const next = new Map(singleSelected);
-		next.set(qIdx, value);
-		singleSelected = next;
-		rebuildSelections();
-	}
-
-	function handleCheckboxChange(
-		qIdx: number,
-		value: string,
-		checked: boolean,
-	) {
-		const nextMulti = new Map(multiChecked);
-		const current = new Set(nextMulti.get(qIdx) ?? []);
-		if (checked) {
-			current.add(value);
-		} else {
-			current.delete(value);
-		}
-		nextMulti.set(qIdx, current);
-		multiChecked = nextMulti;
-		rebuildSelections();
-	}
-
-	function handleCustomTextInput(qIdx: number, value: string) {
-		const next = new Map(customTexts);
-		next.set(qIdx, value);
-		customTexts = next;
-		rebuildSelections();
-	}
-
-	function handleCustomFocus(qIdx: number, isMultiSelect: boolean) {
-		if (isMultiSelect) {
-			const nextMulti = new Map(multiChecked);
-			const current = new Set(nextMulti.get(qIdx) ?? []);
-			current.add("__custom__");
-			nextMulti.set(qIdx, current);
-			multiChecked = nextMulti;
-		} else {
-			const next = new Map(singleSelected);
-			next.set(qIdx, "__custom__");
-			singleSelected = next;
-		}
-		rebuildSelections();
-	}
-
-	function send(answer: "submitted" | "skipped", fallback: string, call: (sessionId: string) => Promise<unknown>) {
-		const sessionId = request.sessionId;
-		if (!sessionId) return;
+	function report(sending: Promise<void>, fallback: string) {
 		errorMessage = null;
-		void sendAnswer(answerKey(request), answer, () => call(sessionId)).catch((error) => {
+		void sending.catch((error) => {
 			// A settled ask leaves the feed, taking any inline error with it.
 			if (isPromptSettled(error)) return toastFailure("Answer not sent")(error);
 			errorMessage = failureLine(error, fallback);
@@ -147,37 +54,16 @@
 	}
 
 	function handleSubmit() {
-		if (!canSubmit) return;
-		const answers = buildAnswerPayload(selections, request.questions);
-		send("submitted", "No response from server. You can try again, or send a follow-up message to continue.", (sessionId) =>
-			rpc("AnswerQuestion", {
-				sessionId,
-				originId: getBrowserClientId(),
-				commandId: crypto.randomUUID(),
-				toolId: request.toolId,
-				answers,
-			}),
-		);
+		report(submitAnswers(request), "No response from server. You can try again, or send a follow-up message to continue.");
 	}
 
 	function handleSkip() {
-		send("skipped", isAsync ? "Could not dismiss this question." : "Could not skip this question.", (sessionId) =>
-			rpc("RejectQuestion", {
-				sessionId,
-				originId: getBrowserClientId(),
-				commandId: crypto.randomUUID(),
-				toolId: request.toolId,
-			}),
-		);
+		report(declineQuestion(request), isAsync ? "Could not dismiss this question." : "Could not skip this question.");
 	}
 
-	function isRadioChecked(qIdx: number, value: string): boolean {
-		return singleSelected.get(qIdx) === value;
-	}
-
-	function isCheckboxChecked(qIdx: number, value: string): boolean {
-		return multiChecked.get(qIdx)?.has(value) ?? false;
-	}
+	const isPicked = (qIdx: number, label: string) =>
+		progress.questions[qIdx]?.selected.includes(label) ?? false;
+	const typedText = (qIdx: number) => progress.questions[qIdx]?.text ?? "";
 </script>
 
 <div
@@ -212,7 +98,7 @@
 				<div
 					class="question-header text-mono-xs font-semibold mb-[2px] text-text-dimmer font-mono"
 				>
-					{formatQuestionHeader(q.header)}
+					{questionHeader(q.header)}
 				</div>
 				<div class="question-text text-[13px] mb-[8px] text-text-secondary">
 					{q.question}
@@ -224,24 +110,15 @@
 							{@const optId = `${inputName}-opt-${optIdx}`}
 							{#if q.multiSelect}
 								<ChoiceLabel
-									class="question-option" forId={optId} selected={isCheckboxChecked(qIdx, opt.label)} disabled={!!resolved}
+									class="question-option" forId={optId} selected={isPicked(qIdx, opt.label)} disabled={!!resolved}
 								>
 									<Checkbox
 										id={optId}
 										name={inputName}
 										value={opt.label}
-										checked={isCheckboxChecked(
-											qIdx,
-											opt.label,
-										)}
+										checked={isPicked(qIdx, opt.label)}
 										disabled={!!resolved}
-										onchange={(e) =>
-											handleCheckboxChange(
-												qIdx,
-												opt.label,
-												(e.target as HTMLInputElement)
-													.checked,
-											)}
+										onchange={() => chooseOption(request, qIdx, opt.label)}
 									/>
 									<span
 										class="question-option-content flex min-w-0 flex-col gap-[2px]"
@@ -260,22 +137,15 @@
 								</ChoiceLabel>
 							{:else}
 								<ChoiceLabel
-									class="question-option" forId={optId} selected={isRadioChecked(qIdx, opt.label)} disabled={!!resolved}
+									class="question-option" forId={optId} selected={isPicked(qIdx, opt.label)} disabled={!!resolved}
 								>
 									<Radio
 										id={optId}
 										name={inputName}
 										value={opt.label}
-										checked={isRadioChecked(
-											qIdx,
-											opt.label,
-										)}
+										checked={isPicked(qIdx, opt.label)}
 										disabled={!!resolved}
-										onchange={() =>
-											handleRadioChange(
-												qIdx,
-												opt.label,
-											)}
+										onchange={() => chooseOption(request, qIdx, opt.label)}
 									/>
 									<span
 										class="question-option-content flex min-w-0 flex-col gap-[2px]"
@@ -303,24 +173,15 @@
 							{@const customOptId = `${inputName}-custom-radio`}
 							{#if q.multiSelect}
 								<ChoiceLabel
-									class="question-option" forId={customOptId} selected={isCheckboxChecked(qIdx, '__custom__')} disabled={!!resolved}
+									class="question-option" forId={customOptId} selected={typedText(qIdx) !== ""} disabled={!!resolved}
 								>
 									<Checkbox
 										id={customOptId}
 										name={inputName}
 										value="__custom__"
-										checked={isCheckboxChecked(
-											qIdx,
-											"__custom__",
-										)}
+										checked={typedText(qIdx) !== ""}
 										disabled={!!resolved}
-										onchange={(e) =>
-											handleCheckboxChange(
-												qIdx,
-												"__custom__",
-												(e.target as HTMLInputElement)
-													.checked,
-											)}
+										onchange={(e) => { if (!e.currentTarget.checked) writeText(request, qIdx, ""); }}
 									/>
 									<span
 										class="question-option-content flex min-w-0 flex-col gap-[2px]"
@@ -333,22 +194,15 @@
 								</ChoiceLabel>
 							{:else}
 								<ChoiceLabel
-									class="question-option" forId={customOptId} selected={isRadioChecked(qIdx, '__custom__')} disabled={!!resolved}
+									class="question-option" forId={customOptId} selected={typedText(qIdx) !== ""} disabled={!!resolved}
 								>
 									<Radio
 										id={customOptId}
 										name={inputName}
 										value="__custom__"
-										checked={isRadioChecked(
-											qIdx,
-											"__custom__",
-										)}
+										checked={typedText(qIdx) !== ""}
 										disabled={!!resolved}
-										onchange={() =>
-											handleRadioChange(
-												qIdx,
-												"__custom__",
-											)}
+										onchange={() => writeText(request, qIdx, typedText(qIdx))}
 									/>
 									<span
 										class="question-option-content flex min-w-0 flex-col gap-[2px]"
@@ -369,14 +223,8 @@
 							class="mt-[4px]"
 							placeholder="Type your answer"
 							disabled={!!resolved}
-							value={customTexts.get(qIdx) ?? ""}
-							oninput={(e) =>
-								handleCustomTextInput(
-									qIdx,
-									(e.target as HTMLInputElement).value,
-								)}
-							onfocus={() =>
-								handleCustomFocus(qIdx, q.multiSelect)}
+							value={typedText(qIdx)}
+							oninput={(e) => writeText(request, qIdx, e.currentTarget.value)}
 						/>
 					</div>
 				{/if}
@@ -396,7 +244,7 @@
 					size="phone-card-action"
 					touchTarget="always"
 					class="question-submit-btn font-medium font-sans"
-					disabled={!canSubmit}
+					disabled={!progress.canSubmit}
 					onclick={handleSubmit}
 				>
 					Submit

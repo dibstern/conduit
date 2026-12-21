@@ -1,24 +1,17 @@
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import {
 	applyApprovalEnvelope,
-	buildAnswerPayload,
 	clearAll,
 	clearAllPermissions,
-	formatQuestionHeader,
 	getDescendantSessionIds,
 	getLocalPermissions,
 	getRemotePermissions,
-	isValidSubmission,
 	permissionsState,
-	shouldAutoSubmit,
 } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { routerState } from "../../../src/lib/frontend/stores/router.svelte.js";
 import { clearSessionState } from "../../../src/lib/frontend/stores/session.svelte.js";
 import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
-import type {
-	AskUserQuestion,
-	PermissionId,
-} from "../../../src/lib/frontend/types.js";
+import type { PermissionId } from "../../../src/lib/frontend/types.js";
 import type { Approval } from "../../../src/lib/shared-types.js";
 import { seedSessionsWithFamily } from "./session-fixtures.js";
 
@@ -146,169 +139,6 @@ describe("applyApprovalEnvelope", () => {
 				sequence: 3,
 			}),
 		).toEqual([permission]);
-	});
-});
-
-describe("buildAnswerPayload", () => {
-	it("builds answer payload from selections", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Pick a color",
-				header: "Color",
-				options: [{ label: "Red" }, { label: "Blue" }],
-				multiSelect: false,
-			},
-			{
-				question: "Pick a size",
-				header: "Size",
-				options: [{ label: "S" }, { label: "L" }],
-				multiSelect: false,
-			},
-		];
-		const selections = new Map<number, string>([
-			[0, "Red"],
-			[1, "L"],
-		]);
-		const result = buildAnswerPayload(selections, questions);
-		// Keys are numeric string indices, not question text
-		expect(result).toEqual({
-			"0": "Red",
-			"1": "L",
-		});
-	});
-
-	it("ignores out-of-bounds indices", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Q1",
-				header: "H",
-				options: [{ label: "A" }],
-				multiSelect: false,
-			},
-		];
-		const selections = new Map<number, string>([
-			[0, "A"],
-			[5, "invalid"],
-		]);
-		const result = buildAnswerPayload(selections, questions);
-		// Only index 0 is within bounds
-		expect(result).toEqual({ "0": "A" });
-	});
-});
-
-describe("shouldAutoSubmit", () => {
-	it("returns true when all questions have single option, no multiSelect, no custom", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Confirm",
-				header: "OK",
-				options: [{ label: "Yes" }],
-				multiSelect: false,
-			},
-		];
-		expect(shouldAutoSubmit(questions)).toBe(true);
-	});
-
-	it("returns false when a question has multiple options", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Pick",
-				header: "H",
-				options: [{ label: "A" }, { label: "B" }],
-				multiSelect: false,
-			},
-		];
-		expect(shouldAutoSubmit(questions)).toBe(false);
-	});
-
-	it("returns false when a question has multiSelect", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Q",
-				header: "H",
-				options: [{ label: "A" }],
-				multiSelect: true,
-			},
-		];
-		expect(shouldAutoSubmit(questions)).toBe(false);
-	});
-
-	it("returns false when a question has custom input", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Q",
-				header: "H",
-				options: [{ label: "A" }],
-				multiSelect: false,
-				custom: true,
-			},
-		];
-		expect(shouldAutoSubmit(questions)).toBe(false);
-	});
-
-	it("returns true for empty questions array", () => {
-		expect(shouldAutoSubmit([])).toBe(true);
-	});
-});
-
-describe("isValidSubmission", () => {
-	it("returns true when all questions have selections", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Q1",
-				header: "H",
-				options: [{ label: "A" }],
-				multiSelect: false,
-			},
-			{
-				question: "Q2",
-				header: "H",
-				options: [{ label: "B" }],
-				multiSelect: false,
-			},
-		];
-		const selections = new Map<number, string>([
-			[0, "A"],
-			[1, "B"],
-		]);
-		expect(isValidSubmission(selections, questions)).toBe(true);
-	});
-
-	it("returns false when a question is unanswered", () => {
-		const questions: AskUserQuestion[] = [
-			{
-				question: "Q1",
-				header: "H",
-				options: [{ label: "A" }],
-				multiSelect: false,
-			},
-			{
-				question: "Q2",
-				header: "H",
-				options: [{ label: "B" }],
-				multiSelect: false,
-			},
-		];
-		const selections = new Map<number, string>([[0, "A"]]);
-		expect(isValidSubmission(selections, questions)).toBe(false);
-	});
-
-	it("returns true for empty questions", () => {
-		expect(isValidSubmission(new Map(), [])).toBe(true);
-	});
-});
-
-describe("formatQuestionHeader", () => {
-	it("capitalizes first letter", () => {
-		expect(formatQuestionHeader("select an option")).toBe("Select an option");
-	});
-
-	it("returns empty string for empty input", () => {
-		expect(formatQuestionHeader("")).toBe("");
-	});
-
-	it("handles already capitalized text", () => {
-		expect(formatQuestionHeader("Already")).toBe("Already");
 	});
 });
 
