@@ -11,13 +11,21 @@
 // A second run puts the ruler in an inner panel under a fixed magenta header (6zn97.32.5): the
 // panel must follow the finger as the page does, while the header never moves and never shows
 // inside the panel.
+//
+// Each runs on a slow link and on a LAN, with the phone's Stream stats on (gyl9e.1): how many frames
+// a second the phone draws and how far behind Chromium's paint, during the drag and on a page that
+// moves on its own, against the stream's 30fps and 100ms target, which isn't met yet.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import sharp from "sharp";
-import { decodeBrowserPicture } from "../../../src/lib/contracts/browser.js";
+import {
+	BrowserStreamDown,
+	type BrowserStreamStats,
+	decodeBrowserPicture,
+} from "../../../src/lib/contracts/browser.js";
 import {
 	codexModels,
 	rows,
@@ -33,10 +41,34 @@ import { AppPage } from "../page-objects/app.page.js";
 
 const TIMEOUT = 90_000;
 const ARTIFACTS = resolve("test-results/browser-scroll");
-/** The slow link's pace, 2 Mbit/s, in bytes a millisecond. */
-const SLOW_LINK = 250;
-/** The slow link's round trip, as measured on the user's Tailscale. */
-const ROUND_TRIP_MS = 43;
+/**
+ * The phone's links, their pace in bytes a millisecond: a slow one, 2 Mbit/s at the round trip
+ * measured on the user's Tailscale, and a LAN, 100 Mbit/s. `misses` is where the stream may
+ * still fall short of its target on the link, and any other miss fails. Some sit on the line
+ * (the slow drag's lag p90 runs 94-127ms), so a miss is allowed, not required: a fix takes
+ * its miss off the list to hold the gain.
+ */
+const LINKS = [
+	{
+		name: "slow",
+		title: "a slow link",
+		bytesPerMs: 250,
+		roundTripMs: 43,
+		misses: ["drag fps", "drag lag", "glide fps", "glide lag"],
+	},
+	{
+		name: "lan",
+		title: "a LAN",
+		bytesPerMs: 12_500,
+		roundTripMs: 4,
+		misses: ["drag fps"],
+	},
+];
+/**
+ * The stream's target (gyl9e): about 30 frames a second the phone draws, 28 leaving the window's
+ * edges and the pacer's drift some slack, at most 100ms behind Chromium's paint (90th percentile).
+ */
+const STREAM_TARGET = { fps: 28, lagMs: 100 };
 /** One ruler row, in page pixels, and how many rows the ruler has (11 Gray-code bits). */
 const ROW = 8;
 const ROWS = 2_048;
@@ -88,7 +120,11 @@ const VARIANTS = [
 	},
 ];
 const CELLS = BITS + 2;
-/** The session's dev server: serves the ruler and logs the page's reports. */
+/** A page that moves on its own, nonstop: the ruler gliding up 600px a second, as a long scroll does. */
+const GLIDE = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Glide</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden } .ruler { display: flex; height: ${ROWS * ROW}px; animation: glide 4s linear infinite } .ruler > div { flex: 1 }
+@keyframes glide { to { transform: translateY(-2400px) } }</style><div class="ruler">${COLUMNS}</div>`;
+/** The session's dev server: serves the ruler, and the glide at /glide, and logs the page's reports. */
 const DEV_SERVER = `const fs = require("node:fs");
 const server = require("node:http").createServer((req, res) => {
 	const url = new URL(req.url, "http://localhost");
@@ -97,7 +133,7 @@ const server = require("node:http").createServer((req, res) => {
 		return res.end();
 	}
 	res.setHeader("content-type", "text/html");
-	res.end(fs.readFileSync(process.env.PAGE, "utf8"));
+	res.end(fs.readFileSync(url.pathname === "/glide" ? process.env.GLIDE : process.env.PAGE, "utf8"));
 });
 server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
 
@@ -312,18 +348,26 @@ test.afterEach(() => {
 	devServer = undefined;
 });
 
-for (const variant of VARIANTS)
-	test(`${variant.title}: a phone scroll on a slow link: the content stays under the finger, turns with it, glides after a flick and never shows blank`, async ({
+const decodeDown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(BrowserStreamDown),
+);
+
+for (const { variant, net } of VARIANTS.flatMap((variant) =>
+	LINKS.map((net) => ({ variant, net })),
+))
+	test(`${variant.title}: a phone scroll on ${net.title}: the content stays under the finger, turns with it, glides after a flick and never shows blank`, async ({
 		harness,
 		browser,
 	}) => {
-		// test-waits-allow timeout-override: a daemon start, a slow first frame, two gestures and their settling.
+		// test-waits-allow timeout-override: a daemon start, a slow first frame, two gestures, a gliding page and their settling.
 		test.setTimeout(240_000);
-		const artifacts = join(ARTIFACTS, variant.name);
+		const artifacts = join(ARTIFACTS, `${variant.name}-${net.name}`);
 		mkdirSync(artifacts, { recursive: true });
 
 		const pagePath = join(harness.root, "ruler.html");
 		writeFileSync(pagePath, ruler(variant.header));
+		const glidePath = join(harness.root, "glide.html");
+		writeFileSync(glidePath, GLIDE);
 		const serverLog = join(artifacts, "page.jsonl");
 		writeFileSync(serverLog, "");
 		/** The page's latest report of where it is. */
@@ -396,6 +440,7 @@ for (const variant of VARIANTS)
 			SERVER: DEV_SERVER,
 			LOG: serverLog,
 			PAGE: pagePath,
+			GLIDE: glidePath,
 			CONDUIT_SESSION_ID: sessionId,
 		};
 		delete env["CODEX_THREAD_ID"];
@@ -422,14 +467,14 @@ for (const variant of VARIANTS)
 					(server) => server.port === port,
 				),
 		);
-		await Effect.runPromise(
+		const { tabId } = await Effect.runPromise(
 			control.rpc.OpenBrowserTab({
 				sessionId,
 				target: { _tag: "server", port },
 			}),
 		);
 
-		// The phone, its full view's stream on the slow link: what the link can't carry yet waits its turn.
+		// The phone, its full view's stream on the link: what the link can't carry yet waits its turn.
 		const phoneContext = await browser.newContext({
 			viewport: { width: 393, height: 852 },
 			isMobile: true,
@@ -441,18 +486,23 @@ for (const variant of VARIANTS)
 			messages: 0,
 			bytes: 0,
 			frames: [] as { at: number; bytes: number; moving: boolean }[],
+			stats: [] as BrowserStreamStats[],
 		};
 		await phone.routeWebSocket(/viewer=full/, (socket) => {
 			const daemon = socket.connectToServer();
 			daemon.onMessage((message) => {
 				const now = Date.now();
 				const bytes = Buffer.byteLength(message);
-				link.freeAt = Math.max(link.freeAt, now) + bytes / SLOW_LINK;
+				link.freeAt = Math.max(link.freeAt, now) + bytes / net.bytesPerMs;
 				link.messages++;
 				link.bytes += bytes;
 				setTimeout(
 					() => {
 						socket.send(message);
+						if (typeof message === "string")
+							Option.map(decodeDown(message), (down) => {
+								if (down._tag === "stats") link.stats.push(down);
+							});
 						const picture =
 							typeof message === "string"
 								? Option.none()
@@ -464,11 +514,11 @@ for (const variant of VARIANTS)
 								moving: picture.value.tier === "moving",
 							});
 					},
-					link.freeAt - now + ROUND_TRIP_MS / 2,
+					link.freeAt - now + net.roundTripMs / 2,
 				);
 			});
 			socket.onMessage((message) =>
-				setTimeout(() => daemon.send(message), ROUND_TRIP_MS / 2),
+				setTimeout(() => daemon.send(message), net.roundTripMs / 2),
 			);
 		});
 		await new AppPage(phone).goto(
@@ -559,6 +609,10 @@ for (const variant of VARIANTS)
 		};
 		// The ruler reads true at rest.
 		await drawnTop(START);
+		// Stream stats on, from the phone's tab menu: the daemon times each frame the phone draws.
+		await phone.getByTestId("browser-tab-count").click();
+		await phone.getByTestId("browser-stats-toggle").click();
+		await expect(phone.getByTestId("browser-stream-stats")).toBeVisible();
 
 		// The filmstrip: what the phone shows, as it shows it.
 		const cdp = await phoneContext.newCDPSession(phone);
@@ -671,6 +725,19 @@ for (const variant of VARIANTS)
 		const { samples, touches } = await recorded();
 		({ frameBox, surfaceBox, scale } = await rest());
 
+		// A page that moves on its own: what the stream carries when every paint differs.
+		await Effect.runPromise(
+			control.rpc.NavigateBrowserTab({
+				tabId,
+				navigation: { _tag: "url", url: `http://localhost:${port}/glide` },
+			}),
+		);
+		// test-waits-allow real-wait: the glide loads and its frames reach the phone.
+		await phone.waitForTimeout(1_500);
+		const glide = { from: Date.now(), to: Date.now() + 3_000 };
+		// test-waits-allow real-wait: three seconds of the glide, then its last frames' stats.
+		await phone.waitForTimeout(glide.to - Date.now() + 2_500);
+
 		// The two gestures, by when the phone saw each finger land and lift.
 		const downs = touches.filter(({ type }) => type === "pointerdown");
 		const ups = touches.filter(({ type }) => type === "pointerup");
@@ -734,12 +801,71 @@ for (const variant of VARIANTS)
 		const dragFrames = link.frames.filter(
 			({ at }) => at >= drag.down && at <= drag.up,
 		);
+		// The stream between two times, from the daemon's stats: frames the phone drew a second, how far
+		// behind Chromium's paint and where that went, and how often Chromium painted.
+		const streamed = (from: number, to: number) => {
+			const drawn = link.stats
+				.flatMap((report) => report.drawn)
+				.filter(({ at }) => at >= from && at <= to);
+			const paints = link.stats
+				.flatMap((report) => report.paints)
+				.filter((at) => at >= from && at <= to);
+			const median = (stage: "page" | "wait" | "link" | "phone") =>
+				round(
+					percentile(
+						drawn.map((frame) => frame[stage]),
+						0.5,
+					),
+				);
+			const lags = drawn.map(
+				(frame) => frame.page + frame.wait + frame.link + frame.phone,
+			);
+			const paintGaps = paints.slice(1).map((at, i) => at - (paints[i] ?? at));
+			return {
+				fps: round((drawn.length * 1000) / (to - from)),
+				lagMs: {
+					p50: round(percentile([...lags], 0.5)),
+					p90: round(percentile(lags, 0.9)),
+				},
+				stageMs: {
+					page: median("page"),
+					wait: median("wait"),
+					link: median("link"),
+					phone: median("phone"),
+				},
+				frameKB: round(
+					drawn.reduce((sum, { bytes }) => sum + bytes, 0) /
+						drawn.length /
+						1000,
+				),
+				paintsPerSecond: round((paints.length * 1000) / (to - from)),
+				paintGapMs: {
+					p50: round(percentile([...paintGaps], 0.5)),
+					p90: round(percentile(paintGaps, 0.9)),
+				},
+			};
+		};
+		const stream = {
+			bead: "conduit-test-gyl9e.1",
+			target: STREAM_TARGET,
+			roundTripMs: percentile(
+				link.stats.flatMap(({ roundTripMs }) =>
+					roundTripMs === undefined ? [] : [roundTripMs],
+				),
+				0.5,
+			),
+			// The slow drag's continuous stretch: the holds after it paint nothing new.
+			drag: streamed(drag.down, drag.down + DRAG.slowEnd),
+			glide: streamed(glide.from, glide.to),
+		};
 		const metrics = {
 			bead: "conduit-test-6zn97.32.2",
 			variant: variant.name,
+			stream,
 			link: {
-				kBps: SLOW_LINK,
-				roundTripMs: ROUND_TRIP_MS,
+				name: net.name,
+				kBps: net.bytesPerMs,
+				roundTripMs: net.roundTripMs,
 				messages: link.messages,
 				meanMessageKB: round(link.bytes / link.messages / 1000),
 				// Frames the phone got while the finger was down, how big, and how many were the small moving kind.
@@ -878,6 +1004,15 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 		).toBeGreaterThan(0);
 		expect(turnAt, "the phone saw the finger turn").not.toBeNaN();
 		expect(
+			stream.glide.paintsPerSecond,
+			"the glide moved on its own",
+		).toBeGreaterThan(30);
+		for (const window of ["drag", "glide"] as const)
+			expect(
+				stream[window].fps,
+				`the phone drew frames during the ${window}`,
+			).toBeGreaterThan(2);
+		expect(
 			flick.up - flick.down,
 			"the flick lifted on time, still moving",
 		).toBeLessThan(FLICK.ms + 60);
@@ -897,4 +1032,15 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 				`the header showed in the panel in ${metrics.headerGhosts} refreshes`,
 		].filter(Boolean);
 		expect(missed, JSON.stringify(metrics)).toEqual([]);
+
+		const streamMissed = (["drag", "glide"] as const).flatMap((window) => [
+			...(stream[window].fps < STREAM_TARGET.fps ? [`${window} fps`] : []),
+			...(stream[window].lagMs.p90 > STREAM_TARGET.lagMs
+				? [`${window} lag`]
+				: []),
+		]);
+		expect(
+			streamMissed.filter((miss) => !net.misses.includes(miss)),
+			JSON.stringify(stream),
+		).toEqual([]);
 	});

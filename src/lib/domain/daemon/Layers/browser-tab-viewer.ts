@@ -17,6 +17,7 @@ import {
 	BROWSER_STREAM_MAX_FPS,
 	BROWSER_THUMBNAIL_FPS,
 } from "../../../contracts/page-constants.js";
+import { StreamStats } from "./browser-tab-stats.js";
 
 /** Since a viewer's last tally: the frames it could have taken, and took. */
 export interface ViewerTally {
@@ -28,15 +29,20 @@ export interface ViewerTally {
 
 export interface ViewerSlots {
 	readonly kind: BrowserViewerKind;
-	/** Replaces the viewer's untaken message of the same tag. */
-	readonly deliver: (message: BrowserStreamDown) => void;
-	/** The untaken messages in tag order, frames no faster than the kind and the link allow. */
+	/** Replaces the viewer's untaken message of the same tag. A frame's `paintedAt` times it for stream stats. */
+	readonly deliver: (message: BrowserStreamDown, paintedAt?: number) => void;
+	/** The untaken messages in tag order, frames no faster than the kind and the link allow, and stream stats once a second while asked for. */
 	readonly down: Stream.Stream<BrowserStreamDown>;
 	/** Reads and resets the viewer's tally. */
 	readonly tally: () => ViewerTally;
 	/** The viewer got the probe or frame numbered `seq`, and everything sent before it. */
 	readonly ack: (seq: number) => void;
+	/** The viewer drew frame `seq` `heldMs` after it arrived. */
+	readonly drawn: (seq: number, heldMs: number) => void;
+	readonly wantStats: (on: boolean) => void;
 }
+
+const STATS_EVERY = "1 second";
 
 const QUICK_LINK_FRAMES = 6;
 const QUICK_CROSSING_MS = 1000 / BROWSER_STREAM_MAX_FPS;
@@ -157,6 +163,7 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		let offers: Offers = { nextAt: 0, count: 0 };
 		let taken = 0;
 		let link = UNTRIED;
+		const stats = new StreamStats();
 		// A frame waits out the viewer's interval and for room on the link, and
 		// the newest one then goes; every other tag goes at once.
 		const take = Effect.gen(function* () {
@@ -170,6 +177,7 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 					const sent = send(link, message, now);
 					link = sent.link;
 					batch.push(...sent.messages);
+					stats.sent(sent.messages, now);
 					nextFrameAt = now + interval;
 					taken += 1;
 				} else continue;
@@ -187,14 +195,22 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		});
 		return {
 			kind,
-			deliver: (message) => {
-				if (message._tag === "frame")
-					offers = offer(offers, clock.currentTimeMillisUnsafe(), interval);
+			deliver: (message, paintedAt?: number) => {
+				const now = clock.currentTimeMillisUnsafe();
+				if (message._tag === "frame") {
+					offers = offer(offers, now, interval);
+					stats.painted(message.seq, paintedAt, now);
+				}
 				slots.set(message._tag, message);
 				Queue.offerUnsafe(kicks, undefined);
 			},
 			down: Stream.fromQueue(kicks).pipe(
 				Stream.mapEffect(() => take),
+				Stream.merge(
+					Stream.tick(STATS_EVERY).pipe(
+						Stream.map(() => stats.report(clock.currentTimeMillisUnsafe())),
+					),
+				),
 				Stream.flattenIterable,
 			),
 			tally: () => {
@@ -206,7 +222,11 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 			ack: (seq) => {
 				const now = clock.currentTimeMillisUnsafe();
 				link = acked(expire(link, now), seq, now);
+				stats.acked(seq, now);
 				Queue.offerUnsafe(kicks, undefined);
 			},
+			drawn: (seq, heldMs) =>
+				stats.drawn(seq, heldMs, clock.currentTimeMillisUnsafe()),
+			wantStats: (on) => stats.want(on),
 		} satisfies ViewerSlots;
 	});

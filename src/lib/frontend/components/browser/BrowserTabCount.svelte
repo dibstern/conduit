@@ -1,12 +1,13 @@
 <!-- The open session's tab count, which picks or closes a tab where the strip and the tab menu don't fit (V8). -->
 <script lang="ts">
-	import { selectBrowserTab, selectedBrowserTab, sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
+	import { selectBrowserTab, selectedBrowserTab, sessionBrowserTabs, streamStats } from "../../stores/browser-tabs.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import Menu from "../ui/Menu.svelte";
+	import MenuCheckboxItem from "../ui/MenuCheckboxItem.svelte";
 	import MenuItem from "../ui/MenuItem.svelte";
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
@@ -30,6 +31,8 @@
 				<MenuRadioItem value={tab.tabId} indicatorPosition="leading" onselect={() => selectBrowserTab(sessionId, tab.tabId)}><span class="max-w-[240px] truncate">{tab.title || tab.url}</span></MenuRadioItem>
 			{/each}
 		</MenuRadioGroup>
+		<MenuSeparator />
+		<MenuCheckboxItem checked={streamStats.on} onselect={() => (streamStats.on = !streamStats.on)} data-testid="browser-stats-toggle">Stream stats</MenuCheckboxItem>
 		<MenuSeparator />
 		<MenuItem onselect={() => void rpc("CloseBrowserTab", { tabId: selected.tabId }).catch(toastFailure("Could not close the tab"))}><Icon name="x" size={13} />Close tab</MenuItem>
 	</Menu>

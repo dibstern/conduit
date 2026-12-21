@@ -278,6 +278,30 @@ export const BrowserStreamDown = Schema.Union([
 	 * frame's says how long the link took to carry the frame.
 	 */
 	Schema.TaggedStruct("probe", { seq: NonNegativeInt }),
+	/**
+	 * Stream stats, once a second while the viewer asks for them: each frame
+	 * drawn since the last, with where its time went from Chromium's paint to
+	 * the screen (ms): `page` until the daemon had it framed and ready to send
+	 * (a panel's region read included), `wait` until pacing let it go, `link`
+	 * crossing to the viewer, `phone` until it was drawn. `paints` are
+	 * when Chromium painted each frame since the last, and `onTheWay` the frames
+	 * sent but not yet acked. Times are the daemon's epoch ms.
+	 */
+	Schema.TaggedStruct("stats", {
+		drawn: Schema.Array(
+			Schema.Struct({
+				at: Schema.Finite,
+				bytes: NonNegativeInt,
+				page: Schema.Finite,
+				wait: Schema.Finite,
+				link: Schema.Finite,
+				phone: Schema.Finite,
+			}),
+		),
+		paints: Schema.Array(Schema.Finite),
+		onTheWay: NonNegativeInt,
+		roundTripMs: Schema.optionalKey(Schema.Finite),
+	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
 		driver: BrowserDriver,
@@ -336,6 +360,7 @@ export const BrowserStreamDown = Schema.Union([
 ]);
 export type BrowserStreamDown = typeof BrowserStreamDown.Type;
 export type BrowserFrame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+export type BrowserStreamStats = Extract<BrowserStreamDown, { _tag: "stats" }>;
 /** The messages that carry a JPEG, and go as bytes. */
 export type BrowserPicture = Extract<
 	BrowserStreamDown,
@@ -432,6 +457,10 @@ export const BrowserStreamUp = Schema.Union([
 	Schema.TaggedStruct("copy", {}),
 	/** The viewer has the frame or probe numbered `seq`, so more may go: frames never queue up on a slow link. */
 	Schema.TaggedStruct("ack", { seq: NonNegativeInt }),
+	/** Start or stop the viewer's stream stats. */
+	Schema.TaggedStruct("wantStats", { on: Schema.Boolean }),
+	/** While stats are on: the viewer drew frame `seq` `heldMs` after it arrived. */
+	Schema.TaggedStruct("drawn", { seq: NonNegativeInt, heldMs: Schema.Finite }),
 	/** null dismisses the menu unchanged. */
 	Schema.TaggedStruct("selectChoice", {
 		selectId: Schema.String,

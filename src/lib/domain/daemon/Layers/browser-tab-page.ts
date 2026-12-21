@@ -577,6 +577,8 @@ export type PageInput = Exclude<
 		_tag:
 			| "copy"
 			| "ack"
+			| "wantStats"
+			| "drawn"
 			| "viewerTheme"
 			| "viewerSize"
 			| "dialogAnswer"

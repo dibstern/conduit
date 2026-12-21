@@ -102,10 +102,10 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 	}
 }
 
-/** What a viewer sends, but a copy, which its own call answers, and its acks. */
+/** What a viewer sends, but a copy, which its own call answers, and its acks and stream stats. */
 export type BrowserTabInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "ack" }
+	{ _tag: "copy" | "ack" | "wantStats" | "drawn" }
 >;
 
 /** The first answer to a dialog wins; a later one, or one with no dialog open, gets this. */
@@ -157,6 +157,10 @@ export interface BrowserTabViewer {
 	readonly copy: Effect.Effect<string>;
 	/** The viewer got the probe or frame `down` sent numbered `seq`, and all before it. */
 	readonly ack: (seq: number) => void;
+	/** While stream stats are on: the viewer drew frame `seq` `heldMs` after it arrived. */
+	readonly drawn: (seq: number, heldMs: number) => void;
+	/** Starts or stops the `stats` messages `down` sends once a second. */
+	readonly wantStats: (on: boolean) => void;
 }
 
 /**

@@ -11,6 +11,13 @@
 // sending anything but the newest waiting frame; holding other tags back while
 // a frame waits; stalling for good on an ack that never comes, or still trusting
 // the link after one; or letting a late ack release a frame it never acked.
+// Stream stats can fail by: reporting to a viewer that never asked, or after it
+// stopped asking; putting a frame's time in the wrong stage, as when a frame
+// that waited for room on the link shows the wait as link time, or the whole
+// round trip counts as the crossing rather than half; counting a frame with no
+// paint time, such as the latest replayed to a new viewer, or a drawn report for
+// a frame never sent; repeating a report's frames in the next; or holding a
+// frame that is never drawn for good.
 
 import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Stream } from "effect";
@@ -19,6 +26,7 @@ import { expect } from "vitest";
 import type {
 	BrowserFrame,
 	BrowserStreamDown,
+	BrowserStreamStats,
 	BrowserViewerKind,
 } from "../../../../src/lib/contracts/browser.js";
 import {
@@ -324,6 +332,94 @@ describe("viewer slots", () => {
 				frame(3),
 				frame(4),
 			]);
+		}),
+	);
+});
+
+describe("stream stats", () => {
+	const SLOW_LINK = { probeMs: 40, frameMs: 100, stalled: false };
+
+	const statsIn = (seen: readonly BrowserStreamDown[]) =>
+		seen.filter(
+			(message): message is BrowserStreamStats => message._tag === "stats",
+		);
+
+	/** Delivers frame `n` as Chromium painted it `ago` ms before now. */
+	const painted = (viewer: ViewerSlots, n: number, ago: number) =>
+		Effect.map(Clock.currentTimeMillis, (now) =>
+			viewer.deliver(frame(n), now - ago),
+		);
+
+	it.effect("reports only while the viewer asks", () =>
+		Effect.gen(function* () {
+			const { viewer, seen } = yield* reading("full");
+			yield* painted(viewer, 1, 0);
+			yield* TestClock.adjust("2 seconds");
+			expect(statsIn(seen)).toEqual([]);
+			viewer.wantStats(true);
+			yield* TestClock.adjust("2 seconds");
+			expect(statsIn(seen)).toHaveLength(2);
+			viewer.wantStats(false);
+			yield* TestClock.adjust("2 seconds");
+			expect(statsIn(seen)).toHaveLength(2);
+		}),
+	);
+
+	it.effect(
+		"splits a drawn frame's time into the page, the wait, the link and the phone",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* reading("full", SLOW_LINK);
+				viewer.wantStats(true);
+				yield* painted(viewer, 1, 30);
+				yield* TestClock.adjust("10 millis");
+				// The slow link has room for one frame, so this one waits for the first's ack.
+				yield* painted(viewer, 2, 30);
+				yield* TestClock.adjust("200 millis");
+				viewer.drawn(1, 5);
+				viewer.drawn(2, 7);
+				yield* TestClock.adjust("2 seconds");
+				const [report, next] = statsIn(seen);
+				expect(report).toMatchObject({
+					drawn: [
+						{ bytes: 1, page: 30, wait: 0, link: 80, phone: 5 },
+						{ bytes: 1, page: 30, wait: 90, link: 80, phone: 7 },
+					],
+					paints: [-29, -19],
+					onTheWay: 0,
+					roundTripMs: 40,
+				});
+				expect(next).toMatchObject({ drawn: [], paints: [] });
+			}),
+	);
+
+	it.effect(
+		"skips frames with no paint time and reports for frames never sent",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* reading("full");
+				viewer.wantStats(true);
+				viewer.deliver(frame(1));
+				yield* TestClock.adjust("10 millis");
+				viewer.drawn(1, 5);
+				viewer.drawn(99, 5);
+				yield* TestClock.adjust("1 second");
+				expect(statsIn(seen)[0]).toMatchObject({ drawn: [], onTheWay: 0 });
+			}),
+	);
+
+	it.effect("counts unacked frames on the way, and forgets them in time", () =>
+		Effect.gen(function* () {
+			const { viewer, seen } = yield* reading("full", {
+				...SLOW_LINK,
+				stalled: true,
+			});
+			viewer.wantStats(true);
+			yield* painted(viewer, 1, 0);
+			yield* TestClock.adjust("1 second");
+			expect(statsIn(seen).at(-1)).toMatchObject({ onTheWay: 1 });
+			yield* TestClock.adjust("6 seconds");
+			expect(statsIn(seen).at(-1)).toMatchObject({ onTheWay: 0 });
 		}),
 	);
 });

@@ -151,11 +151,13 @@ export function navigateBrowserTab(
 
 /**
  * A frame as a viewer holds it: its JPEG as a Blob in place of the bytes, for a canvas to
- * decode, and as an object URL of that Blob, for an img.
+ * decode, and as an object URL of that Blob, for an img. `arrivedAt` is when it came, on
+ * performance.now()'s clock.
  */
 export type ShownFrame = Omit<BrowserFrame, "data"> & {
 	readonly blob: Blob;
 	readonly src: string;
+	readonly arrivedAt: number;
 };
 type StreamSlots = {
 	[T in Exclude<BrowserStreamDown["_tag"], "frame">]?: Extract<
@@ -165,7 +167,7 @@ type StreamSlots = {
 } & { frame?: ShownFrame };
 type ViewerReport = Extract<
 	BrowserStreamUp,
-	{ _tag: "viewerTheme" | "viewerSize" }
+	{ _tag: "viewerTheme" | "viewerSize" | "wantStats" }
 >;
 
 /** An up message's fields, the tag left to the viewer. */
@@ -185,6 +187,8 @@ const decodeDown = Schema.decodeUnknownOption(
 const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
 /** The pause before a dropped stream socket redials. */
 export const REDIAL_MS = 1000;
+/** Whether this device shows Stream stats over its Browser tabs: in memory, off by default. */
+export const streamStats = $state({ on: false });
 /** About how long the page takes to zoom one pinch step; steps sent faster would queue up behind it. */
 export const PINCH_STEP_MS = 80;
 
@@ -197,6 +201,8 @@ export class BrowserViewer {
 	connection = $state<
 		"connecting" | "open" | "reconnecting" | "gone" | "stale"
 	>("connecting");
+	/** Whether the daemon sends this viewer stream stats, into `slots.stats`. */
+	statsOn = $state(false);
 	readonly #tabId: string;
 	readonly #viewer: BrowserViewerKind;
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
@@ -266,7 +272,12 @@ export class BrowserViewer {
 				// Blob takes only an unshared buffer, which a copy is.
 				const blob = new Blob([jpeg.slice()], { type: "image/jpeg" });
 				this.#forgetFrame();
-				this.slots.frame = { ...header, blob, src: URL.createObjectURL(blob) };
+				this.slots.frame = {
+					...header,
+					blob,
+					src: URL.createObjectURL(blob),
+					arrivedAt: performance.now(),
+				};
 			}
 			// Every copy gets its own reply, in the order they were sent.
 			else if (down._tag === "copied") this.#copies.shift()?.resolve(down.text);
@@ -385,6 +396,23 @@ export class BrowserViewer {
 			this.#copies.push({ resolve, reject });
 			this.#send({ _tag: "copy" });
 		});
+	}
+
+	wantStats(on: boolean): void {
+		if (on === this.statsOn) return;
+		this.statsOn = on;
+		delete this.slots.stats;
+		this.#report({ _tag: "wantStats", on });
+	}
+
+	/** The viewer drew `frame`; while stats are on the daemon hears how long it waited. */
+	drawn(frame: ShownFrame): void {
+		if (this.statsOn)
+			this.#send({
+				_tag: "drawn",
+				seq: frame.seq,
+				heldMs: performance.now() - frame.arrivedAt,
+			});
 	}
 
 	reportTheme(theme: "light" | "dark"): void {

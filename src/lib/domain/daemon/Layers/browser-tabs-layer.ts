@@ -290,9 +290,13 @@ const update = (
 		return publish(r);
 	});
 
-const broadcast = (tab: Tab, message: BrowserStreamDown) => {
+const broadcast = (
+	tab: Tab,
+	message: BrowserStreamDown,
+	paintedAt?: number,
+) => {
 	tab.latest.set(message._tag, message);
-	for (const viewer of tab.viewers) viewer.deliver(message);
+	for (const viewer of tab.viewers) viewer.deliver(message, paintedAt);
 };
 
 const watched = (r: Registry, tabId: BrowserTabId) =>
@@ -982,7 +986,7 @@ const streamFrame = (r: Registry, tab: Tab, { at, ...frame }: CastFrame) => {
 			onNone: () => frame,
 			onSome: ({ maxScrollY, panel }) => ({ ...frame, maxScrollY, ...panel }),
 		});
-		if (tab.epoch === epoch) sendFrame(tab, header);
+		if (tab.epoch === epoch) sendFrame(tab, header, at);
 	});
 };
 
@@ -991,6 +995,7 @@ const streamFrame = (r: Registry, tab: Tab, { at, ...frame }: CastFrame) => {
 const sendFrame = (
 	tab: Tab,
 	header: Omit<CastFrame, "at"> & { readonly maxScrollY?: number },
+	paintedAt: number,
 ) => {
 	const place = {
 		scrollX: header.scrollX,
@@ -1000,13 +1005,17 @@ const sendFrame = (
 	if (!Equal.equals(place, tab.place)) Queue.offerUnsafe(tab.moves, undefined);
 	tab.place = place;
 	tab.seq += 1;
-	broadcast(tab, {
-		_tag: "frame",
-		...header,
-		seq: tab.seq,
-		epoch: tab.epoch,
-		tier: tab.tier,
-	});
+	broadcast(
+		tab,
+		{
+			_tag: "frame",
+			...header,
+			seq: tab.seq,
+			epoch: tab.epoch,
+			tier: tab.tier,
+		},
+		paintedAt,
+	);
 };
 
 // A page that closed itself (window.close) leaves the list. Asking its context
@@ -1564,6 +1573,8 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 				Effect.orElseSucceed(() => ""),
 			),
 			ack: viewer.ack,
+			drawn: viewer.drawn,
+			wantStats: viewer.wantStats,
 		};
 	});
 

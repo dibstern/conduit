@@ -1,9 +1,10 @@
 <!-- One Browser Tab as a full viewer: its URL row, the Driver toggle and the live page (V1, V3, V5).
      While you drive, the mouse, wheel and keys reach the page; a phone gets its own header and drives it by touch (V8, V9). -->
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, type ShownFrame, streamStats, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { keepTile, ScrollFollower, type Tile } from "../../stores/scroll-follower.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
@@ -21,6 +22,7 @@
 	import TextInput from "../ui/TextInput.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import Menu from "../ui/Menu.svelte";
+	import MenuCheckboxItem from "../ui/MenuCheckboxItem.svelte";
 	import MenuGroup from "../ui/MenuGroup.svelte";
 	import MenuItem from "../ui/MenuItem.svelte";
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
@@ -31,6 +33,7 @@
 	import BrowserDriverToggle from "./BrowserDriverToggle.svelte";
 	import BrowserPageDialog from "./BrowserPageDialog.svelte";
 	import BrowserSelectMenu from "./BrowserSelectMenu.svelte";
+	import BrowserStreamStats from "./BrowserStreamStats.svelte";
 	import BrowserStatePage, { type BrowserState } from "./BrowserStatePage.svelte";
 	import BrowserTabCount from "./BrowserTabCount.svelte";
 
@@ -110,6 +113,8 @@
 	/** Decodes started, and the newest drawn: a picture that decodes after a newer one is dropped. */
 	let decodes = 0;
 	let drawnDecode = 0;
+	/** The newest decoded frame, until a refresh draws it. */
+	let notYetDrawn: ShownFrame | undefined;
 
 	$effect(() => {
 		if (!visible || !tabId) return;
@@ -229,6 +234,11 @@
 		return Math.max(0, Math.min(frameTop + frame.height * scale - visibleHeight, frameTop + focusY * scale + FIELD_CLEARANCE_PX - visibleHeight));
 	});
 
+	$effect(() => {
+		const on = streamStats.on;
+		const attached = viewer;
+		if (attached) untrack(() => attached.wantStats(on));
+	});
 	// Pictures decode off the main thread and the newest decoded wins, so a slow one never stalls the next.
 	$effect(() => {
 		const shown = frame;
@@ -241,6 +251,7 @@
 			const kept = keepTile(tiles, { ...shown, picture });
 			for (const tile of tiles) if (!kept.includes(tile)) tile.picture.close();
 			tiles = kept;
+			notYetDrawn = shown;
 			wake();
 		}, () => undefined);
 	});
@@ -278,6 +289,9 @@
 		if (tick.step || sideways) viewer?.scroll(wheelAt.x, wheelAt.y, sideways, tick.step);
 		sideways = 0;
 		draw();
+		// Stream stats time a frame to the refresh that first draws it.
+		if (notYetDrawn) viewer?.drawn(notYetDrawn);
+		notYetDrawn = undefined;
 		if (follower.busy) wake();
 	}
 
@@ -704,6 +718,8 @@
 						</MenuRadioGroup>
 					</MenuGroup>
 					<MenuSeparator />
+					<MenuCheckboxItem checked={streamStats.on} onselect={() => (streamStats.on = !streamStats.on)} data-testid="browser-stats-toggle">Stream stats</MenuCheckboxItem>
+					<MenuSeparator />
 					<MenuItem onselect={closeTab}><Icon name="x" size={13} />Close tab</MenuItem>
 				</Menu>
 			{/if}
@@ -748,6 +764,9 @@
 			{/if}
 			{#if hintAt && agentDrives}
 				<div role="status" data-testid="browser-hint" class="pointer-events-none z-[var(--z-popover)] rounded-lg border border-border bg-popover-bg shadow-dropdown absolute top-1.5 px-2 py-1.5 text-xs text-text {compact ? 'right-2' : 'right-[60px]'}">{driverStatus}. Use <b class="font-semibold">{driverAction}</b> to use the page.</div>
+			{/if}
+			{#if viewer?.statsOn && slots.stats}
+				<BrowserStreamStats stats={slots.stats} />
 			{/if}
 			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></div>
 		</div>
