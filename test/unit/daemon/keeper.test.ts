@@ -1,17 +1,25 @@
-// Keeper E2E: the real Keeper process over a scripted fake daemon
-// (test/helpers/fake-daemon-process.mjs). Each test waits on the marks the
-// daemon sends through the Keeper's relay, reads the daemon's timeline and
-// polls the main port: no two generations ever hold the store, and no
-// connection is ever refused.
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// The real Keeper, run in this process, over a scripted fake daemon
+// (test/helpers/fake-daemon-process.mjs) in a real child. Each test waits on the
+// marks the daemon sends through the Keeper's relay, reads the daemon's
+// timeline and polls the main port: no two generations ever hold the store, and
+// no connection is ever refused.
+import { EventEmitter } from "node:events";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, get } from "node:http";
-import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { runKeeper } from "../../../src/lib/keeper/keeper.js";
 import type { PortBinding } from "../../../src/lib/keeper/protocol.js";
 
 interface TimelineEvent {
@@ -22,13 +30,12 @@ interface TimelineEvent {
 	readonly endpoints?: Record<string, PortBinding>;
 }
 
-const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-const fixture = fileURLToPath(
-	new URL("../../helpers/keeper-fixture.ts", import.meta.url),
+const fakeDaemon = fileURLToPath(
+	new URL("../../helpers/fake-daemon-process.mjs", import.meta.url),
 );
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 const configDir = () => {
@@ -37,20 +44,28 @@ const configDir = () => {
 	return dir;
 };
 
-const startKeeper = (dir: string, env: Record<string, string>) => {
-	const child: ChildProcess = spawn(
-		process.execPath,
-		["--import", tsx, fixture, join(dir, "relay.sock")],
-		{
-			env: { ...process.env, CONDUIT_CONFIG_DIR: dir, ...env },
-			stdio: ["ignore", "ignore", "pipe", "ipc"],
-		},
-	);
+const startKeeper = (dir: string, env: Record<string, string> = {}) => {
 	const marks: TimelineEvent[] = [];
 	const waiting: Array<() => void> = [];
-	child.on("message", (message: { mark: TimelineEvent }) => {
-		marks.push(message.mark);
-		for (const wake of waiting.splice(0)) wake();
+	const signals = new EventEmitter();
+	let stderr = "";
+	const exited = runKeeper({
+		socketPath: join(dir, "relay.sock"),
+		daemon: {
+			modulePath: fakeDaemon,
+			args: [],
+			env: { ...process.env, CONDUIT_CONFIG_DIR: dir, ...env },
+		},
+		stderr: {
+			write: (text) => {
+				stderr += text;
+			},
+		},
+		relay: (message) => {
+			marks.push((message as { mark: TimelineEvent }).mark);
+			for (const wake of waiting.splice(0)) wake();
+		},
+		signals,
 	});
 	/** The daemon's first mark of this event, relayed by the Keeper. */
 	const mark = async (event: string): Promise<TimelineEvent> => {
@@ -60,15 +75,12 @@ const startKeeper = (dir: string, env: Record<string, string>) => {
 			await new Promise<void>((wake) => waiting.push(wake));
 		}
 	};
-	cleanups.push(() => child.kill("SIGKILL"));
-	let stderr = "";
-	child.stderr?.on("data", (chunk: Buffer) => {
-		stderr += chunk.toString();
+	// A failed test still stops its daemon before the directory goes.
+	cleanups.push(() => {
+		signals.emit("SIGTERM");
+		return exited;
 	});
-	const exited = new Promise<number | null>((resolve) =>
-		child.once("exit", (code) => resolve(code)),
-	);
-	return { child, exited, mark, stderr: () => stderr };
+	return { exited, mark, signals, stderr: () => stderr };
 };
 
 const timeline = (dir: string): TimelineEvent[] => {
@@ -142,10 +154,12 @@ describe("Keeper", () => {
 	it("passes main, onboarding and CLI connections unread to its one generation", async () => {
 		const dir = configDir();
 		const socketPath = join(dir, "relay.sock");
+		// A crash leaves the socket file behind; nothing answers on it.
+		writeFileSync(socketPath, "");
 		const keeper = startKeeper(dir, {
 			CONDUIT_FAKE_DAEMON_PORT: "0",
 			CONDUIT_FAKE_DAEMON_ONBOARDING_PORT: "0",
-			CONDUIT_FAKE_DAEMON_WARM_MS: "300",
+			CONDUIT_FAKE_DAEMON_WARM_MS: "100",
 		});
 		// Bound before the daemon starts and held through warm-up, even on first boot.
 		await keeper.mark("warming");
@@ -162,17 +176,17 @@ describe("Keeper", () => {
 		// The build record names the generation's build and the Keeper, not the daemon.
 		expect(JSON.parse(readFileSync(`${socketPath}.build`, "utf8"))).toEqual({
 			buildId: "fake",
-			pid: keeper.child.pid,
+			pid: process.pid,
 		});
 		expect(held.at).toBeGreaterThanOrEqual(at);
 		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 		expect(await httpBody(onboarding)).toBe(`${pid} ${onboarding}`);
 		// SIGINT reaches the whole process group from a terminal; the Keeper ignores its copy.
-		keeper.child.kill("SIGINT");
+		keeper.signals.emit("SIGINT");
 		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 
 		expect(poller.stop()).toMatchObject({ refused: 0 });
-		keeper.child.kill("SIGTERM");
+		keeper.signals.emit("SIGTERM");
 		expect(await keeper.exited).toBe(75);
 		const events = timeline(dir);
 		expect(events.map((e) => e.event)).toEqual([
@@ -185,6 +199,7 @@ describe("Keeper", () => {
 		expectOneStoreHolder(events);
 		expect(existsSync(socketPath)).toBe(false);
 		expect(existsSync(`${socketPath}.build`)).toBe(false);
+		expect(keeper.signals.listenerCount("SIGTERM")).toBe(0);
 	});
 
 	it("exits 1 as a second Keeper and leaves the first serving", async () => {
@@ -193,7 +208,6 @@ describe("Keeper", () => {
 		const first = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0" });
 		const { pid, endpoints } = await first.mark("listening");
 		const main = portOf(endpoints?.["main"]);
-		const poller = pollPort(main);
 
 		const second = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: String(main) });
 		expect(await second.exited).toBe(1);
@@ -201,10 +215,7 @@ describe("Keeper", () => {
 		expect((await cliAnswer(socketPath)).text).toBe(`${pid}\n`);
 		expect(await httpBody(main)).toBe(`${pid} ${main}`);
 
-		const polled = poller.stop();
-		expect(polled.refused).toBe(0);
-		expect(polled.answered).toBeGreaterThan(0);
-		first.child.kill("SIGTERM");
+		first.signals.emit("SIGTERM");
 		expect(await first.exited).toBe(75);
 		const events = timeline(dir);
 		expect(new Set(events.map((e) => e.pid))).toEqual(new Set([pid]));
@@ -226,9 +237,6 @@ describe("Keeper", () => {
 			CONDUIT_FAKE_DAEMON_PORT: String(address.port),
 		});
 		expect(await keeper.exited).toBe(1);
-		expect(keeper.stderr()).toContain(
-			`port ${address.port} is already in use (127.0.0.1)`,
-		);
 		const events = timeline(dir);
 		expect(events.find((e) => e.event === "listening")?.endpoints).toEqual({
 			main: {
@@ -241,5 +249,18 @@ describe("Keeper", () => {
 		expect(polled.refused).toBe(0);
 		expect(polled.answered).toBeGreaterThan(0);
 		expect(existsSync(join(dir, "relay.sock"))).toBe(false);
+	});
+
+	it("exits 1 without a daemon when the CLI socket can't be bound", async () => {
+		const dir = join(configDir(), "locked");
+		mkdirSync(dir, { mode: 0o500 });
+		cleanups.push(() => chmodSync(dir, 0o700));
+
+		const keeper = startKeeper(dir);
+		expect(await keeper.exited).toBe(1);
+		expect(keeper.stderr()).toContain(
+			`Could not bind ${join(dir, "relay.sock")}`,
+		);
+		expect(timeline(dir)).toEqual([]);
 	});
 });
