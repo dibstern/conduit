@@ -45,8 +45,8 @@ export const withReadRequestContext = (
 
 /**
  * Caches a slow lookup, such as a subprocess, so reads never wait on it after
- * the first. The lookup starts at once. A read that comes before it finishes
- * waits and shares it; later reads get the last value at once and refresh it
+ * the first. The first read starts the lookup; a read that comes before it
+ * finishes waits and shares it. Later reads get the last value at once and refresh it
  * in the background, outside the request, once it is `ttl` old. Failures
  * aren't kept: the next read tries again. `refresh` waits for a new lookup,
  * for writes that just changed the value.
@@ -74,7 +74,6 @@ export const cachedForReads = <A, E, R>(
 		const fill = lock.withPermits(1)(
 			Effect.suspend(() => (latest ? Effect.succeed(latest.value) : keep)),
 		);
-		yield* detached(fill.pipe(Effect.ignore({ log: "Warn" })));
 		const get = Effect.gen(function* () {
 			const last = latest;
 			if (!last) return yield* Fiber.join(yield* detached(fill));

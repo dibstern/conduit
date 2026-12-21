@@ -59,6 +59,7 @@ import {
 	onProjectUnavailable,
 } from "../Services/daemon-store-availability.js";
 import { FolderTimeline } from "../Services/folder-timeline.js";
+import { addDefaultCodexAccount } from "../Services/instance-manager-service.js";
 import { makeProjectGate } from "../Services/project-registry-service.js";
 import {
 	type ProviderAdapterProjectContext,
@@ -70,8 +71,10 @@ import {
 } from "../Services/secret-answers.js";
 import { SessionDirectory } from "../Services/session-directory.js";
 import { SessionGit } from "../Services/session-git.js";
+import { UserAvatar } from "../Services/user-avatar.js";
 import { WorktreeServiceTag } from "../Services/worktree-service.js";
 import { makeOrphanedClaudePermissions } from "./orphaned-permissions-layer.js";
+import { resolveProjectShellEnvs } from "./project-shell-env-layer.js";
 
 /** Which registered project owns a session, and that project's provider services. */
 export const makeSessionProjects = (deps: {
@@ -407,10 +410,17 @@ export const DaemonOrchestrationLive = Layer.effect(
 		const clearOrphanedAsks = yield* makeOrphanedClaudePermissions;
 		// Background: the work that launches helpers. `start` forks it into this
 		// layer's scope once the daemon is serving and recovered.
+		const context = yield* Effect.context<
+			| Effect.Services<typeof resolveProjectShellEnvs>
+			| Effect.Services<typeof addDefaultCodexAccount>
+		>();
 		const background: ReadonlyArray<Effect.Effect<void>> = [
 			Effect.scoped((yield* PortWatcher).watch),
 			(yield* SessionGit).runReads,
 			adapters.upgradeRunners,
+			(yield* UserAvatar).get.pipe(Effect.asVoid),
+			resolveProjectShellEnvs.pipe(Effect.provide(context)),
+			addDefaultCodexAccount.pipe(Effect.provide(context)),
 		];
 		let started = false;
 		return {

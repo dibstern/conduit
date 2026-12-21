@@ -113,6 +113,7 @@ export class ProjectShellEnvResolver {
 		this.watchIntervalMs = options.watchIntervalMs ?? 1_000;
 	}
 
+	/** Records a project's folder and settings; the first read starts its capture. */
 	register(
 		directory: string,
 		config: ProjectShellEnvConfig = {},
@@ -237,7 +238,6 @@ export class ProjectShellEnvResolver {
 			clearInterval(timer);
 			for (const file of files) unwatchFile(file, changed);
 		};
-		void this.refresh(resolved, projectId);
 	}
 
 	get(directory: string, projectId?: string): Env {

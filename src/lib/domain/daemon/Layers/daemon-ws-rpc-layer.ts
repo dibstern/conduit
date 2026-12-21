@@ -49,7 +49,6 @@ import {
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
 import { CodexAccountResources } from "../../../provider/codex/codex-account-resources.js";
-import { discoverCodex } from "../../../provider/codex/codex-discovery.js";
 import { answerConduitTool } from "../../../provider/conduit-tools.js";
 import { CursorAccountResources } from "../../../provider/cursor/cursor-account-resources.js";
 import {
@@ -449,37 +448,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					newSessionProject: slug,
 				}));
 			});
-		const codexAccountLock = yield* Semaphore.make(1);
-		// A deleted Codex account is a choice to keep, not a gap to refill.
-		const codexAccountKnown = Effect.gen(function* () {
-			const { accounts, deleted } = yield* (yield* AccountDirectory).snapshot;
-			return [...accounts, ...deleted].some(({ driver }) => driver === "codex");
-		});
-		const ensureCodexAccount = codexAccountLock.withPermits(1)(
-			Effect.gen(function* () {
-				if (yield* codexAccountKnown) return;
-				const discovered = yield* discoverCodex().pipe(
-					Effect.catch((failure) =>
-						Effect.logDebug(
-							"Codex default account discovery unavailable",
-							failure,
-						).pipe(Effect.as(undefined)),
-					),
-				);
-				if (!discovered?.signedIn) return;
-				if (yield* codexAccountKnown) return;
-				yield* addInstance({ name: "Codex", driver: "codex" });
-				yield* PubSub.publish(bus, DaemonEvent.InstancesChanged());
-			}).pipe(
-				Effect.catch((failure) =>
-					Effect.logWarning(
-						"Codex default account could not be added",
-						failure,
-					),
-				),
-			),
-		);
-		yield* run(ensureCodexAccount).pipe(Effect.forkIn(yield* Effect.scope));
 		const instanceList = (instanceId: string) =>
 			Effect.gen(function* () {
 				yield* PubSub.publish(bus, DaemonEvent.InstancesChanged());

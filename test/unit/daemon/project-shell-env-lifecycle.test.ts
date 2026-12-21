@@ -7,7 +7,7 @@ import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon
 import {
 	makeProjectShellEnvLive,
 	ProjectShellEnvTag,
-	ProjectShellEnvWiringLive,
+	resolveProjectShellEnvs,
 } from "../../../src/lib/domain/daemon/Layers/project-shell-env-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
@@ -93,12 +93,14 @@ describe("daemon project shell env lifecycle", () => {
 				close: () => Effect.void,
 			}),
 		);
-		const layer = ProjectShellEnvWiringLive.pipe(Layer.provideMerge(deps));
 		await Effect.runPromise(
 			Effect.scoped(
 				Effect.gen(function* () {
 					const env = yield* ProjectShellEnvTag;
-					// Registration must have started resolution before any query/get call.
+					yield* resolveProjectShellEnvs.pipe(
+						Effect.forkScoped({ startImmediately: true }),
+					);
+					// Resolution starts without any query/get call.
 					expect(env.snapshot(project, "initial").resolving).toBe(true);
 					yield* Effect.tryPromise(() => env.refresh(missing, "missing"));
 					expect(env.registrations()).toContainEqual({
@@ -141,7 +143,7 @@ describe("daemon project shell env lifecycle", () => {
 						vi.waitFor(() => expect(env.directories()).not.toContain(added)),
 					);
 				}),
-			).pipe(Effect.provide(layer)),
+			).pipe(Effect.provide(deps)),
 		);
 	});
 });

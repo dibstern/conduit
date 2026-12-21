@@ -64,7 +64,10 @@ import {
 	type ClaudeConfigDir,
 	captureClaudeLaunchLogin,
 } from "../../../provider/claude/claude-sdk-env.js";
-import { discoverCodexEffect } from "../../../provider/codex/codex-discovery.js";
+import {
+	discoverCodex,
+	discoverCodexEffect,
+} from "../../../provider/codex/codex-discovery.js";
 import { discoverCursorEffect } from "../../../provider/cursor/cursor-runner-driver.js";
 import { cursorUsageSource } from "../../../provider/cursor/cursor-usage.js";
 import type { OpenCodeInstance } from "../../../shared-types.js";
@@ -755,6 +758,36 @@ export const addInstance = (input: AddInstanceInput) =>
 
 export const removeInstance = (instanceId: string) =>
 	applyAccountChange({ _tag: "Remove", id: instanceId }).pipe(Effect.asVoid);
+
+// A deleted Codex account is a choice to keep, not a gap to refill.
+const codexAccountKnown = Effect.gen(function* () {
+	const { accounts, deleted } = yield* (yield* AccountDirectory).snapshot;
+	return [...accounts, ...deleted].some(({ driver }) => driver === "codex");
+});
+
+/** Background work: adds a signed-in Codex CLI as an account once. */
+export const addDefaultCodexAccount = Effect.gen(function* () {
+	if (yield* codexAccountKnown) return;
+	const discovered = yield* discoverCodex().pipe(
+		Effect.catch((failure) =>
+			Effect.logDebug(
+				"Codex default account discovery unavailable",
+				failure,
+			).pipe(Effect.as(undefined)),
+		),
+	);
+	if (!discovered?.signedIn) return;
+	if (yield* codexAccountKnown) return;
+	yield* addInstance({ name: "Codex", driver: "codex" });
+	yield* PubSub.publish(
+		yield* DaemonEventBusTag,
+		DaemonEvent.InstancesChanged(),
+	);
+}).pipe(
+	Effect.catch((failure) =>
+		Effect.logWarning("Codex default account could not be added", failure),
+	),
+);
 
 // Capabilities describe the adapter, not persisted instance configuration.
 function instanceInfo(instance: OpenCodeInstance): OpenCodeInstance {

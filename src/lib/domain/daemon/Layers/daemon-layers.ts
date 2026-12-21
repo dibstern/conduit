@@ -187,7 +187,6 @@ import { makeProjectServicesLive } from "./project-services-layer.js";
 import {
 	makeProjectShellEnvLive,
 	ProjectShellEnvTag,
-	ProjectShellEnvWiringLive,
 } from "./project-shell-env-layer.js";
 import { makeProviderAdaptersLive } from "./provider-adapters-layer.js";
 import {
@@ -1072,7 +1071,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 
 	const withDaemonWiring = Layer.mergeAll(
 		DaemonWiringLive,
-		ProjectShellEnvWiringLive,
 		SessionToolsWiringLive,
 	).pipe(Layer.provideMerge(servers));
 
