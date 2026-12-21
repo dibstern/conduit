@@ -121,10 +121,11 @@ const created = (
 
 // One family is four sessions: a root, the sub-agent it spawned, a fork of
 // it and a side thread off it. Only the root reaches the sidebar.
-const family = (index: number): CanonicalEvent[] => {
+const family = (index: number, memberTurns: boolean): CanonicalEvent[] => {
 	const at = BASE_TIME + index * 60_000;
 	const root = `load-f${index}`;
 	const forkPoint = `${root}-a${at}`;
+	const memberTurn: typeof turn = memberTurns ? turn : () => [];
 	return [
 		created(root, at, `Family ${index}: refactor module ${index % 97}`),
 		...turn(
@@ -136,18 +137,23 @@ const family = (index: number): CanonicalEvent[] => {
 		created(`${root}-agent`, at + 1, `Explore module ${index}`, {
 			parentId: root,
 		}),
-		...turn(`${root}-agent`, at + 1, "Explore", `Found ${index % 13} callers.`),
+		...memberTurn(
+			`${root}-agent`,
+			at + 1,
+			"Explore",
+			`Found ${index % 13} callers.`,
+		),
 		created(`${root}-fork`, at + 2, `Fork of family ${index}`, {
 			parentId: root,
 			forkPointMessageId: forkPoint,
 		}),
-		...turn(`${root}-fork`, at + 2, "Try another way", "Tried it."),
+		...memberTurn(`${root}-fork`, at + 2, "Try another way", "Tried it."),
 		created(`${root}-side`, at + 3, `Side question ${index}`, {
 			parentId: root,
 			forkPointMessageId: forkPoint,
 			sideThread: true,
 		}),
-		...turn(`${root}-side`, at + 3, "Why?", "Because."),
+		...memberTurn(`${root}-side`, at + 3, "Why?", "Because."),
 	];
 };
 
@@ -228,12 +234,15 @@ export const HEAVY_FINAL_TEXT = "Heavy session complete: all steps verified.";
  * relay reads the store, or its scoped lists hide every seeded session.
  * `seen` marks every seeded session read, as a store whose history the user
  * has already opened; unread rows otherwise sort above every idle one.
+ * `memberTurns: false` leaves the agent, fork and side thread without a turn:
+ * 10 events a family instead of 28, for a test that needs the sessions only.
  */
 export const seedSessionLoadFixture = async (
 	filename: string,
 	options: {
 		readonly families?: number;
 		readonly heavyTurns?: number;
+		readonly memberTurns?: boolean;
 		readonly projectId?: string;
 		readonly seen?: boolean;
 	} = {},
@@ -258,7 +267,7 @@ export const seedSessionLoadFixture = async (
 			for (let first = 0; first < families; first += 50) {
 				yield* write(
 					Array.from({ length: Math.min(50, families - first) }, (_, offset) =>
-						family(first + offset),
+						family(first + offset, options.memberTurns ?? true),
 					).flat(),
 				);
 			}

@@ -1576,7 +1576,10 @@ describe("sidebar table on the 10k-session fixture", () => {
 	beforeAll(async () => {
 		dir = mkdtempSync(join(tmpdir(), "conduit-sidebar-"));
 		const filename = join(dir, "events.db");
-		await seedSessionLoadFixture(filename, { heavyTurns: 2 });
+		await seedSessionLoadFixture(filename, {
+			heavyTurns: 2,
+			memberTurns: false,
+		});
 		store = openStore(filename);
 	}, 120_000);
 
