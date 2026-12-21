@@ -63,19 +63,6 @@ if [ "$CHECK_UB" != "0" ] && [ -f scripts/check-ub-push.mjs ]; then
 fi
 # --- END CONDUIT CHECK:UB GATE ---`;
 
-const WORKTREE_GATE = `# --- BEGIN CONDUIT WORKTREE GATE ---
-# Disk housekeeping, so it must never fail the checkout. A new worktree (the
-# previous HEAD is all zeros) clones the main checkout's baseline PNGs, and
-# every checkout prunes test caches that have sat idle for days.
-if command -v node >/dev/null 2>&1; then
-  case "$1" in
-    *[!0]*) ;;
-    *) [ -f scripts/clone-baselines.mjs ] && node scripts/clone-baselines.mjs >/dev/null 2>&1 ;;
-  esac
-  [ -f scripts/prune-idle-test-caches.mjs ] && node scripts/prune-idle-test-caches.mjs </dev/null >/dev/null 2>&1 &
-fi
-# --- END CONDUIT WORKTREE GATE ---`;
-
 function commandExists(command) {
 	return (
 		spawnSync("sh", ["-c", `command -v ${command} >/dev/null 2>&1`], {
@@ -131,7 +118,6 @@ function main() {
 		}
 		ensureGate(root, "pre-commit", LEFTHOOK_GATE);
 		ensureGate(root, "pre-push", CHECK_UB_GATE);
-		ensureGate(root, "post-checkout", WORKTREE_GATE);
 		return;
 	}
 

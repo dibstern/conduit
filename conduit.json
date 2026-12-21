@@ -1,3 +1,0 @@
-{
-	"setupScript": "node scripts/clone-baselines.mjs || true"
-}

@@ -2,15 +2,15 @@
 // Vitest's module caches never shrink, so a worktree whose session has gone
 // quiet keeps gigabytes of them. Remove the test caches of every worktree of
 // this repo that nothing has written to for three days. Runs in the background
-// from the post-checkout hook, so a new worktree triggers it.
+// from the SessionStart hook in .claude/settings.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	readdirSync,
 	readlinkSync,
 	realpathSync,
 	rmSync,
-	statSync,
 } from "node:fs";
 import { join, sep } from "node:path";
 
@@ -22,14 +22,23 @@ const CACHES = [
 ];
 const IDLE_MS = 3 * 86_400_000;
 
-// Vitest writes each entry through a rename into the cache folder or one level
-// below it, so those folders' mtimes say when a run last added anything.
-function lastWrite(dir) {
-	const folders = readdirSync(dir, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory())
-		.map((entry) => join(dir, entry.name));
-	return Math.max(...[dir, ...folders].map((path) => statSync(path).mtimeMs));
+// Idle when nothing anywhere in the cache changed: vitest rewrites results.json
+// in place three folders down. A file that vanishes mid-walk counts as recent.
+function idle(dir, since) {
+	return [".", ...readdirSync(dir, { recursive: true })].every(
+		(name) =>
+			(lstatSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ??
+				Number.POSITIVE_INFINITY) < since,
+	);
 }
+
+const realModules = (dir) => {
+	try {
+		return realpathSync(join(dir, "node_modules"));
+	} catch {
+		return undefined;
+	}
+};
 
 // Vitest creates its cache folder once per run, so removing it mid-run fails
 // that run. Throws when the check cannot run, which skips the prune.
@@ -67,17 +76,27 @@ const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], {
 	.map((line) => line.slice("worktree ".length))
 	.filter((path) => existsSync(path))
 	.map((path) => realpathSync(path));
-const now = Date.now();
+const since = Date.now() - IDLE_MS;
 let busy;
 for (const worktree of worktrees) {
-	const idle = CACHES.map((cache) => join(worktree, cache)).filter(
-		(dir) => existsSync(dir) && now - lastWrite(dir) > IDLE_MS,
+	const idleCaches = CACHES.map((cache) => join(worktree, cache)).filter(
+		(dir) => existsSync(dir) && idle(dir, since),
 	);
-	if (idle.length === 0) continue;
+	if (idleCaches.length === 0) continue;
 	busy ??= vitestFolders();
-	if (busy.some((cwd) => cwd === worktree || cwd.startsWith(worktree + sep)))
+	// A worktree can symlink node_modules to another checkout's, so a run in
+	// either one uses the same caches.
+	const modules = realModules(worktree);
+	if (
+		busy.some(
+			(cwd) =>
+				cwd === worktree ||
+				cwd.startsWith(worktree + sep) ||
+				realModules(cwd) === modules,
+		)
+	)
 		continue;
-	for (const dir of idle) {
+	for (const dir of idleCaches) {
 		rmSync(dir, { recursive: true, force: true });
 		console.log(`removed ${dir}`);
 	}

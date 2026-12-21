@@ -1,16 +1,4 @@
 #!/usr/bin/env sh
-# --- BEGIN CONDUIT WORKTREE GATE ---
-# Disk housekeeping, so it must never fail the checkout. A new worktree (the
-# previous HEAD is all zeros) clones the main checkout's baseline PNGs, and
-# every checkout prunes test caches that have sat idle for days.
-if command -v node >/dev/null 2>&1; then
-  case "$1" in
-    *[!0]*) ;;
-    *) [ -f scripts/clone-baselines.mjs ] && node scripts/clone-baselines.mjs >/dev/null 2>&1 ;;
-  esac
-  [ -f scripts/prune-idle-test-caches.mjs ] && node scripts/prune-idle-test-caches.mjs </dev/null >/dev/null 2>&1 &
-fi
-# --- END CONDUIT WORKTREE GATE ---
 # --- BEGIN BEADS INTEGRATION v1.3.1 ---
 # This section is managed by beads. Do not remove these markers.
 if command -v bd >/dev/null 2>&1; then

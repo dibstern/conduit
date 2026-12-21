@@ -17,6 +17,10 @@
           {
             "command": "bd prime",
             "type": "command"
+          },
+          {
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && for s in clone-baselines prune-idle-test-caches; do [ -f scripts/$s.mjs ] && (node scripts/$s.mjs </dev/null >/dev/null 2>&1 &); done; true",
+            "type": "command"
           }
         ],
         "matcher": ""
