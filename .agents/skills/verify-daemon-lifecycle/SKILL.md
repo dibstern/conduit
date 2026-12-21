@@ -58,7 +58,7 @@ ProjectWakes:
 4. `onSuccessfulShutdownResponse` calls `Deferred.succeed(..., "stop")`: a no-op, the Deferred is already done.
 5. `dispose()`: the managed OpenCode release and the `serverLease` finalizer re-read the flag and kill OpenCode, runners and the PTY host.
 6. `settleStopped.resolve(shutdownMode)` gives "restart"; `serverExitCode` returns 75 under a supervisor.
-Replayed at the sync commit: a unit test emitted SIGTERM and sent Shutdown 10 ms later, with a scratch 50 ms pause after the re-read. Result: RPC `{ok:true}`, `stopPtyHost({force:true})` called, `stopped` = "restart" (3 of 3 runs). Without the pause the window is a few event-loop turns: the RPC was either cut off or landed before the read in 40 runs.
+Replayed at `13b0d1633`, and the code on that path is unchanged at the sync commit: a unit test emitted SIGTERM and sent Shutdown 10 ms later, with a scratch 50 ms pause after the re-read. Result: RPC `{ok:true}`, `stopPtyHost({force:true})` called, `stopped` = "restart" (3 of 3 runs). Without the pause the window is a few event-loop turns: the RPC was either cut off or landed before the read in 40 runs.
 
 **F2, `WakeNotLost`.** A wake open that fails before the pipeline attaches leaves `entry.waking` true, so no later event wakes that project. Its events pile up in `held` (capped at 1000) until a browser opens it.
 1. An event arrives with no pipeline: `deliver` sets `waking` and offers the slug.
@@ -70,13 +70,13 @@ The same rule also fails when more distinct projects are pending than `wakes` ho
 
 ## Coverage record
 
-Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
+Sync commit: `943eeaa8dfa520756c5522aaea3c05308edb1832`.
 
 | Model element | Code |
 |---|---|
 | `signal`, `Sigterm` | `src/lib/domain/daemon/Layers/daemon-layers.ts` `ShutdownSignalTag`, `SignalHandlerLayer` onShutdown |
 | `RpcSetsFlag`, `RpcAnswers` | `src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts` handler `Shutdown`; `src/bin/cli-command-handlers.ts` `handleStop` |
-| `RpcSignals` | `src/lib/daemon/daemon-rpc-server.ts` `onSuccessfulShutdownResponse` (forkDetach); `daemon-layers.ts` `DaemonRpcServerLive`; `src/lib/domain/server/Layers/ws-routing-layer.ts` same Deferred |
+| `RpcSignals` | `src/lib/daemon/daemon-rpc-server.ts` `onSuccessfulShutdownResponse` (forkDetach); `daemon-layers.ts` `DaemonRpcServerLive`; `src/lib/domain/server/Layers/ws-routing-layer.ts` same Deferred through `withRpcShutdownResponse` in `src/lib/server/ws-rpc-handler.ts` |
 | `flag` | `src/lib/domain/daemon/Services/instance-manager-service.ts` `requestManagedOpenCodeShutdown`, `stopManagedProcesses` |
 | `mode`, `TeardownBegins`..`TeardownRequests`, `Exits` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` `teardown`, `fullStopRequested`, `settleStopped`; `src/lib/server/build-update.ts` `serverExitCode` |
 | `DisposeClosesRpc` | RPC server layers released first by `ManagedRuntime.dispose` (assumed order, see bounds) |
@@ -85,12 +85,12 @@ Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
 | `queue`, `waking`, `held`, `EventArrives`, `Offer` | `src/lib/domain/daemon/Services/opencode-project-streams.ts` `wakes` (`Queue.sliding(64)`), `deliver`, `BUFFER_LIMIT` |
 | `StartAttaches`, `Detaches` | `opencode-project-streams.ts` `attach` and its detach; `src/lib/domain/project-services/Services/sse-stream-service.ts` `connectEffect`/`disconnectEffect`; `src/lib/domain/daemon/Layers/project-startup.ts` connect in `startProject` |
 | `loop`, `LoopTakes`, `OpenFailsEarly`, `BuildFails` | `src/lib/domain/daemon/Layers/project-services-layer.ts` wake loop (`Stream.runForEach` over `wakes` and `unserved`), `open`, `refuse` |
-| `lock`, `built`, `LoopEntersGeneration`, `BuildFinishes`, `RpcArrives`, `RpcServed` | `project-services-layer.ts` `generation` (`lock.withPermits(1)`), `generations`, `forProject` |
+| `lock`, `built`, `LoopEntersGeneration`, `BuildFinishes`, `RpcArrives`, `RpcServed` | `project-services-layer.ts` `generation` (`lock.withPermits(1)`), `generations`, `forProject`; RPC callers: `src/lib/domain/server/Layers/ws-routing-layer.ts` `ProjectRpcContextsLive` (browser /rpc, and MCP session commands through `BrowserCommandsLive` in the same file) |
 
 Switches that model one code line each: `ReRead` (the `fullStopRequested` re-read in `teardown`), `LeaseChecks` (the `if (yield* fullStopRequested)` in `serverLease`), `ResetOnFail` (not in code; a candidate fix for F2).
 
 ## Bounds and assumptions
 
-- ForegroundShutdown: one signal, one Shutdown RPC, one teardown. `handle.stop()` and a second SIGINT (which exits with the stale mode too) are left out. Assumes the RPC servers close before the instance manager and `serverLease` release; if they close later, F1 has a wider window.
-- ProjectWakes: two projects, wake queue of 2 (1 for the overflow variant), events abstracted to "something held". `unserved` (held sends) wakes, `close()` racing `open`, and start-scope details are left out.
+- ForegroundShutdown: one signal, one Shutdown RPC, one teardown. `handle.stop()` and a second SIGINT (which exits with the stale mode too) are left out. Assumes the RPC servers close before the instance manager and `serverLease` release; if they close later, F1 has a wider window. Other dispose finalizers (`LaunchRecoveryLive`, project scopes) neither read nor write the flag, so they are left out.
+- ProjectWakes: two projects, wake queue of 2 (1 for the overflow variant), events abstracted to "something held". `unserved` (held sends) wakes, `close()` racing `open`, and start-scope details are left out. Only an `event` message wakes: a `processLost` or managed-stop `connection` message for a project with no pipeline is held and waits for the next event or a browser open.
 - Not modeled: OpenCode instance stop racing an in-flight `use` (`opencode-instances-layer.ts` `ensureStream` does not check `stopping`), overlapping account-switch holds (`provider-turn-service.ts` `holdUserTurnsForAccountSwitch`), project registry, subprocess and session git.
