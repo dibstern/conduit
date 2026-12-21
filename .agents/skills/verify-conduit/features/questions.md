@@ -16,6 +16,7 @@ Once a blocking question is answered, its answer shows as an Answer message insi
 - `question-async-chip` checks that a strip chip expands the dock with that option picked and sends nothing.
 - `question-async-dismiss` dismisses an "Answer anytime" question with the X.
 - `question-answer-message` checks that an answered blocking question leaves an Answer message in the same Turn, that the work after it sits in a Continuation, and that the Asked row and `?` pin jump to the Answer message.
+- `question-phone` checks the phone dock: full width, the composer expanded with no controls row until the answer goes, in dark and light.
 - `question-cursor`, `question-opencode`, `question-codex` are the journeys per harness.
 
 ## How to get to it (user POV)
@@ -121,8 +122,34 @@ $V click '[data-testid=question-dock-dismiss]'
 $V ws-log --payloads > "$D/13-ws.json"
 ```
 
+Phone (`--phone`): the dock in dark, then a relaunch in light. The list bar's **Theme** button picks Light before the session starts:
+
+```bash
+D="test-results/verify-conduit/$RUN_ID/questions"
+mkdir -p "$D"
+$V up --phone --cursor-trace question-basic
+$V new-session
+$V send "Call the human custom tool exactly once, then say hi." --harness cursor --model composer-2.5 --provider cursor
+$V screenshot --file "$D/p01-docked-dark.png"
+$V fill '#answer-input' 'Purple'
+$V click '[data-testid=answer-primary]'
+$V wait-settle
+$V screenshot --file "$D/p02-answered-dark.png"
+$V down
+$V up --phone --cursor-trace question-basic
+$V click 'role=button[name="Theme"]'
+$V click 'role=menuitemradio[name="Light"]'
+$V new-session
+$V send "Call the human custom tool exactly once, then say hi." --harness cursor --model composer-2.5 --provider cursor
+$V screenshot --file "$D/p03-docked-light.png"
+$V click '.question-dock-option:has-text("Blue deployment")'
+$V wait-settle
+$V screenshot --file "$D/p04-answered-light.png"
+```
+
 Check these results:
 
+- Phone: the dock, its options and the Answer composer share the composer's width (12px gutters on a 393 viewport). While the question is open there is no `#input`, `#attach-btn` or model picker; after the answer the composer's controls row (Attach, model, send) is back. The keyboard fold on a short phone is covered by acceptance only (`features/question-dock.feature`), because the harness can't raise a keyboard.
 - Cursor: the dock reads `Cursor asks`, `DEPLOYMENT`, `Which deployment?`, with radios `Blue` and `Green`. Clicking Blue sends `AnswerQuestion` with answers `{"0":"Blue"}` in `ws-log --payloads`; the dock closes, focus is back in `#input`, and the agent replies `Hi, David.`
 - After the answer, the same Turn holds an Answer message reading `Answered: Which deployment?` above the answer the trace records (`hi, approved by human`), then a `Continued for <time> · 1 thought` row and `Hi, David.`. The Turn's strip still shows all five steps with the `?` pin (`Q&A 1: Question`), and clicking the pin focuses the Answer message (`[data-answer-for]`) instead of opening Q&A. Both survive a reload, and `store turns` lists one turn.
 - Typed: Enter sends `AnswerQuestion` with `{"0":"Purple"}`, and the agent replies.
@@ -141,6 +168,7 @@ Check these results:
 - The OpenCode recording replies `Alpha it is.` even after Skip; the reply comes from the recording, not from the answer.
 - `click` right after `send` waits for the dock itself, so no wait-settle is needed between them; `send` already returns at the question.
 - Option radios are named by label and description together (`Blue Blue deployment`), so `role=radio[name=...]` needs the full text. Prefer `.question-dock-option:has-text(...)`.
+- On `--phone`, Enter in the Answer box adds a new line instead of sending. Click **Answer**.
 - `type` needs a focused element, which a headless page may not have. Use `fill '#answer-input' ...` and `press Enter`.
 - Picking a single-select option in a set moves to the next unanswered tab at once, so **Next** only shows on a tab that is answered while another is not.
 - `async-question` asks two, so its strip has no chips; use `async-question-single` for chips.

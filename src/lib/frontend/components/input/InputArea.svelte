@@ -576,7 +576,8 @@
 	const inlineComposer = $derived(hasInlineComposer(sessionViewState.pose));
 	/** The one-row composer's expand button opens the keyboard's two-row composer without the keyboard; send, Escape or a tap outside folds it back. */
 	let controlsOpen = $state(false);
-	const collapsedRow = $derived(oneRow && !sessionViewState.keyboardOpen && !controlsOpen);
+	// An open question keeps the composer expanded.
+	const collapsedRow = $derived(oneRow && !sessionViewState.keyboardOpen && !controlsOpen && !answering);
 	/** Field and controls on one row, however long the draft: the one-row composer until it opens, the inline one always. */
 	const singleIconRow = $derived(collapsedRow || inlineComposer);
 	// The Duo composers, and unfolded landscape's one-row composer while the

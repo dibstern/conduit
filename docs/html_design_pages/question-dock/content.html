@@ -519,8 +519,8 @@ const S3 = {
 <script>render(scene({ phone: true, keyboard: true, t: waitT("claude", Q, { phone: true }), below: strip({ p: "claude" }) + answer({ text: "Postgres, but keep SQLite" }) }))</script>
 </tsp-card>
 
-<tsp-card n="9.2" name=".9 · the async strip" why="No chips on phone. The composer stays the normal collapsed row until you expand." width="390" height="760">
-<script>render(scene({ phone: true, t: asyncT(Q, { phone: true }), below: strip({ p: "codex", async: true }) + phoneRow("codex") }))</script>
+<tsp-card n="9.2" name=".9 · the async strip" why="No chips on phone. The composer keeps its two rows, controls and all, until you expand." width="390" height="760">
+<script>render(scene({ phone: true, t: asyncT(Q, { phone: true }), below: strip({ p: "codex", async: true }) + normal("codex") }))</script>
 </tsp-card>
 
 <tsp-card n="9.3" name=".9 · the expanded dock with the keyboard open" why="A tall screen (844), so the dock stays expanded while typing. The controls row is absent." width="390" height="844">

@@ -23,7 +23,10 @@ import {
 	resetSessionFamily,
 	sessionState,
 } from "../../stores/session.svelte.js";
-import { sessionViewState } from "../../stores/session-view.svelte.js";
+import {
+	sessionViewState,
+	watchKeyboard,
+} from "../../stores/session-view.svelte.js";
 import { mockClaudeAccount, mockOpenCodeAccount } from "../../stories/mocks.js";
 import {
 	openSessionForSetup,
@@ -604,5 +607,85 @@ export const AsyncExpanded: Story = {
 		await expect(
 			within(canvasElement).getByTestId("answer-primary"),
 		).toBeVisible();
+	},
+};
+
+/** A phone viewport, in Storybook and its test runner. The visual capture sets
+ *  the height from the story's tag. */
+const phone = (height: number) => ({
+	parameters: {
+		viewport: {
+			options: {
+				phone: {
+					name: "Phone",
+					styles: { width: "390px", height: `${height}px` },
+					type: "mobile",
+				},
+			},
+		},
+	},
+	globals: { viewport: { value: "phone", isRotated: false } },
+});
+
+/** Types into the Answer box, which raises the keyboard. */
+async function typeAnswer(canvasElement: HTMLElement, text: string) {
+	const answer = within(canvasElement).getByLabelText("Your answer");
+	await userEvent.type(answer, text);
+	await waitFor(() => expect(sessionViewState.keyboardOpen).toBe(true));
+	return answer;
+}
+
+/** A short phone with the keyboard up draws the dock as its strip. Display
+ *  only: the form stays expanded, so Answer mode and the typed text stay. */
+export const PhoneKeyboardFold: Story = {
+	...phone(667),
+	tags: ["visual-short-phone-viewport"],
+	beforeEach: () => {
+		ask([target]);
+		return watchKeyboard();
+	},
+	play: async ({ canvasElement }) => {
+		const answer = await typeAnswer(canvasElement, "Staging, then production");
+		const node = await dock(canvasElement);
+		const docked = within(node);
+		await waitFor(() => expect(node).toHaveAttribute("data-collapsed", "true"));
+		await expect(node).toHaveAttribute("data-form", "expanded");
+		await expect(docked.getByTestId("question-dock-asker")).toHaveTextContent(
+			"Claude asks",
+		);
+		await expect(
+			docked.getByTestId("question-strip-question"),
+		).toHaveTextContent(target.question);
+		await expect(docked.queryAllByRole("radio")).toHaveLength(0);
+		await expect(chipLabels(node)).toEqual([]);
+		await expect(
+			docked.getByTestId("question-dock-toggle"),
+		).toHaveAccessibleName("Expand question");
+		await expect(answer).toHaveFocus();
+		await expect(answer).toHaveValue("Staging, then production");
+		await expect(
+			within(canvasElement).getByTestId("answer-primary"),
+		).toHaveTextContent("Answer");
+		await expect(canvasElement.querySelector("#input")).not.toBeInTheDocument();
+	},
+};
+
+/** A tall phone keeps the dock expanded while typing, with no controls row. */
+export const PhoneKeyboardExpanded: Story = {
+	...phone(844),
+	beforeEach: () => {
+		ask([target]);
+		return watchKeyboard();
+	},
+	play: async ({ canvasElement }) => {
+		const answer = await typeAnswer(canvasElement, "Staging, then production");
+		const node = await dock(canvasElement);
+		await expect(node).not.toHaveAttribute("data-collapsed");
+		await expect(within(node).getByRole("radiogroup")).toBeVisible();
+		await expect(answer).toHaveFocus();
+		await expect(canvasElement.querySelector("#input")).not.toBeInTheDocument();
+		await expect(
+			canvasElement.querySelector("#attach-btn"),
+		).not.toBeInTheDocument();
 	},
 };

@@ -90,3 +90,21 @@ Scenario: a blocking question docks ahead of the Answer anytime one
   And I press Answer
   Then the blocking answer is sent as Ship it
   And Which database should I use? waits on an Answer anytime strip
+
+Scenario: an async answer typed with the keyboard open on a short phone stays in Answer mode
+  Given the viewport is a short phone
+  When I type Keep this draft into the composer
+  And I expand the strip by its chevron
+  And I type MongoDB into the Answer box
+  Then the keyboard is open
+  And the dock folds to a strip of Codex asks and Which database should I use?
+  And the composer stays expanded in Answer mode with no controls row
+  And the Answer box holds MongoDB
+  And the composer region visually matches codex-async-question-phone-keyboard-fold at 98 percent
+  When I tap the folded strip's question
+  Then the keyboard is open
+  And the dock is expanded in Answer mode
+  And the Answer box holds MongoDB
+  When I press Answer
+  Then the Codex async answer is sent as MongoDB
+  And the composer holds Keep this draft

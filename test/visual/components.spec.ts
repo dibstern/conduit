@@ -26,6 +26,8 @@ interface StoryEntry {
 
 const VIEWPORT_CAPTURE_TAG = "viewport-capture";
 const PHONE_VIEWPORT_TAG = "visual-phone-viewport";
+/** A 393x667 phone, short enough that its open keyboard folds the Question dock. */
+const SHORT_PHONE_VIEWPORT_TAG = "visual-short-phone-viewport";
 const POINTER_HOVER_TAG = "visual-pointer-hover";
 
 const LIGHT_STORY_IDS = new Set([
@@ -135,6 +137,8 @@ const LIGHT_STORY_IDS = new Set([
 	"input-questiondock--async-strip-overflow",
 	"input-questiondock--blocking-collapsed",
 	"input-questiondock--async-expanded",
+	"input-questiondock--phone-keyboard-fold",
+	"input-questiondock--phone-keyboard-expanded",
 	"chat-toolquestioncard--async-open",
 ]);
 
@@ -529,6 +533,9 @@ if (stories.length > 0) {
 		["file-fileviewer--back-to-file-tree", "all"],
 		// Behavior-only: clicks through to Done; its contract is the play().
 		["pages-setuppage--done-on-localhost", "all"],
+		// Phone states: the mobile capture is the baseline.
+		["input-questiondock--phone-keyboard-fold", "desktop"],
+		["input-questiondock--phone-keyboard-expanded", "desktop"],
 
 		// Renders no pixels at either width, so both captures were blank. Note it
 		// is deliberately NOT added to build-health's EXPECTED_EMPTY_ROOT: it does
@@ -675,6 +682,8 @@ if (stories.length > 0) {
 						if (!viewport) throw new Error("Phone story requires a viewport");
 						await page.setViewportSize({ ...viewport, width: 393 });
 					}
+					if (story.tags?.includes(SHORT_PHONE_VIEWPORT_TAG))
+						await page.setViewportSize({ width: 393, height: 667 });
 					await pinRandomness(page);
 					await pinClock(page);
 					// a11y.manual skips the addon's axe pass. Pixels never depend on it,

@@ -560,4 +560,124 @@ export const questionDockHandlers: StepHandler[] = [
 			await expect(row.getByTestId("question-open")).toHaveText("Open");
 		},
 	},
+	{
+		// A phone short enough that the open keyboard leaves no room for the whole dock.
+		name: "set a short phone viewport",
+		match: /^the viewport is a short phone$/,
+		run: async ({ world }) => {
+			await world.driver.setViewport(world.page, {
+				name: "390x667",
+				width: 390,
+				height: 667,
+			});
+		},
+	},
+	{
+		name: "assert a full-width dock",
+		match: /^the dock and its options run the composer's full width$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const docked = await dock(page).boundingBox();
+			const composer = await page.getByTestId("answer-composer").boundingBox();
+			const viewport = page.viewportSize();
+			if (!docked || !composer || !viewport)
+				throw new Error("The dock or the Answer composer has no bounds");
+			expect(Math.abs(docked.x - composer.x)).toBeLessThanOrEqual(1);
+			expect(Math.abs(docked.width - composer.width)).toBeLessThanOrEqual(1);
+			// Only the composer's own inset is left at the edges.
+			expect(docked.width).toBeGreaterThanOrEqual(viewport.width - 24);
+			const options = page.locator(".question-dock-option");
+			await expect(options).toHaveCount(2);
+			for (const option of await options.all()) {
+				const box = await option.boundingBox();
+				if (!box) throw new Error("A dock option has no bounds");
+				expect(box.x - docked.x).toBeLessThanOrEqual(12);
+				expect(
+					docked.x + docked.width - (box.x + box.width),
+				).toBeLessThanOrEqual(12);
+			}
+		},
+	},
+	{
+		name: "assert the expanded Answer composer",
+		match: /^the composer stays expanded in Answer mode with no controls row$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(page.locator("#answer-input")).toBeVisible();
+			// The primary keeps its text label on the phone.
+			await expect(primary(page)).toHaveText(/^\s*(Answer|Next|Submit)$/);
+			const composer = page.locator("#input-area");
+			for (const hidden of [
+				"#input",
+				"#attach-btn",
+				'[data-testid="composer-layout"]',
+				'[data-testid="model-picker-trigger"]',
+			]) {
+				await expect(composer.locator(hidden)).toHaveCount(0);
+			}
+		},
+	},
+	{
+		name: "assert the controls row is back",
+		match: /^the composer's controls row is back$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveCount(0);
+			await expect(page.locator("#answer-input")).toHaveCount(0);
+			await expect(page.locator("#input")).toBeVisible();
+			await expect(page.locator("#input-area #attach-btn")).toBeVisible();
+			await expect(page.getByTestId("composer-layout")).not.toHaveAttribute(
+				"data-collapsed",
+			);
+		},
+	},
+	{
+		// Display only: the dock's form stays expanded, so Answer mode holds.
+		name: "assert the keyboard-folded dock",
+		match: /^the dock folds to a strip of (\w+) asks and (.+)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveAttribute("data-form", "expanded");
+			await expect(dock(page)).toHaveAttribute("data-collapsed", "true");
+			await expect(page.getByTestId("question-dock-asker")).toHaveText(
+				`${match[1]} asks`,
+			);
+			await expect(page.getByTestId("question-strip-question")).toHaveText(
+				match[2] ?? "",
+			);
+			await expect(dock(page)).not.toContainText("Answer anytime");
+			await expect(dock(page).getByRole("radio")).toHaveCount(0);
+			await expect(page.getByTestId("question-strip-chip")).toHaveCount(0);
+			const expand = dock(page).getByRole("button", {
+				name: "Expand question",
+			});
+			await expect(expand).toHaveAttribute("aria-expanded", "false");
+			await expect(expand).toBeInViewport({ ratio: 1 });
+		},
+	},
+	{
+		name: "tap the folded strip",
+		match: /^I tap the folded strip's (chevron|question)$/,
+		run: async ({ world, match }) => {
+			await (match[1] === "chevron"
+				? dock(world.page).getByRole("button", { name: "Expand question" })
+				: world.page.getByTestId("question-strip-question")
+			).click();
+		},
+	},
+	{
+		name: "assert the expanded dock in Answer mode",
+		match: /^the dock is expanded in Answer mode$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveAttribute("data-form", "expanded");
+			await expect(dock(page)).not.toHaveAttribute("data-collapsed");
+			await expect(
+				dock(page).getByRole("button", { name: "Collapse question" }),
+			).toHaveAttribute("aria-expanded", "true");
+			await expect(dock(page).getByRole("radio")).toHaveCount(2);
+			await expect(page.locator("#answer-input")).toBeVisible();
+			await expect(page.locator("#input")).toHaveCount(0);
+		},
+	},
 ];

@@ -1,13 +1,12 @@
 Feature: Cursor asks clarifying questions in the parent session
 
-Background:
-  Given the conduit app is served with the connected mockup
+Scenario Outline: answer a Cursor question from desktop or phone
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
   And the Cursor turn daemon is ready
   And the Cursor question daemon is ready
-
-Scenario Outline: answer a Cursor question from desktop or phone
-  Given the harness logo is viewed in the <tier> tier
+  And the harness logo is viewed in the <tier> tier
   When I start a new session
   And I open the model picker
   And I view Harness choices in the picker
@@ -22,7 +21,7 @@ Scenario Outline: answer a Cursor question from desktop or phone
   And the Cursor daemon asks a question headed <header>
   Then the Cursor question docks with header <header>
   And the Cursor question prompt fits the viewport
-  And the composer region visually matches cursor-question-<tier>-<kind> at <threshold> percent
+  And the composer region visually matches cursor-question-<tier>-<kind>-<theme> at <threshold> percent
   When I answer the Cursor question with <kind> <answer>
   Then the daemon receives the Cursor question answer <answer>
   When the Cursor daemon continues after the answer <answer>
@@ -37,8 +36,10 @@ Scenario Outline: answer a Cursor question from desktop or phone
   And the Turn has no Q&A
 
 Examples:
-  | tier  | header            | kind   | answer     | threshold |
-  | wide  | Database          | option | PostgreSQL | 98        |
-  | phone | Explore: Database | option | PostgreSQL | 98        |
-  | wide  | Explore: Database | custom | SQLite     | 98        |
-  | phone | Database          | custom | SQLite     | 98        |
+  | tier  | theme | header            | kind   | answer     | threshold |
+  | wide  | dark  | Database          | option | PostgreSQL | 98        |
+  | phone | dark  | Explore: Database | option | PostgreSQL | 98        |
+  | phone | light | Explore: Database | option | PostgreSQL | 98        |
+  | wide  | dark  | Explore: Database | custom | SQLite     | 98        |
+  | phone | dark  | Database          | custom | SQLite     | 98        |
+  | phone | light | Database          | custom | SQLite     | 98        |

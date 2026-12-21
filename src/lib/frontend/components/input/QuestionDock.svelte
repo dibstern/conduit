@@ -1,7 +1,9 @@
 <!-- The Question dock: the docked request's asker, question and options, joined above the
      composer, which answers it (AnswerComposer, or EditComposer while a sent message is
      edited). In strip form it is one line over the normal composer; expanding it turns
-     the composer to Answer mode. Every pick, draft and form is the answering module's. -->
+     the composer to Answer mode. Every pick, draft and form is the answering module's.
+     On a short phone the open keyboard draws an expanded dock as its strip; that fold is
+     the dock's own display and never changes the form. -->
 
 <script lang="ts" module>
 	import { tick } from "svelte";
@@ -24,6 +26,7 @@
 
 <script lang="ts">
 	import type { Attachment } from "svelte/attachments";
+	import { MediaQuery } from "svelte/reactivity";
 	import { isKnownDriverKind } from "../../../contracts/provider-instance.js";
 	import {
 		answerState,
@@ -64,6 +67,17 @@
 	const question = $derived(request.questions[tab]);
 	const sending = $derived(answerFor(answerKey(request)) !== undefined);
 	const expanded = $derived(progress.form === "expanded");
+	/** Short enough that the open keyboard leaves no room for the whole dock. */
+	const short = new MediaQuery("(max-height: 700px)");
+	/** A tap unfolds the keyboard's strip until the keyboard next opens or closes. */
+	let unfolded = $derived.by(() => {
+		void sessionViewState.keyboardOpen;
+		return false;
+	});
+	/** A short phone with the keyboard up draws the expanded dock as its strip. Display
+	 *  only: the form stays expanded, so Answer mode and its text stay while typing. */
+	const folded = $derived(expanded && sessionViewState.compact && sessionViewState.keyboardOpen && short.current && !unfolded);
+	const open = $derived(expanded && !folded);
 	const provider = $derived(getProviderPresentation(request.providerId)?.label ?? "Agent");
 	const canSkip = $derived(getDriverTraits(request.providerId)?.supportsQuestionSkip ?? false);
 	const isPicked = (label: string) => progress.questions[tab]?.selected.includes(label) ?? false;
@@ -99,7 +113,8 @@
 </script>
 
 {#if question}
-	<ComposerStrip variant="dock" collapsed={!expanded} data-testid="question-dock" data-form={progress.form} data-question-tool-id={request.toolId}>
+	<!-- A tap on the folded strip keeps the Answer box focused, so the keyboard stays up. -->
+	<ComposerStrip variant="dock" collapsed={!open} onmousedown={folded ? (event) => event.preventDefault() : undefined} data-testid="question-dock" data-form={progress.form} data-question-tool-id={request.toolId}>
 		<div class="flex min-h-[26px] min-w-0 grow items-center gap-[8px]">
 			{#if isAsync && !expanded}
 				<span class="flex shrink-0 items-center gap-[6px] text-[12.5px] text-text-secondary"><Icon name="message-square" size={14} class="text-warning" />Answer anytime</span>
@@ -107,7 +122,7 @@
 				{#if isKnownDriverKind(request.providerId)}<HarnessLogo driver={request.providerId} size={18} />{/if}
 				<span data-testid="question-dock-asker" class:shrink-0={!asker} class="min-w-0 truncate text-[12.5px] font-medium text-text-secondary">{provider} asks{#if asker}<span class="text-text-muted">{` · ${asker}`}</span>{/if}</span>
 			{/if}
-			{#if expanded && tabs.length > 1}
+			{#if open && tabs.length > 1}
 				<!-- The tabs give way first, scrolling, before the asker truncates. -->
 				<div class="min-w-0 shrink-[999]">
 					<Tabs variant="question" label="Questions" value={String(tab)} options={tabs} data-testid="question-dock-tabs" onValueChange={(value) => showQuestion(request, Number(value))}>
@@ -117,12 +132,12 @@
 					</Tabs>
 				</div>
 				<span class="grow"></span>
-			{:else if expanded}
+			{:else if open}
 				{#if question.header}<span data-testid="question-dock-header" class="truncate font-mono text-[10.5px] font-semibold tracking-[.04em] text-text-muted uppercase">{questionHeader(question.header)}</span>{/if}
 				<span class="grow"></span>
 			{:else}
 				<!-- The question gives way first, down to a floor; then the chips that don't fit hide. -->
-				<TextButton tone="inherit" class="min-w-[96px] shrink-[1000] truncate text-left text-[13px] font-medium" data-testid="question-strip-question" onclick={() => void focusDock(request)}>{question.question}</TextButton>
+				<TextButton tone="inherit" class="min-w-[96px] shrink-[1000] truncate text-left text-[13px] font-medium" data-testid="question-strip-question" onclick={() => (folded ? (unfolded = true) : void focusDock(request))}>{question.question}</TextButton>
 				<span class="grow"></span>
 				<!-- Keyed so new chips are measured again; their row may keep its size. -->
 				{#key chips}
@@ -136,14 +151,14 @@
 				{/key}
 			{/if}
 			{#if more > 0}<span data-testid="question-dock-more" class="shrink-0 whitespace-nowrap text-[12px] text-text-muted">+{more} more</span>{/if}
-			<Button variant="ghost" size="content" iconOnly iconSize={14} class="size-[26px] shrink-0 rounded-[7px]" icon={expanded ? "chevron-down" : "chevron-up"} ariaLabel={expanded ? "Collapse question" : "Expand question"} aria-expanded={expanded} aria-controls="{id}-body" data-testid="question-dock-toggle" touchTarget onclick={() => setDockForm(request, expanded ? "strip" : "expanded")} />
+			<Button variant="ghost" size="content" iconOnly iconSize={14} class="size-[26px] shrink-0 rounded-[7px]" icon={open ? "chevron-down" : "chevron-up"} ariaLabel={open ? "Collapse question" : "Expand question"} aria-expanded={open} aria-controls="{id}-body" data-testid="question-dock-toggle" touchTarget onclick={() => (folded ? (unfolded = true) : setDockForm(request, expanded ? "strip" : "expanded"))} />
 			{#if isAsync}
 				<Button variant="ghost" size="content" iconOnly iconSize={14} class="size-[26px] shrink-0 rounded-[7px]" icon="x" ariaLabel="Dismiss question" disabled={sending} data-testid="question-dock-dismiss" touchTarget onclick={() => onsend(declineQuestion(request), "Could not dismiss this question.")} />
-			{:else if expanded && canSkip}
+			{:else if open && canSkip}
 				<TextButton tone="secondary" touchTarget disabled={sending} class="question-dock-skip text-[13px] font-medium" data-testid="question-dock-skip" onclick={() => onsend(declineQuestion(request), "Could not skip this question.")}>Skip</TextButton>
 			{/if}
 		</div>
-		{#if expanded}
+		{#if open}
 			<div id="{id}-body" class="question-dock-body">
 				<div id="{id}-question" data-testid="question-dock-question" class="mt-[6px] text-[13.5px] font-medium">{question.question}</div>
 				{#if question.options.length > 0}

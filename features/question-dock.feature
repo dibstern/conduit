@@ -126,3 +126,48 @@ Scenario: overflowing tabs scroll while more, Collapse and Skip stay in view
   And the docked question answers are stubbed
   When OpenCode asks a blocking set of seven questions and one more question
   Then the dock tabs scroll while +1 more, Collapse and Skip stay in view
+
+Scenario: on a phone the dock runs full width and the controls row waits out Answer mode
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking question that is not in the transcript
+  Then the dock and its options run the composer's full width
+  And the composer stays expanded in Answer mode with no controls row
+  When I type SQLite into the Answer box
+  And I press Answer
+  Then the docked answer is sent as SQLite
+  And the composer's controls row is back
+
+Scenario: on a short phone the open keyboard folds the dock to its strip until a tap
+  Given the conduit app is served with the connected mockup
+  And the viewport is a short phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking question that is not in the transcript
+  And I type Postgres, but keep SQLite into the Answer box
+  Then the keyboard is open
+  And the dock folds to a strip of Claude asks and Which database should I use?
+  And the composer stays expanded in Answer mode with no controls row
+  And the Answer box holds Postgres, but keep SQLite
+  And the composer region visually matches question-dock-keyboard-fold at 98 percent
+  When I tap the folded strip's chevron
+  Then the keyboard is open
+  And the dock is expanded in Answer mode
+  And the Answer box holds Postgres, but keep SQLite
+  And the composer region visually matches question-dock-keyboard-unfolded at 98 percent
+
+Scenario: on a short phone the dock unfolds when the keyboard closes
+  Given the conduit app is served with the connected mockup
+  And the viewport is a short phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking question that is not in the transcript
+  And I type SQLite into the Answer box
+  Then the dock folds to a strip of Claude asks and Which database should I use?
+  When I close the keyboard
+  Then the keyboard is closed
+  And the dock is expanded in Answer mode
+  When I press Answer
+  Then the docked answer is sent as SQLite
