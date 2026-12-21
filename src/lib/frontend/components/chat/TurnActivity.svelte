@@ -732,7 +732,8 @@
 						{:else if surfacingActive}
 						<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {phone} {cited} {card} {cardSlot} {preview} markers={{ kind: "pins", pins: surface.pins, selected: surface.card?.part.uuid ?? null }} openAsk={surface.openAsk} belowLevel={surface.belowLevel} sliderText={surface.sliderText} oninteraction={stripChanged} onpick={pickFromStrip} onstep={stripJump} oncommand={surfaceCommand} />
 						{:else}
-							<div class="md:mt-[7px] {summaryEnabled ? 'max-md:-mb-[18px]' : ''}">
+							<!-- Under the sticky head (full log) this pull-up would escape it and hide the summary row's top. -->
+							<div class="md:mt-[7px] {summaryEnabled && !fullLog ? 'max-md:-mb-[18px]' : ''}">
 								<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} active={citedStep} oninteraction={stripChanged} onstep={stripJump} />
 							</div>
 						{/if}
