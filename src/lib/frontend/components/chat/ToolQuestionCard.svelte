@@ -2,11 +2,12 @@
 <!-- read-only summary when completed/historical. -->
 
 <script lang="ts">
-	import type { ToolMessage, QuestionRequest, AskUserQuestion } from "../../types.js";
+	import type { ToolMessage, QuestionRequest } from "../../types.js";
 	import { pendingQuestionFor, permissionsState } from "../../stores/permissions.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { fmtDuration, isOpenHandBack } from "../../utils/turns.js";
+	import { askedQuestions, questionOutcome } from "../../utils/question-outcome.js";
 
 	import Icon from "../ui/Icon.svelte";
 	import ConduitMark from '../ui/ConduitMark.svelte';
@@ -25,40 +26,7 @@
 	// When the question is active, render the interactive QuestionCard inline.
 	// When completed/historical, show a read-only summary.
 
-	/**
-	 * Parse question data from the tool input.
-	 * Used for rendering (both interactive and read-only) when no pending
-	 * question match exists in the permissions store.
-	 */
-	const questionDataFromInput = $derived.by((): AskUserQuestion[] | null => {
-		const inp = message.input as Record<string, unknown> | null | undefined;
-		if (!inp) return null;
-		const rawQuestions = inp['questions'] as Array<{
-			question?: string;
-			header?: string;
-			options?: Array<{ label?: string; description?: string }>;
-			multiple?: boolean;
-			multiSelect?: boolean;
-			custom?: boolean;
-			isOther?: boolean;
-			isSecret?: boolean;
-		}> | undefined;
-		if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return null;
-
-		return rawQuestions.map((q) => ({
-			question: q.question ?? "",
-			header: q.header ?? "",
-			options: (q.options ?? []).map((o) => ({
-				label: o.label ?? "",
-				description: o.description ?? "",
-			})),
-			// Tool input uses `multiple`; AskUserQuestion uses `multiSelect`
-			multiSelect: q.multiSelect ?? q.multiple ?? false,
-			custom: q.custom ?? q.isOther ?? true,
-			...(q.isOther != null && { isOther: q.isOther }),
-			...(q.isSecret != null && { isSecret: q.isSecret }),
-		}));
-	});
+	const questionDataFromInput = $derived(askedQuestions(message.input));
 
 	/**
 	 * Match this tool message to a pending question from the permissions store.
@@ -127,77 +95,14 @@
 		return pendingQuestionRequest?.questions ?? questionDataFromInput;
 	});
 
-	// History returns results still JSON-encoded, so a question closed without an
-	// answer reloads as the literal '""' rather than an empty string.
-	// Codex async questions use JSON null for their empty result.
-	const questionAnswer = $derived(
-		message.result && message.result !== '""' && (!isAsync || message.result !== "null") ? message.result : null,
-	);
+	const outcome = $derived(questionOutcome(message));
+	const answers = $derived("answers" in outcome ? outcome.answers : null);
+	const rawAnswer = $derived("raw" in outcome ? outcome.raw : null);
 	const answerDisplay = $derived(
 		questionData?.some((question) => question.isSecret)
 			? "Secret answer hidden"
-			: questionAnswer,
+			: rawAnswer,
 	);
-	const parsedAnswers = $derived.by((): string[][] | null => {
-		if (!questionData) return null;
-		let result: unknown = questionAnswer;
-		if (questionAnswer) {
-			try { result = JSON.parse(questionAnswer); } catch { /* Plain provider text. */ }
-		}
-		const input = message.input as Record<string, unknown> | undefined;
-		let answers: unknown = message.metadata?.['answers'] ?? input?.['answers'] ?? result;
-		if (typeof answers === "object" && answers !== null && !Array.isArray(answers) && 'answers' in answers) {
-			answers = answers.answers;
-		}
-		if (typeof answers === "string") {
-			const byQuestion: Record<string, string> = {};
-			// Claude's result contains quoted question/answer pairs, sometimes
-			// wrapped in a JSON string by history persistence.
-			for (const pair of answers.matchAll(/("(?:\\.|[^"\\])*")\s*=\s*("(?:\\.|[^"\\])*")/g)) {
-				try {
-					byQuestion[JSON.parse(pair[1] ?? '""') as string] = JSON.parse(pair[2] ?? '""') as string;
-				} catch { /* Unrecognised pairs retain the raw-result fallback. */ }
-			}
-			if (Object.keys(byQuestion).length === 0) return null;
-			answers = byQuestion;
-		}
-		if (typeof answers !== "object" || answers === null) return null;
-		const structured = answers;
-		// A partially recognised payload still needs its raw fallback: silently
-		// dropping an unfamiliar question or value would lose the user's answer.
-		if (Array.isArray(structured)) {
-			if (questionData.length > 1 && structured.length > questionData.length) return null;
-		} else if (Object.keys(structured).some((key) => !questionData.some((question, index) => key === question.question || key === question.header || key === String(index)))) {
-			return null;
-		}
-		const values = questionData.map((question, index): unknown => {
-			if (Array.isArray(structured)) {
-				return questionData.length === 1 ? structured.flat() : structured[index];
-			}
-			const byQuestion = structured as Record<string, unknown>;
-			return byQuestion[question.question] ?? byQuestion[String(index)] ?? byQuestion[question.header];
-		});
-		if (values.some((value) => value !== undefined && typeof value !== "string" && (!Array.isArray(value) || value.some((answer: unknown) => typeof answer !== "string")))) return null;
-		const parsed = questionData.map((question, index) => {
-			const value = values[index];
-			const answers = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
-			return answers.flatMap((answer: unknown) => {
-				if (typeof answer !== "string" || !answer.trim()) return [];
-				const choices = answer.split(", ");
-				return question.multiSelect && choices.every((choice) => question.options.some((option) => option.label === choice))
-					? choices : [answer];
-			});
-		});
-		return parsed.some((answers) => answers.length > 0) ? parsed : null;
-	});
-
-	// An interrupted turn (Stop, or a message sent instead of answering) ends the
-	// tool with no outcome, and "completed" alone does not mean answered either.
-	const isAnswered = $derived(
-		message.status === "completed" && (questionAnswer !== null || parsedAnswers !== null),
-	);
-	const isUnanswered = $derived((message.status === "completed" || message.status === "ended") && !isAnswered);
-	const isSkipped = $derived(message.status === "error" && /dismiss|skip|reject|declin/i.test(message.result ?? ""));
 	const running = $derived(!isAsync && message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 </script>
@@ -205,7 +110,7 @@
 {#if presentation === "log"}
 	<Button variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="surface" aria-expanded={onopen ? undefined : expanded} data-testid="turn-hand-back-row" onclick={() => { if (onopen) onopen(); else expanded = !expanded; }}>
 		<span class="shrink-0 text-text-muted">?</span>
-		<span class="truncate text-text-secondary">{questionData?.map((question, index) => `${question.question} → ${question.isSecret ? "Secret answer hidden" : parsedAnswers?.[index]?.join(", ") || answerDisplay || "No answer"}`).join("; ") ?? answerDisplay ?? "No answer"}</span>
+		<span class="truncate text-text-secondary">{questionData?.map((question, index) => `${question.question} → ${question.isSecret ? "Secret answer hidden" : answers?.[index]?.values.join(", ") || answerDisplay || "No answer"}`).join("; ") ?? answerDisplay ?? "No answer"}</span>
 	</Button>
 {/if}
 {#if presentation === "card" || expanded}
@@ -216,7 +121,7 @@
 		<span class="question-tool-argument min-w-0 flex-1 truncate font-mono text-mono-code text-text-dimmer">{questionData?.[0]?.question ?? "Input required"}</span>
 		{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 		{#if running}<ConduitMark size={16} variant="running" />
-		{:else if !isSkipped && message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
+		{:else if outcome.kind !== "declined" && message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 	</div>
 {#if isQuestionActive && questionRequest}
 	<QuestionCard request={questionRequest} inline synthetic={pendingQuestionRequest === null} />
@@ -240,7 +145,7 @@
 						{#if q.options.length > 0}
 							<div class="flex flex-col gap-1">
 								{#each q.options as opt}
-									{@const chosen = isAnswered && parsedAnswers?.[qIdx]?.includes(opt.label)}
+									{@const chosen = answers?.[qIdx]?.values.includes(opt.label)}
 									<div class="question-tool-option flex items-baseline gap-[8px] px-[10px] py-[6px] rounded-[6px] text-[13px] font-medium bg-bg-surface" data-chosen={chosen ? "true" : undefined}>
 										<span class="question-tool-option-control shrink-0 {chosen ? 'text-accent' : 'text-text-dimmer'}" class:question-tool-checkbox={q.multiSelect} aria-hidden="true"></span>
 										<span class="question-tool-option-content flex min-w-0 flex-col gap-0.5">
@@ -254,7 +159,7 @@
 								{/each}
 							</div>
 						{/if}
-						{#each (isAnswered ? parsedAnswers?.[qIdx] ?? [] : []).filter((answer) => !q.options.some((option) => option.label === answer)) as answer}
+						{#each (answers?.[qIdx]?.values ?? []).filter((answer) => !q.options.some((option) => option.label === answer)) as answer}
 							<p class="question-free-answer text-[13px] text-text-secondary whitespace-pre-wrap my-[6px]">{answer}</p>
 						{/each}
 					</div>
@@ -266,23 +171,23 @@
 		<div
 			class="tool-subtitle pb-[3px] text-[12px] text-text-dimmer"
 		>
-			{#if isAnswered}
+			{#if outcome.kind === "answered"}
 				<span class="tool-subtitle-text">Answered ✓</span>
 			{:else if isAsync && message.status !== "running"}
 				<span class="tool-subtitle-text not-italic">Dismissed</span>
-			{:else if isUnanswered}
-				<span class="tool-subtitle-text not-italic">Not answered</span>
-			{:else if isSkipped}
+			{:else if outcome.kind === "declined"}
 				<span class="tool-subtitle-text not-italic">Skipped</span>
 			{:else if message.status === "error"}
 				<span class="tool-subtitle-text text-error not-italic">Error</span>
-			{:else}
+			{:else if message.status === "running"}
 				<span class="tool-subtitle-text">Waiting for answer…</span>
+			{:else}
+				<span class="tool-subtitle-text not-italic">Not answered</span>
 			{/if}
 		</div>
 
 		<!-- Show answer when completed -->
-		{#if isAnswered && parsedAnswers === null}
+		{#if rawAnswer !== null}
 			<Surface
 				variant="inset"
 				radius="md"
