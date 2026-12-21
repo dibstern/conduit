@@ -22,7 +22,7 @@ VARIABLES
     first,        \* decision of the first committed permission.resolved: "none" | "allow" | "reject"
     outbox,       \* resolve_permission control outbox row: "empty" | "allow" | "reject" | "done"
     browser,      \* handlers/permissions.ts handlePermissionResponse outcome: "idle" | "accepted" | "refused"
-    mem,          \* PendingInteractionService `permissions` Ref entry: "absent" | "live"
+    mem,          \* PendingInteractionService `handles` Ref entry: "absent" | "live"
     waiter,       \* the entry's daemon-side Deferred: "none" | "open" | "allow" | "reject"
     fiber,        \* daemon interaction fiber running ProjectEventSink.requestPermission
     exitDecision, \* decision the fiber's onExit records
@@ -108,7 +108,7 @@ AskCommits ==
                     runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* ingestion afterCommit -> onPrompt -> PendingInteractionService.beginPermissionRequest
-\* (stores a new entry with a waiter). Runs after the write lock is released.
+\* (registers a handle: kind, sessionId and its waiter). Runs after the write lock is released.
 AskRegisters ==
     /\ fiber = "registering"
     /\ mem' = "live" /\ waiter' = "open"
@@ -125,8 +125,9 @@ DaemonFiberWakes ==
                     runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* output "resolve-permission" -> ProjectEventSink.resolvePermission -> resolvePermissionRequest
-\* (Ref.modify take-and-delete, then Deferred.succeed). Break "delete-only" stands for
-\* markPermissionReplied here: it deletes the entry and never completes its waiter.
+\* (`take`, a Ref.modify that deletes the entry, then Deferred.succeed). Break "delete-only"
+\* drops that Deferred.succeed: the entry goes and its waiter is never completed. No code path
+\* deletes a permission entry without completing it since markPermissionReplied went (5dwwx.48).
 DaemonGetsResolve ==
     /\ toDaemon # << >> /\ Head(toDaemon) \in {"resolve-allow", "resolve-reject"}
     /\ LET d == IF Head(toDaemon) = "resolve-allow" THEN "allow" ELSE "reject" IN
@@ -213,8 +214,8 @@ AlarmAnswers ==
 
 -----------------------------------------------------------------------------
 (* Daemon restart. The event store, the outbox, the Run Ledger and its alarm, and the runner
-   survive; memory does not. domain/daemon/Layers/project-startup.ts restores questions only,
-   so no permission entry returns until the reattached runner replays its open request.
+   survive; memory does not. domain/daemon/Layers/project-startup.ts restores no interaction
+   (5dwwx.48 removed the question restores), so no permission entry returns until the reattached runner replays its open request.
    - A request frame is acknowledged by the receipt its ask commits with (runner-connection.ts).
    - runner-spool.ts `attach` resends unacknowledged frames, so a queued "cancel" survives.
    - runner-spool.ts drops a request from `pendingInteractions` on cancel-interaction, and

@@ -65,6 +65,7 @@ anchor timeout-pending src/lib/provider/run-ledger/run-ledger-decider.ts "intera
 anchor timeout-one-write src/lib/domain/persistence/Services/run-ledger-scheduler.ts "yield* answerTimedOutPermissions("
 anchor ingest-redelivered src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts 'stored.status === "resolved";'
 anchor delete-only src/lib/provider/project-event-sink.ts "deps.pendingInteractions.resolvePermissionRequest("
+anchor delete-only src/lib/domain/project-services/Services/pending-interaction-service.ts "Deferred.succeed(handle.waiter, response)"
 anchor runner-late-answer src/lib/provider/runner/runner-sink-bindings.ts "binding.permissions.has(requestId)"
 anchor finding-F1 src/lib/persistence/effect/projectors-effect.ts "WHERE id = \${event.data.id} AND session_id = \${event.sessionId} AND type = 'permission'"
 if [ "$fail" = 1 ]; then
