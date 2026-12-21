@@ -21,6 +21,7 @@ import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
 import { isDaemonRunning } from "../../../daemon/daemon-utils.js";
 import {
+	bindTarget,
 	type DaemonMessage,
 	describeBindError,
 	isLinkMessage,
@@ -252,25 +253,25 @@ export const selfListen = (socketPath: string) =>
 			return server;
 		}),
 		serve: (endpoints) =>
-			Effect.forEach(servedEntries(endpoints), ([endpoint, request]) =>
-				Effect.callback<[PortEndpoint, PortBinding]>((resume) => {
-					// Stays attached: a server error after binding must not go unhandled.
-					request.server.on("error", (error) =>
-						resume(
-							Effect.succeed([
-								endpoint,
-								{ bindError: describeBindError(error, request) },
-							]),
-						),
-					);
-					request.server.listen(request.port, request.host, () =>
-						resume(
-							Effect.succeed([
-								endpoint,
-								{ port: (request.server.address() as AddressInfo).port },
-							]),
-						),
-					);
-				}),
-			).pipe(Effect.map(Object.fromEntries)),
+			Effect.reduce(
+				servedEntries(endpoints),
+				(): Partial<Record<PortEndpoint, PortBinding>> => ({}),
+				(bound, [endpoint, { server, ...request }]) =>
+					Effect.callback<PortBinding>((resume) => {
+						const target = bindTarget(endpoint, request, bound);
+						// Stays attached: a server error after binding must not go unhandled.
+						server.on("error", (error) =>
+							resume(
+								Effect.succeed({ bindError: describeBindError(error, target) }),
+							),
+						);
+						server.listen(target.port, target.host, () =>
+							resume(
+								Effect.succeed({
+									port: (server.address() as AddressInfo).port,
+								}),
+							),
+						);
+					}).pipe(Effect.map((binding) => ({ ...bound, [endpoint]: binding }))),
+			),
 	});

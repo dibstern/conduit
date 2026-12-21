@@ -447,6 +447,7 @@ export const HttpServersLive = (staticDir: string) =>
 				...(onboarding && {
 					onboarding: {
 						server: onboarding,
+						// 0 follows an ephemeral main port (bindTarget).
 						port: config.port === 0 ? 0 : config.port + 1,
 						host: config.host,
 					},

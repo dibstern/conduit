@@ -23,6 +23,7 @@ import {
 } from "node:net";
 import { dirname } from "node:path";
 import {
+	bindTarget,
 	type DaemonMessage,
 	daemonBuildPath,
 	describeBindError,
@@ -151,11 +152,12 @@ export async function runKeeper({
 		for (const [endpoint, request] of Object.entries(endpoints) as Array<
 			[PortEndpoint, PortRequest]
 		>) {
+			const target = bindTarget(endpoint, request, bindings);
 			try {
-				const server = await bind(endpoint, request);
+				const server = await bind(endpoint, target);
 				bindings[endpoint] = { port: (server.address() as AddressInfo).port };
 			} catch (error) {
-				bindings[endpoint] = { bindError: describeBindError(error, request) };
+				bindings[endpoint] = { bindError: describeBindError(error, target) };
 			}
 		}
 		// Always before the first connection, so the daemon knows its ports.

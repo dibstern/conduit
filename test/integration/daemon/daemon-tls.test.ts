@@ -302,6 +302,7 @@ describe("Daemon TLS integration", () => {
 			const obPort = d.onboardingPort;
 			expect(obPort).not.toBeNull();
 			const onboardingPort = obPort as number;
+			expect(onboardingPort).toBe(d.port + 1);
 
 			// HTTP GET on onboarding port /ca/download should return the CA cert (DER-encoded)
 			const ca = await httpGet(onboardingPort, "/ca/download");

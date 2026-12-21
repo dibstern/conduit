@@ -44,6 +44,22 @@ export type KeeperMessage =
 	| { readonly keeper: "connection"; readonly endpoint: KeeperEndpoint }
 	| { readonly keeper: "stepDown"; readonly keepChildren: boolean };
 
+/**
+ * Where an endpoint binds, given the ports bound before it. Setup URLs look for
+ * onboarding on the port after main's, so an ephemeral request takes that one.
+ */
+export const bindTarget = (
+	endpoint: PortEndpoint,
+	request: PortRequest,
+	bound: Partial<Record<PortEndpoint, PortBinding>>,
+): PortRequest =>
+	endpoint === "onboarding" &&
+	request.port === 0 &&
+	bound.main &&
+	"port" in bound.main
+		? { ...request, port: bound.main.port + 1 }
+		: request;
+
 /** Why an endpoint could not be bound, as the daemon reports it. */
 export const describeBindError = (
 	error: unknown,

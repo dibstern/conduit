@@ -153,6 +153,8 @@ describe("Keeper", () => {
 		const { at, pid, endpoints } = await keeper.mark("listening");
 		const main = portOf(endpoints?.["main"]);
 		const onboarding = portOf(endpoints?.["onboarding"]);
+		// Setup URLs look for onboarding on the port after main's.
+		expect(onboarding).toBe(main + 1);
 		const poller = pollPort(main);
 
 		const held = await early;
