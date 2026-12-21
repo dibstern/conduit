@@ -15,6 +15,8 @@ const longLivedOwners = new Set(
 	[
 		"src/lib/instance/managed-opencode-process.ts",
 		"src/lib/instance/managed-opencode-supervisor.ts",
+		// The Keeper forks and outlives its Daemon Generation (ADR-0020).
+		"src/lib/keeper/keeper.ts",
 		"src/lib/provider/codex/app-server/transport.ts",
 		// Test playback stands in for Cursor SDK's detached agent shell.
 		"src/lib/provider/cursor/sdk-trace-player.ts",
