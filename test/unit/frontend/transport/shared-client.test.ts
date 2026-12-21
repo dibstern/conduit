@@ -492,6 +492,54 @@ describe("shared two-socket RPC client over WebSockets", () => {
 			}),
 	);
 
+	// The back-off starts over once a socket opens: every close redials 100ms
+	// later, not only the page's first. Dials that fail without opening still
+	// back off.
+	it.effect("redials 100ms after every close; failed dials wait longer", () =>
+		Effect.gen(function* () {
+			const clients = yield* WsRpcClients;
+			const { control } = yield* clients.forProject("alpha");
+			const carriesRequest = (ws: FakeWebSocket) =>
+				ws.readyState === 1 &&
+				ws.sent.some((frame) => frame.includes("SetLogLevel"));
+			// A raw open precedes the protocol's close listener; a request on the
+			// socket shows the protocol is using it.
+			const liveControlSocket = Effect.gen(function* () {
+				const sent = yield* Deferred.make<FakeWebSocket>();
+				onFrame = () => {
+					const socket = fakeSockets.find(carriesRequest);
+					if (socket) Deferred.doneUnsafe(sent, Effect.succeed(socket));
+				};
+				yield* Effect.forkScoped(
+					Effect.ignore(
+						control("SetLogLevel", { projectSlug: "alpha", level: "debug" }),
+					),
+				);
+				return yield* Deferred.await(sent);
+			});
+			const redialsAfter = (ms: number) =>
+				Effect.gen(function* () {
+					const dialled = fakeSockets.length;
+					yield* TestClock.adjust(ms - 1);
+					expect(fakeSockets).toHaveLength(dialled);
+					yield* TestClock.adjust(1);
+					expect(fakeSockets).toHaveLength(dialled + 1);
+				});
+
+			(yield* liveControlSocket).close(1006);
+			yield* redialsAfter(100);
+			const reopened = yield* liveControlSocket;
+			dial = (ws) => ws.close(1006);
+			reopened.close(1006);
+			yield* redialsAfter(100);
+			yield* redialsAfter(150);
+		}).pipe(
+			Effect.provide(WsRpcClientsLayer, { local: true }),
+			Effect.scoped,
+			Effect.orDie,
+		),
+	);
+
 	// Live clock: the protocol's redial waits on a real schedule.
 	it.live(
 		"carries the first request placed once a redialled control socket reports connected",

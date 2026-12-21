@@ -24,7 +24,7 @@ Three independent questions, one model each. Each model has a replay that runs t
 
 ## Baseline at the sync commit
 
-**Guard (must hold):** `SelectedFeedSettles` holds when ViewSessions land in order. A feed that subscribes before its ViewSession is refused (`Stream.empty`), ends cleanly, and `supervise` restarts it after the 1s back-off, when the grant exists.
+**Guard (must hold):** `SelectedFeedSettles` holds when ViewSessions land in order. A feed that subscribes before its ViewSession is refused (`Stream.empty`), ends cleanly, and `supervise` restarts it 100ms later (its first back-off), when the grant exists.
 
 **Findings (known, not regressions):**
 

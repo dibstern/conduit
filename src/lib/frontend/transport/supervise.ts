@@ -10,10 +10,14 @@
 // the feed from scratch, and a defect is only different in being logged as a
 // bug. An unknown turn is terminal: restarting cannot make its target valid.
 //
-// **Quietly, forever.** 1s, growing by half each
-// time, capped at 10s, and reset
-// once the feed says it is caught up. Giving up would freeze a phone's sidebar
-// for hours over one busy moment; waiting at most 10s costs nothing.
+// **Quietly, forever.** The first restart comes 100ms after any ending, so a
+// short gap such as a daemon restart costs 100ms, not a second. Every ending
+// gets that one rule: the client never asks why the feed ended or whether the
+// server is restarting, and a real outage costs one extra failed attempt.
+// Later restarts wait 1.5s, growing by half each time, capped at 10s, and the
+// count resets once the feed says it is caught up. Giving up would freeze a
+// phone's sidebar for hours over one busy moment; waiting at most 10s costs
+// nothing.
 //
 // **Waking skips the wait.** A tab coming back into view, the network coming
 // back, a page restored from the back/forward cache, or the user pressing Retry
@@ -52,13 +56,16 @@ export type FeedStatus =
 			readonly lastError: string;
 	  };
 
+const FIRST_RETRY_MS = 100;
 /** The old socket's reconnect bounds (`RECONNECT_BASE_MS`, `RECONNECT_MAX_MS`). */
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 10_000;
 
 const retryDelay = (failures: number): Duration.Duration =>
 	Duration.millis(
-		Math.min(RETRY_BASE_MS * 1.5 ** (failures - 1), RETRY_MAX_MS),
+		failures === 1
+			? FIRST_RETRY_MS
+			: Math.min(RETRY_BASE_MS * 1.5 ** (failures - 1), RETRY_MAX_MS),
 	);
 
 const manualRetry = new EventTarget();

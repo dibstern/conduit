@@ -59,9 +59,9 @@ describe("FeedGrants guard", () => {
 				yield* settle;
 				expect(received).toEqual([]);
 				expect(attempts).toBe(1);
-				// ViewSession(S2) lands; supervise retries after its 1s back-off.
+				// ViewSession(S2) lands; supervise retries 100ms after the refusal.
 				activity.selectSession("project-a", "tab", "S2", control);
-				yield* TestClock.adjust(Duration.seconds(1));
+				yield* TestClock.adjust(Duration.millis(100));
 				yield* settle;
 				expect(attempts).toBe(2);
 				expect(received).toEqual([{ _tag: "synchronized" }]);

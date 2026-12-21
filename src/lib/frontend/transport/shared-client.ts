@@ -285,14 +285,15 @@ export type WsRpcConnect = (options: {
 // moment the client is constructed, leaving a client whose socket is already
 // gone. Building into the ambient scope ties the socket to the pair instead.
 //
-// Redials are capped at one second, not the library's five. Every unary read
-// waits for the control socket to be back (session-list.svelte.ts re-runs them
-// on `synchronized`), so after a restart the five-second cap meant up to five
-// seconds of stale panels. One local daemon can absorb the extra dials.
-const reconnectSchedule = Schedule.min([
-	Schedule.exponential("100 millis", 1.5),
-	Schedule.spaced("1 second"),
-]);
+// Every close redials 100ms later, whatever closed it, so a daemon restart
+// costs 100ms, not a second. Each dial that fails before opening waits half
+// again as long, capped at one second, not the library's five: every unary read
+// waits for the control socket (session-list.svelte.ts re-runs them on
+// `synchronized`), so a five-second cap meant five seconds of stale panels. One
+// local daemon can absorb the extra dials. The protocol never restarts its
+// retry schedule, so the socket's open resets the count instead.
+const redialDelay = (failedDials: number) =>
+	Duration.millis(Math.min(100 * 1.5 ** failedDials, 1_000));
 
 // A redial may reach a daemon from another build, whose RPC wire this tab may
 // not decode. Every redial after a socket has opened first asks the server's
@@ -358,11 +359,13 @@ const connectWebSocket: WsRpcConnect = ({ url, trafficClass, wake }) => {
 	let wakeVersion = wake?.version ?? 0;
 	let currentSocket: WebSocket | undefined;
 	let opened = false;
+	let failedDials = 0;
 	const onCreate = (socket: WebSocket) => {
 		currentSocket = socket;
 		wakeVersion = wake?.version ?? 0;
 		socket.addEventListener("open", () => {
 			opened = true;
+			failedDials = 0;
 		});
 	};
 	const checkedUrl = Effect.promise(async () => {
@@ -374,9 +377,10 @@ const connectWebSocket: WsRpcConnect = ({ url, trafficClass, wake }) => {
 		// may close a stale socket before its asynchronous close event arrives.
 		if (currentSocket?.readyState === 1) wakeVersion = wake?.version ?? 0;
 	};
-	const retrySchedule = reconnectSchedule.pipe(
-		Schedule.modifyDelay(({ duration: delay }) =>
+	const retrySchedule = Schedule.forever.pipe(
+		Schedule.modifyDelay(() =>
 			Effect.suspend(() => {
+				const delay = redialDelay(failedDials++);
 				if (wake === undefined) return Effect.succeed(delay);
 				if (wake.version !== wakeVersion) {
 					wakeVersion = wake.version;

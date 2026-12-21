@@ -153,7 +153,7 @@ describe("supervise", () => {
 			}),
 	);
 	it.effect(
-		"restarts after a server error on a 1s x1.5 backoff capped at 10s",
+		"restarts 100ms after a server error, then from 1.5s growing by half to 10s",
 		() =>
 			Effect.gen(function* () {
 				const feed = yield* superviseShell;
@@ -161,7 +161,7 @@ describe("supervise", () => {
 				yield* served.emit(snapshot, synchronized);
 				yield* served.fail("Project unavailable");
 				for (const millis of [
-					1000, 1500, 2250, 3375, 5062.5, 7593.75, 10000, 10000,
+					100, 1500, 2250, 3375, 5062.5, 7593.75, 10000, 10000,
 				]) {
 					served = yield* restartsAfter(feed, millis);
 					yield* served.fail("Project unavailable");
@@ -181,7 +181,7 @@ describe("supervise", () => {
 		Effect.gen(function* () {
 			const feed = yield* superviseShell;
 			yield* Effect.flatMap(feed.request, (served) => served.fail("busy"));
-			yield* Effect.flatMap(restartsAfter(feed, 1000), (served) =>
+			yield* Effect.flatMap(restartsAfter(feed, 100), (served) =>
 				served.fail("busy"),
 			);
 			const recovered = yield* restartsAfter(feed, 1500);
@@ -190,7 +190,7 @@ describe("supervise", () => {
 			expect(feed.statuses.at(-1)).toEqual({ _tag: "live" });
 
 			yield* recovered.fail("busy");
-			yield* restartsAfter(feed, 1000);
+			yield* restartsAfter(feed, 100);
 		}),
 	);
 
@@ -207,7 +207,7 @@ describe("supervise", () => {
 				since: 5000,
 				lastError: "The feed ended",
 			});
-			const restarted = yield* restartsAfter(feed, 1000);
+			const restarted = yield* restartsAfter(feed, 100);
 			// A fresh snapshot is not recovery; the server saying so is.
 			yield* restarted.emit(snapshot);
 			yield* settle;
@@ -238,7 +238,7 @@ describe("supervise", () => {
 				),
 			);
 			yield* Effect.flatMap(feed.request, (served) => served.die("boom"));
-			yield* restartsAfter(feed, 1000);
+			yield* restartsAfter(feed, 100);
 			expect(logged).toEqual(["Error"]);
 			expect(feed.statuses.at(-1)).toMatchObject({ _tag: "failing" });
 		}),
