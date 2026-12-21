@@ -16,6 +16,7 @@ import {
 	Stream,
 } from "effect";
 import { accountsStateFromConfig } from "../../../account-directory.js";
+import type { TlsCerts } from "../../../cli/tls.js";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../contracts/provider-instance.js";
 import {
 	type DaemonConfig,
@@ -32,6 +33,7 @@ import { makeDaemonRpcSocketLayer } from "../../../daemon/daemon-rpc-server.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { ENV, resolveTraceConfig } from "../../../env.js";
+import type { PortBinding, PortEndpoint } from "../../../keeper/protocol.js";
 import { startContentionMetrics } from "../../../persistence/contention-metrics.js";
 import {
 	makePersistenceDaemonLayer,
@@ -372,6 +374,85 @@ export const SessionToolsWiringLive: Layer.Layer<
 	}),
 );
 
+/** The served chain: the leaf cert, then the CA when there is one. */
+const certChain = (certs: TlsCerts): { key: Buffer; cert: Buffer } => ({
+	key: certs.key,
+	cert: certs.caCertPem
+		? Buffer.concat([certs.cert, Buffer.from("\n"), certs.caCertPem])
+		: certs.cert,
+});
+
+/** The main server, routed to the request handler and closed with the layer. */
+const mainServer = (certs: TlsCerts | null) =>
+	Effect.gen(function* () {
+		const ctx = yield* DaemonLifecycleContextTag;
+		const httpServerRef = yield* HttpServerRefTag;
+		ctx.router = yield* DaemonHttpRequestHandlerTag;
+		const main = createHttpServer(ctx, certs ? certChain(certs) : undefined);
+		yield* Ref.set(httpServerRef, ctx.upgradeServer ?? main);
+		yield* Effect.addFinalizer(() =>
+			closeLifecycleServer("closeHttpServer", () => closeHttpServer(ctx)).pipe(
+				Effect.andThen(Ref.set(httpServerRef, null)),
+				Effect.andThen(
+					Effect.sync(() => {
+						ctx.router = null;
+					}),
+				),
+			),
+		);
+		return main;
+	});
+
+/** With TLS, the onboarding server, closed with the layer. */
+const onboardingServer = (staticDir: string) =>
+	Effect.gen(function* () {
+		const ctx = yield* DaemonLifecycleContextTag;
+		const tls = yield* TlsCertTag;
+		if (!tls.certs) return null;
+		const onboarding = yield* Effect.tryPromise({
+			try: () =>
+				createOnboardingServer(ctx, {
+					staticDir,
+					caRootPath: tls.caRootPath,
+					caCertDer: tls.caCertDer,
+				}),
+			catch: (cause) =>
+				new DaemonLifecycleLayerError({
+					operation: "createOnboardingServer",
+					cause,
+				}),
+		});
+		yield* Effect.addFinalizer(() =>
+			closeLifecycleServer("closeOnboardingServer", () =>
+				closeServerHandle(onboarding).then(() => {
+					ctx.onboardingServer = null;
+				}),
+			),
+		);
+		return onboarding;
+	});
+
+/** A port the link couldn't get fails the start; the served ones go to ctx and the config. */
+const recordBindings = (bindings: Partial<Record<PortEndpoint, PortBinding>>) =>
+	Effect.gen(function* () {
+		const ctx = yield* DaemonLifecycleContextTag;
+		const settings = yield* DaemonSettings;
+		for (const [endpoint, binding] of Object.entries(bindings)) {
+			if ("bindError" in binding)
+				return yield* new DaemonLifecycleLayerError({
+					operation: `listen on the ${endpoint} port`,
+					cause: new Error(binding.bindError),
+				});
+		}
+		ctx.mainPort =
+			bindings.main && "port" in bindings.main ? bindings.main.port : 0;
+		ctx.onboardingPort =
+			bindings.onboarding && "port" in bindings.onboarding
+				? bindings.onboarding.port
+				: null;
+		yield* settings.update((c) => ({ ...c, port: ctx.mainPort }));
+	});
+
 /**
  * The daemon's HTTP endpoints: the main server (TLS with its plain-HTTP
  * redirect when certs exist) and, with TLS, the onboarding server on the next
@@ -381,92 +462,21 @@ export const SessionToolsWiringLive: Layer.Layer<
 export const HttpServersLive = (staticDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const ctx = yield* DaemonLifecycleContextTag;
-			const settings = yield* DaemonSettings;
-			const httpServerRef = yield* HttpServerRefTag;
-			const tls = yield* TlsCertTag;
-			const link = yield* KeeperLink;
-			const config = yield* settings.get;
-
-			ctx.router = yield* DaemonHttpRequestHandlerTag;
-			const main = createHttpServer(
-				ctx,
-				tls.certs
-					? {
-							key: tls.certs.key,
-							cert: tls.certs.caCertPem
-								? Buffer.concat([
-										tls.certs.cert,
-										Buffer.from("\n"),
-										tls.certs.caCertPem,
-									])
-								: tls.certs.cert,
-						}
-					: undefined,
-			);
-			yield* Ref.set(httpServerRef, ctx.upgradeServer ?? main);
-			yield* Effect.addFinalizer(() =>
-				closeLifecycleServer("closeHttpServer", () =>
-					closeHttpServer(ctx),
-				).pipe(
-					Effect.andThen(Ref.set(httpServerRef, null)),
-					Effect.andThen(
-						Effect.sync(() => {
-							ctx.router = null;
-						}),
-					),
-				),
-			);
-			const onboarding = tls.certs
-				? yield* Effect.tryPromise({
-						try: () =>
-							createOnboardingServer(ctx, {
-								staticDir,
-								caRootPath: tls.caRootPath,
-								caCertDer: tls.caCertDer,
-							}),
-						catch: (cause) =>
-							new DaemonLifecycleLayerError({
-								operation: "createOnboardingServer",
-								cause,
-							}),
-					})
-				: null;
-			if (onboarding) {
-				yield* Effect.addFinalizer(() =>
-					closeLifecycleServer("closeOnboardingServer", () =>
-						closeServerHandle(onboarding).then(() => {
-							ctx.onboardingServer = null;
-						}),
-					),
-				);
-			}
-
-			const bindings = yield* link.serve({
-				main: { server: main, port: config.port, host: config.host },
+			const { port, host } = yield* (yield* DaemonSettings).get;
+			const main = yield* mainServer((yield* TlsCertTag).certs);
+			const onboarding = yield* onboardingServer(staticDir);
+			const bindings = yield* (yield* KeeperLink).serve({
+				main: { server: main, port, host },
 				...(onboarding && {
 					onboarding: {
 						server: onboarding,
 						// 0 follows an ephemeral main port (bindTarget).
-						port: config.port === 0 ? 0 : config.port + 1,
-						host: config.host,
+						port: port === 0 ? 0 : port + 1,
+						host,
 					},
 				}),
 			});
-			for (const [endpoint, binding] of Object.entries(bindings)) {
-				if ("bindError" in binding)
-					return yield* new DaemonLifecycleLayerError({
-						operation: `listen on the ${endpoint} port`,
-						cause: new Error(binding.bindError),
-					});
-			}
-			ctx.mainPort =
-				bindings.main && "port" in bindings.main ? bindings.main.port : 0;
-			ctx.onboardingPort =
-				bindings.onboarding && "port" in bindings.onboarding
-					? bindings.onboarding.port
-					: null;
-			yield* settings.update((c) => ({ ...c, port: ctx.mainPort }));
+			yield* recordBindings(bindings);
 		}),
 	);
 
