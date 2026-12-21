@@ -25,6 +25,7 @@ import {
 import { getProviderDriver } from "../../../contracts/provider-instance.js";
 import { advanceTouchesScope } from "../../../contracts/read-model-advance.js";
 import { isPlaceholderTitle } from "../../../contracts/session-title.js";
+import type { NewWorktree } from "../../../contracts/session-workspace.js";
 import {
 	type InputAdmittedPayload,
 	type InputCancelledPayload,
@@ -117,6 +118,8 @@ export interface InboxView {
 	readonly headMoving?: boolean;
 	/** The session's launch is not ready: its folder does not exist yet, so every input waits. */
 	readonly preparing?: boolean;
+	/** A closed session's New worktree: pending or creating, every input waits for its move or failure. */
+	readonly newWorktree?: NewWorktree["state"] | undefined;
 	/** Existing queued inputs are paused in the shared inbox read model. */
 	readonly stoppedSinceHandoff: boolean;
 	/** A usage limit cut a request off, and it is neither answered nor dismissed. */
@@ -258,6 +261,17 @@ const steer = (
 	};
 };
 
+/**
+ * The held send behind a close, the head move in progress (82tn.49), the ready
+ * commit of a launch still preparing, or a New worktree's move owns the next turn.
+ */
+const nextTurnOwned = (view: InboxView): boolean =>
+	view.closing ||
+	view.headMoving ||
+	view.preparing ||
+	view.newWorktree === "pending" ||
+	view.newWorktree === "creating";
+
 export function decideInbox(
 	sessionId: string,
 	view: InboxView,
@@ -273,9 +287,7 @@ export function decideInbox(
 			view.limited ||
 			view.usageResetsAt !== undefined ||
 			view.scheduled);
-	// The held send behind a close, the head move in progress (82tn.49), or the ready
-	// commit of a launch still preparing owns the next turn.
-	const fenced = view.closing || view.headMoving || view.preparing;
+	const fenced = nextTurnOwned(view);
 	// An unanswered prompt blocks a new handoff even when no owned run is open.
 	const idle = !view.busy && !view.steering && !view.promptOpen && !fenced;
 	switch (command._tag) {
@@ -553,7 +565,7 @@ export const SessionInboxLive = Layer.effect(
 				);
 				const inboxState = yield* read.readInboxState(sessionId);
 				const [facts] = yield* sql<{
-					run_status: string | null;
+					run_active: number | null;
 					provider: string | null;
 					limited: number;
 					scheduled: number;
@@ -565,9 +577,10 @@ export const SessionInboxLive = Layer.effect(
 					closing: number;
 					head_moving: number;
 					preparing: number | null;
+					new_worktree: NewWorktree["state"] | null;
 					ledger_active: number;
 				}>`WITH latest_run AS (${inboxRunStatusQuery(sql, sessionId)}) SELECT
-					(SELECT status FROM latest_run) AS run_status,
+					(SELECT status IN ('pending', 'running') FROM latest_run) AS run_active,
 					(SELECT provider FROM sessions WHERE id = ${sessionId}) AS provider,
 					(SELECT limit_recovery FROM sessions WHERE id = ${sessionId}) AS limit_recovery,
 					(SELECT model_id FROM sessions WHERE id = ${sessionId}) AS model_id,
@@ -598,6 +611,8 @@ export const SessionInboxLive = Layer.effect(
 					${headMoveInProgress(sql, sessionId)} AS head_moving,
 					(SELECT launch_started_at IS NOT NULL AND launch_ready_at IS NULL
 						FROM sessions WHERE id = ${sessionId}) AS preparing,
+					(SELECT json_extract(new_worktree, '$.state')
+						FROM sessions WHERE id = ${sessionId}) AS new_worktree,
 					EXISTS (SELECT 1 FROM run_ledger_sessions
 						WHERE session_id = ${sessionId} AND active_run_id IS NOT NULL) AS ledger_active`;
 				const known =
@@ -647,13 +662,13 @@ export const SessionInboxLive = Layer.effect(
 						turnInFlight ||
 						fences.stopping ||
 						fences.switching ||
-						facts?.run_status === "pending" ||
-						facts?.run_status === "running",
+						facts?.run_active === 1,
 					stopping: fences.stopping,
 					switching: fences.switching,
 					closing: facts?.closing === 1,
 					headMoving: facts?.head_moving === 1,
 					preparing: facts?.preparing === 1,
+					newWorktree: facts?.new_worktree ?? undefined,
 					stoppedSinceHandoff: inboxState?.paused === true,
 					limited: facts?.limited === 1,
 					usageResetsAt:
@@ -1019,8 +1034,9 @@ export const SessionInboxLive = Layer.effect(
 			serialised(sessionId)(
 				Effect.gen(function* () {
 					const view = yield* readView(sessionId);
-					// A requested New worktree starts once the session is idle.
-					if (!view.busy && !view.preparing)
+					// A requested New worktree starts once the session is idle, and the
+					// view read before it starts keeps this drain's inputs held for it.
+					if (view.newWorktree === "pending" && !view.busy && !view.preparing)
 						yield* startPendingNewWorktree(sessionId);
 					if (view.queued.length === 0) return;
 					const reserved = view.interruptRequested;

@@ -37,6 +37,8 @@ Examples:
   | viewport | state                                                       | text                                                                                                                              | baseline                                         | threshold |
   | desktop  | open                                                        | Worktree closed · moved to main folder · New worktree                                                                             | worktree-closure-new-worktree-desktop            | 98        |
   | phone    | open                                                        | Worktree closed · moved to main folder · New worktree                                                                             | worktree-closure-new-worktree-phone              | 98        |
+  | desktop  | pending                                                     | Worktree closed · moved to main folder · New worktree after this turn · Stop and switch                                         | worktree-closure-pending-desktop                 | 98        |
+  | phone    | pending                                                     | Worktree closed · moved to main folder · New worktree after this turn · Stop and switch                                         | worktree-closure-pending-phone                   | 98        |
   | desktop  | creating                                                    | Worktree closed · moved to main folder · Creating worktree…                                                                       | worktree-closure-creating-desktop                | 98        |
   | desktop  | failed with feature/login checked out at /workspace/login   | Worktree closed · moved to main folder · Couldn't create worktree: feature/login is checked out at /workspace/login · Try again | worktree-closure-branch-in-use-desktop           | 98        |
   | phone    | failed with feature/login checked out at /workspace/login   | Worktree closed · moved to main folder · Couldn't create worktree: feature/login is checked out at /workspace/login · Try again | worktree-closure-branch-in-use-phone             | 98        |
@@ -54,6 +56,14 @@ Examples:
   | state                  | action       |
   | open                   | New worktree |
   | failed after a restart | Try again    |
+
+Scenario: Stop and switch stops the turn the New worktree waits for
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And the Claude session's worktree closed with its New worktree pending
+  When I click Stop and switch on the closure divider
+  Then the CancelSession RPC names the session
+  And no toast is shown
 
 Scenario: A New worktree request that fails leaves the divider to press again
   Given the conduit app is served with the connected mockup

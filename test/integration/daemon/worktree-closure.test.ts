@@ -20,6 +20,13 @@ Failure modes, written before implementation:
   branch.
 - A setup failure fails the attempt, or setup runs in the old folder.
 - A provider that cannot move a session's folder is offered the request.
+- A New worktree asked for mid-turn starts before the turn ends, or the turn's
+  end hands a message sent meanwhile to the main folder before the move.
+- Stop and switch leaves the request waiting after the turn stopped, or a
+  message held through it runs by itself after the move, which no other Stop
+  allows.
+- A failed attempt keeps its held messages waiting instead of releasing them
+  into the main folder.
 Folders are removed with rm -rf, so git's stale registration remains.
 */
 import { execFileSync } from "node:child_process";
@@ -98,6 +105,37 @@ function events(fixture: ProcessHarness, sessionId?: string) {
 		db.close();
 	}
 }
+
+/** The session's queued inputs, oldest first. */
+function queued(fixture: ProcessHarness, sessionId: string) {
+	const db = new Database(fixture.daemonStorePath(), { readonly: true });
+	try {
+		return (
+			db
+				.prepare(
+					"SELECT input_id AS inputId FROM pending_inputs WHERE session_id = ? AND state = 'queued' ORDER BY admitted_at, rowid",
+				)
+				.all(sessionId) as { inputId: string }[]
+		).map(({ inputId }) => inputId);
+	} finally {
+		db.close();
+	}
+}
+
+/** Whether the New worktree's move, its failure, or the input's handoff came first, in store order. */
+const handoffOrder = (
+	fixture: ProcessHarness,
+	sessionId: string,
+	inputId: string,
+) =>
+	events(fixture, sessionId).flatMap(({ type, data }) =>
+		(type === "session.workspace_changed" &&
+			data["cause"] === "new-worktree") ||
+		type === "session.new_worktree_failed" ||
+		(type === "input.sent" && data["inputId"] === inputId)
+			? [type]
+			: [],
+	);
 
 const closures = (fixture: ProcessHarness, sessionId: string) =>
 	events(fixture, sessionId).filter(
@@ -581,9 +619,14 @@ describe("Worktree Closure through the built daemon", () => {
 		{
 			before = () => {},
 			setupScript,
-		}: { before?: (directory: string) => void; setupScript?: string } = {},
+			options,
+		}: {
+			before?: (directory: string) => void;
+			setupScript?: string;
+			options?: Parameters<typeof ProcessHarness.create>[0];
+		} = {},
 	) {
-		const started = await start(name);
+		const started = await start(name, options);
 		const { fixture, main, socket } = started;
 		const browser = await fixture.connect();
 		if (setupScript)
@@ -621,20 +664,28 @@ describe("Worktree Closure through the built daemon", () => {
 			sessionId,
 		});
 
+	type Closed = Pick<Awaited<ReturnType<typeof start>>, "socket" | "row"> & {
+		browser: Awaited<ReturnType<ProcessHarness["connect"]>>;
+	};
+
 	/** Asks for a New worktree and returns the session's row once the request has moved it, or failed. */
 	async function settledNewWorktree(
-		{
-			browser,
-			socket,
-			row,
-		}: Pick<Awaited<ReturnType<typeof start>>, "socket" | "row"> & {
-			browser: Awaited<ReturnType<ProcessHarness["connect"]>>;
-		},
+		closed: Closed,
 		sessionId: string,
 		end: "moved" | "failed",
 	) {
-		const cursor = browser.frames.length;
-		await requestNewWorktree(socket, sessionId);
+		const cursor = closed.browser.frames.length;
+		await requestNewWorktree(closed.socket, sessionId);
+		return newWorktreeEnded(closed, sessionId, end, cursor);
+	}
+
+	/** The session's row once a frame after `cursor` shows its New worktree moved it, or failed. */
+	async function newWorktreeEnded(
+		{ browser, row }: Closed,
+		sessionId: string,
+		end: "moved" | "failed",
+		cursor: number,
+	) {
 		await browser.waitFor((message) => {
 			if (message["type"] !== "shell" || message["_tag"] !== "upsert")
 				return false;
@@ -784,6 +835,133 @@ describe("Worktree Closure through the built daemon", () => {
 			{ type: "session.new_worktree_requested", data: { sessionId } },
 			{ type: "session.new_worktree_failed", data: { sessionId, reason } },
 			{ type: "session.new_worktree_requested", data: { sessionId } },
+		]);
+	});
+
+	/** Submits `text` and returns its input id once the inbox admitted it, without waiting for its turn. */
+	async function admit(socket: string, sessionId: string, text: string) {
+		const inputId = randomUUID();
+		await sendRpcRequest(socket, {
+			_tag: "input.submit",
+			sessionId,
+			inputId,
+			delivery: "queue",
+			text,
+		});
+		return inputId;
+	}
+
+	/** Starts a turn that runs until the returned release is awaited; needs `restartProof`. */
+	async function heldTurn(
+		{ fixture, browser }: Closed & { fixture: ProcessHarness },
+		sessionId: string,
+	) {
+		const turn = browser.send(sessionId, "local-work-turn");
+		turn.catch(() => {});
+		await fixture.waitForMark(
+			(mark) =>
+				mark.kind === "pre-assistant-held" && mark.prompt === "local-work-turn",
+		);
+		return async () => {
+			writeFileSync(join(fixture.root, "release-local-work"), "release\n");
+			await turn;
+		};
+	}
+
+	it("starts a New worktree asked for mid-turn once the turn ends, and runs a message sent meanwhile in it", async () => {
+		const closed = await closedOwned("new-worktree-after-turn", {
+			options: { restartProof: true },
+		});
+		const { fixture, socket, row, browser, sessionId, directory } = closed;
+		const release = await heldTurn(closed, sessionId);
+		await requestNewWorktree(socket, sessionId);
+		const held = await admit(socket, sessionId, "In the new worktree.");
+		expect((await row(sessionId))?.newWorktree?.state).toBe("pending");
+		expect(queued(fixture, sessionId)).toEqual([held]);
+		const cursor = browser.frames.length;
+		await release();
+		await browser.waitForTurnEnd(sessionId, cursor, undefined, held);
+		evidence["heldPrompt"] = lastPrompt(fixture);
+		expect(lastPrompt(fixture)).toMatchObject({
+			prompt: "In the new worktree.",
+			options: { cwd: `${directory}-2` },
+		});
+		expect(handoffOrder(fixture, sessionId, held)).toEqual([
+			"session.workspace_changed",
+			"input.sent",
+		]);
+	});
+
+	// The divider's Stop and switch is a plain CancelSession.
+	it("starts a New worktree once Stop and switch stops the turn, and leaves a message held through it for Send now, as any Stop does", async () => {
+		const closed = await closedOwned("new-worktree-stop-and-switch");
+		const { fixture, main, socket, row, browser, sessionId, directory } =
+			closed;
+		const stall = "stall-before-switch";
+		const stalled = browser.send(sessionId, stall).catch(() => undefined);
+		await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === stall,
+		);
+		await requestNewWorktree(socket, sessionId);
+		const held = await admit(socket, sessionId, "Held through the switch.");
+		expect((await row(sessionId))?.newWorktree?.state).toBe("pending");
+		const cursor = browser.frames.length;
+		await sendRpcRequest(socket, {
+			_tag: "CancelSession",
+			sessionId,
+			commandId: randomUUID(),
+		});
+		await stalled;
+		const path = `${directory}-2`;
+		const moved = await newWorktreeEnded(closed, sessionId, "moved", cursor);
+		evidence["movedRow"] = moved;
+		expect(moved?.workspace?.worktrees).toEqual({ [main]: path });
+		// As after any Stop, a message queued before it waits for Send now.
+		expect(queued(fixture, sessionId)).toEqual([held]);
+		const sendCursor = browser.frames.length;
+		await browser.sendNow(sessionId, held);
+		await browser.waitForTurnEnd(sessionId, sendCursor, undefined, held);
+		evidence["heldPrompt"] = lastPrompt(fixture);
+		// A context handoff carrying the stopped turn comes ahead of it.
+		expect(lastPrompt(fixture)).toMatchObject({
+			prompt: expect.stringMatching(/Held through the switch\.$/),
+			options: { cwd: path },
+		});
+		expect(handoffOrder(fixture, sessionId, held)).toEqual([
+			"session.workspace_changed",
+			"input.sent",
+		]);
+	});
+
+	it("releases a message held for a New worktree into the main folder when the attempt fails", async () => {
+		const closed = await closedOwned("new-worktree-failed-release", {
+			before: (directory) => commit(directory, "Unmerged work"),
+			options: { restartProof: true },
+		});
+		const { fixture, main, socket, browser, sessionId, branch } = closed;
+		git(main, "worktree", "prune");
+		git(main, "checkout", branch);
+		const release = await heldTurn(closed, sessionId);
+		await requestNewWorktree(socket, sessionId);
+		const held = await admit(socket, sessionId, "Back in the main folder.");
+		const cursor = browser.frames.length;
+		await release();
+		const failed = await newWorktreeEnded(closed, sessionId, "failed", cursor);
+		evidence["failedRow"] = failed;
+		expect(failed?.newWorktree?.reason).toEqual({
+			kind: "branch-in-use",
+			branch,
+			path: main,
+		});
+		await browser.waitForTurnEnd(sessionId, cursor, undefined, held);
+		evidence["heldPrompt"] = lastPrompt(fixture);
+		expect(lastPrompt(fixture)).toMatchObject({
+			prompt: "Back in the main folder.",
+			options: { cwd: main },
+		});
+		expect(handoffOrder(fixture, sessionId, held)).toEqual([
+			"session.new_worktree_failed",
+			"input.sent",
 		]);
 	});
 

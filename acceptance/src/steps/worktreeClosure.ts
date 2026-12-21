@@ -28,6 +28,13 @@ const CLOSED_BEFORE_REPLY = {
 const consoleLines = new WeakMap<Page, string[]>();
 
 const divider = (page: Page) => page.getByTestId("transcript-divider");
+/** The latest closure's buttons, inline or on the state's own line. */
+const closureButtons = (page: Page) =>
+	page
+		.locator(
+			'[data-testid="transcript-divider"], [data-testid="transcript-divider-state"]',
+		)
+		.getByRole("button");
 const reply = (page: Page, text: string) =>
 	page.locator("#messages .msg-assistant").filter({ hasText: text });
 const words = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -75,7 +82,8 @@ async function seedSession(
 /** The New worktree a scenario names, as the server reports it. */
 function newWorktreeOf(state: string): NewWorktree {
 	const folders = CLOSED_BEFORE_REPLY.folders;
-	if (state === "open" || state === "creating") return { state, folders };
+	if (state === "open" || state === "pending" || state === "creating")
+		return { state, folders };
 	const branchInUse = /^failed with (.+) checked out at (.+)$/.exec(state);
 	if (branchInUse)
 		return {
@@ -155,10 +163,8 @@ export const worktreeClosureHandlers: StepHandler[] = [
 				),
 			]);
 			expect(parts.map(words).join(" · ")).toBe(match[1]);
-			// A truncated caption would clip the button out of sight.
-			for (const button of await world.page
-				.getByTestId("transcript-divider-new-worktree")
-				.all())
+			// A truncated caption would clip a button out of sight.
+			for (const button of await closureButtons(world.page).all())
 				await expect(button).toBeInViewport({ ratio: 1 });
 		},
 	},
@@ -172,21 +178,21 @@ export const worktreeClosureHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "click the closure divider's New worktree or Try again",
-		match: /^I click (New worktree|Try again) on the closure divider$/,
+		name: "click a closure divider button",
+		match:
+			/^I click (New worktree|Try again|Stop and switch) on the closure divider$/,
 		run: async ({ world, match }) => {
-			await world.page
-				.getByTestId("transcript-divider-new-worktree")
+			await closureButtons(world.page)
 				.filter({ hasText: match[1] ?? "" })
 				.click();
 		},
 	},
 	{
-		name: "assert the RequestNewWorktree RPC",
-		match: /^the RequestNewWorktree RPC names the session$/,
-		run: async ({ world }) => {
+		name: "assert the RequestNewWorktree or CancelSession RPC",
+		match: /^the (RequestNewWorktree|CancelSession) RPC names the session$/,
+		run: async ({ world, match }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
-				(candidate) => candidate.tag === "RequestNewWorktree",
+				(candidate) => candidate.tag === match[1],
 			);
 			expect(request.payload["sessionId"]).toBe(SESSION);
 		},

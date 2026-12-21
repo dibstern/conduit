@@ -3,7 +3,8 @@
   "Worktree closed · moved to main folder" where it was gone and the session
   continued in the main folder, and "Now in new worktree · <branch>" where a New
   worktree moved it on. The latest closure also carries the live New worktree:
-  its button, "Creating worktree…", or why it failed with Try again. A failure,
+  its button, "New worktree after this turn" with Stop and switch while a turn
+  holds it, "Creating worktree…", or why it failed with Try again. A failure,
   or any of it on a phone, drops to its own centred line so the caption doesn't
   truncate it.
 -->
@@ -55,10 +56,19 @@
 	function request(): void {
 		rpc("RequestNewWorktree", { sessionId }).catch((error) => log.warn("New worktree request failed:", error));
 	}
+
+	// A plain Stop: the server starts the waiting New worktree once the turn has stopped.
+	function stopAndSwitch(): void {
+		rpc("CancelSession", { sessionId, commandId: crypto.randomUUID() }).catch((error) =>
+			log.warn("Stop and switch failed:", error),
+		);
+	}
 </script>
 
 {#snippet state()}
-	{#if newWorktree?.state === "pending" || newWorktree?.state === "creating"}
+	{#if newWorktree?.state === "pending"}
+		New worktree after this turn&nbsp;· <TextButton tone="secondary" underline="always" onclick={stopAndSwitch}>Stop and switch</TextButton>
+	{:else if newWorktree?.state === "creating"}
 		Creating worktree…
 	{:else if newWorktree?.state === "failed"}
 		Couldn't create worktree: {reason}{#if supported}&nbsp;· <TextButton tone="secondary" underline="always" data-testid="transcript-divider-new-worktree" onclick={request}>Try again</TextButton>{/if}

@@ -427,7 +427,7 @@
 			"lib.domain.project-services.Services.session-inbox.act": 20,
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
 			"lib.domain.project-services.Services.session-inbox.commit": 23,
-			"lib.domain.project-services.Services.session-inbox.decideInbox": 47,
+			"lib.domain.project-services.Services.session-inbox.decideInbox": 45,
 			"lib.domain.project-services.Services.session-inbox.readView": 33,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
