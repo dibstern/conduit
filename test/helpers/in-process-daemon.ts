@@ -250,8 +250,17 @@ export async function createDaemonProject(
 			persistedConfig: loaded.success.config,
 			persistedConfigNeedsMigration: loaded.success.needsMigration,
 		}),
-		// Stubbed session titles: no test makes a live title call.
-		claudeSdk: { ...sdk, titleQuery: options.titleQuery ?? sdk.titleQuery },
+		// Stubbed session titles: no test makes a live title call. Capability and
+		// usage probes ask for no turn; the fake answers them, so no real Claude
+		// runs and a test's own query sees only its sessions.
+		claudeSdk: {
+			...sdk,
+			query: (params) =>
+				params.options?.maxTurns === 0
+					? fakeClaudeSdk.query(params)
+					: sdk.query(params),
+			titleQuery: options.titleQuery ?? sdk.titleQuery,
+		},
 		...(options.openCodeInstances && {
 			openCodeInstances: options.openCodeInstances,
 		}),

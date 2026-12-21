@@ -583,6 +583,10 @@ export interface DaemonLiveOptions {
  * upstream Tags without re-providing them. Scope finalizers run in
  * reverse order on shutdown.
  */
+/** A test's Claude SDK also answers the capability and usage probes, so no real Claude runs. */
+const claudeProbeQuery = (sdk: ClaudeSdkSeam | undefined) =>
+	sdk ? { queryFactory: sdk.query } : {};
+
 export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const { configDir, socketPath } = options;
 	const launchLogin =
@@ -744,9 +748,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		CodexAccountResourcesLive(configDir),
 	).pipe(Layer.provideMerge(registryBase));
 
-	const accountScopes = ClaudeAccountScopesLive(configDir).pipe(
-		Layer.provideMerge(registryState),
-	);
+	const accountScopes = ClaudeAccountScopesLive(
+		configDir,
+		claudeProbeQuery(options.claudeSdk),
+	).pipe(Layer.provideMerge(registryState));
 	const withAvatar = UserAvatarLive.pipe(
 		Layer.provide(AccountPictureLive),
 		Layer.provideMerge(accountScopes),
@@ -886,7 +891,11 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				}
 			: {},
 	).pipe(
-		Layer.provideMerge(UsageLive().pipe(Layer.provideMerge(withPageTool))),
+		Layer.provideMerge(
+			UsageLive(claudeProbeQuery(options.claudeSdk)).pipe(
+				Layer.provideMerge(withPageTool),
+			),
+		),
 	);
 	const withWorktrees = Layer.mergeAll(
 		makeWorktreeLive(configDir, {

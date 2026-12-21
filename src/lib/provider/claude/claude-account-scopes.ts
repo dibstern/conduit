@@ -132,13 +132,19 @@ export const makeClaudeAccountScopes = (deps: {
 		});
 	});
 
-export const ClaudeAccountScopesLive = (configDir?: string) =>
+export const ClaudeAccountScopesLive = (
+	configDir?: string,
+	probe: {
+		readonly queryFactory?: ClaudeCapabilitiesServiceDeps["queryFactory"];
+	} = {},
+) =>
 	Layer.effect(
 		ClaudeAccountScopes,
 		Effect.gen(function* () {
 			const directory = yield* AccountDirectory;
 			return yield* makeClaudeAccountScopes({
 				accounts: directory.snapshot,
+				...probe,
 				...(configDir !== undefined
 					? { cacheDir: `${configDir}/cache/claude-capabilities` }
 					: {}),
