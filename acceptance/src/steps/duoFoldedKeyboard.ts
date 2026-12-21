@@ -219,6 +219,21 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "screen cannot shift sideways",
+		match: /^nothing can scroll the screen sideways$/,
+		run: async ({ world }) => {
+			// A hit area past the edge overflows the page; a scrollable page then
+			// shifts the whole app the moment anything scrolls a control into view.
+			const shift = await world.page.evaluate(() => {
+				for (const box of [document.documentElement, document.body])
+					box.scrollLeft = 50;
+				window.scrollTo(50, 0);
+				return document.getElementById("layout")?.getBoundingClientRect().left;
+			});
+			expect(shift).toBe(0);
+		},
+	},
+	{
 		name: "full composer row slots",
 		match: /^the composer row reads (.+)$/,
 		run: async ({ world, match }) => {

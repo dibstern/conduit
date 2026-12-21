@@ -552,7 +552,9 @@
 		font-family: var(--font-sans);
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
-		overflow: hidden;
+		/* clip, not hidden: a hidden box still scrolls from script and focus, so
+		   a control's hit area past the edge could shift the whole app sideways. */
+		overflow: clip;
 		font-size: var(--text-base);
 		line-height: 1.5;
 	}
@@ -587,7 +589,7 @@
 /* showModal() makes the page inert but does not stop it scrolling behind the
    dialog, which on mobile reads as the modal drifting off-screen. */
 body:has(dialog:modal) {
-	overflow: hidden;
+	overflow: clip;
 }
 
 /* Sidebar width driven by --sidebar-w custom property (set inline by Sidebar.svelte) */

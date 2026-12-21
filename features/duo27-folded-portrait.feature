@@ -20,6 +20,7 @@ Scenario: With the keyboard closed the composer is one row, with the context hai
   Then the keyboard is closed
   And the composer shows Expand, field, Send on one row, none more than 18 pixels apart
   And the context hairline sits under the composer
+  And nothing can scroll the screen sideways
   And the screen region visually matches fp-keyboard-closed at 99 percent
 
 Scenario: Expand opens the keyboard's two-row composer without the keyboard
