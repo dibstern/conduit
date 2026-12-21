@@ -180,7 +180,9 @@ ignored for the resumed work.
 
 Conduit's Worktree daemon service creates a checkout under
 `<configDir>/worktrees/<project>/<session>/<folder>` while the session is
-Preparing, then Session Launch records its launch move through the Session
+Preparing. Each attempt claims its own path: when anything is already on disk
+there, it takes `<folder>-2`, `-3`, like branch names, and leaves that entry
+untouched. Session Launch then records its launch move through the Session
 Workspace service in the ready commit. By default it starts
 from the folder's committed HEAD on its current branch. A new worktree draft can
 choose a local base branch for the primary Project Folder; other git folders

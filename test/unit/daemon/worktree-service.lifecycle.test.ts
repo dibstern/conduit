@@ -191,6 +191,65 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 		expect(git("rev-parse", "main")).toBe(tip);
 	});
 
+	it("recovers, inspects and removes a numbered checkout like a first-attempt one", async () => {
+		const first = ownedWorktreePath(context.configDir, context.folder);
+		mkdirSync(first, { recursive: true });
+		writeFileSync(join(first, "keep.txt"), "user file\n");
+		const created = await Effect.runPromise(createEffect("owned"));
+		const owned = created.ownership[0];
+		if (!owned) throw new Error("Missing ownership");
+		expect(owned.path).toBe(`${first}-2`);
+		await Effect.runPromise(
+			Effect.gen(function* () {
+				const service = yield* WorktreeServiceTag;
+				expect(
+					yield* service.legacyOwnership(context.folder, owned.path),
+				).toEqual(owned);
+				expect(yield* service.inspectRemoval(context.folder, owned)).toEqual(
+					[],
+				);
+				yield* service.remove(context.folder, owned);
+			}).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+		);
+		expect(existsSync(owned.path)).toBe(false);
+		expect(git("for-each-ref", "--format=%(refname)", "refs/heads/owned")).toBe(
+			"",
+		);
+		expect(readFileSync(join(first, "keep.txt"), "utf8")).toBe("user file\n");
+	});
+
+	it.each([
+		["attempt one's number", "-1"],
+		["a zero-padded number", "-02"],
+		["an unnumbered suffix", "-copy"],
+		["a folder inside the checkout", "/nested"],
+		["a path outside the owned root", undefined],
+	])("refuses %s in ownership and recovery checks", async (_, suffix) => {
+		const created = await Effect.runPromise(createEffect("owned"));
+		const owned = created.ownership[0];
+		if (!owned) throw new Error("Missing ownership");
+		const path =
+			suffix === undefined
+				? join(context.fixture, "outside")
+				: `${ownedWorktreePath(context.configDir, context.folder)}${suffix}`;
+		const failures = await Effect.runPromise(
+			Effect.gen(function* () {
+				const service = yield* WorktreeServiceTag;
+				return yield* Effect.all([
+					Effect.flip(
+						service.inspectRemoval(context.folder, { ...owned, path }),
+					),
+					Effect.flip(service.legacyOwnership(context.folder, path)),
+				]);
+			}).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+		);
+		expect(failures.map(({ reason }) => reason)).toEqual([
+			"not-owned",
+			"not-owned",
+		]);
+		expect(existsSync(owned.path)).toBe(true);
+	});
+
 	// Forcing past Git's refusal deletes each submodule's repository with the worktree,
 	// so both paths force only when no submodule, nested ones included, holds work.
 	describe.each([

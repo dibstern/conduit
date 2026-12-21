@@ -117,7 +117,7 @@ export interface WorktreeService {
 			readonly recordedBranch?: string;
 		}[],
 	) => Effect.Effect<void, WorktreeRecoveryError>;
-	/** Reads only: names the branch and paths `create` would claim. Fails as `create` does on bases, branch names and occupied paths. */
+	/** Reads only: names the branch and paths `create` would claim, skipping any path already on disk. Fails as `create` does on bases and branch names. */
 	readonly plan: (
 		folders: readonly WorktreeFolder[],
 		baseBranches?: Readonly<Record<string, string>>,

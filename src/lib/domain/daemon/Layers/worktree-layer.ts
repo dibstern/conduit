@@ -790,9 +790,11 @@ const removeWorktree = (
 		path,
 	]);
 
+/** An attempt's checkout path: the first is unnumbered, later ones add -2, -3 like branch names. */
 export const ownedWorktreePath = (
 	configDir: string,
 	folder: WorktreeFolder,
+	attempt = 1,
 ) => {
 	const key = (value: string) =>
 		encodeURIComponent(value).replaceAll(".", "%2E");
@@ -806,7 +808,21 @@ export const ownedWorktreePath = (
 		worktreesRoot(configDir),
 		key(folder.projectSlug),
 		key(folder.sessionId),
-		`${label}-${hash}`,
+		`${label}-${hash}${attempt > 1 ? `-${attempt}` : ""}`,
+	);
+};
+
+/** Whether `path` is the folder's checkout path from any attempt. */
+const isOwnedWorktreePath = (
+	configDir: string,
+	folder: WorktreeFolder,
+	path: string,
+) => {
+	const first = ownedWorktreePath(configDir, folder);
+	return (
+		path === first ||
+		(path.startsWith(first) &&
+			/^-(?:[2-9]|[1-9]\d+)$/.test(path.slice(first.length)))
 	);
 };
 
@@ -1218,14 +1234,18 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					);
 					// Forks share the parent's mapping. Validate that recorded owner's path
 					// rather than inventing a checkout under the fork's id.
-					const expected = yield* Effect.try({
+					const isOwned = yield* Effect.try({
 						try: () =>
-							workspaceFolders.map((ownerFolder) =>
-								ownedWorktreePath(configDir, {
-									...folder,
-									path: ownerFolder,
-									sessionId: decodeURIComponent(basename(dirname(path))),
-								}),
+							workspaceFolders.some((ownerFolder) =>
+								isOwnedWorktreePath(
+									configDir,
+									{
+										...folder,
+										path: ownerFolder,
+										sessionId: decodeURIComponent(basename(dirname(path))),
+									},
+									path,
+								),
 							),
 						catch: (cause) =>
 							new WorktreeRecoveryError({
@@ -1234,7 +1254,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								message: `Invalid owned worktree path: ${String(cause)}`,
 							}),
 					});
-					if (!expected.includes(path) || mapped !== join(path, subfolder))
+					if (!isOwned || mapped !== join(path, subfolder))
 						return yield* new WorktreeRecoveryError({
 							path: mapped,
 							reason: "not-owned",
@@ -1478,7 +1498,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					const state = yield* readRecovery(folder, directory);
 					// A fork's inherited path belongs to its parent, even though its origin is Conduit.
 					if (
-						state.path !== ownedWorktreePath(configDir, folder) ||
+						!isOwnedWorktreePath(configDir, folder, state.path) ||
 						!state.branch
 					)
 						return undefined;
@@ -1497,15 +1517,15 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				owned: SessionWorktreeOwnership,
 			) =>
 				Effect.gen(function* () {
-					const expected = yield* filesystem(owned.path, async () =>
-						ownedWorktreePath(configDir, folder),
-					);
+					const path = resolve(owned.path);
 					if (
 						folder.path !== owned.folder ||
-						resolve(owned.path) !== expected ||
+						!(yield* filesystem(owned.path, async () =>
+							isOwnedWorktreePath(configDir, folder, path),
+						)) ||
 						(yield* filesystem(owned.path, async () =>
 							realPathWithMissingChildren(owned.path),
-						)) !== expected
+						)) !== path
 					)
 						return yield* new WorktreeRecoveryError({
 							path: owned.path,
@@ -1971,8 +1991,24 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 									reason: "branch-exists",
 									message: `Worktree branch already exists: ${requestedBranch}`,
 								});
-							const path = yield* Effect.try({
-								try: () => ownedWorktreePath(configDir, folder),
+							// Anything already at a candidate, even an empty folder, is someone else's.
+							const path = yield* Effect.tryPromise({
+								try: async () => {
+									for (let attempt = 1; ; attempt++) {
+										const candidate = ownedWorktreePath(
+											configDir,
+											folder,
+											attempt,
+										);
+										if (
+											!(await lstat(candidate).then(
+												() => true,
+												() => false,
+											))
+										)
+											return candidate;
+									}
+								},
 								catch: (cause) =>
 									new WorktreeCreationError({
 										path: configDir,
@@ -2035,21 +2071,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							relative(target.root, target.source),
 						);
 					}
-					// Anything already at a target, even an empty folder, is someone else's.
-					for (const { path } of checkouts.values())
-						if (
-							yield* Effect.promise(() =>
-								lstat(path).then(
-									() => true,
-									() => false,
-								),
-							)
-						)
-							return yield* new WorktreeCreationError({
-								path,
-								reason: "target-exists",
-								message: `Worktree target already exists: ${path}`,
-							});
 					return {
 						branchName,
 						creationMarker: `conduit: created session worktree ${randomUUID()}`,

@@ -7,7 +7,10 @@
  * - An explicit base is a local branch; tags, remotes and revision expressions
  *   fail during preflight, before any folder gets a checkout or generated branch.
  * - An explicit base works from detached HEAD; a non-git folder cannot have a base.
- * - The target path already exists, even when empty: preserve it and all existing refs.
+ * - An owned path already exists, even when empty: preserve it and land at the next
+ *   numbered path, -2, -3, like branch names.
+ * - A recorded path is attempt one's -1, zero-padded, otherwise suffixed or nested:
+ *   it is not this session's checkout.
  * - Git is missing or fails: show the operation's error and leave nothing behind.
  * - Git writes the branch ref then reports failure or times out: use its reflog
  *   ownership marker to remove this attempt's ref and preserve competing refs.

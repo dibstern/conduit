@@ -1,6 +1,7 @@
 import {
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -408,18 +409,33 @@ describe("daemon Worktree service", () => {
 	});
 
 	it.each([
-		false,
-		true,
-	])("preserves a target directory that already exists, empty=%s", async (empty) => {
-		const path = ownedWorktreePath(context.configDir, context.folder);
-		mkdirSync(path, { recursive: true });
-		if (!empty) writeFileSync(join(path, "keep.txt"), "keep\n");
-		const before = repositoryState();
-		expect((await creationError()).reason).toBe("target-exists");
-		expect(repositoryState()).toEqual(before);
-		expect(existsSync(path)).toBe(true);
-		if (!empty)
-			expect(readFileSync(join(path, "keep.txt"), "utf8")).toBe("keep\n");
+		{ occupied: [""], files: false, lands: "-2" },
+		{ occupied: [""], files: true, lands: "-2" },
+		{ occupied: ["", "-2"], files: true, lands: "-3" },
+	])("skips occupied owned paths $occupied with files=$files and lands at $lands", async ({
+		occupied,
+		files,
+		lands,
+	}) => {
+		const first = ownedWorktreePath(context.configDir, context.folder);
+		for (const suffix of occupied) {
+			mkdirSync(`${first}${suffix}`, { recursive: true });
+			if (files)
+				writeFileSync(join(`${first}${suffix}`, "keep.txt"), "user file\n");
+		}
+		const created = await Effect.runPromise(createEffect());
+		const path = `${first}${lands}`;
+		expect(created.worktrees[context.repository]).toBe(path);
+		expect(created.ownership.map((owned) => owned.path)).toEqual([path]);
+		expect(git("-C", path, "branch", "--show-current")).toBe(
+			created.branchName,
+		);
+		for (const suffix of occupied)
+			expect(readdirSync(`${first}${suffix}`)).toEqual(
+				files ? ["keep.txt"] : [],
+			);
+		if (files)
+			expect(readFileSync(join(first, "keep.txt"), "utf8")).toBe("user file\n");
 	});
 
 	it("gives checkout a separate budget from quick git commands", async () => {
@@ -521,9 +537,10 @@ describe("daemon Worktree service", () => {
 	});
 
 	it("preserves a concurrent creator's successful checkout", async () => {
+		// One shared branch forces a collision; without it each creator may take its own numbered path.
 		const results = await Promise.all([
-			Effect.runPromise(Effect.result(createEffect())),
-			Effect.runPromise(Effect.result(createEffect())),
+			Effect.runPromise(Effect.result(createEffect("conduit/race"))),
+			Effect.runPromise(Effect.result(createEffect("conduit/race"))),
 		]);
 		const successes = results.filter(Either.isSuccess);
 		const failures = results.filter(Either.isFailure);

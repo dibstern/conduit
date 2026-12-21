@@ -20,6 +20,9 @@
  *   unless its HEAD is merged into a resolved default branch, even on explicit Remove.
  * - Multi-folder sessions inspect all owned checkouts, deduplicate shared Git
  *   roots, and keep all by default when any folder has a reason.
+ * - A launch that found user files at its first owned path checks out at -2.
+ *   Deletion removes that numbered checkout like a first-attempt one and
+ *   leaves the user files.
  * Every deletion writes before/after state manifests as repeatable evidence.
  */
 import { execFileSync } from "node:child_process";
@@ -28,12 +31,14 @@ import {
 	mkdirSync,
 	readFileSync,
 	realpathSync,
+	watch,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { ownedWorktreePath } from "../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
@@ -160,6 +165,12 @@ describe("Worktree session deletion through the built daemon", () => {
 const { spawnSync } = require("node:child_process");
 const { appendFileSync, existsSync } = require("node:fs");
 const args = process.argv.slice(2);
+// While plan-gate exists, hold the launch's branch listing until plan-release does.
+if (existsSync(${JSON.stringify(join(fixture.root, "plan-gate"))}) && args.includes("for-each-ref") && args.includes("refs/heads")) {
+  appendFileSync(${JSON.stringify(join(fixture.root, "plan-held"))}, "");
+  while (!existsSync(${JSON.stringify(join(fixture.root, "plan-release"))}))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
 if (args.includes("worktree") && args.includes("remove")) {
   appendFileSync(${JSON.stringify(join(fixture.root, "git-removals.jsonl"))}, JSON.stringify(args) + "\\n");
   if (existsSync(${JSON.stringify(join(fixture.root, "fail-remove"))})) {
@@ -347,10 +358,45 @@ process.exit(result.status ?? 1);
 		}
 	});
 
-	it("removes clean merged launch worktrees and their branches by default", async () => {
-		const { fixture, create, inspect, remove } = await start("clean");
-		const session = await create("Clean");
+	it.each([
+		false,
+		true,
+	])("removes clean merged launch worktrees and their branches by default, numbered=%s", async (numbered) => {
+		const { fixture, create, inspect, remove, sessions } = await start(
+			numbered ? "clean-numbered" : "clean",
+			{ shim: numbered },
+		);
+		// A numbered launch finds its first owned path holding user files.
+		let first = "";
+		if (numbered) writeFileSync(join(fixture.root, "plan-gate"), "");
+		const launching = create("Clean");
+		if (numbered) {
+			// The shim writes plan-held when it holds plan; the test's timeout bounds the wait.
+			await new Promise<void>((resolve) => {
+				const check = () => {
+					if (!existsSync(join(fixture.root, "plan-held"))) return;
+					watcher.close();
+					resolve();
+				};
+				const watcher = watch(fixture.root, check).on("error", () =>
+					watcher.close(),
+				);
+				check();
+			});
+			const [preparing] = await sessions();
+			if (!preparing) throw new Error("Missing preparing session");
+			first = ownedWorktreePath(fixture.configDir, {
+				path: fixture.projectDir,
+				projectSlug: "process-test",
+				sessionId: preparing.id,
+			});
+			mkdirSync(first, { recursive: true });
+			writeFileSync(join(first, "keep.txt"), "user file\n");
+			writeFileSync(join(fixture.root, "plan-release"), "");
+		}
+		const session = await launching;
 		if (!session.path) throw new Error("Missing worktree");
+		if (numbered) expect(session.path).toBe(`${first}-2`);
 		const branch = git(session.path, "branch", "--show-current");
 		expect(await inspect(session.id)).toEqual({
 			worktrees: [
@@ -367,6 +413,8 @@ process.exit(result.status ?? 1);
 		await remove(session.id);
 		expect(existsSync(session.path)).toBe(false);
 		expect(git(fixture.projectDir, "branch", "--list", branch)).toBe("");
+		if (numbered)
+			expect(readFileSync(join(first, "keep.txt"), "utf8")).toBe("user file\n");
 	});
 
 	it.each([
