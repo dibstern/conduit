@@ -266,7 +266,9 @@ const asyncMessage: ToolMessage = {
 	result: "null",
 };
 
-export const AsyncOptions: Story = {
+/** An open Answer anytime question: the dock answers it, so the row reads
+ *  Asked with the note Open. */
+export const AsyncOpen: Story = {
 	args: { message: asyncMessage },
 	beforeEach: () => {
 		applyApprovalEnvelope({
@@ -285,45 +287,11 @@ export const AsyncOptions: Story = {
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
-		await expect(canvas.getByText("Answer anytime")).toBeVisible();
-		await expect(
-			canvas.getByRole("button", { name: "Dismiss question" }),
-		).toBeVisible();
-	},
-};
-
-const asyncFreeTextQuestions: AskUserQuestion[] = [
-	{
-		header: "",
-		question: "What else should I consider?",
-		options: [],
-		multiSelect: false,
-		custom: true,
-	},
-];
-
-export const AsyncFreeText: Story = {
-	...AsyncOptions,
-	args: {
-		message: {
-			...asyncMessage,
-			input: { delivery: "async", questions: asyncFreeTextQuestions },
-		},
-	},
-	beforeEach: () => {
-		applyApprovalEnvelope({
-			_tag: "upsert",
-			sequence: 1,
-			item: {
-				_tag: "question",
-				toolId: asyncMessage.id,
-				toolUseId: asyncMessage.id,
-				sessionId: "test-session",
-				providerId: "codex",
-				delivery: "async",
-				questions: asyncFreeTextQuestions,
-			},
-		});
+		await expect(canvasElement).toHaveTextContent(
+			"Asked Which database should I use?",
+		);
+		await expect(canvas.getByTestId("question-open")).toHaveTextContent("Open");
+		await expect(canvas.queryByRole("button")).not.toBeInTheDocument();
 	},
 };
 

@@ -18,6 +18,7 @@ import {
 	clearAll,
 	permissionsState,
 } from "../../../src/lib/frontend/stores/permissions.svelte.js";
+import { sessionViewState } from "../../../src/lib/frontend/stores/session-view.svelte.js";
 import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
 import type { QuestionRequest } from "../../../src/lib/frontend/types.js";
 import type { Approval } from "../../../src/lib/shared-types.js";
@@ -36,6 +37,10 @@ import type { Approval } from "../../../src/lib/shared-types.js";
 // not ticked once answered; a pick does not move on, or sends early; the
 // primary says Answer, runs before the current question has an answer, or
 // Submit sends one call per question; typed text leaks between questions.
+// In strip form: a chip, the question text or a click anywhere answers instead
+// of expanding; a chip shows for a set, a multi-select or on the phone; a strip
+// shows Skip or tabs; an async ask loses "Answer anytime" or its Dismiss, or
+// Dismiss sends AnswerQuestion; an async set expands without its tabs.
 
 vi.mock("../../../src/lib/frontend/stores/client-identity.js", () => ({
 	getBrowserClientId: vi.fn(() => "client-1"),
@@ -121,9 +126,21 @@ beforeEach(() => {
 	flushSync();
 	vi.mocked(rpc).mockClear();
 	vi.mocked(rpc).mockImplementation(async () => ({ ok: true }));
+	Element.prototype.scrollIntoView = vi.fn();
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
 
 describe("QuestionDock", () => {
 	it("names the provider, or the child session after it, and the header", () => {
@@ -207,6 +224,115 @@ describe("QuestionDock", () => {
 		await tick();
 		for (const radio of screen.getAllByRole("radio"))
 			expect((radio as HTMLInputElement).disabled).toBe(true);
+	});
+});
+
+describe("QuestionDock in strip form", () => {
+	const asyncAsk = (extra: Partial<Question> = {}) =>
+		ask(extra, { providerId: "codex", delivery: "async" });
+	const chips = () => screen.queryAllByTestId("question-strip-chip");
+
+	afterEach(() => {
+		sessionViewState.compact = false;
+	});
+
+	it("starts an async ask as a strip that answers anytime, with chips, Expand and Dismiss", () => {
+		const request = asyncAsk();
+		dock(request);
+		expect(answerState(request).form).toBe("strip");
+		expect(screen.getByTestId("question-dock").textContent).toContain(
+			"Answer anytime",
+		);
+		expect(screen.queryByTestId("question-dock-asker")).toBeNull();
+		expect(screen.queryByRole("radiogroup")).toBeNull();
+		expect(chips().map((chip) => chip.textContent?.trim())).toEqual([
+			"PostgreSQL",
+			"MongoDB",
+		]);
+		expect(
+			screen
+				.getByRole("button", { name: "Expand question" })
+				.getAttribute("aria-expanded"),
+		).toBe("false");
+		expect(screen.getByTestId("question-dock-dismiss")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+	});
+
+	it("expands with a chip's option picked, and sends nothing", async () => {
+		const onsend = vi.fn();
+		const request = asyncAsk();
+		dock(request, { onsend });
+		await fireEvent.click(screen.getByRole("button", { name: "MongoDB" }));
+		expect(answerState(request).form).toBe("expanded");
+		expect(answerState(request).questions[0]?.selected).toEqual(["MongoDB"]);
+		expect(onsend).not.toHaveBeenCalled();
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		expect((screen.getByLabelText(/MongoDB/) as HTMLInputElement).checked).toBe(
+			true,
+		);
+	});
+
+	it("expands from the question text", async () => {
+		const request = asyncAsk();
+		dock(request);
+		await fireEvent.click(screen.getByTestId("question-strip-question"));
+		expect(answerState(request).form).toBe("expanded");
+		expect(answerState(request).questions[0]?.selected).toEqual([]);
+	});
+
+	it("offers no chips for a multi-select ask, or on the phone", () => {
+		dock(asyncAsk({ multiSelect: true }));
+		expect(chips()).toHaveLength(0);
+		cleanup();
+		sessionViewState.compact = true;
+		dock(asyncAsk());
+		expect(chips()).toHaveLength(0);
+		expect(
+			screen.getByRole("button", { name: "Expand question" }),
+		).toBeTruthy();
+	});
+
+	it("dismisses through RejectQuestion, from the strip and the expanded dock", async () => {
+		const onsend = vi.fn();
+		dock(asyncAsk(), { onsend });
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Dismiss question" }),
+		);
+		expect(onsend).toHaveBeenCalledWith(
+			expect.any(Promise),
+			"Could not dismiss this question.",
+		);
+		expect(rpcCalls("RejectQuestion")).toHaveLength(1);
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		cleanup();
+		dock(asyncAsk());
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Expand question" }),
+		);
+		expect(screen.getByTestId("question-dock-asker").textContent).toBe(
+			"Codex asks",
+		);
+		expect(
+			screen.getByRole("button", { name: "Collapse question" }),
+		).toBeTruthy();
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Dismiss question" }),
+		);
+		expect(rpcCalls("RejectQuestion")).toHaveLength(2);
+		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+	});
+
+	it("collapses a blocking ask to a strip with its asker and chips, but no Skip or Dismiss", async () => {
+		dock(ask({}, { providerId: "opencode" }));
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Collapse question" }),
+		);
+		expect(screen.getByTestId("question-dock-asker").textContent).toBe(
+			"OpenCode asks",
+		);
+		expect(chips()).toHaveLength(2);
+		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+		expect(screen.queryByTestId("question-dock-dismiss")).toBeNull();
 	});
 });
 
@@ -351,6 +477,26 @@ describe("a set of questions", () => {
 	const primary = () =>
 		screen.getByTestId("answer-primary") as HTMLButtonElement;
 	const box = () => screen.getByLabelText("Your answer") as HTMLTextAreaElement;
+
+	it("strips an async set on its first question, with no chips or tabs, and expands into the tabs", async () => {
+		const request = askSet({ providerId: "codex", delivery: "async" });
+		dock(request);
+		expect(answerState(request).form).toBe("strip");
+		expect(
+			screen.getByTestId("question-strip-question").textContent?.trim(),
+		).toBe("Which database should I use?");
+		expect(screen.queryAllByTestId("question-strip-chip")).toHaveLength(0);
+		expect(screen.queryByRole("tablist")).toBeNull();
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Expand question" }),
+		);
+		expect(tabs().map((tab) => tab.textContent?.trim())).toEqual([
+			"Database",
+			"Migrations",
+			"Question 3",
+		]);
+		expect(screen.getByTestId("question-dock-dismiss")).toBeTruthy();
+	});
 
 	it("shows one header tab per question, falling back to its number", () => {
 		dock(askSet());

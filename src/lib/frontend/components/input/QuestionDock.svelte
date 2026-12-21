@@ -1,11 +1,19 @@
 <!-- The Question dock: the docked request's asker, question and options, joined above the
      composer, which answers it (AnswerComposer, or EditComposer while a sent message is
-     edited). Every pick and draft is the answering module's. -->
+     edited). In strip form it is one line over the normal composer; expanding it turns
+     the composer to Answer mode. Every pick, draft and form is the answering module's. -->
 
 <script lang="ts" module>
-	/** Brings the dock into view and focuses its Answer box, or its first option
-	 *  while an edit holds the composer. The ? pin and Asked row call it. */
-	export function focusDock(): void {
+	import { tick } from "svelte";
+	import { setDockForm } from "../../stores/answering.svelte.js";
+	import type { QuestionRequest } from "../../types.js";
+
+	/** Expands the request's dock, brings it into view and focuses its Answer box,
+	 *  or its first option while an edit holds the composer. The ? pin and Asked
+	 *  row call it. */
+	export async function focusDock(request: QuestionRequest): Promise<void> {
+		setDockForm(request, "expanded");
+		await tick();
 		const dock = document.querySelector<HTMLElement>('[data-testid="question-dock"]');
 		if (!dock) return;
 		dock.scrollIntoView({ block: "nearest" });
@@ -15,6 +23,7 @@
 </script>
 
 <script lang="ts">
+	import type { Attachment } from "svelte/attachments";
 	import { isKnownDriverKind } from "../../../contracts/provider-instance.js";
 	import {
 		answerState,
@@ -22,18 +31,18 @@
 		declineQuestion,
 		pickOption,
 		questionHeader,
-		setDockForm,
 		showQuestion,
 	} from "../../stores/answering.svelte.js";
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
 	import { answerFor, answerKey } from "../../stores/permissions.svelte.js";
-	import type { QuestionRequest } from "../../types.js";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
 	import ChoiceLabel from "../ui/ChoiceLabel.svelte";
 	import ComposerStrip from "../ui/ComposerStrip.svelte";
+	import Icon from "../ui/Icon.svelte";
 	import Radio from "../ui/Radio.svelte";
 	import Tabs from "../ui/Tabs.svelte";
 	import TextButton from "../ui/TextButton.svelte";
@@ -61,6 +70,27 @@
 	const tabNames = $derived(request.questions.map((q, i) => (q.header ? questionHeader(q.header) : `Question ${i + 1}`)));
 	// The tick is drawn; the name says it.
 	const tabs = $derived(tabNames.map((name, i) => ({ value: String(i), label: progress.questions[i]?.answered ? `${name}, answered` : name, testId: "question-dock-tab" })));
+	const isAsync = $derived(request.delivery === "async");
+	/** A lone single-select offers its options as chips on the strip; a set, a
+	 *  multi-select or the phone has none. */
+	const chips = $derived(
+		request.questions.length === 1 && question && !question.multiSelect && !sessionViewState.compact ? question.options : [],
+	);
+
+	/** How many chips fit on the strip's one line; the rest hide. */
+	let fitting = $state(Number.POSITIVE_INFINITY);
+	const fitChips: Attachment<HTMLElement> = (row) => {
+		const measure = () => {
+			const shown = [...row.children] as HTMLElement[];
+			const top = shown[0]?.offsetTop ?? 0;
+			const index = shown.findIndex((chip) => chip.offsetTop > top || chip.offsetLeft + chip.offsetWidth > row.clientWidth);
+			fitting = index === -1 ? shown.length : index;
+		};
+		// Hidden chips keep their boxes, so hiding them never resizes the row.
+		const observer = new ResizeObserver(measure);
+		observer.observe(row);
+		return () => observer.disconnect();
+	};
 
 	function choose(label: string) {
 		if (question?.multiSelect) chooseOption(request, tab, label);
@@ -69,10 +99,14 @@
 </script>
 
 {#if question}
-	<ComposerStrip variant="dock" data-testid="question-dock" data-question-tool-id={request.toolId}>
-		<div class="flex min-h-[26px] min-w-0 items-center gap-[8px]">
-			{#if isKnownDriverKind(request.providerId)}<HarnessLogo driver={request.providerId} size={18} />{/if}
-			<span data-testid="question-dock-asker" class:shrink-0={!asker} class="min-w-0 truncate text-[12.5px] font-medium text-text-secondary">{provider} asks{#if asker}<span class="text-text-muted">{` · ${asker}`}</span>{/if}</span>
+	<ComposerStrip variant="dock" collapsed={!expanded} data-testid="question-dock" data-form={progress.form} data-question-tool-id={request.toolId}>
+		<div class="flex min-h-[26px] min-w-0 grow items-center gap-[8px]">
+			{#if isAsync && !expanded}
+				<span class="flex shrink-0 items-center gap-[6px] text-[12.5px] text-text-secondary"><Icon name="message-square" size={14} class="text-warning" />Answer anytime</span>
+			{:else}
+				{#if isKnownDriverKind(request.providerId)}<HarnessLogo driver={request.providerId} size={18} />{/if}
+				<span data-testid="question-dock-asker" class:shrink-0={!asker} class="min-w-0 truncate text-[12.5px] font-medium text-text-secondary">{provider} asks{#if asker}<span class="text-text-muted">{` · ${asker}`}</span>{/if}</span>
+			{/if}
 			{#if expanded && tabs.length > 1}
 				<!-- The tabs give way first, scrolling, before the asker truncates. -->
 				<div class="min-w-0 shrink-[999]">
@@ -87,12 +121,25 @@
 				{#if question.header}<span data-testid="question-dock-header" class="truncate font-mono text-[10.5px] font-semibold tracking-[.04em] text-text-muted uppercase">{questionHeader(question.header)}</span>{/if}
 				<span class="grow"></span>
 			{:else}
-				<span class="min-w-0 flex-[0_1_auto] truncate text-[13px] font-medium">{question.question}</span>
+				<!-- The question gives way first, down to a floor; then the chips that don't fit hide. -->
+				<TextButton tone="inherit" class="min-w-[96px] shrink-[1000] truncate text-left text-[13px] font-medium" data-testid="question-strip-question" onclick={() => void focusDock(request)}>{question.question}</TextButton>
 				<span class="grow"></span>
+				<!-- Keyed so new chips are measured again; their row may keep its size. -->
+				{#key chips}
+					{#if chips.length > 0}
+						<div class="relative -m-[2px] flex h-[28px] min-w-0 flex-wrap gap-[6px] overflow-hidden p-[2px]" {@attach fitChips}>
+							{#each chips as option, index (option.label)}
+								<Button variant="chip" size="chip" class={index < fitting ? "" : "invisible"} data-testid="question-strip-chip" onclick={() => { chooseOption(request, tab, option.label); void focusDock(request); }}>{option.label}</Button>
+							{/each}
+						</div>
+					{/if}
+				{/key}
 			{/if}
 			{#if more > 0}<span data-testid="question-dock-more" class="shrink-0 whitespace-nowrap text-[12px] text-text-muted">+{more} more</span>{/if}
-			<Button variant="ghost" size="sm" iconOnly icon={expanded ? "chevron-down" : "chevron-up"} ariaLabel={expanded ? "Collapse question" : "Expand question"} aria-expanded={expanded} aria-controls="{id}-body" data-testid="question-dock-toggle" touchTarget onclick={() => setDockForm(request, expanded ? "strip" : "expanded")} />
-			{#if canSkip}
+			<Button variant="ghost" size="content" iconOnly iconSize={14} class="size-[26px] shrink-0 rounded-[7px]" icon={expanded ? "chevron-down" : "chevron-up"} ariaLabel={expanded ? "Collapse question" : "Expand question"} aria-expanded={expanded} aria-controls="{id}-body" data-testid="question-dock-toggle" touchTarget onclick={() => setDockForm(request, expanded ? "strip" : "expanded")} />
+			{#if isAsync}
+				<Button variant="ghost" size="content" iconOnly iconSize={14} class="size-[26px] shrink-0 rounded-[7px]" icon="x" ariaLabel="Dismiss question" disabled={sending} data-testid="question-dock-dismiss" touchTarget onclick={() => onsend(declineQuestion(request), "Could not dismiss this question.")} />
+			{:else if expanded && canSkip}
 				<TextButton tone="secondary" touchTarget disabled={sending} class="question-dock-skip text-[13px] font-medium" data-testid="question-dock-skip" onclick={() => onsend(declineQuestion(request), "Could not skip this question.")}>Skip</TextButton>
 			{/if}
 		</div>
@@ -117,10 +164,10 @@
 						{/each}
 					</div>
 				{/if}
-				{#if error}
-					<div role="alert" data-testid="question-dock-error" class="mt-[8px] rounded-[6px] border border-error/20 bg-error/10 px-[12px] py-[8px] text-[12px] text-error">{error}</div>
-				{/if}
 			</div>
+		{/if}
+		{#if error}
+			<div role="alert" data-testid="question-dock-error" class="mt-[8px] basis-full rounded-[6px] border border-error/20 bg-error/10 px-[12px] py-[8px] text-[12px] text-error">{error}</div>
 		{/if}
 	</ComposerStrip>
 {/if}

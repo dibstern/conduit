@@ -351,10 +351,13 @@ describe("dockedRequests", () => {
 });
 
 describe("the Question dock", () => {
-	it("takes every blocking ask, one question or a set; async asks keep their cards", () => {
+	it("takes every ask with a question, blocking or async, one question or a set", () => {
 		expect(docks(ask([single(["A"])]))).toBe(true);
 		expect(docks(ask([single(["A"]), single(["B"])]))).toBe(true);
-		expect(docks(ask([single(["A"])], { delivery: "async" }))).toBe(false);
+		expect(docks(ask([single(["A"])], { delivery: "async" }))).toBe(true);
+		expect(
+			docks(ask([single(["A"]), single(["B"])], { delivery: "async" })),
+		).toBe(true);
 		// Nothing to answer: the composer stays the composer.
 		expect(docks(ask([]))).toBe(false);
 	});

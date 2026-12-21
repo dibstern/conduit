@@ -1,37 +1,9 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl } from "./shared.js";
 import { chooseShowStop } from "./turnActivityShow.js";
 
-/** Where the open question sat before the reader clicked inside Q&A. */
-const questionTops = new WeakMap<Page, number>();
-const questionCard = (page: Page) =>
-	page
-		.getByRole("region", { name: "Turn Q&A", exact: true })
-		.locator(".question-card");
-
 export const turnQaHandlers: StepHandler[] = [
-	{
-		name: "click inside Q&A",
-		match: /^I click the question inside Q&A$/,
-		run: async ({ world }) => {
-			const card = questionCard(world.page);
-			const box = await card.boundingBox();
-			if (!box) throw new Error("Missing Q&A question card");
-			questionTops.set(world.page, box.y);
-			await card.getByText("Which target?", { exact: true }).click();
-		},
-	},
-	{
-		name: "assert Q&A did not move",
-		match: /^Q&A stays where it was$/,
-		run: async ({ world }) => {
-			const card = questionCard(world.page);
-			await expect(card).toBeVisible();
-			const box = await card.boundingBox();
-			expect(box?.y).toBeCloseTo(questionTops.get(world.page) ?? Number.NaN, 0);
-		},
-	},
 	{
 		name: "assert no stored Turn open choice",
 		match: /^no Turn open or collapse choice is stored$/,
@@ -43,77 +15,6 @@ export const turnQaHandlers: StepHandler[] = [
 					),
 				),
 			).toEqual([]);
-		},
-	},
-	{
-		name: "draft Q&A answer",
-		match: /^I draft an answer in Q&A$/,
-		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.getByRole("textbox", { name: "Type your answer", exact: true })
-				.fill("Canary rollout");
-		},
-	},
-	{
-		name: "assert Q&A draft retained",
-		match: /^Q&A keeps the unfinished answer$/,
-		run: async ({ world }) => {
-			await expect(
-				world.page
-					.getByRole("region", { name: "Turn Q&A", exact: true })
-					.getByRole("textbox", { name: "Type your answer", exact: true }),
-			).toHaveValue("Canary rollout");
-		},
-	},
-	{
-		name: "select Q&A staging option",
-		match: /^I select the Q&A staging option$/,
-		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.locator(".question-card")
-				.getByText("Staging", { exact: true })
-				.click();
-		},
-	},
-	{
-		name: "assert Q&A option retained",
-		match: /^Q&A keeps the selected staging option$/,
-		run: async ({ world }) => {
-			await expect(
-				world.page
-					.getByRole("region", { name: "Turn Q&A", exact: true })
-					.locator(".question-card")
-					.getByRole("radio")
-					.first(),
-			).toBeChecked();
-		},
-	},
-	{
-		name: "dismiss Q&A async question",
-		match: /^I dismiss the Q&A async question$/,
-		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.getByRole("button", { name: "Dismiss question", exact: true })
-				.click();
-			const request = await requireRpcControl(world.page).waitForRequest(
-				(candidate) => candidate.tag === "RejectQuestion",
-			);
-			expect(request.payload["toolId"]).toBe("waiting-question");
-		},
-	},
-	{
-		name: "assert Q&A async dismissal retained",
-		match: /^the Q&A async question stays dismissed$/,
-		run: async ({ world }) => {
-			const qa = world.page.getByRole("region", {
-				name: "Turn Q&A",
-				exact: true,
-			});
-			await expect(qa.locator(".question-card")).toHaveCount(0);
-			await expect(qa).toContainText("Dismissed");
 		},
 	},
 	{
@@ -179,7 +80,7 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(entry).toBeFocused();
 			await expect(entry).toBeInViewport();
 			await expect(entry).toContainText(
-				match[1] === "1" ? "Which target?" : "Deploy to staging.",
+				match[1] === "1" ? "Deploy to staging." : "Deploy to production.",
 			);
 		},
 	},
@@ -306,7 +207,9 @@ export const turnQaHandlers: StepHandler[] = [
 		match: /^I activate the waiting question by (pin|Asked row)$/,
 		run: async ({ world, match }) => {
 			const panel = world.page.locator("#messages .turn-activity");
-			await world.page.locator("#answer-input").blur();
+			// An async question waits on a strip, with no Answer box to leave.
+			const box = world.page.locator("#answer-input");
+			if (await box.count()) await box.blur();
 			await panel
 				.getByTestId(
 					match[1] === "pin" ? "turn-hand-back-pin" : "turn-hand-back-row",
@@ -387,7 +290,7 @@ export const turnQaHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert ordered Q&A history",
-		match: /^Q&A lists the question and plan with their answers in order$/,
+		match: /^Q&A lists both plans with their answers in order$/,
 		run: async ({ world }) => {
 			const qa = world.page.getByRole("region", {
 				name: "Turn Q&A",
@@ -396,10 +299,9 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(qa).toBeVisible();
 			const entries = qa.locator("[data-qa-entry]");
 			await expect(entries).toHaveCount(2);
-			await expect(entries.nth(0)).toContainText("Which target?");
-			await expect(entries.nth(0)).toContainText("Staging");
-			await expect(entries.nth(0)).toContainText("Answered");
-			await expect(entries.nth(1)).toContainText("Deploy to staging.");
+			await expect(entries.nth(0)).toContainText("Deploy to staging.");
+			await expect(entries.nth(0)).toContainText("Approved");
+			await expect(entries.nth(1)).toContainText("Deploy to production.");
 			await expect(entries.nth(1)).toContainText("Approved");
 			await expect(
 				world.page

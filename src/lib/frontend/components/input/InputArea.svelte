@@ -27,7 +27,7 @@
 	import EditComposer from "./EditComposer.svelte";
 	import AnswerComposer from "./AnswerComposer.svelte";
 	import QuestionDock from "./QuestionDock.svelte";
-	import { dockedRequests } from "../../stores/answering.svelte.js";
+	import { answerState, dockedRequests } from "../../stores/answering.svelte.js";
 	import { docks } from "../../utils/question-outcome.js";
 	import AttachMenu from "./AttachMenu.svelte";
 	// biome-ignore lint/style/useImportType: CommandMenu is used as a value for bind:this
@@ -301,9 +301,11 @@
 	);
 	// An edit of a sent message takes the composer over; this composer and its draft wait underneath.
 	const edit = $derived(messageMove.current?.kind === "edit" && messageMove.current.sessionId === sessionState.currentId ? messageMove.current : undefined);
-	// A blocking question asked alone docks above the composer, which it takes over to answer.
+	// A question asked alone docks above the composer. A blocking one takes the composer over
+	// to answer it; an async one waits in strip form over the normal composer until expanded.
 	const dock = $derived(dockedRequests(sessionState.currentId).filter(docks));
 	const docked = $derived(dock[0]);
+	const answering = $derived(docked && (docked.delivery !== "async" || answerState(docked).form === "expanded") ? docked : undefined);
 	const dockAsker = $derived(docked && docked.sessionId !== sessionState.currentId ? findSession(docked.sessionId)?.title : undefined);
 	// The dock's last failed send, shown until the next one.
 	let answerError = $state<{ key: string; message: string } | null>(null);
@@ -387,7 +389,7 @@
 
 	const commandMatch = $derived(extractCommandQuery(composerDraft.text, cursorPos));
 	// An edit takes the composer over; these menus would write the draft waiting underneath.
-	const commandMenuVisible = $derived(!edit && !docked && commandMatch !== null);
+	const commandMenuVisible = $derived(!edit && !answering && commandMatch !== null);
 	const commandQuery = $derived(commandMatch?.query ?? "");
 	const conduitCommandNames = new Set<string>(
 		conduitCommands.flatMap((command) => [command.name, ...command.aliases]),
@@ -446,7 +448,7 @@
 
 	const atQuery = $derived(extractAtQuery(composerDraft.text, cursorPos));
 	const fileMenuVisible = $derived(
-		!edit && !docked && !commandMenuVisible && atQuery !== null,
+		!edit && !answering && !commandMenuVisible && atQuery !== null,
 	);
 	const fileQuery = $derived(atQuery?.query ?? "");
 	const filteredFiles = $derived(
@@ -1484,13 +1486,14 @@
 				</div>
 			</ComposerStrip>
 		{/if}
-		{#if docked}
-			{@render questionDock(docked)}
-			{#key answerKey(docked)}
-				<AnswerComposer request={docked} parked={composerDraft.text.trim() !== "" || draftAttachments.length > 0} enterSends={!isMobile()} onsend={(sending, fallback) => reportAnswer(answerKey(docked), sending, fallback)} onmessage={docked.sessionId === sessionState.currentId ? (text) => sendMessage(text) : undefined} />
+		{#if answering}
+			{@render questionDock(answering)}
+			{#key answerKey(answering)}
+				<AnswerComposer request={answering} parked={composerDraft.text.trim() !== "" || draftAttachments.length > 0} enterSends={!isMobile()} onsend={(sending, fallback) => reportAnswer(answerKey(answering), sending, fallback)} onmessage={answering.sessionId === sessionState.currentId ? (text) => sendMessage(text) : undefined} />
 			{/key}
 		{:else}
-		<ComposerFrame id="input-row" compact={sessionViewState.compact} words={composerControls === "words"} goal={goal.border}>
+		{#if docked}{@render questionDock(docked)}{/if}
+		<ComposerFrame id="input-row" compact={sessionViewState.compact} words={composerControls === "words"} goal={goal.border} joined={docked !== undefined}>
 			{#if shownDraftAttachments.length > 0}
 				<PastePreview images={shownDraftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}

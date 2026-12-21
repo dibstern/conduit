@@ -1,4 +1,4 @@
-Feature: Codex asks questions while continuing its work
+Feature: Codex asks a question while continuing its work, and it waits on a strip
 
 Background:
   Given the conduit app is served with the connected mockup
@@ -12,46 +12,81 @@ Background:
   And I close the model picker
   And I type Investigate the database options into the composer
   And I send the composer message
-  And the Codex daemon asks two async questions
+  And the Codex daemon asks an async question
 
-Scenario Outline: answer an async question after the agent finishes
+Scenario Outline: the question waits on a strip while the composer sends normally
   Given the harness logo is viewed in the <tier> tier
-  When I select the Turn Q&A tab
-  Then the Codex async card says Answer anytime
-  And the messages region visually matches codex-async-question-<tier>-<kind> at <threshold> percent
-  When the Codex daemon completes the turn with the async question pending
-  Then the settled Turn stays open on Q&A
-  And the Codex async question leaves the composer idle
-  And the Codex async card says Answer anytime
-  When I answer the Codex async question with <kind> <answer> and context <context>
-  Then the Codex async answer is sent as <answer> with context <context>
-  And the settled Turn is folded without Q&A
-  When I select the Turn Q&A tab
-  Then Q&A shows the Codex async question answered with <answer>
-  And the Codex async question has no answer controls
+  Then Which database should I use? waits on an Answer anytime strip
+  And the strip offers <chips> as chips
+  And the composer region visually matches codex-async-question-<tier>-strip at 98 percent
+  When the Codex daemon completes the turn
+  Then the settled Turn is folded without Q&A
+  And Which database should I use? waits on an Answer anytime strip
+  When I type Check the logs too into the composer
+  And I send the composer message
+  Then Check the logs too is sent as a normal message
 
 Examples:
-  | tier  | kind   | answer     | context          | threshold |
-  | wide  | option | PostgreSQL | Keep it simple   | 98        |
-  | phone | option | SQLite     | Keep it local    | 98        |
-  | wide  | custom | MongoDB    | Use documents    | 98        |
-  | phone | custom | DuckDB     | Analyse the data | 98        |
+  | tier  | chips              |
+  | wide  | PostgreSQL, SQLite |
+  | phone | none               |
 
-Scenario Outline: dismiss an async question without sending a message
+Scenario: a chip expands the dock with its option picked, and Answer sends it
+  Given the harness logo is viewed in the wide tier
+  When I type Keep this draft into the composer
+  And I pick SQLite on the strip
+  Then the strip expands in Answer mode with SQLite picked over the parked draft
+  And the composer region visually matches codex-async-question-wide-expanded at 98 percent
+  When I press Answer
+  Then the Codex async answer is sent as SQLite
+  And no strip or question card remains
+  And the composer holds Keep this draft
+
+Scenario Outline: expand the strip and answer in your own words
   Given the harness logo is viewed in the <tier> tier
-  When I select the Turn Q&A tab
-  Then the Codex async card says Answer anytime
-  When the Codex daemon completes the turn with the async question pending
-  Then the settled Turn stays open on Q&A
-  When I dismiss the Codex async question
+  When I expand the strip by its <control>
+  Then the strip expands in Answer mode with nothing picked
+  When I type <answer> into the Answer box
+  And I press Answer
+  Then the Codex async answer is sent as <answer>
+
+Examples:
+  | tier  | control       | answer  |
+  | wide  | question text | DuckDB  |
+  | phone | chevron       | MongoDB |
+
+Scenario: collapsing returns the normal composer and its parked draft
+  Given the harness logo is viewed in the wide tier
+  When I type Keep this draft into the composer
+  And I expand the strip by its chevron
+  And I type Maybe Postgres into the Answer box
+  And I collapse the dock
+  Then Which database should I use? waits on an Answer anytime strip
+  And the composer holds Keep this draft
+  When I expand the strip by its chevron
+  Then the Answer box holds Maybe Postgres
+
+Scenario Outline: dismissing sends RejectQuestion and the strip stays gone
+  Given the harness logo is viewed in the <tier> tier
+  When I dismiss the Codex question from the <form>
   Then the Codex async question is dismissed without a message
-  And the settled Turn is folded without Q&A
-  When I select the Turn Q&A tab
-  Then the Q&A async question stays dismissed
-  And the Codex async question has no answer controls
-  And the messages region visually matches codex-async-question-<tier>-dismissed at <threshold> percent
+  And no strip or question card remains
+  When the Codex daemon completes the turn
+  Then the settled Turn is folded without Q&A
+  And no strip or question card remains
+  And the messages region visually matches codex-async-question-<tier>-dismissed at 98 percent
 
 Examples:
-  | tier  | threshold |
-  | wide  | 98        |
-  | phone | 98        |
+  | tier  | form          |
+  | wide  | strip         |
+  | phone | expanded dock |
+
+Scenario: a blocking question docks ahead of the Answer anytime one
+  Given the harness logo is viewed in the wide tier
+  When the Codex daemon asks a blocking question too
+  Then the blocking question docks in Answer mode with 1 more
+  And the composer region visually matches codex-async-question-wide-blocking-first at 98 percent
+  When I type Ship it into the Answer box
+  And I press Answer
+  Then the blocking answer is sent as Ship it
+  And Which database should I use? waits on an Answer anytime strip

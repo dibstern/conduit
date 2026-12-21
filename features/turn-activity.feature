@@ -409,8 +409,8 @@ Scenario Outline: Q&A is available only on Turns with hand-backs
 
 Examples:
   | jev      | viewport | kind                         | availability |
-  | active   | desktop  | two-segment question-set      | offers       |
-  | active   | phone    | two-segment question-set      | offers       |
+  | active   | desktop  | two-segment ExitPlanMode      | offers       |
+  | active   | phone    | two-segment ExitPlanMode      | offers       |
   | inactive | desktop  | two-segment ExitPlanMode      | offers       |
   | inactive | phone    | two-segment ExitPlanMode      | offers       |
   | active   | desktop  | wake                         | omits        |
@@ -422,21 +422,23 @@ Scenario Outline: A question answered in the dock is no Q&A hand-back
   Given message surfacing is <jev> at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  And the turn log session has a two-segment AskUserQuestion turn
+  And the turn log session has a two-segment <asked> turn
   Then the Turn omits Q&A on <viewport>
 
 Examples:
-  | jev      | viewport |
-  | active   | desktop  |
-  | inactive | phone    |
+  | jev      | viewport | asked           |
+  | active   | desktop  | AskUserQuestion |
+  | inactive | phone    | AskUserQuestion |
+  | active   | phone    | question-set    |
+  | inactive | desktop  | question-set    |
 
-Scenario Outline: Q&A keeps each question, plan and answer in turn order
+Scenario Outline: Q&A keeps each plan and its answer in turn order
   Given message surfacing is <jev> at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the turn log session has a qa-history turn
   When I select the Turn Q&A tab
-  Then Q&A lists the question and plan with their answers in order
+  Then Q&A lists both plans with their answers in order
   And the messages region visually matches turn-qa-history-<jev>-<viewport> at 98 percent
 
 Examples:
@@ -503,45 +505,6 @@ Examples:
   | inactive | desktop  | 1     |
   | inactive | phone    | 2     |
 
-Scenario Outline: Q&A preserves an unfinished answer across view changes
-  Given message surfacing is active at Most
-  And the conduit app is served with the connected mockup
-  And the viewport is a <viewport>
-  And the turn log session has a async turn
-  When I select the Turn Q&A tab
-  And I draft an answer in Q&A
-  And I select the turn Usage tab
-  And I select the Turn Q&A tab
-  Then Q&A keeps the unfinished answer
-  When I choose the waiting Turn log
-  And I select the Turn Q&A tab
-  Then Q&A keeps the unfinished answer
-  When I select the Q&A staging option
-  And I select the turn Usage tab
-  And I select the Turn Q&A tab
-  Then Q&A keeps the selected staging option
-
-Examples:
-  | viewport |
-  | desktop  |
-  | phone    |
-
-Scenario Outline: Dismissing an async question keeps it closed in Q&A
-  Given message surfacing is active at Most
-  And the conduit app is served with the connected mockup
-  And the viewport is a <viewport>
-  And the turn log session has a async turn
-  When I select the Turn Q&A tab
-  And I dismiss the Q&A async question
-  And I select the turn Usage tab
-  And I select the Turn Q&A tab
-  Then the Q&A async question stays dismissed
-
-Examples:
-  | viewport |
-  | desktop  |
-  | phone    |
-
 Scenario Outline: Answering a blocking question leaves the settled Turn to Auto
   Given message surfacing is <jev> at Most
   And the conduit app is served with the connected mockup
@@ -572,11 +535,12 @@ Scenario Outline: Answering an Answer anytime question leaves the settled Turn t
   And the viewport is a <viewport>
   And the turn log session has a async turn
   When the turn log Run settles
-  Then the settled Turn stays open on Q&A
-  When I click the question inside Q&A
-  Then Q&A stays where it was
+  Then the settled Turn is <auto> without Q&A
+  And Which target? waits on an Answer anytime strip
+  When I activate the waiting question by pin
+  Then the dock's Answer box has focus
   And no Turn open or collapse choice is stored
-  When I answer the waiting turn question
+  When I answer the waiting turn question in the dock
   Then the waiting turn answer reaches the daemon
   And the settled Turn is <auto> without Q&A
   And no Turn open or collapse choice is stored
@@ -1332,7 +1296,7 @@ Scenario Outline: A hand-back stays in one turn log with its earlier message
   When I open the combined turn log
   Then the combined log orders the earlier message, hand-back and later work
   And the earlier hand-back message has its judged pin
-  When I open the answered hand-back row in Q&A
+  When I open the answered hand-back row
   Then the answered hand-back shows its original tool details
   And the messages region visually matches <baseline> at 98 percent
 
@@ -1363,19 +1327,19 @@ Examples:
   | desktop  | wake-empty | turn-log-wake-empty-desktop  |
   | phone    | wake-empty | turn-log-wake-empty-phone    |
 
-Scenario Outline: Open Answer anytime questions remain answerable in Q&A
+Scenario Outline: An open Answer anytime question is an open Asked row, answered from its strip
   Given message surfacing is active at All messages
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the turn log session has a async turn
   Then the turn has one activity head, strip and log
   And only the final turn reply is outside the activity
-  When I select the Turn Q&A tab
-  Then the open hand-back is in Q&A instead of below the reply
-  When I answer the waiting turn question
-  Then the waiting turn answer reaches the daemon
   When I open the combined turn log
-  Then the waiting hand-back becomes a compact log row
+  Then the Asked row reads Which target? with Open
+  And the messages region visually matches turn-log-async-open-<viewport> at 98 percent
+  When I answer the waiting turn question from its strip
+  Then the waiting turn answer reaches the daemon
+  And the waiting hand-back becomes a compact log row
   And the messages region visually matches turn-log-async-<viewport> at 98 percent
 
 Examples:

@@ -26,18 +26,19 @@ const sameText: AskUserQuestion[] = [
 	},
 ];
 
-function boundToolId(sessionId: string): string | null | undefined {
+/** Whether the row binds the pending async question, and so points at the dock. */
+function bindsPending(
+	sessionId: string,
+	presentation: "card" | "log" = "card",
+): boolean {
 	openSessionForSetup("ses-b", "project-a");
 	permissionsState.pendingQuestions = [
-		// Async, so the card keeps its form rather than handing it to the dock.
 		{ toolId: "que-a", sessionId, delivery: "async", questions: sameText },
 	];
 	const { container } = render(ToolQuestionCard, {
-		props: { message: mockQuestionRunning },
+		props: { message: mockQuestionRunning, presentation },
 	});
-	return container
-		.querySelector("[data-question-tool-id]")
-		?.getAttribute("data-question-tool-id");
+	return container.querySelector('[data-testid="question-open"]') !== null;
 }
 
 // Pending questions outlive session switches, so the text-match fallback
@@ -50,11 +51,26 @@ describe("ToolQuestionCard content match", () => {
 	});
 
 	it("binds the viewed session's question by its text", () => {
-		expect(boundToolId("ses-b")).toBe("que-a");
+		expect(bindsPending("ses-b")).toBe(true);
 	});
 
 	it("ignores another session's question with identical text", () => {
-		expect(boundToolId("ses-a")).toBe(mockQuestionRunning.id);
+		expect(bindsPending("ses-a")).toBe(false);
+	});
+
+	// The dock answers an open async question: its row says it was asked and
+	// is still open, and offers no form of its own.
+	it.each([
+		"card",
+		"log",
+	] as const)("reads Asked with the note Open in the %s", (presentation) => {
+		expect(bindsPending("ses-b", presentation)).toBe(true);
+		const text = document.body.textContent ?? "";
+		expect(text).toContain("Asked");
+		expect(text).toContain(sameText[0]?.question);
+		expect(text).not.toContain("Asking");
+		expect(text).not.toContain("Answer below");
+		expect(document.querySelector(".question-card")).toBeNull();
 	});
 });
 

@@ -118,7 +118,10 @@
 {#if presentation === "log"}
 	<Button variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="surface" aria-expanded={onopen ? undefined : expanded} data-testid="turn-hand-back-row" onclick={() => { if (onopen) onopen(); else expanded = !expanded; }}>
 		<span class="shrink-0 text-text-muted">?</span>
-		{#if inDock}
+		{#if inDock && isAsync}
+			<span class="truncate text-text-secondary">Asked {questionData?.[0]?.question}</span>
+			<span data-testid="question-open" class="ml-auto shrink-0 text-text-dimmer">Open</span>
+		{:else if inDock}
 			<span class="truncate text-text-secondary">Asking {questionData?.[0]?.question}</span>
 			<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>
 		{:else}
@@ -132,7 +135,8 @@
 		<span class="tool-status-icon shrink-0 text-text-dimmer"><Icon name="message-square" size={14} /></span>
 		<span class="question-tool-verb shrink-0 font-normal">{running ? "Asking" : "Asked"}</span>
 		<span class="question-tool-argument min-w-0 flex-1 truncate font-mono text-mono-code text-text-dimmer">{questionData?.[0]?.question ?? "Input required"}</span>
-		{#if inDock}<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>{/if}
+		{#if inDock && isAsync}<span data-testid="question-open" class="shrink-0 text-text-dimmer">Open</span>
+		{:else if inDock}<span data-testid="question-answer-below" class="shrink-0 text-text-dimmer">Answer below</span>{/if}
 		{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 		{#if running}<ConduitMark size={16} variant="running" />
 		{:else if outcome.kind !== "declined" && message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}

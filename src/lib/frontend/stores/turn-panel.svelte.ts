@@ -216,7 +216,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	);
 	const log = $derived(turnLog(input.turn));
 	const parts = $derived(log.segment.activity);
-	// The Question dock answers a blocking question asked alone, so Q&A leaves it out.
+	// The Question dock answers every question, blocking or async, so Q&A holds plans.
 	const handBacks = $derived(
 		log.handBacks.filter(
 			(tool) => !answersInDock(tool, pendingQuestionFor(tool.id)),
@@ -229,7 +229,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 				(part) => part.type !== "assistant" || part.surfacingRead === true,
 			),
 	);
-	// An unanswered async question outlives its runner, so it keeps Q&A in view.
+	// A plan still waiting on the user keeps Q&A in view.
 	const openHandBack = $derived(
 		handBacks.some((tool) => isOpenHandBack(tool, pendingQuestionFor(tool.id))),
 	);

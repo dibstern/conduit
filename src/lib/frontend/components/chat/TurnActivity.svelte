@@ -501,11 +501,11 @@
 		if (pin) pick(pin);
 		else void jumpTo(index);
 	}
-	// The Question dock answers an open blocking question asked alone; Q&A holds the rest.
+	// The Question dock answers an open question asked alone; Q&A holds the rest.
 	function openHandBack(part: ToolMessage): (() => void) | undefined {
 		const pending = pendingQuestionFor(part.id);
 		if (!answersInDock(part, pending)) return () => void openQa(part.uuid);
-		return isOpenHandBack(part, pending) ? focusDock : undefined;
+		return pending && isOpenHandBack(part, pending) ? () => void focusDock(pending) : undefined;
 	}
 	async function openQa(id: string) {
 		await onreposition({

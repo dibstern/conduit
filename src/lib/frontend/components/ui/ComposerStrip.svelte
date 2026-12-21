@@ -5,6 +5,7 @@
 	let {
 		tone = "neutral",
 		variant = "strip",
+		collapsed = false,
 		class: className,
 		children,
 		...rest
@@ -12,6 +13,8 @@
 		tone?: "neutral" | "accent" | "goal" | "success" | "ask" | "risk";
 		/** "dock" spans the composer and joins the frame below it (the Question dock). */
 		variant?: "strip" | "tray" | "dock";
+		/** A dock folded to its one-line strip. */
+		collapsed?: boolean;
 		class?: string;
 		children: Snippet;
 	} & Omit<HTMLAttributes<HTMLDivElement>, "class"> = $props();
@@ -30,6 +33,7 @@
 	{...rest}
 	data-composer-tab
 	data-variant={variant}
+	data-collapsed={collapsed ? "true" : undefined}
 	class={`composer-strip ${className ?? ""}`}
 	style:--strip-tone={tones[tone]}
 >
@@ -79,4 +83,13 @@
 	}
 	@media (max-width: 767px) { .composer-strip[data-variant="dock"] { padding: 8px 8px 10px; } }
 	:global([data-compact="true"]) .composer-strip[data-variant="dock"] { padding: 8px 8px 10px; }
+	/* One line: the question, its chips and controls. Wins over the phone padding too. */
+	.composer-strip[data-variant="dock"][data-collapsed],
+	:global([data-compact="true"]) .composer-strip[data-variant="dock"][data-collapsed] {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		min-height: 40px;
+		padding: 6px 8px 6px 12px;
+	}
 </style>

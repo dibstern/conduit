@@ -57,21 +57,18 @@ function askedOption(o: { label?: string; description?: string }) {
 	return { label: o.label ?? "", description: o.description ?? "" };
 }
 
-/** Whether the Question dock answers this request: any blocking one with a
- *  question to answer. Async asks keep their cards for now. */
+/** Whether the Question dock answers this request: any with a question to
+ *  answer. A blocking one docks expanded, an async one as a strip. */
 export const docks = (request: QuestionRequest): boolean =>
-	request.delivery !== "async" && request.questions.length > 0;
+	request.questions.length > 0;
 
-/** A blocking AskUserQuestion: the Question dock answers it, so it is no Q&A
- *  hand-back. The pending request decides while there is one, else the
- *  tool's input. */
+/** An AskUserQuestion: the Question dock answers it, so it is no Q&A
+ *  hand-back. The pending request decides while there is one. */
 export function answersInDock(
 	tool: ToolMessage,
 	pending?: QuestionRequest,
 ): boolean {
-	if (tool.name !== "AskUserQuestion") return false;
-	if (pending) return docks(pending);
-	return !(isRecord(tool.input) && tool.input["delivery"] === "async");
+	return tool.name === "AskUserQuestion" && (!pending || docks(pending));
 }
 
 export function questionOutcome(tool: ToolMessage): QuestionOutcome {

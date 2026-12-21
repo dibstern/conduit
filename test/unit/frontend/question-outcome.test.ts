@@ -9,8 +9,8 @@
 // containing ", " is split; a partially recognised payload drops the user's
 // answer instead of keeping the raw text; a running question reads as closed;
 // asked questions lose OpenCode's `multiple`, `isOther` or `isSecret`, or gain
-// fields their input never had. The Question dock takes a set or an async
-// question, or leaves a blocking question alone with its card.
+// fields their input never had. The Question dock takes a set, or leaves a
+// question asked alone, blocking or async, with its card.
 import { describe, expect, it } from "vitest";
 import type {
 	QuestionRequest,
@@ -392,7 +392,12 @@ describe("answersInDock", () => {
 		[
 			"an async question",
 			{ input: { questions: one, delivery: "async" } },
-			false,
+			true,
+		],
+		[
+			"an async set",
+			{ input: { questions: [...one, ...one], delivery: "async" } },
+			true,
 		],
 		["a plan", { name: "ExitPlanMode", input: { questions: one } }, false],
 		["an answered question whose input has not filled in", { input: {} }, true],
@@ -423,7 +428,16 @@ describe("answersInDock", () => {
 			asked({ questions: [...asked({}).questions, ...asked({}).questions] }),
 			true,
 		],
-		["a pending async question", asked({ delivery: "async" }), false],
+		["a pending async question", asked({ delivery: "async" }), true],
+		[
+			"a pending async set",
+			asked({
+				delivery: "async",
+				questions: [...asked({}).questions, ...asked({}).questions],
+			}),
+			true,
+		],
+		["a pending request with nothing to ask", asked({ questions: [] }), false],
 	])("decides from %s when the tool input is empty", (_name, pending, expected) => {
 		expect(answersInDock(part({ input: { questions: null } }), pending)).toBe(
 			expected,

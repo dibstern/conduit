@@ -248,14 +248,17 @@ describe("MessageList reader follow", () => {
 });
 
 describe("MessageList pending questions", () => {
-	// Async questions keep their cards; a blocking one asked alone docks instead.
+	// The Question dock answers every one, blocking or async, so no card shows.
 	const pendingQuestion = (sessionId: string, text: string) => ({
 		toolId: `que_${sessionId}`,
 		sessionId,
 		delivery: "async" as const,
-		questions: [
-			{ question: text, header: "Choice", options: [], multiSelect: false },
-		],
+		questions: [text, "And then?"].map((question) => ({
+			question,
+			header: "Choice",
+			options: [],
+			multiSelect: false,
+		})),
 	});
 
 	beforeEach(() => {
@@ -277,12 +280,12 @@ describe("MessageList pending questions", () => {
 		seedSessionsWithFamily([]);
 	});
 
-	it("shows questions from the viewed session's family", () => {
+	it("leaves the viewed family's questions to the dock, with no card", () => {
 		openSessionForSetup("root-a", "project-a");
 		const { container } = render(MessageList);
 		flushSync();
-		expect(container.textContent).toContain("Question from A?");
-		expect(container.textContent).toContain("Question from A's child?");
+		expect(container.textContent).not.toContain("Question from A?");
+		expect(container.textContent).not.toContain("Question from A's child?");
 	});
 
 	it("hides another family's questions after switching to an unrelated root", () => {

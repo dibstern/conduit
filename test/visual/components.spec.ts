@@ -100,6 +100,8 @@ const LIGHT_STORY_IDS = new Set([
 	// The Question dock and the frame it joins.
 	"ui-composerstrip--strip",
 	"ui-composerstrip--dock",
+	"ui-composerstrip--dock-collapsed",
+	"ui-button--chip",
 	"ui-composerframe--default",
 	"ui-composerframe--joined",
 	"input-questiondock--single-select-picked",
@@ -117,6 +119,12 @@ const LIGHT_STORY_IDS = new Set([
 	"input-questiondock--answered-tab",
 	"input-questiondock--tabs-overflowing",
 	"ui-tabs--question",
+	"input-questiondock--async-strip",
+	"input-questiondock--async-strip-no-chips",
+	"input-questiondock--async-strip-overflow",
+	"input-questiondock--blocking-collapsed",
+	"input-questiondock--async-expanded",
+	"chat-toolquestioncard--async-open",
 ]);
 
 /** Fidelity-gate mode for migration swap commits — see playwright.config.ts. */

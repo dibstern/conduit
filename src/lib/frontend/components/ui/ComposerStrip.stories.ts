@@ -33,3 +33,20 @@ export const Dock: Story = {
 		await expect(getComputedStyle(strip).borderBottomWidth).toBe("0px");
 	},
 };
+
+/** A dock collapsed to its one-line strip: 40px tall, with a tighter inset. */
+export const DockCollapsed: Story = {
+	args: {
+		variant: "dock",
+		joined: true,
+		collapsed: true,
+		label: "Answer anytime · Which target?",
+	},
+	play: async ({ canvasElement }) => {
+		const strip = within(canvasElement).getByTestId("stack-strip");
+		const style = getComputedStyle(strip);
+		await expect(strip.getBoundingClientRect().height).toBe(40);
+		await expect(style.paddingLeft).toBe("12px");
+		await expect(style.paddingTop).toBe("6px");
+	},
+};

@@ -6,7 +6,7 @@ import { requireRpcControl, sentInput } from "./shared.js";
 type Question = Extract<Approval, { _tag: "question" }>["questions"][number];
 
 const sequences = new WeakMap<Page, number>();
-const nextSequence = (page: Page): number => {
+export const nextSequence = (page: Page): number => {
 	const sequence = (sequences.get(page) ?? 0) + 1;
 	sequences.set(page, sequence);
 	return sequence;
@@ -528,6 +528,34 @@ export const questionDockHandlers: StepHandler[] = [
 			await expect(toggle).toHaveAttribute("aria-expanded", "false");
 			await expect(dock(page)).toContainText(database.question);
 			await expect(dock(page).getByRole("radio")).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert an Answer anytime strip over the normal composer",
+		match: /^(.+) waits on an Answer anytime strip$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await expect(dock(page)).toHaveAttribute("data-form", "strip");
+			await expect(dock(page)).toContainText("Answer anytime");
+			await expect(page.getByTestId("question-strip-question")).toHaveText(
+				match[1] ?? "",
+			);
+			await expect(dock(page).getByRole("radio")).toHaveCount(0);
+			await expect(page.locator(".question-card")).toHaveCount(0);
+			await expect(page.locator("#input")).toBeVisible();
+			await expect(page.locator("#answer-input")).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the open Asked row",
+		match: /^the Asked row reads (.+) with Open$/,
+		run: async ({ world, match }) => {
+			const row = world.page
+				.locator("#messages .turn-activity")
+				.getByTestId("turn-hand-back-row")
+				.filter({ hasText: `Asked ${match[1]}` });
+			await expect(row).toHaveCount(1);
+			await expect(row.getByTestId("question-open")).toHaveText("Open");
 		},
 	},
 ];

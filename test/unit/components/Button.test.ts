@@ -54,6 +54,25 @@ describe("Button", () => {
 		);
 	});
 
+	// The Question strip's options: 24px pills of 12px text that never wrap,
+	// coloured by the chip variant alone.
+	it('size="chip" draws a 24px pill that keeps its label on one line', () => {
+		const { getByRole } = render(Button, {
+			props: { variant: "chip", size: "chip", children: label("SQLite") },
+		});
+		const classes = getByRole("button").className.split(/\s+/);
+		for (const token of [
+			"h-[24px]",
+			"rounded-full",
+			"px-[10px]",
+			"text-[12px]",
+			"font-medium",
+			"whitespace-nowrap",
+		])
+			expect(classes).toContain(token);
+		expect(classes).toContain("bg-chip");
+	});
+
 	it("merges the consumer class additively while keeping the base classes", () => {
 		const { getByRole } = render(Button, {
 			props: { class: "w-full", children: label("Wide") },

@@ -4,6 +4,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { AskUserQuestion } from "../../../shared-types.js";
 import {
 	chooseOption,
+	setDockForm,
 	showQuestion,
 	writeText,
 } from "../../stores/answering.svelte.js";
@@ -454,5 +455,154 @@ export const AboveEdit: Story = {
 		await expect(
 			docked.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
+	},
+};
+
+const answerAnytime = (questions: AskUserQuestion[]) =>
+	ask(questions, { providerId: "codex", delivery: "async" });
+const chipLabels = (node: HTMLElement) =>
+	within(node)
+		.queryAllByTestId("question-strip-chip")
+		.filter((chip) => getComputedStyle(chip).visibility !== "hidden")
+		.map((chip) => chip.textContent?.trim());
+
+/** An Answer anytime question waits in a strip over the normal composer. */
+export const AsyncStrip: Story = {
+	beforeEach: () => {
+		answerAnytime([target]);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const node = await dock(canvasElement);
+		const docked = within(node);
+		await expect(node).toHaveAttribute("data-form", "strip");
+		await expect(docked.getByText("Answer anytime")).toBeVisible();
+		await expect(
+			docked.getByTestId("question-strip-question"),
+		).toHaveTextContent(target.question);
+		await expect(chipLabels(node)).toEqual(
+			sessionViewState.compact ? [] : ["Staging", "Production"],
+		);
+		await expect(
+			docked.getByTestId("question-dock-toggle"),
+		).toHaveAccessibleName("Expand question");
+		await expect(
+			docked.getByTestId("question-dock-dismiss"),
+		).toHaveAccessibleName("Dismiss question");
+		await expect(node.getBoundingClientRect().height).toBe(40);
+		await expect(
+			canvas.getByRole("textbox", { name: "Message" }),
+		).toBeVisible();
+		await expect(
+			canvas.queryByTestId("answer-primary"),
+		).not.toBeInTheDocument();
+	},
+};
+
+/** A set offers no chips: the strip shows its first question and expands into the tabs. */
+export const AsyncStripNoChips: Story = {
+	beforeEach: () => {
+		answerAnytime([checks, target]);
+	},
+	play: async ({ canvasElement }) => {
+		const node = await dock(canvasElement);
+		await expect(
+			within(node).queryAllByTestId("question-strip-chip"),
+		).toHaveLength(0);
+		await expect(
+			within(node).getByTestId("question-strip-question"),
+		).toHaveTextContent(checks.question);
+		await expect(within(node).queryByRole("tablist")).not.toBeInTheDocument();
+	},
+};
+
+/** A long question truncates first, then the chips that still don't fit hide. A phone shows no chips. */
+export const AsyncStripOverflow: Story = {
+	beforeEach: () => {
+		answerAnytime([
+			{
+				header: "Host",
+				question:
+					"Which host should the preview environment run on once this branch is merged into main?",
+				options: [
+					{ label: "Fly.io machines" },
+					{ label: "Render web service" },
+					{ label: "Railway" },
+					{ label: "AWS ECS on Fargate" },
+				],
+				multiSelect: false,
+				custom: true,
+			},
+		]);
+	},
+	play: async ({ canvasElement }) => {
+		const node = await dock(canvasElement);
+		const docked = within(node);
+		const question = docked.getByTestId("question-strip-question");
+		await waitFor(() =>
+			expect(question.scrollWidth).toBeGreaterThan(question.clientWidth),
+		);
+		if (sessionViewState.compact) {
+			await expect(chipLabels(node)).toEqual([]);
+		} else {
+			await waitFor(() => expect(chipLabels(node).length).toBeLessThan(4));
+			await expect(chipLabels(node)[0]).toBe("Fly.io machines");
+		}
+		const edge = node.getBoundingClientRect().right;
+		await expect(
+			docked.getByTestId("question-dock-dismiss").getBoundingClientRect().right,
+		).toBeLessThanOrEqual(edge);
+	},
+};
+
+/** A blocking question collapsed: its asker and chips, and the composer stays in Answer mode. */
+export const BlockingCollapsed: Story = {
+	beforeEach: () => {
+		setDockForm(ask([target]), "strip");
+	},
+	play: async ({ canvasElement }) => {
+		const node = await dock(canvasElement);
+		const docked = within(node);
+		await expect(node).toHaveAttribute("data-form", "strip");
+		await expect(docked.getByTestId("question-dock-asker")).toHaveTextContent(
+			"Claude asks",
+		);
+		await expect(chipLabels(node)).toEqual(
+			sessionViewState.compact ? [] : ["Staging", "Production"],
+		);
+		await expect(
+			docked.queryByTestId("question-dock-dismiss"),
+		).not.toBeInTheDocument();
+		await expect(
+			within(canvasElement).getByTestId("answer-primary"),
+		).toBeVisible();
+	},
+};
+
+/** An expanded Answer anytime question: Collapse and Dismiss, no Skip. */
+export const AsyncExpanded: Story = {
+	beforeEach: () => {
+		setDockForm(answerAnytime([{ ...target, header: "" }]), "expanded");
+	},
+	play: async ({ canvasElement }) => {
+		const node = await dock(canvasElement);
+		const docked = within(node);
+		await expect(node).toHaveAttribute("data-form", "expanded");
+		await expect(docked.getByTestId("question-dock-asker")).toHaveTextContent(
+			"Codex asks",
+		);
+		await expect(docked.getByRole("radiogroup")).toBeVisible();
+		await expect(
+			docked.getByRole("button", { name: "Collapse question" }),
+		).toBeVisible();
+		await expect(
+			docked.getByRole("button", { name: "Dismiss question" }),
+		).toBeVisible();
+		await expect(
+			docked.queryByRole("button", { name: "Skip" }),
+		).not.toBeInTheDocument();
+		await expect(
+			within(canvasElement).getByTestId("answer-primary"),
+		).toBeVisible();
 	},
 };

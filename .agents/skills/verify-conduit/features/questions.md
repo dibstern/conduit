@@ -1,6 +1,6 @@
 # Questions (the Question dock)
 
-When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. A set of several questions docks with one header tab per question: answering one ticks its tab and moves on, **Next** walks the unanswered ones, and **Submit** sends them all at once. "Answer anytime" questions keep their cards in the transcript.
+When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. A set of several questions docks with one header tab per question: answering one ticks its tab and moves on, **Next** walks the unanswered ones, and **Submit** sends them all at once. An "Answer anytime" question (Codex async) waits on a one-line strip above a composer that still sends normally. Clicking a chip or the question expands the strip into the dock with that option picked, so nothing answers in one click, and the X dismisses it. A set of them strips with no chips and expands into the tabs.
 
 ## Sub-features
 
@@ -10,7 +10,10 @@ When an agent asks one blocking question, it docks above the composer, and the c
 - `question-skip` declines an OpenCode question with **Skip**.
 - `question-side-thread` answers a side thread's question from the parent, where the dock names the side thread.
 - `question-turn` checks that the waiting Turn's ? pin and Asked row point at the dock instead of opening Q&A.
-- `question-cursor`, `question-opencode` are the journeys per harness.
+- `question-async-strip` checks that a Codex "Answer anytime" question waits on a strip after the turn ends, and that the composer still sends.
+- `question-async-chip` checks that a strip chip expands the dock with that option picked and sends nothing.
+- `question-async-dismiss` dismisses an "Answer anytime" question with the X.
+- `question-cursor`, `question-opencode`, `question-codex` are the journeys per harness.
 
 ## How to get to it (user POV)
 
@@ -19,6 +22,7 @@ When an agent asks one blocking question, it docks above the composer, and the c
 - A set shows its tabs in `tablist "Questions"` (`question-dock-tabs`). An answered tab gets a tick and the name `<header>, answered`. The primary button reads **Next** while another question is unanswered and **Submit** once all are.
 - The chevron (`question-dock-toggle`) collapses the dock to one line; OpenCode questions also offer **Skip** (`question-dock-skip`).
 - A draft in `#input` before the question arrives is parked; the hint `answer-parked-hint` reads "Your draft is saved".
+- An "Answer anytime" question docks as a strip: `[data-testid=question-dock][data-form=strip]` reads "Answer anytime" and the question (`question-strip-question`, a button that expands). A single single-select question adds its options as chips (`question-strip-chip`). The chevron (`question-dock-toggle`, "Expand question") expands it to `data-form=expanded`, and the X (`question-dock-dismiss`, "Dismiss question") dismisses it. Strips have no Skip.
 
 ## Driving it with playwright-cli
 
@@ -88,6 +92,27 @@ $V wait-settle
 $V ws-log --payloads > "$D/09-ws.json"
 ```
 
+Codex: an "Answer anytime" question. `async-question-single` replies, then asks `Which route?` with Fast, Safe and Scenic as the turn ends. Relaunch before dismissing, because a second question in the same launch reuses the answered one's id:
+
+```bash
+$V down
+$V up --codex-turn async-question-single
+$V new-session
+$V send 'Say hello' --harness codex --model gpt-6.1-sol --provider codex
+$V screenshot --file "$D/10-async-strip.png"
+$V click '[data-testid=question-strip-chip]:has-text("Safe")'
+$V screenshot --file "$D/11-async-expanded.png"
+$V fill '#answer-input' 'Take the coast road'
+$V press Enter
+$V ws-log --payloads > "$D/12-ws.json"
+$V down
+$V up --codex-turn async-question-single
+$V new-session
+$V send 'Say hello' --harness codex --model gpt-6.1-sol --provider codex
+$V click '[data-testid=question-dock-dismiss]'
+$V ws-log --payloads > "$D/13-ws.json"
+```
+
 Check these results:
 
 - Cursor: the dock reads `Cursor asks`, `DEPLOYMENT`, `Which deployment?`, with radios `Blue` and `Green`. Clicking Blue sends `AnswerQuestion` with answers `{"0":"Blue"}` in `ws-log --payloads`; the dock closes, focus is back in `#input`, and the agent replies `Hi, David.`
@@ -96,6 +121,10 @@ Check these results:
 - OpenCode in the side thread: the dock reads `OpenCode asks` and `Choice`, with `Alpha` and `Beta`. The expanded Turn shows `? Asking Which word should we use? Answer below`, and no Q&A region opens.
 - In the parent, the dock reads `OpenCode asks · <side thread title>`. Skip sends `RejectQuestion` with the side thread's `sessionId`, and the dock closes.
 - Codex set: the tabs read `Route` and `Access code`, and no question card is in the transcript. The Access code box is a password field. Submit sends one `AnswerQuestion` with `{"0":"Safe","1":"fixture-secret"}`, and `wait-settle` returns `turnStatus:"completed"`.
+- Codex: `send` returns `turnStatus:"completed"` with the strip still up, reading `Answer anytime`, `Which route?` and chips Fast, Safe and Scenic, above an empty `Reply to Codex…` composer. The settled Turn shows a `?` pin and no Q&A.
+- Clicking the Safe chip expands the dock (`Codex asks`, `Which route?`) with Safe's radio picked, Collapse and Dismiss, no Skip, and the empty answer box. `ws-log` has no `AnswerQuestion` yet.
+- Enter sends `AnswerQuestion` with answers `{"0":"Take the coast road"}`; the strip goes and the transcript shows `Which route?` / `Take the coast road` as the user's message.
+- The X sends `RejectQuestion` with that session's `sessionId` and `toolId`, and the strip goes, leaving the plain composer.
 
 ## Gotchas
 
@@ -104,5 +133,8 @@ Check these results:
 - `click` right after `send` waits for the dock itself, so no wait-settle is needed between them; `send` already returns at the question.
 - Option radios are named by label and description together (`Blue Blue deployment`), so `role=radio[name=...]` needs the full text. Prefer `.question-dock-option:has-text(...)`.
 - `type` needs a focused element, which a headless page may not have. Use `fill '#answer-input' ...` and `press Enter`.
-- "Answer anytime" questions still use the card in the transcript, with its own Submit.
 - Picking a single-select option in a set moves to the next unanswered tab at once, so **Next** only shows on a tab that is answered while another is not.
+- `async-question` asks two, so its strip has no chips; use `async-question-single` for chips.
+- An "Answer anytime" strip has no Answer box, so `#answer-input` exists only once the strip is expanded.
+- `async-question-single` holds one turn, so the turn the answer starts fails with `Trace expected thread/start; received thread/resume`. The answer itself is the check, not the reply.
+- Codex replays reuse the question's item id, and the page remembers answers by it, so a second strip in the same launch has its X disabled and reads as already answered. Relaunch for each Codex async question.

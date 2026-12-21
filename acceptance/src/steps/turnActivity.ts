@@ -33,8 +33,8 @@ const questions = [
 		custom: true,
 	},
 ];
-/** An answered "Answer anytime" set, for the history rows. The dock answers
- *  blocking questions, so only an async one is still a Q&A hand-back. */
+/** An answered "Answer anytime" set. The dock answers every question, so it
+ *  is a log row, not a Q&A hand-back. */
 const questionSet = [
 	...questions,
 	{
@@ -95,7 +95,13 @@ function tool(
 									questions: asked,
 									...(asked === questionSet && { delivery: "async" }),
 								}
-							: { plan: "Deploy to staging." },
+							: // qa-history's second plan replaces its first.
+								{
+									plan:
+										id === "approved"
+											? "Deploy to production."
+											: "Deploy to staging.",
+								},
 			},
 			...(waiting
 				? {}
@@ -739,7 +745,9 @@ export const turnActivityHandlers: StepHandler[] = [
 				kind === "waiting" || kind === "async" || kind === "waiting-plan";
 			const asyncQuestion = kind === "async";
 			const handBack =
-				kind.endsWith("ExitPlanMode") || kind === "waiting-plan"
+				kind.endsWith("ExitPlanMode") ||
+				kind === "waiting-plan" ||
+				kind === "qa-history"
 					? "ExitPlanMode"
 					: "AskUserQuestion";
 			const before =
@@ -814,9 +822,7 @@ export const turnActivityHandlers: StepHandler[] = [
 									handBack,
 									8000,
 									false,
-									kind === "qa-history" || kind.endsWith("question-set")
-										? questionSet
-										: questions,
+									kind.endsWith("question-set") ? questionSet : questions,
 								),
 								...(kind === "qa-history"
 									? [tool("approved", "ExitPlanMode", 20_000)]
@@ -1054,8 +1060,8 @@ export const turnActivityHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "open answered hand-back in Q&A",
-		match: /^I open the answered hand-back row in Q&A$/,
+		name: "open answered hand-back row",
+		match: /^I open the answered hand-back row$/,
 		run: async ({ world }) => {
 			await world.page.getByTestId("turn-hand-back-row").click();
 		},
@@ -1068,12 +1074,16 @@ export const turnActivityHandlers: StepHandler[] = [
 				name: "Turn Q&A",
 				exact: true,
 			});
-			await expect(qa).toBeVisible();
-			await expect(qa).toContainText(
-				kinds.get(world.page)?.endsWith("ExitPlanMode")
-					? "Deploy to staging."
-					: "Use staging.",
-			);
+			// A plan opens in Q&A; a question the dock answered opens in place.
+			if (kinds.get(world.page)?.endsWith("ExitPlanMode")) {
+				await expect(qa).toBeVisible();
+				await expect(qa).toContainText("Deploy to staging.");
+			} else {
+				await expect(qa).toBeHidden();
+				await expect(panel(world.page).locator(".step-log")).toContainText(
+					"Use staging.",
+				);
+			}
 		},
 	},
 	{
@@ -1104,43 +1114,15 @@ export const turnActivityHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert waiting question placement",
-		match: /^the open hand-back is in Q&A instead of below the reply$/,
-		run: async ({ world }) => {
-			const form = world.page.locator(".question-card");
-			await expect(form).toBeVisible();
-			await expect(
-				panel(world.page)
-					.getByRole("region", { name: "Turn Q&A", exact: true })
-					.locator(".question-card"),
-			).toBeVisible();
-			await expect(
-				world.page
-					.locator("#messages .tool-item")
-					.filter({ has: world.page.locator(".question-card") }),
-			).toHaveCount(1);
-		},
-	},
-	{
 		name: "answer waiting turn question",
-		match: /^I answer the waiting turn question( in the dock)?$/,
+		match: /^I answer the waiting turn question (in the dock|from its strip)$/,
 		run: async ({ world, match }) => {
-			if (match[1]) {
-				await world.page
-					.getByTestId("question-dock")
-					.getByText("Staging", { exact: true })
-					.click();
-				await expect(world.page.getByTestId("question-dock")).toHaveCount(0);
-				return;
-			}
-			await world.page
-				.locator(".question-card")
-				.getByText("Staging", { exact: true })
-				.click();
-			await world.page.locator(".question-submit-btn").click();
-			// The daemon's reply removes the card. The answered Turn may fold
-			// straight away, so the rewritten hand-back is checked by later steps.
-			await expect(world.page.locator(".question-card")).toHaveCount(0);
+			const dock = world.page.getByTestId("question-dock");
+			// An Answer anytime strip expands first; a single-select pick answers.
+			if (match[1] === "from its strip")
+				await dock.getByRole("button", { name: "Expand question" }).click();
+			await dock.getByText("Staging", { exact: true }).click();
+			await expect(dock).toHaveCount(0);
 		},
 	},
 	{
