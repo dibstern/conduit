@@ -332,6 +332,8 @@ export interface ClaudeSessionContext {
 	nativeCommandIds?: Set<string>;
 	/** A native command's synthetic reply, held until its zero-turn result names the input. */
 	nativeReply?: SDKMessage | undefined;
+	/** The native command the CLI started last: the input a synthetic reply answers. */
+	nativeStarted?: string | undefined;
 	/** Number of live tasks in the latest filtered SDK snapshot, including monitors. */
 	liveBackgroundTaskCount?: number;
 	/** Input whose Stop kept the query live for background tasks or a pending steer. */

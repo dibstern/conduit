@@ -375,3 +375,64 @@ it("acknowledges two accepted inputs and streams their shared result once", asyn
 			.map((event) => event.data["messageId"]),
 	).toEqual(["msg_A", "msg_B"]);
 });
+
+// conduit-test-t10wc: CLI 2.1.337 runs a goal's work under the /goal input itself, so the
+// one result naming that input comes only when the work ends. The reply confirms the set.
+it("confirms a goal set from its reply before the goal's work returns a result", async () => {
+	const G = "33333333-3333-4333-8333-333333333333";
+	// The runner asks for the next frame only once it has handled the reply.
+	const replyHandled = Effect.runSync(Deferred.make<void>());
+	const instance = makeTestClaudeProviderInstance({
+		queryFactory: ({ prompt }) => {
+			if (typeof prompt === "string")
+				throw new Error("Expected streaming input");
+			const inputs = prompt[Symbol.asyncIterator]();
+			return queryFrom(
+				(async function* () {
+					await inputs.next();
+					yield lifecycle(A, "started");
+					yield makeSuccessResult({
+						session_id: "sdk-1",
+						user_message_uuid: A,
+					});
+					await inputs.next();
+					yield lifecycle(G, "started");
+					yield frame({
+						type: "assistant",
+						parent_tool_use_id: null,
+						message: {
+							model: "<synthetic>",
+							content: [{ type: "text", text: "Goal set: ship it" }],
+						},
+					});
+					Effect.runSync(Deferred.succeed(replyHandled, undefined));
+					// The goal's work: no result names G while it runs.
+					await inputs.next();
+				})(),
+			);
+		},
+	});
+	const sink = createMockEventSink();
+	const turn = await Effect.runPromise(
+		instance.sendTurnEffect(
+			makeBaseSendTurnInput({
+				sessionId: "s-goal",
+				inputId: A,
+				runId: "run-a",
+				eventSink: sink,
+				workspaceRoot: workspace,
+				model: { providerId: "claude", modelId: "claude-sonnet-4-5" },
+			}),
+		),
+	);
+	expect(turn.status).toBe("accepted");
+
+	await Effect.runPromise(
+		instance.sendNativeCommandEffect("s-goal", G, "/goal ship it"),
+	);
+	await Effect.runPromise(Deferred.await(replyHandled));
+
+	expect(
+		pushed(sink).find((event) => event.type === "session.goal_changed")?.data,
+	).toMatchObject({ replyTo: G, goal: { condition: "ship it" } });
+});

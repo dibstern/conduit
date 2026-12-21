@@ -3091,7 +3091,10 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   Codex is finishing its current turn." and "Goal cleared. Codex is finishing its current turn."
 - **Claude.** Inputs: the `local_command_run{command: "goal"}` reply (`Goal set:`, `Goal cleared:`,
   `No goal set`), the zero-turn result, transcript `system/local_command` and `goal_status`, and
-  delivery state. `active_goal` is not an input. Set starts a wake Run. Clear shows Clearing. A
+  delivery state. `active_goal` is not an input. Set starts a wake Run. CLI 2.1.337 runs that work
+  under the set's own input, so the result naming it comes only when the work ends; the set's
+  `Goal set:` reply confirms it at once, correlated to the input UUID of the CLI's last
+  `command_lifecycle` started (conduit-test-t10wc). Clear shows Clearing. A
   mid-turn clear is queued by Claude until the turn's result (42 to 90 s, ended only by `maxTurns`;
   conduit does not shorten it) and shows "Clearing after this turn (queued by Claude)"; the note goes
   when the turn ends. Stop interrupts and then the clear runs. An interrupt alone does not clear.

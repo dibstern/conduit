@@ -187,6 +187,7 @@ import type {
 	ClaudeThreadReadResult,
 	PromptQueueController,
 	Query,
+	SDKAssistantMessage,
 	SDKMessage,
 	Options as SDKOptions,
 	SDKResultMessage,
@@ -401,6 +402,30 @@ const nativeCommandMessage = (commandId: string, text: string) => ({
 	uuid: commandId as UUID,
 	priority: "next" as const,
 });
+
+/** Inside a turn only the CLI's local_command_run marks a local command's synthetic reply;
+ *  between turns any synthetic reply does (an unknown command's has no marker). */
+const isNativeReply = (
+	ctx: ClaudeSessionContext,
+	message: SDKMessage,
+): message is SDKAssistantMessage =>
+	message.type === "assistant" &&
+	message.parent_tool_use_id == null &&
+	message.message.model === "<synthetic>" &&
+	("local_command_run" in message || !ctx.turnInFlight);
+
+/** A set runs the goal's work under its own input, so its result can come hours later
+ *  (conduit-test-t10wc). Its `Goal set:` reply confirms it at once, against the input the
+ *  CLI started last. */
+const goalSetInput = (
+	ctx: ClaudeSessionContext,
+	reply: SDKAssistantMessage,
+): string | undefined =>
+	reply.message.content.some(
+		(block) => block.type === "text" && block.text.startsWith("Goal set: "),
+	)
+		? ctx.nativeStarted
+		: undefined;
 
 /** The query's config folder, resolved against its workspace. */
 const resolvedClaudeConfigDir = ({
@@ -3268,6 +3293,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			if (message.type === "command_lifecycle") {
 				if (!ids.has(message.command_uuid)) return false;
 				if (message.state === "cancelled") ids.delete(message.command_uuid);
+				if (message.state === "started")
+					ctx.nativeStarted = message.command_uuid;
 				yield* this.pushCommandReceiptEffect(
 					ctx,
 					message.command_uuid,
@@ -3276,20 +3303,16 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				return true;
 			}
 			// A local command's synthetic reply, held until its result names the input it answers.
-			// Inside a turn only the CLI's local_command_run marks it; between turns any synthetic
-			// reply does (an unknown command's has no marker).
-			if (
-				message.type === "assistant" &&
-				message.parent_tool_use_id == null &&
-				message.message.model === "<synthetic>" &&
-				("local_command_run" in message || !ctx.turnInFlight)
-			) {
-				ctx.nativeReply = message;
+			if (isNativeReply(ctx, message)) {
+				const goalSet = goalSetInput(ctx, message);
+				if (goalSet) yield* translator.observeGoal(ctx, message, goalSet);
+				else ctx.nativeReply = message;
 				return true;
 			}
 			if (message.type !== "result") return false;
 			const reply = ctx.nativeReply;
 			ctx.nativeReply = undefined;
+			ctx.nativeStarted = undefined;
 			const answered = (
 				message.user_message_uuids ?? [message.user_message_uuid]
 			).filter((id) => id !== undefined);

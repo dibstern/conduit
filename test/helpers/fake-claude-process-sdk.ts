@@ -1394,25 +1394,16 @@ function query(params: {
 					local_command_run: { command: "goal", args: condition },
 					local_command_source: `<local-command-stdout>${text}</local-command-stdout>`,
 				} as unknown as SDKMessage;
-				yield {
-					type: "result",
-					subtype: "success",
-					uuid: randomUUID(),
-					session_id: sessionId,
-					is_error: false,
-					duration_ms: 0,
-					duration_api_ms: 0,
-					num_turns: 0,
-					result: text,
-					stop_reason: "end_turn",
-					total_cost_usd: 0,
-					usage: taskStopUsage,
-					modelUsage: {},
-					permission_denials: [],
-					local_command: "goal",
-					user_message_uuid: userUuid,
-				} as unknown as SDKMessage;
-				// A set starts work with no user message: Claude's own turn (CONTRACT.md 8.6).
+				// CLI 2.1.337 runs the goal's work under the /goal input itself, so the one result
+				// naming that input comes only when the work ends (conduit-test-t10wc). A "Hold "
+				// condition keeps the work going until the test writes release-goal-work.
+				if (condition.startsWith("Hold ") && proof)
+					while (
+						!existsSync(join(dirname(proof), "release-goal-work")) &&
+						!closed
+					)
+						// test-waits-allow real-wait: the release is another process's file, and fs.watch misses early events.
+						await new Promise<void>((done) => setTimeout(done, 20));
 				yield {
 					type: "assistant",
 					uuid: randomUUID(),
@@ -1440,6 +1431,7 @@ function query(params: {
 					usage: taskStopUsage,
 					modelUsage: {},
 					permission_denials: [],
+					user_message_uuid: userUuid,
 				} as unknown as SDKMessage;
 				continue;
 			}

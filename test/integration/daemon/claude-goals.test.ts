@@ -317,7 +317,7 @@ describe("Claude goals as native commands", () => {
 			expect(ledger.events).toContain("evidence.turn_ended");
 			return ledger;
 		}, 15_000);
-		// 8.6: a set starts a wake Run, Claude's own turn, after the set's zero-turn result.
+		// 8.6: a set starts a wake Run, Claude's own turn, which its result ends.
 		expect(after.runs).toEqual([]);
 		expect(
 			after.events.filter((type) => type.startsWith("evidence.turn_")),
@@ -338,6 +338,51 @@ describe("Claude goals as native commands", () => {
 			set,
 			nativeCommands: after.nativeCommands,
 			events: after.events,
+			goalState: row?.goalState,
+		});
+	});
+
+	// Claude replies "Goal set:" at once but runs the goal's work under the /goal input, so the
+	// result naming that input can come hours later. The reply alone confirms the set (t10wc).
+	it("confirms a goal set from its reply while the goal's work is still running", async () => {
+		// restartProof gives the fake its release-file directory.
+		const { fixture, browser } = await start({ restartProof: true });
+		const sessionId = await browser.createSession("Claude goal set mid-work");
+		await browser.send(sessionId, "goal-idle-seed");
+		const commandId = randomUUID();
+		const condition = "Hold the goal's work open";
+		await fixture.requestRpc({
+			_tag: "SetGoal",
+			sessionId,
+			commandId,
+			condition,
+		});
+		// test-waits-allow polling: the reply's confirmation reaches the row with no browser frame.
+		const row = await vi.waitFor(async () => {
+			const now = await sessionRow(fixture, sessionId);
+			expect(now?.goalPhase).toBeUndefined();
+			expect(now?.goalState?.goal?.condition).toBe(condition);
+			return now;
+		}, 10_000);
+		const during = read(fixture, sessionId);
+		expect(during.nativeCommands).not.toEqual([
+			{ commandId, tag: "Completed" },
+		]);
+		expect(during.events).not.toContain("evidence.turn_ended");
+		writeFileSync(join(fixture.root, "release-goal-work"), "");
+		// test-waits-allow polling: the work's result reaches the store with no browser frame.
+		const after = await vi.waitFor(() => {
+			const ledger = read(fixture, sessionId);
+			expect(ledger.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
+			expect(ledger.events).toContain("evidence.turn_ended");
+			return ledger;
+		}, 10_000);
+		expect(await goalPhase(fixture, sessionId)).toBeUndefined();
+		proofs.push({
+			case: "set-confirmed-mid-work",
+			sessionId,
+			nativeCommandsDuring: during.nativeCommands,
+			nativeCommandsAfter: after.nativeCommands,
 			goalState: row?.goalState,
 		});
 	});
