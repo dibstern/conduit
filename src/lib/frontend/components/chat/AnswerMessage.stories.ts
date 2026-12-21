@@ -105,3 +105,44 @@ export const Secret: Story = {
 		await expect(canvasElement.textContent).not.toContain("hunter2");
 	},
 };
+
+const codexQuestions = [
+	{
+		question: "Which route?",
+		header: "",
+		options: [{ label: "Safe" }, { label: "Scenic" }],
+	},
+	{ question: "Anything else?", header: "", options: [] },
+];
+
+/** Codex's own "question\nanswer" follow-up, read against the async question
+ *  it answers: no Steered badge, Copy only. */
+export const CodexFollowUp: Story = {
+	args: {
+		tool: {
+			...answered(codexQuestions, []),
+			input: { delivery: "async", questions: codexQuestions },
+			result: "null",
+			metadata: {},
+		},
+		followUp: {
+			type: "user",
+			uuid: "story-follow-up",
+			inputId: "async-question:story-request:story-ask",
+			text: "Which route?\nSafe, Scenic\n\nAnything else?\nShip it.",
+			steered: true,
+			createdAt: Date.UTC(2026, 0, 1, 9, 43),
+		},
+	},
+	play: async ({ canvasElement }) => {
+		await expectQuotes(canvasElement, [
+			"Question 1: Which route?",
+			"Question 2: Anything else?",
+		]);
+		const canvas = within(canvasElement);
+		await expect(
+			canvas.getAllByTestId("answer-text").map((text) => text.textContent),
+		).toEqual(["Safe, Scenic", "Ship it."]);
+		await expect(canvas.queryByText("Steered")).toBeNull();
+	},
+};

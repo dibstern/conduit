@@ -4,7 +4,8 @@
 // is dropped; a skip, dismiss or reject reads as an error instead of declined,
 // or another error reads as declined; a provider's answer shape goes unparsed
 // (OpenCode metadata answers, answers on the input, Claude "Q"="A" text, Cursor's
-// SDK envelope); a parsed answer lands on the wrong question (index, header or
+// SDK envelope, Codex's async "question\nanswer" blocks, live or JSON-encoded
+// from history, with an empty answer or a blank line inside one); a parsed answer lands on the wrong question (index, header or
 // question-text keys); a multi-select "A, B" stays one value or a free answer
 // containing ", " is split; a partially recognised payload drops the user's
 // answer instead of keeping the raw text; a running question reads as closed;
@@ -142,6 +143,23 @@ const codexAsyncInput = {
 	],
 };
 
+const database = (value: string) => ({
+	index: 0,
+	header: "",
+	question: "Which database should I use?",
+	values: [value],
+});
+const codexAsyncSet = {
+	...codexAsyncInput,
+	questions: ["Which route?", "Anything else?"].map((question) => ({
+		question,
+		header: "",
+		options: [],
+		multiSelect: false,
+		custom: true,
+	})),
+};
+
 // cursor-tool-events.ts maps ask_user; its result is the SDK's MCP envelope
 // around cursor-questions.ts's JSON.stringify(answers).
 const cursorInput = {
@@ -264,12 +282,52 @@ describe("questionOutcome", () => {
 			{ kind: "answered", raw: "Question request failed or was cancelled." },
 		],
 		[
-			"Codex async answer text stays raw",
+			"Codex async answer text",
 			{
 				input: codexAsyncInput,
 				result: "Which database should I use?\nPostgreSQL",
 			},
-			{ kind: "answered", raw: "Which database should I use?\nPostgreSQL" },
+			{ kind: "answered", answers: [database("PostgreSQL")] },
+		],
+		[
+			"Codex async answer from history, JSON-encoded",
+			{
+				input: codexAsyncInput,
+				result: JSON.stringify("Which database should I use?\nSQLite, mostly"),
+			},
+			{ kind: "answered", answers: [database("SQLite, mostly")] },
+		],
+		[
+			"Codex async answer holding a blank line",
+			{
+				input: codexAsyncInput,
+				result: "Which database should I use?\nPostgreSQL\n\nthen SQLite",
+			},
+			{ kind: "answered", answers: [database("PostgreSQL\n\nthen SQLite")] },
+		],
+		[
+			"Codex async set, one left empty",
+			{
+				input: codexAsyncSet,
+				result: "Which route?\n\n\nAnything else?\nShip it.",
+			},
+			{
+				kind: "answered",
+				answers: [
+					{ index: 0, header: "", question: "Which route?", values: [] },
+					{
+						index: 1,
+						header: "",
+						question: "Anything else?",
+						values: ["Ship it."],
+					},
+				],
+			},
+		],
+		[
+			"Codex async text that doesn't quote its questions stays raw",
+			{ input: codexAsyncSet, result: "Which route?\nSafe" },
+			{ kind: "answered", raw: "Which route?\nSafe" },
 		],
 		[
 			"unparseable text stays raw",

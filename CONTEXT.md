@@ -758,8 +758,12 @@ bill, recap, diff, ExplainAsk, Picks, minimised state, bulk read and Q&A, all
 covering every Continuation. Only the Full log splits: the strip's log ends at
 the "Asked <q>" row, and each Continuation has a row reading "Continued for
 <time> · <counts>" that folds its own log. A Continuation with no work has no
-row. An async, declined or unanswered question, or a plan Hand-back, makes no
-Answer message; its row reads "Asked <q> · Skipped" or "· Not answered".
+row. A Codex async question's answer arrives as a follow-up user message whose
+inputId is "async-question:<request id>:<call id>"; that message is shown as
+the question's Answer message and leads a new Turn. A declined or unanswered
+question, or a plan Hand-back, makes no Answer message; its row reads
+"Asked <q> · Skipped" or "· Not answered". An answered question's row is just
+"Asked <q>".
 
 **Live**, **Waiting** and **Settled** are derived phases. Only the transcript's
 last Turn can be Live or Waiting. While the session is processing, an open

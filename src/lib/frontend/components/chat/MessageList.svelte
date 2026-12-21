@@ -38,6 +38,7 @@
 		sessionViewState,
 	} from "../../stores/session-view.svelte.js";
 	import {
+		asyncAnsweredQuestions,
 		economics,
 		forkMessageIdAtReply,
 		lastResult,
@@ -48,6 +49,7 @@
 		type Turn,
 	} from "../../utils/turns.js";
 	import UserMessage from "./UserMessage.svelte";
+	import AnswerMessage from "./AnswerMessage.svelte";
 	import MessageNavigationRail from "./MessageNavigationRail.svelte";
 	import AssistantMessage from "./AssistantMessage.svelte";
 	import PageCard from "./PageCard.svelte";
@@ -530,6 +532,8 @@
 			.filter((turn) => !turn.live).at(-1)?.id,
 	);
 	const latestTurnId = $derived((forkSplit ? currentTurns.at(-1) ?? inheritedTurns.at(-1) : turns.at(-1))?.id);
+	// A Codex follow-up that answers an async question reads as its Answer message.
+	const answeredQuestions = $derived(asyncAnsweredQuestions(forkSplit ? [...inheritedTurns, ...currentTurns] : turns));
 	const railVisible = $derived(view.prompts.length > 1 && !coldOpen);
 
 </script>
@@ -628,8 +632,11 @@
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
+		{@const answeredQuestion = answeredQuestions.get(turn.id)}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
-		{#if turn.user}
+		{#if turn.user && answeredQuestion}
+			<div class="msg-container"><AnswerMessage tool={answeredQuestion} followUp={turn.user} /></div>
+		{:else if turn.user}
 			<div class="msg-container">
 				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>

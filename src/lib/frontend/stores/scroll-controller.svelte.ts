@@ -4,6 +4,9 @@
 import { tick, untrack } from "svelte";
 import type { LoadLifecycle } from "./chat.svelte.js";
 
+/** Prompt rows: user messages, and Codex follow-ups shown as Answer messages. */
+const PROMPT_ROWS = ".msg-user[data-message-id], .msg-answer[data-message-id]";
+
 export type ScrollState = "loading" | "following" | "detached";
 
 export interface ScrollController {
@@ -192,7 +195,7 @@ export function createScrollController(
 		}
 		if (getNavigation().busy) return;
 		const rows = Array.from(
-			container.querySelectorAll<HTMLElement>(".msg-user[data-message-id]"),
+			container.querySelectorAll<HTMLElement>(PROMPT_ROWS),
 		).filter((row) => row.getClientRects().length > 0);
 		if (
 			selectedTop !== null &&
@@ -349,7 +352,7 @@ export function createScrollController(
 				return true;
 			}
 			const element = Array.from(
-				container.querySelectorAll<HTMLElement>(".msg-user[data-message-id]"),
+				container.querySelectorAll<HTMLElement>(PROMPT_ROWS),
 			).find(
 				(row) =>
 					row.dataset["messageId"] === target.messageId &&

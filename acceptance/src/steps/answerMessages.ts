@@ -212,6 +212,61 @@ function history(result: Result, after: After): History[] {
 	];
 }
 
+const FOLLOW_UP = "Which target?\nStaging";
+
+/** A Codex Answer anytime question, then the follow-up permissions.ts sends
+ *  when it's answered mid-turn: steered, its inputId naming `call`. */
+function codexHistory(call: string): History[] {
+	const codexTarget = { ...target, header: "" };
+	return [
+		{
+			id: "answer-user",
+			role: "user",
+			time: { created: START },
+			parts: [{ id: "prompt", type: "text", text: PROMPT }],
+		},
+		{
+			id: "answer-agent",
+			role: "assistant",
+			parentID: "answer-user",
+			time: { created: START + 1000 },
+			parts: [
+				{ id: "earlier", type: "text", text: EARLIER },
+				{
+					id: "asked",
+					type: "tool",
+					tool: "AskUserQuestion",
+					callID: "asked",
+					time: { start: START + 8000, end: START + 8000 },
+					state: {
+						status: "completed",
+						input: {
+							_tag: "whole",
+							value: { delivery: "async", questions: [codexTarget] },
+						},
+						output: { _tag: "whole", text: JSON.stringify(FOLLOW_UP) },
+					},
+				},
+			],
+		},
+		{
+			id: "answer-follow-up",
+			role: "user",
+			inputId: `async-question:request-1:${call}`,
+			steered: true,
+			time: { created: START + 20_000 },
+			parts: [{ id: "follow-up", type: "text", text: FOLLOW_UP }],
+		},
+		{
+			id: "answer-agent-2",
+			role: "assistant",
+			parentID: "answer-follow-up",
+			time: { created: START + 21_000, completed: START + 40_000 },
+			parts: [{ id: "reply", type: "text", text: REPLY }],
+		},
+	];
+}
+
 const recap = (): TurnRecap => ({
 	sessionId: SESSION,
 	turnId: "answer-user",
@@ -331,6 +386,61 @@ export const answerMessagesHandlers: StepHandler[] = [
 			await openSessionRoute(page, SESSION);
 			await expect(page.locator("#messages")).toContainText(
 				running ? EARLIER : REPLY,
+			);
+		},
+	},
+	{
+		name: "seed Codex follow-up answer session",
+		match:
+			/^the answer session has a Codex async question (answered by its follow-up|and a follow-up naming another)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			requireRpcControl(page).setDetailRows(
+				SESSION,
+				codexHistory(
+					match[1] === "answered by its follow-up" ? "asked" : "elsewhere",
+				).flatMap(detailRowsOf),
+			);
+			setSessionRowStatus(page, SESSION, "idle", {
+				title: "Answer message acceptance",
+				accountId: "claude",
+				updatedAt: PINNED_CLOCK_MS,
+			});
+			await openSessionRoute(page, SESSION);
+			await expect(page.locator("#messages")).toContainText(REPLY);
+		},
+	},
+	{
+		name: "assert follow-up is the Answer message",
+		match: /^the follow-up is the one Answer message, leading the second Turn$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const followUpTurn = turnItems(page).nth(1);
+			await expect(turnItems(page)).toHaveCount(2);
+			await expect(answerMessage(page)).toHaveCount(1);
+			await expect(followUpTurn.locator("[data-answer-for]")).toHaveCount(1);
+			// It replaces the follow-up's user message, Steered badge and all.
+			await expect(followUpTurn.locator(".msg-user")).toHaveCount(0);
+			await expect(page.getByTestId("user-message-steered")).toHaveCount(0);
+			// Not the raw follow-up: a bare question line above its answer.
+			await expect(page.locator("#messages")).not.toHaveText(
+				/(^|\n)Which target\?\nStaging/,
+				{ useInnerText: true },
+			);
+			await expect(followUpTurn).toContainText(REPLY);
+		},
+	},
+	{
+		name: "assert follow-up stays a user message",
+		match:
+			/^the follow-up is a user message leading the second Turn, with no Answer message$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(turnItems(page)).toHaveCount(2);
+			await expect(answerMessage(page)).toHaveCount(0);
+			await expect(turnItems(page).nth(1).locator(".msg-user")).toContainText(
+				FOLLOW_UP,
+				{ useInnerText: true },
 			);
 		},
 	},

@@ -48,6 +48,30 @@ Scenario: A secret answer stays hidden in its Answer message
   And the transcript never shows the secret answer
   And the messages region visually matches answer-message-secret-desktop at 98 percent
 
+Scenario Outline: A Codex follow-up answers its async question as an Answer message leading a new Turn
+  Given message surfacing is inactive at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the answer session has a Codex async question answered by its follow-up
+  Then the follow-up is the one Answer message, leading the second Turn
+  And the Answer message reads "Answered: Which target?" above "Staging"
+  When I reload the answer session
+  Then the follow-up is the one Answer message, leading the second Turn
+  And the Answer message reads "Answered: Which target?" above "Staging"
+  And the messages region visually matches answer-message-codex-<viewport> at 98 percent
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario: A Codex follow-up whose question isn't in the transcript reads as it was sent
+  Given message surfacing is inactive at Most
+  And the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And the answer session has a Codex async question and a follow-up naming another
+  Then the follow-up is a user message leading the second Turn, with no Answer message
+
 Scenario Outline: A declined or unanswered question makes no Answer message or Continuation
   Given message surfacing is inactive at Most
   And the conduit app is served with the connected mockup

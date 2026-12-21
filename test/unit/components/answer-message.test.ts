@@ -6,11 +6,17 @@
 // - an answer the outcome can't parse disappears instead of showing raw text;
 // - a multi-select answer shows one value, or an unanswered one shows blank;
 // - the ? pin can't find the message (data-answer-for) or focus it (tabindex);
-// - Copy copies something other than what the message shows.
+// - Copy copies something other than what the message shows;
+// - a Codex follow-up shows nothing while its question's result is unrecorded,
+//   or takes the question's time instead of its own.
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AnswerMessage from "../../../src/lib/frontend/components/chat/AnswerMessage.svelte";
-import type { ToolMessage } from "../../../src/lib/frontend/types.js";
+import type {
+	ToolMessage,
+	UserMessage,
+} from "../../../src/lib/frontend/types.js";
+import { formatClockTime } from "../../../src/lib/frontend/utils/format.js";
 
 const copied = vi.hoisted(() => ({ text: "" }));
 vi.mock("../../../src/lib/frontend/utils/clipboard.js", () => ({
@@ -123,6 +129,48 @@ describe("AnswerMessage", () => {
 		expect(items(container)).toEqual([
 			["Answered: Which target?", "Ship it to staging on Friday."],
 		]);
+	});
+
+	it("reads a Codex follow-up's own text and time, before its question records them", () => {
+		const tool: ToolMessage = {
+			...answered(
+				[
+					{ question: "Which route?", header: "", options: [] },
+					{ question: "Anything else?", header: "", options: [] },
+				],
+				"",
+			),
+			input: {
+				delivery: "async",
+				questions: [
+					{ question: "Which route?", header: "", options: [] },
+					{ question: "Anything else?", header: "", options: [] },
+				],
+			},
+			result: "null",
+		};
+		const followUp: UserMessage = {
+			type: "user",
+			uuid: "follow-up",
+			messageId: "follow-up-message",
+			text: "Which route?\nSafe, Scenic\n\nAnything else?\nShip it.",
+			createdAt: 1_767_225_600_000,
+		};
+		const { container } = render(AnswerMessage, { props: { tool, followUp } });
+		expect(items(container)).toEqual([
+			["Question 1: Which route?", "Safe, Scenic"],
+			["Question 2: Anything else?", "Ship it."],
+		]);
+		expect(container.textContent).toContain(
+			formatClockTime(followUp.createdAt),
+		);
+		expect(container.textContent).not.toContain(formatClockTime(2_000));
+		// The prompt rail scrolls to it by its message id.
+		expect(
+			container
+				.querySelector("[data-answer-for]")
+				?.getAttribute("data-message-id"),
+		).toBe("follow-up-message");
 	});
 
 	it("copies each quote and its answer", async () => {

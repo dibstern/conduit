@@ -870,6 +870,15 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 				}) ?? [];
 			expect(asyncParts).toHaveLength(1);
 			expect(JSON.parse(String(asyncParts[0]?.["result"]))).toBe(ASYNC_TEXT);
+			// The follow-up's inputId names the question's call, which the browser
+			// pairs it with; the request id keeps it unique across sessions.
+			expect(
+				sessionRows(fixture, id)
+					["messages"]?.filter(({ role }) => role === "user")
+					.map((message) => message["input_id"]),
+			).toContain(
+				`async-question:${String(card["toolId"])}:${String(asyncParts[0]?.["call_id"])}`,
+			);
 			const history = await browser.history(id);
 			expect(JSON.stringify(history)).toContain(
 				ASYNC_TEXT.replaceAll("\n", "\\n"),

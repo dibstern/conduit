@@ -2,7 +2,7 @@
 
 When an agent asks one blocking question, it docks above the composer, and the composer turns into the answer box until the question is answered. A single-select option answers in one click; a typed answer goes with Enter or **Answer**. The draft the user was writing is parked and comes back unchanged afterwards. A child session's or side thread's question docks in the parent too, naming that session. A set of several questions docks with one header tab per question: answering one ticks its tab and moves on, **Next** walks the unanswered ones, and **Submit** sends them all at once. An "Answer anytime" question (Codex async) waits on a one-line strip above a composer that still sends normally. Clicking a chip or the question expands the strip into the dock with that option picked, so nothing answers in one click, and the X dismisses it. A set of them strips with no chips and expands into the tabs.
 
-Once a blocking question is answered, its answer shows as an Answer message inside the asking Turn ("Answered: <question>" above the answer), and the work that follows sits under a Continuation row ("Continued for <time> · <counts>") below it. It stays one Turn: the strip, Show bar, bill and Summary still cover all of it, and only the Full log splits at the Answer message. The Turn's log row reads `Asked <question>`, without the answer. An answered "Answer anytime" question leads no Answer message, so its row keeps the answer: `Asked <question> · <answer>`.
+Once a blocking question is answered, its answer shows as an Answer message inside the asking Turn ("Answered: <question>" above the answer), and the work that follows sits under a Continuation row ("Continued for <time> · <counts>") below it. It stays one Turn: the strip, Show bar, bill and Summary still cover all of it, and only the Full log splits at the Answer message. The Turn's log row reads `Asked <question>`, without the answer. An answered "Answer anytime" question's answer goes to Codex as a follow-up user message (inputId `async-question:<request id>:<call id>`), and that message shows as the question's Answer message, leading a new Turn, with no Steered badge.
 
 ## Sub-features
 
@@ -15,6 +15,7 @@ Once a blocking question is answered, its answer shows as an Answer message insi
 - `question-async-strip` checks that a Codex "Answer anytime" question waits on a strip after the turn ends, and that the composer still sends.
 - `question-async-chip` checks that a strip chip expands the dock with that option picked and sends nothing.
 - `question-async-dismiss` dismisses an "Answer anytime" question with the X.
+- `question-async-answer` answers an "Answer anytime" set after the turn ends and checks that its follow-up is an Answer message leading a new Turn, after a reload too.
 - `question-answer-message` checks that an answered blocking question leaves an Answer message in the same Turn, that the work after it sits in a Continuation, and that the Asked row and `?` pin jump to the Answer message.
 - `question-phone` checks the phone dock: full width, the composer expanded with no controls row until the answer goes, in dark and light.
 - `question-cursor`, `question-opencode`, `question-codex` are the journeys per harness.
@@ -122,6 +123,26 @@ $V click '[data-testid=question-dock-dismiss]'
 $V ws-log --payloads > "$D/13-ws.json"
 ```
 
+Codex: an "Answer anytime" set answered after the turn ends. `async-question-idle-answer` asks `Which route?` (Fast, Safe, Scenic) and `Anything else?`, and its second turn expects exactly `Safe, Scenic` and `Ship it.`, so type the first answer rather than picking an option:
+
+```bash
+$V down
+$V up --codex-turn async-question-idle-answer
+$V new-session
+$V send 'Say hello' --harness codex --model gpt-6.1-sol --provider codex
+$V click '[data-testid=question-strip-question]'
+$V fill '#answer-input' 'Safe, Scenic'
+$V click '[data-testid=answer-primary]:has-text("Next")'
+$V fill '#answer-input' 'Ship it.'
+$V click '[data-testid=answer-primary]:has-text("Submit")'
+$V wait-settle
+$V screenshot --file "$D/14-async-answered.png"
+$V reload
+$V wait-settle
+$V snapshot --file "$D/15-async-reloaded.aria.yml"
+$V store sql "select role, input_id, text from messages order by created_at"
+```
+
 Phone (`--phone`): the dock in dark, then a relaunch in light. The list bar's **Theme** button picks Light before the session starts:
 
 ```bash
@@ -159,7 +180,8 @@ Check these results:
 - Codex set: the tabs read `Route` and `Access code`, and no question card is in the transcript. The Access code box is a password field. Submit sends one `AnswerQuestion` with `{"0":"Safe","1":"fixture-secret"}`, and `wait-settle` returns `turnStatus:"completed"`.
 - Codex: `send` returns `turnStatus:"completed"` with the strip still up, reading `Answer anytime`, `Which route?` and chips Fast, Safe and Scenic, above an empty `Reply to Codex…` composer. The settled Turn shows a `?` pin and no Q&A.
 - Clicking the Safe chip expands the dock (`Codex asks`, `Which route?`) with Safe's radio picked, Collapse and Dismiss, no Skip, and the empty answer box. `ws-log` has no `AnswerQuestion` yet.
-- Enter sends `AnswerQuestion` with answers `{"0":"Take the coast road"}`; the strip goes and the transcript shows `Which route?` / `Take the coast road` as the user's message.
+- Enter sends `AnswerQuestion` with answers `{"0":"Take the coast road"}`; the strip goes and the follow-up shows as an Answer message: `Answered: Which route?` above `Take the coast road`.
+- Answered set: the follow-up is an Answer message reading `Question 1: Which route?` above `Safe, Scenic` and `Question 2: Anything else?` above `Ship it.`, with no Steered badge and no `Which route?`/`Safe, Scenic` text block. It leads a second Turn holding `Hello from the mock model.`; the first Turn's row stays `Asked Which route?`. The same holds after `reload`, and `store sql` shows the follow-up's `input_id` as `async-question:<request id>:msg_mock_1`.
 - The X sends `RejectQuestion` with that session's `sessionId` and `toolId`, and the strip goes, leaving the plain composer.
 
 ## Gotchas

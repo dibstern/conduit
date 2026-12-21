@@ -3,10 +3,12 @@
      time and body: each question is quoted above its answer, "Answered:
      <q>" alone or "<Header>: <q>" (or "Question n: <q>") in a set. A secret never shows.
      Copy only: an answer can't be edited or branched from. The ? pin and the
-     Asked row focus it by `data-answer-for`. -->
+     Asked row focus it by `data-answer-for`. An async question's answer is
+     Codex's follow-up message instead: it leads its own Turn, and its text and
+     time are the answer's, read before the question records them. -->
 
 <script lang="ts">
-	import type { ToolMessage } from "../../types.js";
+	import type { ToolMessage, UserMessage } from "../../types.js";
 	import { askedQuestions, questionOutcome } from "../../utils/question-outcome.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
@@ -16,7 +18,7 @@
 	import Button from "../ui/Button.svelte";
 	import AvatarPicker from "../overlays/AvatarPicker.svelte";
 
-	let { tool }: { tool: ToolMessage } = $props();
+	let { tool, followUp }: { tool: ToolMessage; followUp?: UserMessage } = $props();
 
 	const HIDDEN = "Secret answer hidden";
 
@@ -27,7 +29,7 @@
 			if (questions.length <= 1) return `Answered: ${question}`;
 			return `${questions[index]?.header || `Question ${index + 1}`}: ${question}`;
 		};
-		const outcome = questionOutcome(tool);
+		const outcome = questionOutcome(followUp ? { ...tool, status: "completed", result: followUp.text } : tool);
 		if ("answers" in outcome)
 			return outcome.answers.map(({ index, values }) => {
 				const text = questions[index]?.isSecret ? HIDDEN : values.join(", ") || "Not answered";
@@ -53,14 +55,14 @@
 	onDestroy(() => clearTimeout(copiedTimer));
 </script>
 
-<div class="msg-answer group relative mx-auto mb-[26px] grid max-w-[820px] grid-cols-[20px_minmax(0,1fr)] gap-x-[8px] px-[14px] outline-none md:grid-cols-[28px_minmax(0,1fr)] md:gap-x-[14px] md:px-[32px]" data-answer-for={tool.uuid} tabindex="-1">
+<div class="msg-answer group relative mx-auto mb-[26px] grid max-w-[820px] grid-cols-[20px_minmax(0,1fr)] gap-x-[8px] px-[14px] outline-none md:grid-cols-[28px_minmax(0,1fr)] md:gap-x-[14px] md:px-[32px]" data-answer-for={tool.uuid} data-message-id={followUp?.messageId} tabindex="-1">
 	<AvatarPicker>
 		{#snippet trigger({ props })}<Button {...props} variant="ghost" hoverFill="none" size="content" touchTarget ariaLabel="Change your avatar" class="self-start h-[28px] rounded-full"><UserAvatar size={sessionViewState.compact ? 20 : 28} /></Button>{/snippet}
 	</AvatarPicker>
 	<div class="min-w-0 max-md:contents">
 		<div class="mb-[2px] flex min-h-[28px] flex-wrap content-center items-baseline gap-x-[8px]">
 			<span class="text-[13.5px] font-semibold">You</span>
-			<MessageTime createdAt={tool.endedAt ?? tool.createdAt} />
+			<MessageTime createdAt={followUp ? followUp.createdAt : tool.endedAt ?? tool.createdAt} />
 		</div>
 		<div class="flex flex-col gap-[10px] max-md:col-span-2">
 			{#each items as item, index (index)}

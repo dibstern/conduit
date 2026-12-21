@@ -35,6 +35,7 @@ const LIGHT_STORY_IDS = new Set([
 	"chat-answermessage--single",
 	"chat-answermessage--question-set",
 	"chat-answermessage--secret",
+	"chat-answermessage--codex-follow-up",
 	"chat-toolquestioncard--log-answered",
 	"chat-toolquestioncard--log-skipped",
 	"chat-toolquestioncard--log-not-answered",

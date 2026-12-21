@@ -935,14 +935,32 @@ export const turnActivityHandlers: StepHandler[] = [
 				const reply = tool("waiting", handBack, 40_000);
 				// An Answer anytime answer stays async, so it never splits the Turn.
 				const answeredPart = asyncQuestion ? asyncAnswered(reply) : reply;
-				const answered = (histories.get(world.page) ?? messages).map(
-					(message) => ({
+				const answered = [
+					...(histories.get(world.page) ?? messages).map((message) => ({
 						...message,
 						parts: message.parts?.map((part) =>
 							part.id === "waiting" ? answeredPart : part,
 						),
-					}),
-				);
+					})),
+					// The daemon answers an async question with Codex's own follow-up.
+					...(asyncQuestion
+						? [
+								{
+									id: "turn-log-follow-up",
+									role: "user" as const,
+									inputId: "async-question:waiting-question:waiting",
+									time: { created: START + 45_000 },
+									parts: [
+										{
+											id: "follow-up",
+											type: "text" as const,
+											text: "Which target?\nStaging",
+										},
+									],
+								},
+							]
+						: []),
+				];
 				histories.set(world.page, answered);
 				rpc.setDetailRows(SESSION, answered.flatMap(detailRowsOf));
 				return { ok: true };
@@ -1243,13 +1261,16 @@ export const turnActivityHandlers: StepHandler[] = [
 					.getByTestId("turn-hand-back-row")
 					.last()
 					.getByTestId("turn-hand-back-label"),
-			).toHaveText(
-				// An async answer leads no Answer message, so its row keeps it.
-				kinds.get(world.page) === "waiting"
-					? "Asked Which target?"
-					: "Asked Which target? · Staging",
-			);
+			).toHaveText("Asked Which target?");
 			await expect(world.page.locator(".question-card")).toHaveCount(0);
+			// An async answer is its follow-up's Answer message, leading a new Turn.
+			if (kinds.get(world.page) === "async")
+				await expect(
+					world.page
+						.locator("#messages [data-turn-item]")
+						.last()
+						.locator("[data-answer-for]"),
+				).toContainText("Staging");
 		},
 	},
 	{

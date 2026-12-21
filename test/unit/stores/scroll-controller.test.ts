@@ -187,6 +187,22 @@ describe("ScrollController", () => {
 			ctrl.detach();
 		});
 
+		// A Codex follow-up renders as an Answer message, but stays a prompt.
+		it("places a prompt shown as an Answer message", () => {
+			const ctrl = createScrollController(() => "ready");
+			const div = createScrollableDiv();
+			const row = document.createElement("div");
+			row.className = "msg-answer";
+			row.dataset["messageId"] = "follow-up";
+			row.getClientRects = () =>
+				[new DOMRect(0, 600, 200, 50)] as unknown as DOMRectList;
+			row.getBoundingClientRect = () => new DOMRect(0, 600, 200, 50);
+			div.append(row);
+			ctrl.attach(div);
+			expect(ctrl.place({ messageId: "follow-up" })).toBe(true);
+			ctrl.detach();
+		});
+
 		it("keeps the reading row and intent when earlier messages are prepended", () => {
 			const ctrl = makeController();
 			lifecycle = "ready";

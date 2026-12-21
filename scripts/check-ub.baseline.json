@@ -978,7 +978,7 @@
 		},
 		"src/lib/handlers/permissions.ts": {
 			"lib.handlers.permissions.expirePrompt": 4,
-			"lib.handlers.permissions.handleAskUserResponse": 74,
+			"lib.handlers.permissions.handleAskUserResponse": 73,
 			"lib.handlers.permissions.handlePermissionResponse": 65,
 			"lib.handlers.permissions.handleQuestionReject": 54,
 			"lib.handlers.permissions.persistPermissionRule": 13,

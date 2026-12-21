@@ -318,6 +318,32 @@ export function isAnsweredQuestion(tool: ToolMessage): boolean {
 	);
 }
 
+/** The async question each Turn's follow-up answers, by Turn id. The daemon
+ *  sends the answer as a user message whose inputId is
+ *  "async-question:<request id>:<call id>" (permissions.ts). */
+export function asyncAnsweredQuestions(
+	turns: readonly Turn[],
+): Map<string, ToolMessage> {
+	const asked = new Map(
+		turns.flatMap((turn) =>
+			turn.segments.flatMap(({ handBack }) =>
+				handBack &&
+				isRecord(handBack.input) &&
+				handBack.input["delivery"] === "async"
+					? [[handBack.id, handBack] as const]
+					: [],
+			),
+		),
+	);
+	return new Map(
+		turns.flatMap((turn) => {
+			const named = turn.user?.inputId?.match(/^async-question:[^:]+:(.+)$/);
+			const question = named?.[1] && asked.get(named[1]);
+			return question ? [[turn.id, question] as const] : [];
+		}),
+	);
+}
+
 /** Async questions remain answerable after the runner finishes, until answered or dismissed. */
 export function isOpenHandBack(
 	tool: ToolMessage,

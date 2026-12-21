@@ -112,13 +112,13 @@
 		return sent === "submitted" ? "Answered" : sent === "skipped" ? "Skipped" : null;
 	});
 	const running = $derived(!isAsync && message.status === "running");
-	/** A blocking answer lives in its Answer message; an async one leads none,
-	 *  so its row keeps it. Otherwise the row says when there is no answer, or
-	 *  what the dock sent before the tool's result. An async dismiss is Codex's,
-	 *  not the reader's, skip. */
+	/** An answer lives in its Answer message (an async one in its follow-up's).
+	 *  Otherwise the row says when there is no answer, or what the dock sent
+	 *  before the tool's result. An async dismiss is Codex's, not the reader's,
+	 *  skip. */
 	const settledTail = $derived(
 		outcome.kind === "answered"
-			? isAsync ? answerDisplay ?? answers?.map((answer) => answer.values.join(", ")).join("; ") : undefined
+			? undefined
 			: sentAnswer ?? (isOpenHandBack(message, pendingQuestionRequest)
 				? undefined
 				: outcome.kind === "declined" && !isAsync ? "Skipped" : "Not answered"),

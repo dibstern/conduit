@@ -129,7 +129,7 @@ function parsedAnswers(
 	questions: readonly AskUserQuestion[],
 	text: string | null,
 ): QuestionAnswer[] | null {
-	const structured = structuredAnswers(tool, text);
+	const structured = structuredAnswers(tool, questions, text);
 	if (!structured || !fitsQuestions(structured, questions)) return null;
 	const values = questions.map((question, index) =>
 		answerValue(structured, question, index, questions.length),
@@ -146,12 +146,16 @@ function parsedAnswers(
 
 function structuredAnswers(
 	tool: ToolMessage,
+	questions: readonly AskUserQuestion[],
 	text: string | null,
 ): object | null {
 	let answers = answerSource(tool, text);
 	if (isRecord(answers) && "answers" in answers) answers = answers["answers"];
-	if (typeof answers === "string") return claudeAnswers(answers);
-	return typeof answers === "object" ? answers : null;
+	if (typeof answers !== "string")
+		return typeof answers === "object" ? answers : null;
+	return isRecord(tool.input) && tool.input["delivery"] === "async"
+		? codexAnswers(answers, questions)
+		: claudeAnswers(answers);
 }
 
 /** OpenCode's metadata answers, then answers on the input, then the result. */
@@ -179,6 +183,26 @@ function claudeAnswers(text: string): Record<string, string> | null {
 		}
 	}
 	return Object.keys(byQuestion).length > 0 ? byQuestion : null;
+}
+
+/** Codex's async answer quotes each question on its own line above its
+ *  answer, a blank line between them (permissions.ts). */
+function codexAnswers(
+	text: string,
+	questions: readonly AskUserQuestion[],
+): Record<string, string> | null {
+	const answers: Record<string, string> = {};
+	let rest = text;
+	for (const [index, { question }] of questions.entries()) {
+		if (!rest.startsWith(`${question}\n`)) return null;
+		rest = rest.slice(question.length + 1);
+		const next = questions[index + 1];
+		const end = next ? rest.indexOf(`\n\n${next.question}\n`) : rest.length;
+		if (end < 0) return null;
+		answers[String(index)] = rest.slice(0, end);
+		rest = rest.slice(end + 2);
+	}
+	return answers;
 }
 
 // A partially recognised payload keeps its raw fallback: silently dropping an

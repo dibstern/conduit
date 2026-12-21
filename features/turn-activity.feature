@@ -1357,7 +1357,9 @@ Scenario Outline: An open Answer anytime question is an open Asked row, answered
   And the messages region visually matches turn-log-async-open-<viewport> at 98 percent
   When I answer the waiting turn question from its strip
   Then the waiting turn answer reaches the daemon
-  And the waiting hand-back becomes a compact log row
+  # The answer's follow-up opens a new Turn, so the asking Turn's log folds.
+  When I open the combined turn log
+  Then the waiting hand-back becomes a compact log row
   And the messages region visually matches turn-log-async-<viewport> at 98 percent
 
 Examples:

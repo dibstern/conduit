@@ -302,6 +302,15 @@ export const AsyncAnswered: Story = {
 			result: "Which database should I use?\nPostgreSQL",
 		},
 	},
+	// Codex quotes the question above the answer; the card reads the choice.
+	play: async ({ canvasElement }) => {
+		await expect(
+			canvasElement.querySelector(".question-raw-answer"),
+		).toBeNull();
+		await expect(
+			canvasElement.querySelector('[data-chosen="true"]'),
+		).toHaveTextContent("PostgreSQL");
+	},
 };
 
 export const AsyncDismissed: Story = {
