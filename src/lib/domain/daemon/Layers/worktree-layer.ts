@@ -487,11 +487,54 @@ const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 	);
 
 /**
- * Removes what exists of one planned checkout. The path is this launch's alone,
- * so a worktree Git lists there on the intent's branch is this launch's, even
- * once the branch is gone. So is one listed there with no HEAD, if the path is
+ * Git's worktree fields at a checkout's path if the path is this launch's, and
+ * the branch's newest reflog entry. Only the launch that won the path's mkdir
+ * writes the branch, so while the branch exists without the intent's creation
+ * marker the path is a concurrent creator's, and nothing Git lists there is
+ * this launch's. Commits since push the marker back; they cannot remove it.
+ */
+const claimedRegistration = (
+	git: Git,
+	intent: WorktreeIntent,
+	checkout: PlannedCheckout,
+) =>
+	Effect.gen(function* () {
+		// Listed first: a creator's registration seen here already had its branch when the ref is read.
+		const listed = yield* git(checkout.folder, [
+			"worktree",
+			"list",
+			"--porcelain",
+			"-z",
+		]);
+		const ref = `refs/heads/${intent.branchName}`;
+		const reflog = yield* branchReflog(git, checkout.folder, intent.branchName);
+		const refs = yield* git(checkout.folder, [
+			"for-each-ref",
+			"--format=%(refname)",
+			ref,
+		]);
+		const claimed =
+			!refs.split("\n").includes(ref) ||
+			reflog.some(({ message }) => message === intent.creationMarker);
+		return {
+			fields: claimed
+				? (listed
+						.split("\0\0")
+						.map((worktree) => worktree.split("\0"))
+						.find((worktree) =>
+							worktree.includes(`worktree ${checkout.path}`),
+						) ?? [])
+				: [],
+			latest: reflog[0],
+		};
+	});
+
+/**
+ * Removes what exists of one planned checkout. On a path this launch claimed,
+ * a worktree Git lists there on the intent's branch is this launch's, even once
+ * the branch is gone. So is one listed there with no HEAD, if the path is
  * Conduit's: Git was stopped before checking anything out. Otherwise only its
- * empty claimed directory can be.
+ * empty directory may go; Git recreates a missing target for its creator.
  */
 const undoCheckout = (
 	git: Git,
@@ -500,18 +543,11 @@ const undoCheckout = (
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
-		const listed = yield* git(checkout.folder, [
-			"worktree",
-			"list",
-			"--porcelain",
-			"-z",
-		]);
-		const fields =
-			listed
-				.split("\0\0")
-				.map((worktree) => worktree.split("\0"))
-				.find((worktree) => worktree.includes(`worktree ${checkout.path}`)) ??
-			[];
+		const { fields, latest } = yield* claimedRegistration(
+			git,
+			intent,
+			checkout,
+		);
 		if (fields.includes(`branch refs/heads/${intent.branchName}`))
 			yield* discardCheckout(git, checkout.folder, checkout.path);
 		else {
@@ -533,11 +569,6 @@ const undoCheckout = (
 				}),
 			);
 		}
-		const [latest] = yield* branchReflog(
-			git,
-			checkout.folder,
-			intent.branchName,
-		);
 		// A branch moved since has newer entries; it is no longer this launch's to delete.
 		if (latest?.message === intent.creationMarker)
 			yield* git(checkout.folder, [

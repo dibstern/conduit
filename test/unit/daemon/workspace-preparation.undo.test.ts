@@ -27,17 +27,29 @@
  *   so neither it nor a folder at the intent's path is touched.
  * - Someone else takes the folder or the branch between reserve and
  *   materialize: materialize fails, and the undo it runs must keep theirs.
+ * - Two launches planned the same branch and path, and this one lost the
+ *   folder's mkdir while the winner's `worktree add` runs or after it is done:
+ *   the intent's path on the intent's branch is the winner's. Only the mkdir's
+ *   winner writes the branch, so a branch that exists without this intent's
+ *   marker anywhere in its reflog (later commits push it back, not out) makes
+ *   the checkout there someone else's, registered or not yet started. Neither
+ *   materialize's own undo nor a later undo from storage may remove it. The
+ *   winner's still-empty folder may go: Git recreates a missing target.
+ * - A crash leaves a claimed folder and no branch, or a branch carrying this
+ *   intent's marker: both are still this launch's to undo.
  * - Reserve writes something before materialize: undo after a failed reserve
  *   would be needed. Reserve must only read, and an invalid base fails there.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
@@ -293,6 +305,51 @@ describe("Workspace Preparation undo for a new worktree", () => {
 
 		expect(git("rev-parse", ref)).toBe(head);
 		expect(existsSync(join(checkout.path, "keep.txt"))).toBe(true);
+	});
+
+	it("keeps the worktree of a launch that won the same branch and path", async () => {
+		// One gated file holds the winner inside `worktree add` until the test releases it.
+		const held = join(context.fixture, "held");
+		const release = join(context.fixture, "release");
+		execFileSync("mkfifo", [held, release]);
+		writeFileSync(
+			join(context.repository, ".gitattributes"),
+			"gated.txt filter=gate\n",
+		);
+		writeFileSync(join(context.repository, "gated.txt"), "gated\n");
+		git("add", ".gitattributes", "gated.txt");
+		git("commit", "-qm", "Gate one file");
+		git(
+			"config",
+			"filter.gate.smudge",
+			`sh -c 'echo held > "${held}"; cat "${release}" > /dev/null; exec cat'`,
+		);
+		const winner = await reserved();
+		const loser = await reserved();
+		expect(loser.ref).toBe(winner.ref);
+		expect(loser.checkout.path).toBe(winner.checkout.path);
+
+		const winning = run(materialize(winner.intent));
+		await readFile(held);
+		expect(git("worktree", "list", "--porcelain")).toContain(
+			`worktree ${winner.checkout.path}\nHEAD ${winner.checkout.head}\nbranch ${winner.ref}\nlocked initializing`,
+		);
+		expect(await failureOf(materialize(loser.intent))).toMatchObject({
+			reason: "target-exists",
+		});
+		await writeFile(release, "go\n");
+		await winning;
+		await undoTwice(loser.intent);
+
+		const worktrees = git("worktree", "list", "--porcelain");
+		expect(worktrees).toContain(
+			`worktree ${winner.checkout.path}\nHEAD ${winner.checkout.head}\nbranch ${winner.ref}`,
+		);
+		expect(worktrees).not.toContain("locked");
+		expect(readFileSync(join(winner.checkout.path, "gated.txt"), "utf8")).toBe(
+			"gated\n",
+		);
+		expect(git("rev-parse", winner.ref)).toBe(winner.checkout.head);
 	});
 
 	it.each([
