@@ -260,7 +260,8 @@ for (const mode of [
 				const row = page.locator(
 					`#session-list [data-session-id="${sessionId}"]`,
 				);
-				await expect(row).toContainText(newName);
+				// The row shows a git icon; its branch is in the row's name (conduit-test-0yj2v).
+				await expect(row).toHaveAccessibleName(new RegExp(`\\(${newName}\\)`));
 				const current = rpc.shellRows?.[0] as SessionInfo | undefined;
 				expect(current?.workspace?.worktrees).toEqual(worktrees);
 			});
@@ -332,7 +333,7 @@ for (const mode of [
 				if (mode.hasTouch) await press(page.getByTestId("session-bar-back"));
 				await expect(
 					page.locator(`#session-list [data-session-id="${sessionId}"]`),
-				).toContainText(branch);
+				).toHaveAccessibleName(new RegExp(`\\(${branch}\\)`));
 			});
 		}
 

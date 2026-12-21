@@ -180,21 +180,30 @@ test.describe("Claude launching rows", () => {
 						.toBeUndefined();
 				expect.soft(nested[AGENT_A]?.label).toContain("2 nested tasks running");
 
-				// The SDK drops each task from its live list one message before
-				// the task's outcome. No row may end between.
+				// Each row's launch states from here on, as "state" or "ended: <endedBy>".
 				await page.evaluate(() => {
-					const seen: string[] = [];
-					Object.assign(window, { endedLaunches: seen });
-					new MutationObserver(() => {
+					const seen: Record<string, string[]> = {};
+					Object.assign(window, { launchStates: seen });
+					const record = () => {
 						for (const node of document.querySelectorAll(
-							'.tool-item[data-launch-state="ended"]',
-						))
-							seen.push(node.getAttribute("data-tool-id") ?? "");
-					}).observe(document.body, {
+							".tool-item[data-launch-state]",
+						)) {
+							const id = node.getAttribute("data-tool-id") ?? "";
+							const state = node.getAttribute("data-launch-state");
+							const entry =
+								state === "ended"
+									? `ended: ${node.getAttribute("data-tool-ended-by")}`
+									: `${state}`;
+							const states = (seen[id] ??= []);
+							if (states.at(-1) !== entry) states.push(entry);
+						}
+					};
+					record();
+					new MutationObserver(record).observe(document.body, {
 						subtree: true,
 						childList: true,
 						attributes: true,
-						attributeFilter: ["data-launch-state"],
+						attributeFilter: ["data-launch-state", "data-tool-ended-by"],
 					});
 				});
 				replayer.release();
@@ -217,16 +226,18 @@ test.describe("Claude launching rows", () => {
 					.soft(finished[AGENT_B]?.meta)
 					.toBe("done · 22s · 18k tokens · 1 tool");
 				expect.soft(finished[AGENT_A]?.label).toMatch(/done, 18s$/);
-				expect
-					.soft(
-						await page.evaluate(
-							() =>
-								(window as unknown as { endedLaunches: string[] })
-									.endedLaunches,
-						),
-						"rows that ended before their outcome",
-					)
-					.toEqual([]);
+				// The SDK drops each task from its live list one message before its
+				// outcome. A row may end there, as No longer listed, and then take its
+				// outcome (conduit-test-819ve.4); it never runs again or ends otherwise.
+				const states = await page.evaluate(
+					() =>
+						(window as unknown as { launchStates: Record<string, string[]> })
+							.launchStates,
+				);
+				for (const id of [SHELL, AGENT_A, AGENT_B])
+					expect
+						.soft(states[id]?.join(" → "), `${id} launch states`)
+						.toMatch(/^running( → ended: delisted)? → completed$/);
 
 				// (e) a reload derives the same rows from stored data.
 				await page.reload();

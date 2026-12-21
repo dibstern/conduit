@@ -824,19 +824,22 @@ test("correction: buffered foreground tools settle at the interrupted result", a
 		path: historyPath,
 		contentType: "application/json",
 	});
-	expect(
-		history
-			.flatMap((message) => message.parts ?? [])
-			.find((part) => part.id === "correction-late-foreground")?.state?.[
-			"status"
-		],
-	).toBe("completed");
+	// No result came before the interrupted result, so the run ends the call
+	// and it has no outcome of its own (conduit-test-819ve.3).
+	const late = history
+		.flatMap((message) => message.parts ?? [])
+		.find((part) => part.id === "correction-late-foreground")?.state;
+	expect({ status: late?.["status"], endedBy: late?.["endedBy"] }).toEqual({
+		status: undefined,
+		endedBy: "run",
+	});
 	await chat.turnActivityToggles.last().click();
 	const tool = page.locator(
 		'.tool-item[data-tool-id="correction-late-foreground"]',
 	);
 	await expect(tool).toBeVisible();
-	await expect(tool).toHaveAttribute("data-tool-status", "completed");
+	await expect(tool).toHaveAttribute("data-tool-status", "ended");
+	await expect(tool).toContainText("Ended by the run");
 	expect(queryMarks(harness, queryId, "query-interrupted")).toHaveLength(1);
 	expect(queryMarks(harness, queryId, "query-closed")).toEqual([]);
 	await expect(

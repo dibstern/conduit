@@ -55,14 +55,15 @@ export const ProjectedLive: Story = {
 			uuid: "live-row",
 			id: "live-tool",
 			name: "Bash",
-			status: "completed",
+			status: "running",
 			input: { command: "pnpm acceptance:visual" },
 		},
 		live: true,
 		duration: 250000,
 	},
 	play: async ({ canvasElement }) => {
-		// Design E marks the live step with the striped block, not the Flow loader.
+		// Design E marks the running step with the striped block, not the Flow loader.
+		// The block follows the server's status (conduit-test-819ve.8).
 		await expect(
 			within(canvasElement).getByRole("img", { name: "Running" }),
 		).toBeVisible();
