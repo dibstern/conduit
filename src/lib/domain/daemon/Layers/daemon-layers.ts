@@ -64,10 +64,7 @@ import {
 	EventRetentionSchedulerTag,
 	makeEventRetentionSchedulerLive,
 } from "../../persistence/Services/event-retention-scheduler.js";
-import {
-	makePortWatcherLive,
-	PortWatcher,
-} from "../../persistence/Services/port-watcher.js";
+import { makePortWatcherLive } from "../../persistence/Services/port-watcher.js";
 import { makeRunLedgerSchedulerLive } from "../../persistence/Services/run-ledger-scheduler.js";
 import { RateLimiterLive } from "../../project-services/Layers/rate-limiter-layer.js";
 import { SessionWorkspaceLive } from "../../project-services/Layers/session-workspace-layer.js";
@@ -362,22 +359,6 @@ export const DaemonWiringLive: Layer.Layer<never, never, ProviderAdapters> =
 			yield* Effect.addFinalizer(() => adapters.shutdown);
 		}),
 	);
-
-/**
- * Background: the work that launches helpers, built once the daemon is
- * serving, after recovery. Everything that waits for ready is listed here.
- */
-export const DaemonBackgroundLive: Layer.Layer<
-	never,
-	never,
-	PortWatcher | SessionGit | ProviderAdapters
-> = Layer.effectDiscard(
-	Effect.gen(function* () {
-		yield* Effect.forkScoped((yield* PortWatcher).watch);
-		yield* Effect.forkScoped((yield* SessionGit).runReads);
-		yield* (yield* ProviderAdapters).upgradeRunners;
-	}),
-);
 
 /**
  * Hand SessionOrchestration to the provider adapters for in-session tools.

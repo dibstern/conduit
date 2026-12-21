@@ -21,7 +21,6 @@ import {
 	startForegroundDaemon,
 } from "../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import {
-	DaemonBackgroundLive,
 	type DaemonLiveOptions,
 	makeDaemonLive,
 } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
@@ -310,8 +309,7 @@ export async function createDaemonProject(
 					{ concurrency: "unbounded", discard: true },
 				);
 				// Foreground startup starts the provider command outbox once its
-				// projects are up and recovered; Stop's abort and probe effects run there.
-				yield* (yield* ProviderAdapters).recover;
+				// projects are up; Stop's abort and probe effects run there.
 				yield* (yield* DaemonOrchestration).start;
 				// The daemon treats an external OpenCode as running only once it is
 				// in use; the deleted relay harness found each one live at start.
@@ -332,8 +330,6 @@ export async function createDaemonProject(
 				};
 			}),
 		);
-		// As foreground startup does once serving, Background starts last.
-		daemon.runFork(Layer.launch(DaemonBackgroundLive));
 		const run = <A, E>(
 			effect: Effect.Effect<A, E, ProjectRpcServices | DaemonServices>,
 		) => daemon.runPromise(Effect.provide(effect, projectContext));

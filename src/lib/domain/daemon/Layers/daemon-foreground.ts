@@ -36,7 +36,6 @@ import { captureClaudeLaunchLogin } from "../../../provider/claude/claude-sdk-en
 import { stopRegisteredRunners } from "../../../provider/runner/runner-retirement.js";
 import { stopPtyHost } from "../../../terminal/pty-host-client.js";
 import type { OpenCodeInstance, StoredProject } from "../../../types.js";
-import type { PortWatcher } from "../../persistence/Services/port-watcher.js";
 import type { AccountDirectory } from "../Services/account-directory.js";
 import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
 import {
@@ -66,9 +65,7 @@ import {
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
 import { ProviderAdapters } from "../Services/provider-adapters.js";
-import type { SessionGit } from "../Services/session-git.js";
 import {
-	DaemonBackgroundLive,
 	type DaemonLiveOptions,
 	makeDaemonLive,
 	ShutdownSignalTag,
@@ -215,9 +212,7 @@ type ForegroundRuntimeRequirements =
 	| ShutdownSignalTag
 	| ProviderAdapters
 	| DaemonOrchestration
-	| PersistenceStore
-	| PortWatcher
-	| SessionGit;
+	| PersistenceStore;
 
 export async function startForegroundDaemon(
 	options: DaemonOptions,
@@ -477,10 +472,6 @@ export async function startForegroundDaemon(
 				yield* (yield* DaemonOrchestration).start;
 			}),
 		);
-		// Serving and recovered: Background starts the helper-launching work.
-		runRuntimeEffect(runtime, Layer.launch(DaemonBackgroundLive)).catch(() => {
-			// The runtime owns this fiber; disposing it interrupts Background.
-		});
 		({ startupStatus, onboardingPort } = await runRuntimeEffect(
 			runtime,
 			Effect.all({
