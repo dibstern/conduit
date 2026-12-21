@@ -1297,6 +1297,24 @@ describe("sidebar table against the full computation", () => {
 		]);
 	});
 
+	it("moves no root row for an overlay on a member outside the registered projects", async () => {
+		// Found by the property under load: the member's project is unregistered, so its advance
+		// names only that project and never wakes the root's reader.
+		await run([
+			{ kind: "registration", projects: ["test-project"] },
+			root("a"),
+			{
+				kind: "create",
+				id: "b",
+				parent: "a",
+				projectId: "other-project",
+				side: false,
+				fork: false,
+			},
+			{ kind: "background", id: "b" },
+		]);
+	});
+
 	it("tells a device of an orphan the replay deletes with its old parent", async () => {
 		// Found by 36,000 property runs: the orphan write is no event, so the
 		// rebuild deletes d with e, and the device that held d must learn it.

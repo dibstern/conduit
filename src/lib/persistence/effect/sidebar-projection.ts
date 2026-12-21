@@ -241,10 +241,13 @@ export const rerootSession = (
 /**
  * Persistence-private: only the commit seam announces overlays. Move each root's
  * range marker without changing its content or recency. Tombstones stay gone.
+ * A session outside `projectIds` contributes nothing to its root's row, as in
+ * refreshSidebar, so its overlay moves no row.
  */
 export const overlaySidebar = (
 	sessionIds: readonly string[],
 	version: number,
+	projectIds?: readonly string[],
 ) =>
 	Effect.gen(function* () {
 		if (sessionIds.length === 0) return false;
@@ -252,7 +255,8 @@ export const overlaySidebar = (
 		const moved = yield* sql`UPDATE session_sidebar AS sidebar SET
 			version = ${version}, row = json_set(sidebar.row, '$.version', ${version})
 			WHERE session_id IN (SELECT root_id FROM sessions
-				WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sessionIds)})))
+				WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sessionIds)}))
+				${projectIds === undefined ? sql.literal("") : sql`AND project_id IN ${sql.in(projectIds)}`})
 			AND row IS NOT NULL AND version <> ${version}
 			RETURNING session_id`;
 		return moved.length > 0;

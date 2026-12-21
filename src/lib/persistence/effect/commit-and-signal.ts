@@ -675,6 +675,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 								const overlayMoved = yield* overlaySidebar(
 									overlaidSessions,
 									version,
+									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 								yield* options.beforeCommit ?? Effect.void;
 								// Returning an unplaced failed steer belongs to its durable
