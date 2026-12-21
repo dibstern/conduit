@@ -271,7 +271,9 @@ try {
 				: makePsProcessAdapter();
 	// Warm Effect's execution boundary before timing the native group query.
 	await Effect.runPromise(groupAdapter.group(pgid));
-	for (let i = 0; i < 100; i++) {
+	// Only native timings are bounded. A ps group read scans the whole process table, so 100 of
+	// them took most of the fallback's time and ran past the test's timeout under load.
+	for (let i = 0; i < (native ? 100 : 1); i++) {
 		const started = performance.now();
 		const cpuBefore =
 			native && process.platform === "darwin"
