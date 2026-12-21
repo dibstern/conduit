@@ -19,6 +19,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -113,10 +114,18 @@ describe("Codex read-only children through the daemon and detached runner", () =
 		gatePath = join(harness.root, "codex-subagents-gate");
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		writeTrace(signedInCodexDiscoveryTrace());
+		const traceMapPath = join(harness.root, "codex-trace-map.json");
+		writeFileSync(
+			traceMapPath,
+			JSON.stringify({
+				"*": usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
+			}),
+		);
 		const restartOptions = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			serviceEnvironment: {
+				CONDUIT_TEST_CODEX_TRACE_MAP: traceMapPath,
 				CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
 				CONDUIT_CODEX_APP_SERVER_CAPTURE: capturePath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_REPORT: reportPath,
@@ -413,16 +422,15 @@ describe("Codex read-only children through the daemon and detached runner", () =
 				forkSource = forked.sessionId;
 				forkMessage = toolMessage.id;
 			}
-			evidence["inheritedLiveOutput"] = inheritedHistories;
+			evidence["inheritedLiveTool"] = inheritedHistories;
+			// A copy still open in its source is lost at the fork, with no outcome and no live
+			// output; a nested fork keeps that end (819ve.6).
 			for (const { history, reloadedHistory } of inheritedHistories)
 				for (const rows of [history, reloadedHistory])
 					expect(rows.flatMap(({ parts }) => parts ?? [])).toContainEqual(
 						expect.objectContaining({
 							tool: "Bash",
-							state: expect.objectContaining({
-								status: "running",
-								metadata: { output: CHILD_OUTPUT },
-							}),
+							state: { endedBy: "lost", input: expect.anything() },
 						}),
 					);
 			const [middleFork, survivingFork] = inheritedHistories;
@@ -449,10 +457,7 @@ describe("Codex read-only children through the daemon and detached runner", () =
 				expect(history.flatMap(({ parts }) => parts ?? [])).toContainEqual(
 					expect.objectContaining({
 						tool: "Bash",
-						state: expect.objectContaining({
-							status: "running",
-							metadata: { output: CHILD_OUTPUT },
-						}),
+						state: { endedBy: "lost", input: expect.anything() },
 					}),
 				);
 			const liveHistory = await browser.history(child.id);
@@ -572,8 +577,8 @@ describe("Codex read-only children through the daemon and detached runner", () =
 			).toBe("idle");
 			await rejectChildInput(browser, child.id);
 			// 8dda48ab emitted Codex envelopes without runId. Migration 0078
-			// leaves closed history unowned; its frozen tool output still belongs
-			// to the original Codex event channel, even after source deletion.
+			// leaves closed history unowned; the surviving fork's copy keeps the
+			// lost end it took at the fork, even after source deletion.
 			const legacyDb = new Database(fixture.daemonStorePath());
 			try {
 				legacyDb
@@ -608,7 +613,7 @@ describe("Codex read-only children through the daemon and detached runner", () =
 			const reloadedLegacyHistory = await legacyReload.history(
 				survivingFork.sessionId,
 			);
-			evidence["inheritedLegacyOutput"] = {
+			evidence["inheritedLegacyTool"] = {
 				legacyHistory,
 				reloadedLegacyHistory,
 			};
@@ -616,10 +621,7 @@ describe("Codex read-only children through the daemon and detached runner", () =
 				expect(history.flatMap(({ parts }) => parts ?? [])).toContainEqual(
 					expect.objectContaining({
 						tool: "Bash",
-						state: expect.objectContaining({
-							status: "running",
-							metadata: { output: CHILD_OUTPUT },
-						}),
+						state: { endedBy: "lost", input: expect.anything() },
 					}),
 				);
 		},

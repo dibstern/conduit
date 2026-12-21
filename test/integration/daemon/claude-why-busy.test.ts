@@ -1,7 +1,8 @@
 // Why a session is busy (82tn.56): the view lists exactly Session Activity's reasons plus the open
 // tool calls, over the isolated process harness and the recorded background-shell-turn trace. Held
-// before trace line 55 the user turn's Bash call is open (tool_use at 51, its result at 57); before 84
-// the shell runs beside the turn; before 85 only the shell runs; before 153 Claude's wake turn runs.
+// before trace line 55 the user turn's Bash call is open (tool_use at 51); before 84 the shell runs
+// beside the turn; before 85 only the shell runs; before 153 Claude's wake turn runs. The Bash call
+// launched the shell, so its launch receipt at 57 leaves it open until the shell ends (819ve.3).
 // How it could fail (lane-56 audit):
 // 1. a reason Session Activity does not hold (row status, tool rows);
 // 2. a reason it holds is missing (input Run, wake Run, background work);
@@ -194,14 +195,14 @@ describe("Why busy over a Claude background shell and its wake", () => {
 			tools: [bash],
 		});
 		await holdAt(84);
-		await step("the shell started beside the user turn, the Bash call done", {
+		await step("the shell started beside the user turn, its Bash call open", {
 			reasons: [{ kind: "run", origin: "input", queued: 0 }, shell],
-			tools: [],
+			tools: [bash],
 		});
 		await holdAt(85);
-		await step("after the turn's result, only the shell running", {
+		await step("after the turn's result, only the shell and its Bash call", {
 			reasons: [shell],
-			tools: [],
+			tools: [bash],
 		});
 		await holdAt(153);
 		await step("Claude's wake turn, woken by the shell", {

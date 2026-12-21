@@ -43,12 +43,21 @@ it.each([
 				);
 			expected = db.prepare("SELECT * FROM turn_recaps ORDER BY version").all();
 			// Recreate the deployed suffix without assigning later migrations old IDs.
-			db.exec(`ALTER TABLE sessions DROP COLUMN jev;
-				ALTER TABLE sessions DROP COLUMN diff_base`);
-			if (lineage === "redesign") {
-				db.exec(`ALTER TABLE sessions DROP COLUMN goal_stuck;
-					DELETE FROM effect_sql_migrations WHERE name = 'sessions_goal_stuck'`);
-			}
+			// The deployed store ends at its last sessions column; later migrations
+			// append theirs after it, in the order the daemon store has them.
+			const sessionColumns = db
+				.prepare("SELECT name FROM pragma_table_info('sessions')")
+				.pluck()
+				.all() as string[];
+			const deployedEnd = sessionColumns.indexOf(
+				lineage === "goal" ? "goal_stuck" : "last_user_message_at",
+			);
+			for (const column of sessionColumns.slice(deployedEnd + 1))
+				db.exec(`ALTER TABLE sessions DROP COLUMN ${column}`);
+			if (lineage === "redesign")
+				db.exec(
+					"DELETE FROM effect_sql_migrations WHERE name = 'sessions_goal_stuck'",
+				);
 			const shift = lineage === "redesign" ? 1 : 6;
 			db.exec(`DROP TABLE input_drafts;
 				CREATE TEMP TABLE redesign_migrations AS

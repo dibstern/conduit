@@ -513,6 +513,9 @@ it.each([
 				);
 				const completions = [];
 				const pending: CanonicalEvent[] = [];
+				// Every message starts while its run runs. One created after the run's
+				// terminal is a wake, whose reply moves the boundary.
+				const createdAt = Date.now();
 				for (const [index, total] of [10, 15, 21].entries()) {
 					const messageId = `answer-${index}`;
 					const created = canonicalEvent(
@@ -524,7 +527,7 @@ it.each([
 							role: "assistant",
 							parentID: "input",
 						},
-						metadata,
+						{ ...metadata, createdAt },
 					);
 					if (delivery !== "inline" || index === 0)
 						yield* persist.persistEvent(created);
