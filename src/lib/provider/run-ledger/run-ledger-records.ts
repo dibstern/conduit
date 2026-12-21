@@ -18,6 +18,8 @@ import {
 	Server,
 	Task,
 	TaskKey,
+	TaskRunOutcome,
+	TaskRunReason,
 	Transport,
 } from "./run-ledger-model.js";
 
@@ -321,6 +323,36 @@ const Runner = Schema.Union([
 	}),
 ]);
 
+/**
+ * 8.3 (hyx7k.4): one provider Task Run, keyed by task id and the provider's run id, owned by the
+ * runner that started it. Checking is the off-list alarm: an Open run its runner's Known list
+ * omits ends lost "off list" at `checking.at` unless a list names it again first. `listed` and
+ * `started` say which evidence it has merged: a list's facts win over its start's, in either order.
+ * `pausedMs` is the paused time before `pausedAt`.
+ */
+const TaskRun = Schema.Struct({
+	key: TaskKey,
+	runnerId: Schema.String,
+	taskType: mutable(Schema.String),
+	subagentType: optional(Schema.String),
+	description: mutable(Schema.String),
+	toolCallId: optional(Schema.String),
+	parent: optional(TaskKey),
+	backgrounded: mutable(Schema.Boolean),
+	ambient: mutable(Schema.Boolean),
+	listed: optional(Schema.Literal(true)),
+	started: optional(Schema.Literal(true)),
+	openedAt: Schema.Number,
+	pausedMs: optional(Schema.Number),
+	pausedAt: optional(Schema.Number),
+	checking: optional(At),
+	state: mutable(Schema.Literals(["Open", "Ended"])),
+	outcome: optional(TaskRunOutcome),
+	reason: optional(TaskRunReason),
+	error: optional(Schema.String),
+});
+export type TaskRun = typeof TaskRun.Type;
+
 /** `steer`: a joined steer's own run, not yet started; its end is the steer's, not its Run's (4.8). */
 const MainRun = Schema.Struct({
 	runId: Schema.String,
@@ -396,6 +428,7 @@ export const recordSchemas = {
 	lostWork: LostWork,
 	lostDecided: Member,
 	server: Server,
+	taskRun: TaskRun,
 } as const;
 export type RecordKind = keyof typeof recordSchemas;
 
@@ -418,6 +451,8 @@ export type Book = typeof SessionRecord.Type & {
 	readonly lostDecided: Set<Label>;
 	/** 8.7: by port; only server_gone removes one (8.2). */
 	readonly servers: Map<number, Server>;
+	/** 8.3 (hyx7k.4): every Task Run in open order; none is ever removed. */
+	readonly taskRuns: TaskRun[];
 };
 
 type RecordValue<K extends RecordKind> = (typeof recordSchemas)[K]["Type"];
@@ -437,6 +472,7 @@ const arrays = {
 	wake: "wakes",
 	nativeCommand: "nativeCommands",
 	lostWork: "lostWork",
+	taskRun: "taskRuns",
 } as const satisfies Partial<Record<RecordKind, keyof Book>>;
 const maps = {
 	input: "inputs",

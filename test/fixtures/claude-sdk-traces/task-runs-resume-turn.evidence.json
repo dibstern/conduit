@@ -1,0 +1,199 @@
+[
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "started",
+			"taskType": "local_agent",
+			"subagentType": "general-purpose",
+			"description": "audit the parser",
+			"backgrounded": false,
+			"ambient": false,
+			"toolCallId": "toolu_01AgentLaunchAuditParser"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "b4kq8shell",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "started",
+			"taskType": "local_bash",
+			"description": "Run the parser tests",
+			"backgrounded": true,
+			"ambient": false,
+			"toolCallId": "toolu_01ShellParserTests",
+			"parentTaskId": "a7f3c9e2b4d6a8f01"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "m2watch01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "started",
+			"taskType": "monitor_mcp",
+			"description": "Watch the build log",
+			"backgrounded": true,
+			"ambient": true,
+			"toolCallId": "toolu_01MonitorWatchLog"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "updated",
+			"backgrounded": true
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "updated",
+			"description": "audit the parser and lexer"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "updated",
+			"paused": true
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "updated",
+			"paused": false,
+			"pausedMs": 4200
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "b4kq8shell",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "completed"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "b4kq8shell",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "completed"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "m2watch01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "stopped"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "m2watch01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "stopped"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "completed"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r01"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "completed"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r02"
+		},
+		"event": {
+			"tag": "started",
+			"taskType": "local_agent",
+			"subagentType": "general-purpose",
+			"description": "audit the parser and lexer",
+			"backgrounded": true,
+			"ambient": false,
+			"toolCallId": "toolu_01SendMessageResume"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r02"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "failed",
+			"error": "Agent hit its turn limit"
+		}
+	},
+	{
+		"label": "",
+		"key": {
+			"taskId": "a7f3c9e2b4d6a8f01",
+			"runId": "r02"
+		},
+		"event": {
+			"tag": "ended",
+			"outcome": "failed"
+		}
+	}
+]

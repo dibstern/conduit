@@ -31,6 +31,9 @@ export interface TaskRunView {
 	/** Open but unconfirmed: off its provider's list, or its runner's list is Unknown (8.3). */
 	readonly checking: boolean;
 	readonly paused: boolean;
+	/** The ledger's pause clock: paused time before `pausedAt`, and when the current pause began. */
+	readonly pausedMs?: number | undefined;
+	readonly pausedAt?: number | undefined;
 	readonly backgrounded: boolean;
 	readonly ambient: boolean;
 	readonly outcome?: "completed" | "failed" | "stopped" | "lost" | undefined;
@@ -73,13 +76,14 @@ const sameKey = (a: TaskKey, b: TaskKey) =>
 
 /**
  * 8.2 (CONTRACT.md 2778-2782): a run's class, derived and never stored. A work run whose linked
- * servers are all serving reads serving, so it falls back the moment its server goes.
+ * servers are all serving reads serving, so it falls back the moment its server goes. A paused run
+ * waits like a monitor: listed, never work (F11).
  */
 const classOf = (
 	run: TaskRunView,
 	servers: SessionActivityFacts["servers"],
 ): "work" | "monitoring" | "serving" => {
-	if (run.ambient || run.kind === "monitor") return "monitoring";
+	if (run.ambient || run.paused || run.kind === "monitor") return "monitoring";
 	const own = servers.filter(
 		(server) => server.taskKey && sameKey(server.taskKey, run.key),
 	);
@@ -88,9 +92,11 @@ const classOf = (
 		: "work";
 };
 
-/** The open runs a row lists, and those it shows greyed while checking (8.3). */
+/** The open background runs a row lists, and those it shows greyed while checking (8.3). */
 const openRuns = (facts: SessionActivityFacts) => {
-	const open = facts.runs.filter((run) => run.state !== "ended");
+	const open = facts.runs.filter(
+		(run) => run.state !== "ended" && run.backgrounded,
+	);
 	const stale = open.filter((run) => run.checking);
 	return {
 		live: open.filter((run) => !run.checking),
@@ -99,13 +105,31 @@ const openRuns = (facts: SessionActivityFacts) => {
 	};
 };
 
+/** F11: an open foreground work run, checking or not, keeps the session working. */
+const foregroundWorks = (facts: SessionActivityFacts) =>
+	facts.runs.some(
+		(run) =>
+			run.state !== "ended" &&
+			!run.backgrounded &&
+			classOf(run, facts.servers) === "work",
+	);
+
+/**
+ * A foreground run is never a listed background task, and only its work counts (F11).
+ * `foreground: false` reads the background runs alone, as the row's task chip does.
+ */
 const backgroundOf = (
 	facts: SessionActivityFacts,
+	foreground = true,
 ): SessionBackgroundActivity => {
 	const { live, unknown } = openRuns(facts);
 	const classes = new Set(live.map((run) => classOf(run, facts.servers)));
 	// 8.7 (2996): an awaited server reads as working, a serving one as calm.
-	if (classes.has("work") || facts.servers.some((s) => s.role === "awaited"))
+	if (
+		classes.has("work") ||
+		(foreground && foregroundWorks(facts)) ||
+		facts.servers.some((s) => s.role === "awaited")
+	)
 		return "work";
 	if (unknown) return "unknown";
 	if (classes.has("serving") || facts.servers.length > 0) return "serving";
@@ -185,15 +209,19 @@ const workOf = (
 	{ live, unknown }: ReturnType<typeof openRuns>,
 ): BackgroundWork | undefined => {
 	if (unknown) return undefined;
-	if (backgroundOf(facts) === "work") return "working";
+	if (backgroundOf(facts, false) === "work") return "working";
 	return live.length > 0 ? "monitoring" : undefined;
 };
 
 const wakeRunOf = (facts: SessionActivityFacts): SessionTasks["wakeRun"] => {
 	if (facts.run?.origin !== "wake") return undefined;
-	const woke = facts.run.wakeTask?.taskId;
+	const woke = facts.run.wakeTask;
+	// A wake naming a run is that run's; one naming only a task is its first described run.
 	const task = facts.runs.find(
-		(run) => run.key.taskId === woke && run.description,
+		({ key, description }) =>
+			description &&
+			key.taskId === woke?.taskId &&
+			(woke.runId === undefined || key.runId === woke.runId),
 	)?.description;
 	return task ? { task } : {};
 };

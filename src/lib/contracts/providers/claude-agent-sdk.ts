@@ -769,6 +769,8 @@ export const ClaudeSDKTaskNotificationMessageSchema = Schema.Struct({
 	...ClaudeSystemFields,
 	subtype: Schema.Literal("task_notification"),
 	task_id: Schema.String,
+	/** One run of the task (8.3): equal on every frame of that run; a resumed task gets a new one. */
+	run_id: Schema.optional(Schema.String),
 	tool_use_id: Schema.optional(Schema.String),
 	status: Schema.Literals(["completed", "failed", "stopped"]),
 	output_file: Schema.String,
@@ -809,8 +811,12 @@ export const ClaudeSDKTaskStartedMessageSchema = Schema.Struct({
 	...ClaudeSystemFields,
 	subtype: Schema.Literal("task_started"),
 	task_id: Schema.String,
+	run_id: Schema.optional(Schema.String),
 	tool_use_id: Schema.optional(Schema.String),
 	description: Schema.String,
+	subagent_type: Schema.optional(Schema.String),
+	parent_task_id: Schema.optional(Schema.String),
+	ambient: Schema.optional(Schema.Boolean),
 	task_type: Schema.optional(Schema.String),
 	workflow_name: Schema.optional(Schema.String),
 	prompt: Schema.optional(Schema.String),
@@ -822,6 +828,7 @@ export const ClaudeSDKTaskUpdatedMessageSchema = Schema.Struct({
 	...ClaudeSystemFields,
 	subtype: Schema.Literal("task_updated"),
 	task_id: Schema.String,
+	run_id: Schema.optional(Schema.String),
 	patch: Schema.Struct({
 		status: Schema.optional(
 			Schema.Literals([

@@ -285,7 +285,7 @@
 			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
 		},
 		"src/lib/domain/daemon/Services/session-activity.ts": {
-			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 67
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 65
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
 			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
@@ -1702,7 +1702,7 @@
 			"lib.provider.runner.runner-authority.makeRunnerAuthority": 88
 		},
 		"src/lib/provider/runner/runner-connection.ts": {
-			"lib.provider.runner.runner-connection.connectRunner": 104
+			"lib.provider.runner.runner-connection.connectRunner": 98
 		},
 		"src/lib/provider/runner/runner-dispatch.ts": {
 			"lib.provider.runner.runner-dispatch.makeRunnerDispatch": 335

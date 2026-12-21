@@ -90,6 +90,7 @@ import type { ClaudeCapabilitiesService } from "./claude-capabilities-service.js
 import {
 	type BackgroundTaskTransition,
 	ClaudeEventTranslator,
+	claudeTaskRunEvidence,
 	isInterruptedResult,
 } from "./claude-event-translator.js";
 import { makeClaudeForkQuery } from "./claude-fork-query.js";
@@ -1135,8 +1136,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			if (ctx)
 				yield* this.publishTasksEffect(
 					ctx,
-					tasks.map(({ id, type, ambient, ...display }) => ({
-						key: { taskId: id },
+					tasks.map(({ id, runId, type, ambient, ...display }) => ({
+						key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
 						taskType: type,
 						ambient: ambient === true,
 						...display,
@@ -2570,6 +2571,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					);
 					break;
 				}
+				yield* this.reportTaskRunEffect(ctx, decodedMessage);
 				yield* decideClaudeMessageOwnershipEffect(
 					ctx,
 					{
@@ -2664,7 +2666,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					// 2.1 row 215: a wake starts where turnInFlight sets with no send's run.
 					if (!ctx.turnInFlight && !ctx.currentRunId && !ctx.wakeTurn) {
 						ctx.wakeTurn = true;
-						yield* this.pushWakeEvidenceEffect(ctx, "evidence.turn_started", {
+						yield* this.pushEvidenceEffect(ctx, "evidence.turn_started", {
 							label: "",
 							...(message.type === "system"
 								? { wakeTask: { taskId: message.task_id } }
@@ -2864,7 +2866,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							: translator.translate(
 									translationContext,
 									translatedMessage,
-									decision.receivedAt,
 									terminalRunIds,
 								);
 					if (parentChildLink) {
@@ -3356,8 +3357,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			: Effect.void;
 	}
 
-	private pushWakeEvidenceEffect<
-		K extends "evidence.turn_started" | "evidence.turn_ended",
+	private pushEvidenceEffect<
+		K extends
+			| "evidence.turn_started"
+			| "evidence.turn_ended"
+			| "evidence.task_event",
 	>(
 		ctx: ClaudeSessionContext,
 		type: K,
@@ -3370,6 +3374,17 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			: Effect.void;
 	}
 
+	/** 8.3: a task frame is its Task Run's evidence, so it skips the ownership hold. */
+	private reportTaskRunEffect(
+		ctx: ClaudeSessionContext,
+		message: SDKMessage,
+	): Effect.Effect<void> {
+		const taskRun = claudeTaskRunEvidence(message);
+		return taskRun
+			? this.pushEvidenceEffect(ctx, "evidence.task_event", taskRun)
+			: Effect.void;
+	}
+
 	/** 2.1 row 215: a wake's turn_ended, at the first clear of the turnInFlight its turn_started set. */
 	private endWakeEffect(
 		ctx: ClaudeSessionContext,
@@ -3377,7 +3392,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	): Effect.Effect<void> {
 		if (!ctx.wakeTurn || ctx.turnInFlight) return Effect.void;
 		ctx.wakeTurn = false;
-		return this.pushWakeEvidenceEffect(ctx, "evidence.turn_ended", {
+		return this.pushEvidenceEffect(ctx, "evidence.turn_ended", {
 			label: "",
 			...(result ? { result } : {}),
 		});

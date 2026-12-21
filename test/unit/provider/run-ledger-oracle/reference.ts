@@ -254,6 +254,35 @@ interface Runner {
 	tasks: TaskState;
 }
 
+/**
+ * conduit-test-hyx7k.4 (8.3): one run of a background task. Its own evidence opens and ends it; a
+ * Known list that omits it starts its 60 s check. Entries with a run id live here, never in the
+ * runner's snapshot set.
+ */
+interface TaskRunRec {
+	readonly key: TaskKey;
+	readonly runnerId: string;
+	taskType: string;
+	subagentType?: string | undefined;
+	description: string;
+	toolCallId?: string | undefined;
+	parent?: TaskKey | undefined;
+	backgrounded: boolean;
+	ambient: boolean;
+	/** Which evidence it has merged: a list's facts win over its start's, in either order (B). */
+	listed?: true;
+	started?: true;
+	readonly openedAt: number;
+	/** The pause clock: paused time before `pausedAt`, the pause in progress. */
+	pausedMs?: number | undefined;
+	pausedAt?: number | undefined;
+	checking?: { readonly at: number; readonly opened: number } | undefined;
+	state: "Open" | "Ended";
+	outcome?: "completed" | "failed" | "stopped" | "lost" | undefined;
+	reason?: "off list" | "process ended" | undefined;
+	error?: string | undefined;
+}
+
 type StopItem =
 	| { readonly tag: "tx"; readonly send: number; readonly tx: number }
 	| { readonly tag: "wake"; readonly wake: number };
@@ -303,6 +332,7 @@ interface World {
 		| { readonly runId?: string | undefined; entry?: number | undefined }
 		| undefined;
 	lastNotified?: TaskKey | undefined;
+	readonly taskRuns: TaskRunRec[];
 }
 
 interface Step {
@@ -475,20 +505,170 @@ function mayStillAct(world: World, send: Send, tx: Tx): boolean {
 const sameKey = (a: TaskKey, b: TaskKey) =>
 	a.taskId === b.taskId && a.runId === b.runId;
 
+/** 8.2 (CONTRACT.md 2778-2781): kind from task_type; serving needs 8.7's servers (GAP, 32.33). */
+const asTask = (task: {
+	readonly key: TaskKey;
+	readonly taskType: string;
+	readonly subagentType?: string;
+	readonly description: string;
+	readonly ambient: boolean;
+}): Task => ({
+	...task,
+	kind:
+		(
+			{
+				local_bash: "shell",
+				local_agent: "subagent",
+				local_workflow: "workflow",
+			} as Record<string, string>
+		)[task.taskType] ?? task.taskType,
+	class: task.ambient || task.taskType === "monitor" ? "monitoring" : "work",
+});
+
+// hyx7k.4 (8.3): Task Runs. Run ids sort, as plain strings, in the order a task's runs opened.
+const OFF_LIST_MS = 60_000;
+const runOf = (world: World, key: TaskKey) =>
+	world.taskRuns.find((run) => sameKey(run.key, key));
+/** The task's highest run id the ledger holds, or "" when it holds none. */
+const topRunId = (world: World, taskId: string) =>
+	world.taskRuns
+		.filter((run) => run.key.taskId === taskId)
+		.map((run) => run.key.runId ?? "")
+		.reduce((top, runId) => (runId > top ? runId : top), "");
+const newestRun = (world: World, taskId: string) => {
+	const top = topRunId(world, taskId);
+	return world.taskRuns.find(
+		(run) => run.key.taskId === taskId && (run.key.runId ?? "") === top,
+	);
+};
+/** The runner's open background runs, shown as its tasks. */
+const runTasks = (world: World, runnerId: string | null): Task[] =>
+	world.taskRuns
+		.filter(
+			(run) =>
+				run.runnerId === runnerId && run.state === "Open" && run.backgrounded,
+		)
+		.map((run) =>
+			asTask({
+				key: run.key,
+				taskType: run.taskType,
+				...(run.subagentType === undefined
+					? {}
+					: { subagentType: run.subagentType }),
+				description: run.description,
+				ambient: run.ambient,
+			}),
+		);
+/** F9: only a live runner's list Known at its latest label lets its runs' alarms run. */
+function knownList(world: World, runnerId: string): boolean {
+	const runner = world.runners.get(runnerId);
+	return (
+		runner !== undefined &&
+		!runner.retired &&
+		runner.tasks.tag === "Known" &&
+		runner.tasks.label === runner.latest
+	);
+}
+function endLost(
+	run: TaskRunRec,
+	reason: "off list" | "process ended",
+	now: number,
+) {
+	stopPause(run, now);
+	run.state = "Ended";
+	run.outcome = "lost";
+	run.reason = reason;
+	run.checking = undefined;
+}
+/** A pause in progress joins the paused time before it. */
+function stopPause(run: TaskRunRec, now: number) {
+	if (run.pausedAt !== undefined)
+		run.pausedMs = (run.pausedMs ?? 0) + (now - run.pausedAt);
+	run.pausedAt = undefined;
+}
+/**
+ * A: the run a frame or list entry names, and whether it is late. A run id names its run, late
+ * below its task's highest held run id. A bare list entry names its runner's newest open run of
+ * the task; a bare frame names its runner's newest run of it, only while that run is open.
+ */
+function targetOf(
+	world: World,
+	runnerId: string,
+	key: TaskKey,
+	listed: boolean,
+): { run: TaskRunRec | undefined; late: boolean } {
+	if (key.runId !== undefined)
+		return {
+			run: runOf(world, key),
+			late: topRunId(world, key.taskId) > key.runId,
+		};
+	let run: TaskRunRec | undefined;
+	for (const candidate of world.taskRuns)
+		if (
+			candidate.runnerId === runnerId &&
+			candidate.key.taskId === key.taskId &&
+			(!listed || candidate.state === "Open") &&
+			(run === undefined || (candidate.key.runId ?? "") > (run.key.runId ?? ""))
+		)
+			run = candidate;
+	return { run: run?.state === "Open" ? run : undefined, late: false };
+}
+/** B: a start fills what a list cannot know; its own facts count only on a run no list named. */
+function startFacts(
+	world: World,
+	run: TaskRunRec,
+	event: Extract<
+		Extract<Evidence, { kind: "task_event" }>["event"],
+		{ tag: "started" }
+	>,
+) {
+	run.started = true;
+	run.backgrounded = run.backgrounded || event.backgrounded;
+	run.toolCallId ??= event.toolCallId;
+	run.subagentType ??= event.subagentType;
+	run.parent ??=
+		event.parentTaskId === undefined
+			? undefined
+			: newestRun(world, event.parentTaskId)?.key;
+	if (run.listed) return;
+	run.taskType = event.taskType;
+	run.description = event.description;
+	run.ambient = event.ambient;
+}
+/** B: a list's facts are the run's, the latest list's winning. */
+function listFacts(
+	run: TaskRunRec,
+	entry: {
+		readonly taskType: string;
+		readonly subagentType?: string;
+		readonly description: string;
+		readonly ambient: boolean;
+	},
+) {
+	run.taskType = entry.taskType;
+	run.description = entry.description;
+	run.ambient = entry.ambient;
+	if (entry.subagentType !== undefined) run.subagentType = entry.subagentType;
+	run.backgrounded = true;
+	run.listed = true;
+}
+
 function taskView(world: World): TasksView {
 	const runner =
 		world.current === null ? undefined : world.runners.get(world.current);
 	if (runner === undefined || !reportsTasks(world.provider))
 		return { tag: "none" };
+	const runs = runTasks(world, world.current);
 	if (runner.tasks.tag === "Unknown" || runner.tasks.label !== runner.latest) {
-		const stale = lastKnown(runner.tasks);
+		const stale = [...lastKnown(runner.tasks), ...runs];
 		return stale.length > 0
 			? { tag: "unknown", label: runner.latest, stale }
 			: { tag: "unknown", label: runner.latest };
 	}
-	return runner.tasks.tasks.length === 0
+	const tasks = [...runner.tasks.tasks, ...runs];
+	return tasks.length === 0
 		? { tag: "none" }
-		: { tag: "live", label: runner.latest, tasks: runner.tasks.tasks };
+		: { tag: "live", label: runner.latest, tasks };
 }
 
 function labelWorkOutstanding(world: World): boolean {
@@ -1184,8 +1364,12 @@ function decideLostWork(world: World, label: Label): void {
 			world.lostWork.push({ label, tag: "unknown" });
 		return;
 	}
-	if (tasks.tasks.length > 0)
-		world.lostWork.push({ label, tag: "known", tasks: tasks.tasks });
+	const known = [
+		...tasks.tasks,
+		...runTasks(world, splitLabel(label).runnerId),
+	];
+	if (known.length > 0)
+		world.lostWork.push({ label, tag: "known", tasks: known });
 }
 
 /** A label newer than its runner's latest raises it (8.4 snapshotEntry, L5). */
@@ -1339,11 +1523,210 @@ function openRetireGate(world: World) {
 		world.confirm ??= { step: "retire", runId: run.runId };
 }
 
+/** 8.4 (hyx7k.4): a run joining, leaving or renaming a runner's list is a new snapshot. */
+function relist(world: World) {
+	world.snapshotEntry++;
+	openRetireGate(world);
+}
+
 function activeRun(world: World) {
 	return (
 		activeInputRun(world) ??
 		world.runs.find((run) => run.phase !== "Ended" && run.origin === "wake")
 	);
+}
+
+/**
+ * hyx7k.4 (8.3): a Known list's runs, each entry resolved as a frame is. Run ids go first, in open
+ * order, so the bare ids after them can name runs this list opened. A held run takes the list's
+ * facts and, named in time, stops checking; a new run id not late opens a run; a bare id naming no
+ * open run stays in the snapshot set. An open background run the list neither covers nor names
+ * late starts a 60 s check, restarted on the first list after an Unknown (N10).
+ */
+function listedRuns(
+	world: World,
+	step: Step,
+	runnerId: string,
+	listed: Extract<Evidence, { kind: "tasks_snapshot" }>["tasks"],
+	fresh: boolean,
+): { moved: boolean; plain: typeof listed } {
+	let moved = false;
+	const covered = new Set<TaskRunRec>();
+	const staleTasks = new Set<string>();
+	const plain: (typeof listed)[number][] = [];
+	const order = (entry: (typeof listed)[number]) => entry.key.runId ?? "\uffff";
+	const entries = [...listed].sort((a, b) =>
+		order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0,
+	);
+	for (const entry of entries) {
+		const { run, late } = targetOf(world, runnerId, entry.key, true);
+		if (late) staleTasks.add(entry.key.taskId);
+		let target = run;
+		if (target === undefined && entry.key.runId !== undefined && !late) {
+			target = {
+				key: entry.key,
+				runnerId,
+				taskType: "",
+				description: "",
+				backgrounded: true,
+				ambient: false,
+				openedAt: step.now,
+				state: "Open",
+			};
+			world.taskRuns.push(target);
+			moved = true;
+		}
+		if (target === undefined) {
+			if (entry.key.runId === undefined) plain.push(entry);
+			continue;
+		}
+		// A bare id naming a run its list already named adds nothing to it.
+		if (covered.has(target)) continue;
+		covered.add(target);
+		const before = JSON.stringify(target);
+		listFacts(target, entry);
+		if (target.state === "Open" && !late) target.checking = undefined;
+		if (JSON.stringify(target) !== before) moved = true;
+	}
+	const at = step.now + OFF_LIST_MS;
+	for (const run of world.taskRuns) {
+		if (
+			run.runnerId !== runnerId ||
+			run.state !== "Open" ||
+			!run.backgrounded ||
+			covered.has(run) ||
+			staleTasks.has(run.key.taskId)
+		)
+			continue;
+		if (run.checking !== undefined && !fresh) continue;
+		if (run.checking?.at === at && run.checking.opened === world.step) continue;
+		run.checking = { at, opened: world.step };
+		moved = true;
+	}
+	return { moved, plain };
+}
+
+/** 8.4: a run joining, leaving or renaming its runner's list is a new snapshot. */
+function runEvidence(
+	world: World,
+	step: Step,
+	label: Label,
+	place: "older" | "current",
+	observation: Extract<Evidence, { kind: "task_event" }>,
+): Outcome {
+	const runnerId = splitLabel(label).runnerId;
+	const shown = JSON.stringify(runTasks(world, runnerId));
+	const outcome = applyRunEvidence(world, step, runnerId, place, observation);
+	if (JSON.stringify(runTasks(world, runnerId)) !== shown) relist(world);
+	return outcome;
+}
+
+/**
+ * hyx7k.4 (8.3): a run's own frame, resolved as a list entry is. A start merges into a held run
+ * from any label, and opens one only from a live label, with a run id, never late; an update
+ * changes only an open run; an end is a fact from any label: a real outcome is final, lost yields
+ * to one, and a run never seen is recorded ended so order cannot change the outcome (F12). Only an
+ * end that applies names the latest ended task (C).
+ */
+function applyRunEvidence(
+	world: World,
+	step: Step,
+	runnerId: string,
+	place: "older" | "current",
+	observation: Extract<Evidence, { kind: "task_event" }>,
+): Outcome {
+	const { key, event } = observation;
+	const { run: target, late } = targetOf(world, runnerId, key, false);
+	if (event.tag === "started") {
+		if (target !== undefined) {
+			if (target.started) return noop("the start is already merged (F4)");
+			startFacts(world, target, event);
+			return changed;
+		}
+		if (key.runId === undefined || place === "older" || late)
+			return noop("a start opens no run here (8.3)");
+		const run: TaskRunRec = {
+			key,
+			runnerId,
+			taskType: "",
+			description: "",
+			backgrounded: false,
+			ambient: false,
+			openedAt: step.now,
+			state: "Open",
+		};
+		world.taskRuns.push(run);
+		startFacts(world, run, event);
+		// A: the runner's bare list entry for this task is this run's now, and its facts win.
+		const runner = world.runners.get(runnerId);
+		if (runner !== undefined && !runner.retired) {
+			const tasks = lastKnown(runner.tasks);
+			const bare = tasks.find((task) => task.key.taskId === key.taskId);
+			if (bare !== undefined) {
+				const rest = tasks.filter((task) => task !== bare);
+				runner.tasks =
+					runner.tasks.tag === "Known"
+						? { tag: "Known", label: runner.tasks.label, tasks: rest }
+						: rest.length > 0
+							? { tag: "Unknown", label: runner.tasks.label, stale: rest }
+							: { tag: "Unknown", label: runner.tasks.label };
+				listFacts(run, bare);
+			}
+		}
+		return changed;
+	}
+	if (event.tag === "updated") {
+		if (target === undefined || target.state !== "Open" || place === "older")
+			return noop("an update changes only an open run (8.3)");
+		const before = JSON.stringify(target);
+		if (event.description !== undefined) target.description = event.description;
+		if (event.backgrounded === true) target.backgrounded = true;
+		// The pause clock: the provider's total is authoritative; without one the ledger times it.
+		if (event.pausedMs !== undefined) target.pausedMs = event.pausedMs;
+		if (event.paused === true && target.pausedAt === undefined)
+			target.pausedAt = step.now;
+		if (event.paused === false) {
+			if (event.pausedMs === undefined) stopPause(target, step.now);
+			target.pausedAt = undefined;
+		}
+		return JSON.stringify(target) === before
+			? noop("run unchanged (F4)")
+			: changed;
+	}
+	if (target === undefined) {
+		if (key.runId === undefined) return noop("no open run (8.3)");
+		world.taskRuns.push({
+			key,
+			runnerId,
+			taskType: "",
+			description: "",
+			backgrounded: false,
+			ambient: false,
+			openedAt: step.now,
+			state: "Ended",
+			outcome: event.outcome,
+			...(event.error === undefined ? {} : { error: event.error }),
+			...(event.description === undefined
+				? {}
+				: { description: event.description }),
+			...(event.pausedMs === undefined ? {} : { pausedMs: event.pausedMs }),
+		});
+	} else if (target.state === "Ended" && target.outcome !== "lost")
+		return noop("a real outcome is final (F3)");
+	else {
+		stopPause(target, step.now);
+		// The provider's paused total wins over the measured one (8.3).
+		if (event.pausedMs !== undefined) target.pausedMs = event.pausedMs;
+		if (event.description !== undefined) target.description = event.description;
+		target.state = "Ended";
+		target.outcome = event.outcome;
+		target.error = event.error;
+		target.reason = undefined;
+		target.checking = undefined;
+	}
+	// 8.3: the latest ended task is a wake Run's wakeTask when its turn_started names none.
+	world.lastNotified = key;
+	return changed;
 }
 
 /** Unsolicited observations (3.4, 8.3): named by (label, event id). */
@@ -1389,30 +1772,24 @@ function unsolicited(
 			// conduit-test-819ve.4: tasks leave only between two Known lists of one label; an Unknown
 			// (a raise sets one) makes the next Known a fresh baseline.
 			const prior = runner.tasks;
-			const tasks = observation.tasks.map((task) => ({
-				...task,
-				// 8.2 (CONTRACT.md 2778-2781): kind from task_type; serving needs 8.7's servers (GAP, 32.33).
-				kind:
-					(
-						{
-							local_bash: "shell",
-							local_agent: "subagent",
-							local_workflow: "workflow",
-						} as Record<string, string>
-					)[task.taskType] ?? task.taskType,
-				class:
-					task.ambient || task.taskType === "monitor"
-						? ("monitoring" as const)
-						: ("work" as const),
-			}));
+			const sameList = prior.tag === "Known" && prior.label === label;
+			// hyx7k.4: entries naming a Task Run are its; the rest stay the runner's snapshot set.
+			const { moved, plain } = listedRuns(
+				world,
+				step,
+				splitLabel(label).runnerId,
+				observation.tasks,
+				!sameList,
+			);
+			const tasks = plain.map(asTask);
 			// conduit-test-hyx7k.2 (F5): the list its label already holds writes nothing (D45).
 			if (
-				prior.tag === "Known" &&
-				prior.label === label &&
+				!moved &&
+				sameList &&
 				JSON.stringify(prior.tasks) === JSON.stringify(tasks)
 			)
 				return noop("task list unchanged (F5)");
-			if (prior.tag === "Known" && prior.label === label)
+			if (sameList)
 				for (const { key } of prior.tasks)
 					if (
 						!observation.tasks.some((task) => task.key.taskId === key.taskId) &&
@@ -1425,9 +1802,7 @@ function unsolicited(
 			return changed;
 		}
 		case "task_event":
-			if (observation.event === "notification")
-				world.lastNotified = observation.key;
-			return changed;
+			return runEvidence(world, step, label, place, observation);
 		case "turn_started": {
 			if (place === "older")
 				return noop("older label gives no wake Run (L1.4)");
@@ -2751,6 +3126,30 @@ function deadlines(world: World, step: Step): Due[] {
 					command.state = "Unconfirmed";
 				},
 			});
+	// hyx7k.4 (8.3): an off-list check waits while its run is paused or its list Unknown (F9, N5).
+	for (const run of world.taskRuns) {
+		const checking = run.checking;
+		if (
+			run.state !== "Open" ||
+			checking === undefined ||
+			run.pausedAt !== undefined ||
+			!knownList(world, run.runnerId)
+		)
+			continue;
+		due.push({
+			...checking,
+			fire: () => {
+				endLost(run, "off list", step.now);
+				relist(world);
+				const { taskId } = run.key;
+				const stillOpen = world.taskRuns.some(
+					(other) => other.key.taskId === taskId && other.state === "Open",
+				);
+				if (!stillOpen && !step.delisted.includes(taskId))
+					step.delisted.push(taskId);
+			},
+		});
+	}
 	return due.sort((a, b) => a.at - b.at || a.opened - b.opened);
 }
 
@@ -2882,12 +3281,16 @@ const isRetired = (world: World, runnerId: string) =>
 	world.retiredUnstarted.has(runnerId);
 
 /** L1: a runner retires at its process_lost or, for totality, another runner's process_started. */
-function retire(world: World, runnerId: string): void {
+function retire(world: World, runnerId: string, now: number): void {
 	const runner = world.runners.get(runnerId);
 	if (runner !== undefined) {
 		runner.retired = true;
 		decideLostWork(world, runner.latest);
 	} else world.retiredUnstarted.add(runnerId);
+	// hyx7k.4 (8.3): the process's open runs end lost; a real outcome may still replace that.
+	for (const run of world.taskRuns)
+		if (run.runnerId === runnerId && run.state === "Open")
+			endLost(run, "process ended", now);
 	if (world.current === runnerId) world.current = null;
 	const onRunner = (label: Label | null) =>
 		label !== null && splitLabel(label).runnerId === runnerId;
@@ -3000,13 +3403,28 @@ function settle(
 			const { runnerId, querySeq } = splitLabel(settlement.label);
 			const prior = world.runners.get(runnerId);
 			// L1: retired is final, and a live runner's start at or below its latest querySeq is an older label.
-			if (
-				isRetired(world, runnerId) ||
-				(prior !== undefined &&
-					world.current === runnerId &&
-					querySeq <= splitLabel(prior.latest).querySeq)
-			)
+			if (isRetired(world, runnerId))
 				return noop("an older label's process_started changes nothing (L1)");
+			if (
+				prior !== undefined &&
+				world.current === runnerId &&
+				querySeq <= splitLabel(prior.latest).querySeq
+			) {
+				// D (F9): a reattach at the latest label (a daemon restart) makes its Known list
+				// Unknown again, so no off-list alarm runs before the catch-up list.
+				if (
+					!settlement.reattached ||
+					settlement.label !== prior.latest ||
+					!reportsTasks(world.provider) ||
+					prior.tasks.tag !== "Known" ||
+					prior.tasks.label !== prior.latest
+				)
+					return noop("an older label's process_started changes nothing (L1)");
+				prior.tasks = unknownTasks(settlement.label, prior.tasks);
+				world.snapshotEntry++;
+				openRetireGate(world);
+				return changed;
+			}
 			// L5, D44: the runner's previous label becomes older, so its scope ends.
 			if (prior !== undefined && prior.latest !== settlement.label)
 				decideLostWork(world, prior.latest);
@@ -3020,7 +3438,7 @@ function settle(
 				]),
 			]))
 				if (other !== null && other !== runnerId && !isRetired(world, other))
-					retire(world, other);
+					retire(world, other, step.now);
 			world.runners.set(runnerId, {
 				latest: settlement.label,
 				retired: false,
@@ -3054,7 +3472,7 @@ function settle(
 			if (world.retirements.has(key))
 				return noop("process_lost already folded (6.5)");
 			world.retirements.add(key);
-			retire(world, settlement.runnerId);
+			retire(world, settlement.runnerId, step.now);
 			return changed;
 		}
 		case "session_ended": {
@@ -3160,6 +3578,7 @@ function emptyWorld(
 		lostWork: [],
 		lostDecided: new Set(),
 		snapshotEntry: 0,
+		taskRuns: [],
 	};
 }
 
@@ -3496,6 +3915,44 @@ export function viewLedger(state: ReferenceState): LedgerView {
 		...(run === undefined ? {} : { active: activeView(world, run) }),
 		live,
 		tasks,
+		...(world.taskRuns.length === 0
+			? {}
+			: {
+					taskRuns: world.taskRuns.map((item) => {
+						const open = item.state === "Open";
+						return {
+							key: item.key,
+							...(item.parent === undefined ? {} : { parent: item.parent }),
+							...(item.toolCallId === undefined
+								? {}
+								: { toolCallId: item.toolCallId }),
+							taskType: item.taskType,
+							kind: asTask({
+								key: item.key,
+								taskType: item.taskType,
+								description: item.description,
+								ambient: item.ambient,
+							}).kind,
+							description: item.description,
+							state: open ? ("open" as const) : ("ended" as const),
+							// An open run is checking while off its list or while that list is Unknown.
+							checking:
+								open &&
+								(item.checking !== undefined ||
+									!knownList(world, item.runnerId)),
+							paused: item.pausedAt !== undefined,
+							pausedMs: item.pausedMs ?? 0,
+							...(item.pausedAt === undefined
+								? {}
+								: { pausedAt: item.pausedAt }),
+							backgrounded: item.backgrounded,
+							ambient: item.ambient,
+							...(item.outcome === undefined ? {} : { outcome: item.outcome }),
+							...(item.reason === undefined ? {} : { reason: item.reason }),
+							openedAt: item.openedAt,
+						};
+					}),
+				}),
 		anythingMayAct:
 			world.runs.some((item) => item.phase !== "Ended") ||
 			live.length > 0 ||

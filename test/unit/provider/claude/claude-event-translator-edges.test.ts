@@ -9,7 +9,6 @@ import { createTestLogger } from "../../../../src/lib/logger.js";
 import {
 	ClaudeEventTranslator,
 	claudeTaskNotificationMetadata,
-	claudeTaskUpdatedMetadata,
 } from "../../../../src/lib/provider/claude/claude-event-translator.js";
 import type {
 	ClaudeSessionContext,
@@ -57,18 +56,9 @@ function setup(overrides: Partial<ClaudeSessionContext> = {}) {
 		inFlightTools: new Map(),
 		...overrides,
 	});
-	const send = (
-		message: unknown,
-		receivedAt?: number,
-		terminalRunIds?: readonly string[],
-	) =>
+	const send = (message: unknown, terminalRunIds?: readonly string[]) =>
 		Effect.runPromise(
-			translator.translate(
-				ctx,
-				message as SDKMessage,
-				receivedAt,
-				terminalRunIds,
-			),
+			translator.translate(ctx, message as SDKMessage, terminalRunIds),
 		);
 	const stream = (event: Record<string, unknown>) =>
 		send({ type: "stream_event", event, session_id: "sdk-sess" });
@@ -460,16 +450,12 @@ describe("ClaudeEventTranslator edges", () => {
 
 	it("ends every other run a terminal result names, once each", async () => {
 		const { send, events } = setup({ currentRunId: "run-live" });
-		await send(makeErrorResult({ errors: ["boom"] }), undefined, [
+		await send(makeErrorResult({ errors: ["boom"] }), [
 			"run-a",
 			"run-live",
 			"run-a",
 		]);
-		await send(
-			makeErrorResult({ errors: ["Request interrupted"] }),
-			undefined,
-			["run-b"],
-		);
+		await send(makeErrorResult({ errors: ["Request interrupted"] }), ["run-b"]);
 		const turnEvents = events.filter((event) => event.type.startsWith("turn."));
 		expect(
 			turnEvents.map(({ type, runId, data, providerRefs }) => ({
@@ -835,7 +821,6 @@ describe("ClaudeEventTranslator edges", () => {
 
 describe("Claude task metadata", () => {
 	type Notification = SDKSystemLike & { subtype: "task_notification" };
-	type Update = SDKSystemLike & { subtype: "task_updated" };
 
 	it("reports a notification without usage, and zeroes usage it lacks", () => {
 		const notification = (fields: Record<string, unknown>) =>
@@ -867,64 +852,5 @@ describe("Claude task metadata", () => {
 			taskTotalTokens: 0,
 			taskToolUses: 0,
 		});
-	});
-
-	it.each([
-		[
-			"a backgrounded task with no clock yet",
-			{ is_backgrounded: true },
-			undefined,
-			{ pausedAt: null, pausedMs: 0 },
-		],
-		[
-			"a second pause, which keeps the first start",
-			{ status: "paused" },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: 100, pausedMs: 5 },
-		],
-		[
-			"a kill ending a pause at its end time",
-			{ status: "killed", end_time: 400 },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: null, pausedMs: 305, endTime: 400 },
-		],
-		[
-			"an end time before the pause began",
-			{ status: "failed", end_time: 50 },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: null, pausedMs: 5, endTime: 50 },
-		],
-		[
-			"a resume with the SDK's total",
-			{ status: "running", total_paused_ms: 42 },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: null, pausedMs: 42 },
-		],
-		[
-			"a resume whose SDK total is not a number, passed through as is",
-			{ status: "running", total_paused_ms: "42" },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: null, pausedMs: "42" },
-		],
-		[
-			"a status that neither pauses nor resumes",
-			{ status: "pending" },
-			{ pausedAt: 100, pausedMs: 5 },
-			{ pausedAt: 100, pausedMs: 5 },
-		],
-	])("clocks %s", (_, patch, task, expected) => {
-		const tasks = taskTable(task ? [["t", { toolUseId: "t", ...task }]] : []);
-		expect(
-			claudeTaskUpdatedMetadata(
-				{
-					type: "system",
-					subtype: "task_updated",
-					task_id: "t",
-					patch,
-				} as unknown as Update,
-				1_000,
-				tasks,
-			),
-		).toEqual({ providerTaskId: "t", ...expected });
 	});
 });

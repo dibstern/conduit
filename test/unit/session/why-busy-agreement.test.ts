@@ -13,6 +13,7 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
 	makeSessionActivity,
@@ -21,6 +22,7 @@ import {
 import { makeSessionRows } from "../../../src/lib/domain/daemon/Services/session-rows.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { whyBusy } from "../../../src/lib/session/why-busy.js";
 import type {
@@ -66,6 +68,13 @@ const transcript: HistoryMessage[] = [
 		],
 	},
 ];
+
+const storeWithActivity = () =>
+	Layer.mergeAll(
+		makePersistenceEffectLayer(":memory:", "project"),
+		Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
+		Layer.effect(SessionActivityTag, makeSessionActivity),
+	);
 
 describe("Why busy agrees with the busy indicator", () => {
 	it.effect("for every Session Activity reason, on and off", () =>
@@ -309,14 +318,210 @@ describe("Why busy agrees with the busy indicator", () => {
 			none();
 			yield* expectView("done, unread", null);
 			expect(seen.at(-1)).toMatchObject({ attention: "done-unread" });
-		}).pipe(
-			Effect.provide(
-				Layer.mergeAll(
-					makePersistenceEffectLayer(":memory:", "project"),
-					Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-					Layer.effect(SessionActivityTag, makeSessionActivity),
+		}).pipe(Effect.provide(storeWithActivity())),
+	);
+
+	// ses_7b244 (hyx7k.4): a subagent that finished once and was resumed by SendMessage is a new Task
+	// Run of the same task. The header counted the provider's list; the turn panel trusted the first
+	// run's outcome. Both now read Task Runs, so the resumed run counts once, and so does every run
+	// the list also names. How it could fail: the resumed run is hidden by its task's ended first run;
+	// a run counts twice, once from Task Runs and once from the list; a paused run reads as work.
+	it.effect("counts a resumed Task Run in the header and why-busy", () =>
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			const commit = yield* makeCommitAndSignal;
+			const { background } = yield* SessionActivityTag;
+			const rows = yield* makeSessionRows({
+				slug: "project",
+				folders: ["/tmp"],
+			});
+			ledgerTasksWakes.set(
+				sql,
+				new Set([
+					(sessionId, tasks, snapshot, ledger) =>
+						void background.publish(sessionId, tasks, snapshot, ledger),
+				]),
+			);
+			const claude = (createdAt: number) => ({
+				createdAt,
+				metadata: {},
+				provider: "claude",
+			});
+			const task = (
+				createdAt: number,
+				taskId: string,
+				runId: string,
+				event: EventPayloadMap["evidence.task_event"]["event"],
+			) =>
+				canonicalEvent(
+					"evidence.task_event",
+					"root",
+					{ label: "rn:1", key: { taskId, runId }, event },
+					claude(createdAt),
+				);
+			const agent = (description: string, toolCallId: string) =>
+				({
+					tag: "started",
+					taskType: "local_agent",
+					subagentType: "general-purpose",
+					description,
+					backgrounded: true,
+					ambient: false,
+					toolCallId,
+				}) as const;
+			const agents = ["audit", "lexer", "parser", "docs"];
+			yield* commit([
+				canonicalEvent(
+					"session.created",
+					"root",
+					{ sessionId: "root", title: "Root", provider: "claude" },
+					claude(1_000),
 				),
-			),
-		),
+				canonicalEvent(
+					"evidence.process_started",
+					"root",
+					{ runnerId: "rn", label: "rn:1", reattached: false },
+					claude(1_001),
+				),
+				...agents.map((name, index) =>
+					task(2_000 + index, name, "r01", agent(name, `toolu_${name}`)),
+				),
+				task(3_000, "docs", "r01", { tag: "ended", outcome: "completed" }),
+				task(4_000, "docs", "r02", agent("docs", "toolu_SendMessage")),
+				// The list names every run too; it must not count them again.
+				canonicalEvent(
+					"evidence.tasks_snapshot",
+					"root",
+					{
+						label: "rn:1",
+						tasks: agents.map((name) => ({
+							key: { taskId: name, runId: name === "docs" ? "r02" : "r01" },
+							taskType: "local_agent",
+							description: name,
+							ambient: false,
+						})),
+					},
+					claude(4_001),
+				),
+			]);
+			const header = () =>
+				background.backgroundOf("root")?.tasks.map(({ id }) => id) ?? [];
+			const reasons = () =>
+				Effect.gen(function* () {
+					const row = (yield* rows.list()).find(({ id }) => id === "root");
+					if (!row) throw new Error("Expected the root row");
+					return whyBusy(row, { pending: [], messages: [] })?.reasons;
+				});
+			expect(header()).toEqual(agents);
+			const busy = yield* reasons();
+			expect(busy).toMatchObject([
+				{
+					kind: "background",
+					activity: "work",
+					tasks: agents.map((name) => ({
+						label: expect.stringContaining(name),
+					})),
+				},
+			]);
+			expect(busy?.[0]).toMatchObject({ tasks: { length: 4 } });
+
+			// The other three finish and the resumed run pauses: listed, never work (F11).
+			yield* commit([
+				...agents.slice(0, 3).map((name, index) =>
+					task(5_000 + index, name, "r01", {
+						tag: "ended",
+						outcome: "completed",
+					}),
+				),
+				task(5_100, "docs", "r02", { tag: "updated", paused: true }),
+			]);
+			expect(header()).toEqual(["docs"]);
+			expect(yield* reasons()).toMatchObject([
+				{ kind: "background", activity: "monitoring" },
+			]);
+		}).pipe(Effect.provide(storeWithActivity())),
+	);
+
+	it.effect(
+		"shows a Task Run off its list as checking, as the ledger does (8.3)",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const commit = yield* makeCommitAndSignal;
+				const { background } = yield* SessionActivityTag;
+				ledgerTasksWakes.set(
+					sql,
+					new Set([
+						(sessionId, tasks, snapshot, ledger) =>
+							void background.publish(sessionId, tasks, snapshot, ledger),
+					]),
+				);
+				const claude = (createdAt: number) => ({
+					createdAt,
+					metadata: {},
+					provider: "claude",
+				});
+				const snapshot = (
+					createdAt: number,
+					tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"],
+				) =>
+					canonicalEvent(
+						"evidence.tasks_snapshot",
+						"root",
+						{ label: "rn:1", tasks },
+						claude(createdAt),
+					);
+				const key = { taskId: "audit", runId: "r01" };
+				yield* commit([
+					canonicalEvent(
+						"session.created",
+						"root",
+						{ sessionId: "root", title: "Root", provider: "claude" },
+						claude(1_000),
+					),
+					canonicalEvent(
+						"evidence.process_started",
+						"root",
+						{ runnerId: "rn", label: "rn:1", reattached: false },
+						claude(1_001),
+					),
+					canonicalEvent(
+						"evidence.task_event",
+						"root",
+						{
+							label: "rn:1",
+							key,
+							event: {
+								tag: "started",
+								taskType: "local_agent",
+								description: "audit",
+								backgrounded: true,
+								ambient: false,
+								toolCallId: "toolu_audit",
+							},
+						},
+						claude(2_000),
+					),
+					snapshot(2_001, [
+						{
+							key,
+							taskType: "local_agent",
+							description: "audit",
+							ambient: false,
+						},
+					]),
+				]);
+				expect(background.backgroundOf("root")).toMatchObject({
+					work: "working",
+					tasks: [{ id: "audit" }],
+				});
+				yield* commit([snapshot(3_000, [])]);
+				expect(background.backgroundOf("root")).toMatchObject({
+					checking: true,
+					tasks: [],
+					stale: [{ id: "audit" }],
+				});
+				expect(background.backgroundOf("root")?.work).toBeUndefined();
+			}).pipe(Effect.provide(storeWithActivity())),
 	);
 });

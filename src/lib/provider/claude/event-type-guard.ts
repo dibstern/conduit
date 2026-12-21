@@ -318,6 +318,7 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 	"evidence.turn_ended": { produced: true },
 	"evidence.command_receipt": { produced: true },
 	"evidence.tasks_snapshot": { produced: true },
+	"evidence.task_event": { produced: true },
 	"evidence.interaction_resolved": {
 		produced: false,
 		reason:

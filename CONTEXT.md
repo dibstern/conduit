@@ -352,8 +352,9 @@ input; several inputs can belong to one Run.
 
 ## Run Input
 
-A **Run Input** is one user message associated with a Run, including its native
-message identity when known. Its states are Queued, Dispatching, Delivered
+A **Run Input** is one message associated with a Run, written by the user or,
+for a Restart Note, by Conduit, including its native message identity when
+known. Its states are Queued, Dispatching, Delivered
 (sent or unknown), Accepted and Failed; delivery alone does not prove provider
 acceptance. (Run ledger CONTRACT.md, lines 60-61 and 913-916.)
 
@@ -421,6 +422,56 @@ that commits new records. (Run ledger CONTRACT.md 3.12 and A.22.)
 
 _Avoid_: command or fact entry for what the ledger stores, and replay or refold
 for loading it. The ledger decides each event once.
+
+## Task Run
+
+A **Task Run** is one run of a provider task: a Claude subagent, shell,
+monitor or workflow, foreground or background, or a Codex background command.
+It is keyed by its task id and a run id: Claude's `run_id`, which a resumed
+task gets anew, or the Codex command item id. Resuming a task opens a new Task
+Run on the call that resumed it, and the earlier run keeps its own outcome.
+Moving a task to the background flags its run; it does not open a new one. A
+foreground run also ends when the Run around it ends: stopped after a Stop,
+otherwise lost. The Run Ledger owns every Task Run's lifecycle.
+
+A Task Run is Open, Stopping or Ended. Ended records one outcome, completed,
+failed, stopped or lost, and a reason. Lost is the one outcome Conduit concludes
+itself: a run that leaves the provider's live list with no outcome is labelled
+checking until a ledger alarm ends it lost, and process loss ends every Open
+run lost at once and every Stopping run stopped. Conduit ends a process's runs before it ends the process,
+including when a runner exits idle, so a run still open when its process
+ends was lost unasked. A real outcome that arrives later replaces lost; nothing
+reopens a run. Stopping is a requested stop with a deadline: the provider's
+outcome ends it, or the deadline ends it lost. A nested run belongs to the
+runtime root's Run Ledger and names its parent run. The Run Ledger owns the
+run's description, which the provider can change after launch. Its progress
+lives on the tool row that launched it, and that row shows the run's
+description, state and outcome rather than the tool's own input and result.
+
+An Open run can be paused by the provider: no alarm runs while it is paused,
+and it does not keep the session busy. An ambient run is a watcher the provider
+keeps alongside the session; it is tracked, but never counts toward busy, the
+header or the turn's task chips.
+
+A run's class, work, monitoring or serving, is derived from its kind and the
+servers linked to it, never stored. An open work run in
+the session's subtree keeps the session working, including while it is
+checking or stopping; open monitoring and serving runs read as background.
+
+A **Restart Note** is a Conduit-authored message telling the agent which Task
+Runs ended lost because their process died without Conduit ending it, so it can
+resume or restart them; the provider never reports those runs back on its own.
+Runs the alarm ended get no note, and a user's Stop or session end ends runs
+stopped, not lost. The Run Ledger records the note in the decision that ends
+the runs. When any of them was work, it also starts a wake Run carrying the
+note; otherwise the note goes out with the user's next message. The note shows
+in the transcript as Conduit's. A note Run gets three starts in all, the
+retries after 60 seconds and 3 minutes, and a start that fails or a crash
+that loses its work uses one; usage-limit, permission and validation
+failures are not retried. After that the note waits for the user.
+
+_Avoid_: background task as the name, since foreground runs are Task Runs too;
+task alone when one run of it is meant.
 
 ## History Graph
 

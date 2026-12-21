@@ -289,28 +289,60 @@ function claudeFrames(
 					})),
 				},
 			];
-		case "task_event":
-			return [
-				evidence.event === "started" || evidence.event === "notification"
-					? {
-							type: "system",
+		case "task_event": {
+			const { key, event } = evidence;
+			const task = {
+				type: "system",
+				session_id: nativeClaudeSession,
+				task_id: key.taskId,
+				...(key.runId === undefined ? {} : { run_id: key.runId }),
+			} as const;
+			switch (event.tag) {
+				case "started":
+					return [
+						{
+							...task,
 							subtype: "task_started",
 							uuid: "00000000-0000-0000-0000-000000000004",
-							session_id: nativeClaudeSession,
-							task_id: evidence.key.taskId,
-							description: "replayed task",
-						}
-					: {
-							type: "system",
+							task_type: event.taskType,
+							description: event.description,
+							is_backgrounded: event.backgrounded,
+							ambient: event.ambient,
+							...(event.toolCallId === undefined
+								? {}
+								: { tool_use_id: event.toolCallId }),
+						},
+					];
+				case "updated":
+					return [
+						{
+							...task,
+							subtype: "task_updated",
+							uuid: "00000000-0000-0000-0000-000000000006",
+							patch: {
+								...(event.description === undefined
+									? {}
+									: { description: event.description }),
+								...(event.paused === undefined
+									? {}
+									: { status: event.paused ? "paused" : "running" }),
+								...(event.backgrounded ? { is_backgrounded: true } : {}),
+							},
+						},
+					];
+				default:
+					return [
+						{
+							...task,
 							subtype: "task_notification",
 							uuid: "00000000-0000-0000-0000-000000000005",
-							session_id: nativeClaudeSession,
-							task_id: evidence.key.taskId,
-							status: evidence.event === "killed" ? "stopped" : evidence.event,
+							status: event.outcome,
 							output_file: "",
 							summary: "replayed task",
 						},
-			];
+					];
+			}
+		}
 		case "run_dispatched":
 		case "run_released":
 		case "delivery_indeterminate":

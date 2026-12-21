@@ -12,6 +12,7 @@ import type {
 	RunEnded,
 	SendToken,
 	TaskKey,
+	TaskRunEvent,
 	Unsolicited,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { mainGateRefusal, pendingCases } from "./pending.js";
@@ -369,6 +370,12 @@ export class FakeProvider {
 	>();
 	private taskState: "unknown" | readonly TaskDescription[] = [];
 	private taskVersion = 0;
+	/**
+	 * hyx7k.4 (8.3): `runner/task/run` keys of Task Runs the ledger may hold open. A superset (a
+	 * start, listing or update adds one; only its own ended frame drops it), so LI5 requires lost
+	 * work from the snapshot set's plain tasks and forbids it only for a runner with no such run.
+	 */
+	private readonly runsMaybeOpen = new Set<string>();
 	private serial = 0;
 	private hostLabel = "host-0:1";
 	private readonly labels: string[] = [this.hostLabel];
@@ -1771,6 +1778,19 @@ export class FakeProvider {
 			const settlement = command.settlement;
 			if (settlement.kind === "process_started") {
 				const runner = runnerOf(settlement.label);
+				// D (hyx7k.4): a daemon restart reconnecting to the live process at its latest label, settled
+				// or only named by evidence, drops the task cache, so its tasks are unknown until the
+				// catch-up snapshot (8.3).
+				if (
+					settlement.reattached &&
+					settlement.label === this.label &&
+					!this.dead(runner) &&
+					this.supportsTasks() &&
+					this.taskState !== "unknown"
+				) {
+					this.taskState = "unknown";
+					this.taskVersion++;
+				}
 				// Retired is final and runnerIds are never reused (L1, H2): a later start changes nothing.
 				// A start at or below the runner's latest querySeq is an older label (L1).
 				if (
@@ -1982,6 +2002,19 @@ export class FakeProvider {
 			const identity = `${observation.label}/${observation.eventId}`;
 			if (this.seenEvents.has(identity)) return;
 			this.seenEvents.add(identity);
+			const runKey = (key: TaskDescription["key"]) =>
+				`${runnerOf(observation.label)}/${key.taskId}/${key.runId}`;
+			if (observation.kind === "tasks_snapshot")
+				for (const { key } of observation.tasks)
+					if (key.runId !== undefined) this.runsMaybeOpen.add(runKey(key));
+			if (
+				observation.kind === "task_event" &&
+				observation.key.runId !== undefined
+			) {
+				if (observation.event.tag === "ended")
+					this.runsMaybeOpen.delete(runKey(observation.key));
+				else this.runsMaybeOpen.add(runKey(observation.key));
+			}
 			// 6.1: a newer querySeq of the serving runner, with no process_started, is a query replacement.
 			const replaced =
 				this.alive &&
@@ -2959,7 +2992,11 @@ export class FakeProvider {
 				label: this.label,
 				version: this.taskVersion,
 			};
-		if (destructive && (background === "unknown" || background.length > 0)) {
+		if (
+			destructive &&
+			(background === "unknown" ||
+				background.some(({ key }) => key.runId === undefined))
+		) {
 			assert.equal(
 				this.confirmedSnapshot?.label,
 				this.label,
@@ -3058,12 +3095,19 @@ export class FakeProvider {
 		for (const { label, tasks } of scopeEnds) {
 			if (this.decidedLabels.has(label) || decidedHere.has(label)) continue;
 			decidedHere.add(label);
-			if (tasks === "unknown" || tasks.length > 0)
+			if (
+				tasks === "unknown" ||
+				tasks.some(({ key }) => key.runId === undefined)
+			)
 				assert(
 					recorded.includes(label),
 					`LI5: scope end did not record lost work for ${label} (L5)`,
 				);
-			else
+			else if (
+				![...this.runsMaybeOpen].some((key) =>
+					key.startsWith(`${runnerOf(label)}/`),
+				)
+			)
 				assert(
 					!recorded.includes(label),
 					`LI5: lost work recorded for ${label}, Known to have no live task (L5, 8.3)`,
@@ -3249,8 +3293,11 @@ export class FakeProvider {
 				"unknown",
 				"LI8: unknown native tasks hidden by anythingMayAct",
 			);
+			// hyx7k.4: a listed Task Run may have ended on its own frame or off-list alarm since.
 			assert.equal(
-				current.tasks.length,
+				(current.tasks === "unknown" ? [] : current.tasks).filter(
+					({ key }) => key.runId === undefined,
+				).length,
 				0,
 				"LI8: live native tasks hidden by anythingMayAct",
 			);
@@ -3782,21 +3829,35 @@ export class FakeProvider {
 			case 25:
 			case 26:
 			case 27: {
-				const events = [
-					"started",
-					"completed",
-					"failed",
-					"killed",
-					"notification",
-				] as const;
+				const task = this.task(action);
+				// hyx7k.4 (8.3): a run's started, updated (pause, resume, background) and ended frames.
+				const events: readonly TaskRunEvent[] = [
+					{
+						tag: "started",
+						taskType: task.taskType,
+						description: task.description,
+						backgrounded: action.input % 2 === 0,
+						ambient: task.ambient,
+					},
+					{ tag: "updated", paused: action.input % 2 === 0 },
+					{ tag: "updated", backgrounded: true, description: "moved" },
+					{ tag: "ended", outcome: "completed" },
+					{
+						tag: "ended",
+						outcome: action.input % 2 === 0 ? "failed" : "stopped",
+					},
+				];
 				// Cursor and OpenCode report no tasks (8.2, 9): their task evidence is a Rejected-path
 				// input (3.4), otherwise activity.
 				return this.supportsTasks() || action.input % 4 === 3
 					? {
 							...base,
 							kind: "task_event",
-							key: this.task(action).key,
-							event: events[(action.variant - 23) % 5] ?? "started",
+							key: task.key,
+							event: events[(action.variant - 23) % 5] ?? {
+								tag: "ended",
+								outcome: "completed",
+							},
 						}
 					: { ...base, kind: "activity" };
 			}

@@ -66,6 +66,12 @@ const monitor = {
 	description: "watch",
 	ambient: true,
 };
+/**
+ * hyx7k.4: the same tasks from an older CLI, with no run id, so they stay in the snapshot set and
+ * follow its order and staleness rules; a run with an id is a Task Run (task-runs.test.ts).
+ */
+const agent = { ...subagent, key: { taskId: "t2" } };
+const watch = { ...monitor, key: { taskId: "t3" } };
 
 /** What the oracle and the real decider must agree on at every step (3.1). */
 const publicStep = (decision: Decision<unknown>, view: LedgerView) =>
@@ -357,8 +363,32 @@ describe("[32.2.5] plain Run path differential", () => {
 							{ kind: "tasks_snapshot", tasks: [] },
 							{ kind: "tasks_snapshot", tasks: [shell] },
 							{ kind: "tasks_snapshot", tasks: [monitor, subagent] },
-							{ kind: "task_event", key: subagent.key, event: "notification" },
-							{ kind: "task_event", key: shell.key, event: "completed" },
+							{
+								kind: "task_event",
+								key: subagent.key,
+								event: {
+									tag: "started",
+									taskType: subagent.taskType,
+									description: subagent.description,
+									backgrounded: true,
+									ambient: false,
+								},
+							},
+							{
+								kind: "task_event",
+								key: subagent.key,
+								event: { tag: "updated", paused: true },
+							},
+							{
+								kind: "task_event",
+								key: subagent.key,
+								event: { tag: "ended", outcome: "completed" },
+							},
+							{
+								kind: "task_event",
+								key: shell.key,
+								event: { tag: "ended", outcome: "completed" },
+							},
 							{ kind: "turn_started" },
 							{ kind: "turn_started", wakeTask: subagent.key },
 							{ kind: "turn_ended" },
@@ -2907,12 +2937,12 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 			unsolicited(d, {
 				kind: "task_event",
 				key: subagent.key,
-				event: "notification",
+				event: { tag: "ended", outcome: "completed" },
 			});
 			unsolicited(d, {
 				kind: "task_event",
 				key: monitor.key,
-				event: "notification",
+				event: { tag: "ended", outcome: "completed" },
 			});
 			const woken = wake(d);
 			expect(woken.issued).toEqual([]);
@@ -2964,13 +2994,13 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 	it("task kind and class come from task_type and ambient, in snapshot arrival order (8.2)", () => {
 		agreed("claude", (d) => {
 			expect(d.view().tasks).toEqual({ tag: "none" });
-			snapshot(d, [subagent, monitor, shell]);
+			snapshot(d, [agent, watch, shell]);
 			expect(d.view().tasks).toEqual({
 				tag: "live",
 				label: "r1:1",
 				tasks: [
-					viewed(subagent, "subagent", "work"),
-					viewed(monitor, "monitor", "monitoring"),
+					viewed(agent, "subagent", "work"),
+					viewed(watch, "monitor", "monitoring"),
 					viewed(shell, "shell", "work"),
 				],
 			});
@@ -3001,7 +3031,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 				? tasks.tasks.map((task) => [task.key.taskId, task.class])
 				: tasks.tag;
 		};
-		snapshot(d, [subagent, monitor, shell]);
+		snapshot(d, [agent, watch, shell]);
 		seen(3000, "t1", { source: "detected" });
 		seen(3001, "t3", { source: "detected" });
 		seen(3002, "t9", { source: "detected" });
@@ -3058,10 +3088,10 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 
 	it("tasks: unknown keeps the runner's last known list as stale through a raise and a reattach, until its next snapshot (decision 4A; CONTRACT.md 1389 names no such field)", () => {
 		agreed("claude", (d) => {
-			snapshot(d, [shell, monitor]);
+			snapshot(d, [shell, watch]);
 			const stale = [
 				viewed(shell, "shell", "work"),
-				viewed(monitor, "monitor", "monitoring"),
+				viewed(watch, "monitor", "monitoring"),
 			];
 			// 8.4, L5: r1:2 raises the runner; its tasks are unknown, the last list kept in sight.
 			unsolicited(d, { kind: "activity" }, "r1:2");
@@ -3079,21 +3109,18 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 	it("delisted: a task leaves only from one Known list to the next of its label; after an Unknown the next Known is a fresh baseline", () => {
 		const delisted = (decision: { readonly tag: string }) =>
 			"delisted" in decision ? decision.delisted : "rejected";
+		// hyx7k.4: a Task Run the list drops is checked, then ended lost (task-runs.test.ts).
 		agreed("claude", (d) => {
-			expect(delisted(snapshot(d, [shell, subagent]))).toEqual([]);
-			expect(delisted(snapshot(d, [shell, subagent]))).toEqual([]);
-			// The same task under another run id is still listed; one dropped leaves once.
-			expect(
-				delisted(
-					snapshot(d, [{ ...shell, key: { taskId: "t1", runId: "x" } }]),
-				),
-			).toEqual(["t2"]);
+			expect(delisted(snapshot(d, [shell, agent]))).toEqual([]);
+			expect(delisted(snapshot(d, [shell, agent]))).toEqual([]);
+			// One dropped leaves once.
+			expect(delisted(snapshot(d, [shell]))).toEqual(["t2"]);
 			expect(delisted(snapshot(d, [shell]))).toEqual([]);
 			// A new label raises the runner: Unknown, so neither the raise nor its first Known drops anything.
 			expect(delisted(unsolicited(d, { kind: "activity" }, "r1:2"))).toEqual(
 				[],
 			);
-			expect(delisted(snapshot(d, [monitor], "r1:2"))).toEqual([]);
+			expect(delisted(snapshot(d, [watch], "r1:2"))).toEqual([]);
 			// The retired label's late empty list drops nothing.
 			expect(delisted(snapshot(d, [], "r1:1"))).toEqual([]);
 			expect(delisted(snapshot(d, [], "r1:2"))).toEqual(["t3"]);
@@ -3101,7 +3128,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 			// A reattach is Unknown with the list kept as stale; its first Known is a fresh baseline.
 			expect(delisted(started(d, "r1:3", true))).toEqual([]);
 			expect(delisted(snapshot(d, [], "r1:3"))).toEqual([]);
-			expect(delisted(snapshot(d, [subagent], "r1:3"))).toEqual([]);
+			expect(delisted(snapshot(d, [agent], "r1:3"))).toEqual([]);
 			expect(delisted(snapshot(d, [], "r1:3"))).toEqual(["t2"]);
 		});
 	});
@@ -3109,7 +3136,11 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 	it.each<Unsolicited>([
 		{ kind: "turn_started" },
 		{ kind: "tasks_snapshot", tasks: [shell] },
-		{ kind: "task_event", key: shell.key, event: "notification" },
+		{
+			kind: "task_event",
+			key: shell.key,
+			event: { tag: "ended", outcome: "completed" },
+		},
 		{ kind: "activity" },
 		{ kind: "result", outcome: "completed" },
 		{ kind: "query_ended" },
@@ -3142,7 +3173,11 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 				{ kind: "stop_task", key: subagent.key },
 			]);
 			expect(d.view().anythingMayAct).toBe(true);
-			unsolicited(d, { kind: "task_event", key: shell.key, event: "killed" });
+			unsolicited(d, {
+				kind: "task_event",
+				key: shell.key,
+				event: { tag: "ended", outcome: "stopped" },
+			});
 			expect(d.view().tasks).toMatchObject({ tasks: [shell, subagent] });
 			snapshot(d, [subagent]);
 			expect(d.view().tasks).toMatchObject({ tasks: [subagent] });
@@ -3851,6 +3886,36 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 		});
 		expect(relabelled.coverage.races["a label change mid-interrupt"]).toBe(1);
 	});
+
+	// hyx7k.4 N12: a confirm given before a Task Run joined the list would destroy it unconfirmed.
+	it("a Task Run joining, renamed on or leaving the list makes an earlier confirm stale (8.4)", () => {
+		agreed("claude", (d) => {
+			snapshot(d, [shell]);
+			running(d);
+			stop(d, 9_000);
+			const run = (
+				event: Extract<Unsolicited, { kind: "task_event" }>["event"],
+			) => {
+				const shown = d.view().pendingConfirm?.snapshotEntry;
+				unsolicited(d, { kind: "task_event", key: subagent.key, event });
+				expect(confirm(d, shown)).toMatchObject({
+					tag: "Rejected",
+					diagnostic: "stale confirm (8.4)",
+				});
+				expect(d.view().pendingConfirm?.snapshotEntry).toBe((shown ?? 0) + 1);
+			};
+			run({
+				tag: "started",
+				taskType: subagent.taskType,
+				description: subagent.description,
+				backgrounded: true,
+				ambient: false,
+			});
+			run({ tag: "updated", description: "renamed" });
+			run({ tag: "ended", outcome: "completed" });
+			expect(confirm(d).tag).toBe("Accepted");
+		});
+	});
 });
 
 describe("[32.2.13] core Codex policy: the bead's acceptance criteria", () => {
@@ -3976,7 +4041,7 @@ describe("[32.2.13] core Codex policy: the bead's acceptance criteria", () => {
 			const late = unsolicited(d, {
 				kind: "task_event",
 				key: shell.key,
-				event: "failed",
+				event: { tag: "ended", outcome: "failed" },
 			});
 			expect(late).toMatchObject({ issued: [], ended: [] });
 			const reread = snapshot(d, []);

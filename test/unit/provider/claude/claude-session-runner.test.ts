@@ -938,7 +938,6 @@ describe("in-process Claude session runner", () => {
 		expect(resumed).not.toContainEqual(
 			expect.objectContaining({ taskStartedAt: T0 }),
 		);
-		expect(resumed).toContainEqual(expect.objectContaining({ pausedMs: 0 }));
 		expect(resumed).not.toContainEqual(
 			expect.objectContaining({ pausedMs: 5_000 }),
 		);
@@ -970,6 +969,42 @@ describe("in-process Claude session runner", () => {
 			(events) => firstSeen(events).length === 2,
 		);
 		expect(firstSeen(events)).toEqual([T0, T1]);
+	});
+
+	// conduit-test-hyx7k.4: every task frame is its Task Run's evidence, reported as it arrives.
+	// No frame here has a launching row, so ownership holds them all: the evidence skips the hold.
+	it("reports each task frame's run evidence past the ownership hold", async () => {
+		const fixture = (name: string) =>
+			readFileSync(
+				join(import.meta.dirname, "../../../fixtures/claude-sdk-traces", name),
+				"utf8",
+			);
+		const trace = fixture("task-runs-resume-turn.jsonl")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		const expected: unknown[] = JSON.parse(
+			fixture("task-runs-resume-turn.evidence.json"),
+		);
+		const runEvidence = (events: readonly RunnerEvent[]) =>
+			events.flatMap((event) =>
+				event.type === "evidence.task_event" ? [event.data] : [],
+			);
+		const events = await sendOnFreshQueries(
+			[{ at: T0, messages: trace }],
+			(events) => runEvidence(events).length === expected.length,
+		);
+		expect(runEvidence(events)).toEqual(expected);
+		// The list names each run, so the resumed run is not its task's first.
+		expect(
+			events.flatMap((event) =>
+				event.type === "evidence.tasks_snapshot"
+					? (
+							event.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
+						).tasks.map(({ key }) => key)
+					: [],
+			),
+		).toContainEqual({ taskId: "a7f3c9e2b4d6a8f01", runId: "r02" });
 	});
 
 	it("sends turns, answers an approval and interrupts using only messages", async () => {

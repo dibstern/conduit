@@ -2022,7 +2022,7 @@ describe("fake provider round 9 contract decisions", () => {
 					eventId: "e1",
 					kind: "task_event",
 					key: { taskId: "t", runId: "r" },
-					event: "started",
+					event: { tag: "ended", outcome: "completed" },
 				},
 			},
 			emptyView(),
@@ -2030,9 +2030,15 @@ describe("fake provider round 9 contract decisions", () => {
 		expect(fake.label).toBe("host-0:1");
 	});
 
-	it("treats a start at the latest querySeq as an older label (L1)", () => {
+	it("treats a start at the latest querySeq as an older label (L1), and a reattach there as a dropped task cache (8.3)", () => {
 		const fake = new FakeProvider("claude");
 		started(fake);
+		const task = {
+			key: { taskId: "live" },
+			taskType: "local_bash",
+			description: "live",
+			ambient: false,
+		};
 		fake.observe(
 			{
 				verb: "observe",
@@ -2041,13 +2047,17 @@ describe("fake provider round 9 contract decisions", () => {
 					label: "host-0:2",
 					eventId: "e1",
 					kind: "tasks_snapshot",
-					tasks: [],
+					tasks: [task],
 				},
 			},
 			emptyView(),
 		);
+		// A fresh start would empty the list; an older label's start keeps it.
+		started(fake, "host-0:2");
+		expect(fake.groundTruth().tasks).toEqual([task]);
+		// hyx7k.4 D: a daemon restart reattaching at the latest label waits for the catch-up list.
 		reattached(fake, "host-0:2");
-		expect(fake.groundTruth().tasks).toEqual([]);
+		expect(fake.groundTruth().tasks).toBe("unknown");
 	});
 
 	it("lets an older wake label's Run end release the fence for a queued Run, never end a Run (8.3, D18, LI7)", () => {

@@ -576,6 +576,41 @@ function live<S extends Schema.Top>(payload: S) {
 	return { status: "live", payload } as const;
 }
 
+/**
+ * One Task Run's provider evidence (CONTRACT 8.3, hyx7k.4): a Claude task_started, task_updated or
+ * task_notification frame, as facts; the Run Ledger decides what each does to the run.
+ */
+export const TaskRunEventSchema = Schema.Union([
+	Schema.Struct({
+		tag: Schema.Literal("started"),
+		taskType: Schema.String,
+		subagentType: Schema.optionalKey(Schema.String),
+		description: Schema.String,
+		backgrounded: Schema.Boolean,
+		ambient: Schema.Boolean,
+		/** The tool call that launched the run; a resumed run's is the SendMessage that resumed it. */
+		toolCallId: Schema.optionalKey(Schema.String),
+		/** A nested run's parent task; the ledger reads it as that task's latest run. */
+		parentTaskId: Schema.optionalKey(Schema.String),
+	}),
+	Schema.Struct({
+		tag: Schema.Literal("updated"),
+		description: Schema.optionalKey(Schema.String),
+		paused: Schema.optionalKey(Schema.Boolean),
+		/** The provider's total paused time so far; the ledger keeps its own clock when absent. */
+		pausedMs: Schema.optionalKey(Schema.Number),
+		backgrounded: Schema.optionalKey(Schema.Literal(true)),
+	}),
+	Schema.Struct({
+		tag: Schema.Literal("ended"),
+		outcome: Schema.Literals(["completed", "failed", "stopped"]),
+		error: Schema.optionalKey(Schema.String),
+		/** A terminal task_updated's last description and paused total; the provider's total wins. */
+		description: Schema.optionalKey(Schema.String),
+		pausedMs: Schema.optionalKey(Schema.Number),
+	}),
+]);
+
 function retired<S extends Schema.Top>(reason: string, payload: S) {
 	return { status: "retired", reason, payload } as const;
 }
@@ -1477,6 +1512,20 @@ export const CanonicalEvents = {
 		}),
 	),
 	/**
+	 * One Task Run's evidence (8.3, hyx7k.4), by task id and the provider's run id; the daemon
+	 * stamps its label. A runner's list stays evidence.tasks_snapshot.
+	 */
+	"evidence.task_event": live(
+		Schema.Struct({
+			label: Schema.String,
+			key: Schema.Struct({
+				taskId: Schema.String,
+				runId: Schema.optionalKey(Schema.String),
+			}),
+			event: TaskRunEventSchema,
+		}),
+	),
+	/**
 	 * A runner's own resolution of an interaction main's answer already resolved (3.10, D61): the
 	 * answer's delivery confirmation, ledger evidence only, never a second resolution for the UI.
 	 */
@@ -1589,6 +1638,8 @@ export const SessionUsageLimitedPayloadSchema =
 	CanonicalEvents["session.usage_limited"].payload;
 export const TasksSnapshotPayloadSchema =
 	CanonicalEvents["evidence.tasks_snapshot"].payload;
+export const TaskEventPayloadSchema =
+	CanonicalEvents["evidence.task_event"].payload;
 
 function eventEnvelope<T extends CanonicalEventType, S extends Schema.Top>(
 	type: T,

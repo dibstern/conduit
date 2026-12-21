@@ -16,19 +16,25 @@
 //    input is placed (command_lifecycle started) exactly once, or resolves
 //    unplaced as cancelled; a placement never lands inside an assistant
 //    message, and comes before the result that answers it.
+// 4. Task Run evidence (8.3, hyx7k.4): each task frame's evidence names the
+//    frame's own task and run id, never a fallback; a trace with a companion
+//    <name>.evidence.json reports exactly that evidence, in order.
 //
 // To add a fixture: run any real Claude turn (e.g. an integration test) with
 // CONDUIT_CLAUDE_SDK_CAPTURE=<dir>, review the trace for private hook/memory
 // output (redact string contents, never envelope fields), and drop it here.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { decodeClaudeSDKMessage } from "../../../../src/lib/contracts/providers/claude-agent-sdk.js";
 import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/providers/provider-runtime-event.js";
 import type { Logger } from "../../../../src/lib/logger.js";
-import { ClaudeEventTranslator } from "../../../../src/lib/provider/claude/claude-event-translator.js";
+import {
+	ClaudeEventTranslator,
+	claudeTaskRunEvidence,
+} from "../../../../src/lib/provider/claude/claude-event-translator.js";
 import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/claude-sdk-env.js";
 import type {
 	ClaudeSessionContext,
@@ -277,6 +283,27 @@ describe("Claude SDK captured-trace replay", () => {
 					),
 				).toBe(true);
 			}
+		});
+
+		it("reports each task frame as its own Task Run's evidence (8.3)", () => {
+			const evidence = rawLines.flatMap((raw) => {
+				const reported = claudeTaskRunEvidence(
+					decodeClaudeSDKMessage(raw) as SDKMessage,
+				);
+				if (reported === undefined) return [];
+				const frame = raw as { task_id?: unknown; run_id?: unknown };
+				expect(reported.key).toEqual({
+					taskId: frame.task_id,
+					...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
+				});
+				return [reported];
+			});
+			const expected = join(
+				TRACES_DIR,
+				file.replace(/\.jsonl$/, ".evidence.json"),
+			);
+			if (existsSync(expected))
+				expect(evidence).toEqual(JSON.parse(readFileSync(expected, "utf8")));
 		});
 
 		it("replays through the translator without violating stream invariants", async () => {

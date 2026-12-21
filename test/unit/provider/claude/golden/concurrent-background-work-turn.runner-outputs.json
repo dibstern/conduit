@@ -211,6 +211,33 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b66c4l9s4"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "Sleep 40 seconds then print done marker",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -370,6 +397,34 @@
 						"firstSeenAt": 1700000044000
 					}
 				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab898d312e2e126b5"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_agent",
+					"subagentType": "general-purpose",
+					"description": "agent A",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+				}
 			}
 		}
 	},
@@ -614,6 +669,34 @@
 						"firstSeenAt": 1700000061000
 					}
 				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab4839874dc3ac775"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_agent",
+					"subagentType": "general-purpose",
+					"description": "agent B",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_015MfEiScHotw8NQSpASo57C"
+				}
 			}
 		}
 	},
@@ -950,6 +1033,33 @@
 						"firstSeenAt": 1700000076000
 					}
 				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1oikywh4"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "Sleep 15 seconds then print a marker",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
+				}
 			}
 		}
 	},
@@ -1482,6 +1592,33 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1iy1zcfh"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "Wait 20 seconds then print b-done",
+					"backgrounded": false,
+					"ambient": false,
+					"toolCallId": "toolu_01Sb7L5YvXiAnxpSHdAM5fWS"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
@@ -1656,6 +1793,33 @@
 						"firstSeenAt": 1700000092000
 					}
 				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bpdadyngc"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "wait for nested-shell-done in background task output",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
+				}
 			}
 		}
 	},
@@ -2146,6 +2310,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1oikywh4"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
@@ -2162,8 +2349,6 @@
 				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
 				"metadata": {
 					"providerTaskId": "b1oikywh4",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586922444
 				}
 			}
@@ -2188,6 +2373,29 @@
 				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1oikywh4"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},
@@ -2316,6 +2524,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bpdadyngc"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
@@ -2332,8 +2563,6 @@
 				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
 				"metadata": {
 					"providerTaskId": "bpdadyngc",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586923002
 				}
 			}
@@ -2358,6 +2587,29 @@
 				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bpdadyngc"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},
@@ -2493,6 +2745,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab898d312e2e126b5"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -2511,8 +2786,6 @@
 					"description": "Running Wait until the background task prints its marker",
 					"subagentType": "general-purpose",
 					"providerTaskId": "ab898d312e2e126b5",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586923639
 				}
 			}
@@ -2632,6 +2905,29 @@
 				"messageId": ""
 			},
 			"runId": "evt_<minted-2>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab898d312e2e126b5"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
 		}
 	},
 	{
@@ -2889,6 +3185,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1iy1zcfh"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
@@ -3006,6 +3325,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab4839874dc3ac775"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -3024,8 +3366,6 @@
 					"description": "Running Wait 20 seconds then print b-done",
 					"subagentType": "general-purpose",
 					"providerTaskId": "ab4839874dc3ac775",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586928796
 				}
 			}
@@ -3145,6 +3485,29 @@
 				"messageId": ""
 			},
 			"runId": "evt_<minted-5>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "ab4839874dc3ac775"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
 		}
 	},
 	{
@@ -3419,6 +3782,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b66c4l9s4"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.started",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -3466,8 +3852,6 @@
 					"description": "Sleep 40 seconds then print done marker",
 					"subagentType": "local_bash",
 					"providerTaskId": "b66c4l9s4",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586944442
 				}
 			}
@@ -3492,6 +3876,29 @@
 				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b66c4l9s4"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},

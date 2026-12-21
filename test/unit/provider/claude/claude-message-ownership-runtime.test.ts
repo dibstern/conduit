@@ -13,7 +13,6 @@ import {
 	claudeTaskNotificationMetadata,
 	claudeTaskProgressMetadata,
 	claudeTaskStartedMetadata,
-	claudeTaskUpdatedMetadata,
 	claudeToolProgressMetadata,
 } from "../../../../src/lib/provider/claude/claude-event-translator.js";
 import type {
@@ -708,34 +707,6 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 		const before = Date.now();
 		const { ctx } = await progress(system("task_started"));
 		expect(ctx.tasks?.facts.get("task-2")?.startedAt).toBeGreaterThanOrEqual(
-			before,
-		);
-	});
-
-	it("records a task update's pause clock at its arrival time", async () => {
-		const message = system("task_updated", { patch: { status: "paused" } });
-		const known = { toolUseId: "old", description: "d" };
-		const { ctx, events } = await progress(
-			message,
-			{ tool, receivedAt: 40 },
-			known,
-		);
-		const update = claudeTaskUpdatedMetadata(message as never, 40);
-		expect(ctx.tasks?.facts.get("task-2")).toEqual({
-			toolUseId: "tool-2",
-			description: "d",
-			pausedAt: 40,
-			pausedMs: 0,
-		});
-		expect(events[0]?.data).toMatchObject({ metadata: update });
-	});
-
-	it("stamps an unstamped task update now", async () => {
-		const before = Date.now();
-		const { ctx } = await progress(
-			system("task_updated", { patch: { status: "paused" } }),
-		);
-		expect(ctx.tasks?.facts.get("task-2")?.pausedAt).toBeGreaterThanOrEqual(
 			before,
 		);
 	});

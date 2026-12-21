@@ -546,12 +546,7 @@ function childToolMetadataEffect(
 		case "task_notification":
 			return Effect.succeed(claudeTaskNotificationMetadata(message));
 		case "task_updated":
-			return taskUpdatedMetadataEffect(
-				ctx,
-				message,
-				decision.tool.toolUseId,
-				decision.receivedAt,
-			);
+			return taskUpdatedMetadataEffect(ctx, message, decision.tool.toolUseId);
 		default:
 			return Effect.succeed(undefined);
 	}
@@ -581,16 +576,14 @@ function taskUpdatedMetadataEffect(
 	ctx: ClaudeSessionContext,
 	message: Parameters<typeof claudeTaskUpdatedMetadata>[0],
 	toolUseId: string,
-	receivedAt: number | undefined,
 ): Effect.Effect<Record<string, unknown>> {
-	return Effect.gen(function* () {
-		const now = receivedAt ?? (yield* Clock.currentTimeMillis);
+	return Effect.sync(() => {
 		ctx.tasks?.facts.set(message.task_id, {
 			...ctx.tasks.facts.get(message.task_id),
 			toolUseId,
 			...(message.patch.is_backgrounded ? { background: true } : {}),
 		});
-		return claudeTaskUpdatedMetadata(message, now, ctx.tasks);
+		return claudeTaskUpdatedMetadata(message);
 	});
 }
 

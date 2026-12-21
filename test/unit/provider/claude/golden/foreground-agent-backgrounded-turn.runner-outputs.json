@@ -182,6 +182,34 @@
 		}
 	},
 	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "a881174de78335b2f"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_agent",
+					"subagentType": "general-purpose",
+					"description": "agent F",
+					"backgrounded": false,
+					"ambient": false,
+					"toolCallId": "toolu_0183YenCXWVWywuLKM1XrPva"
+				}
+			}
+		}
+	},
+	{
 		"type": "ensure-subagent-session",
 		"sinkId": "turn-1",
 		"input": {
@@ -550,6 +578,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "a881174de78335b2f"
+				},
+				"event": {
+					"tag": "updated",
+					"backgrounded": true
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -567,9 +618,7 @@
 				"metadata": {
 					"description": "Running Wait 25 seconds then print f-done",
 					"subagentType": "general-purpose",
-					"providerTaskId": "a881174de78335b2f",
-					"pausedAt": null,
-					"pausedMs": 0
+					"providerTaskId": "a881174de78335b2f"
 				},
 				"background": true
 			}
@@ -648,6 +697,33 @@
 						"firstSeenAt": 1700000037000
 					}
 				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1l5vmrke"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "Wait 25 seconds then print f-done",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_01Hr35iPX5WuYH6NUADXimph"
+				}
 			}
 		}
 	},
@@ -1133,6 +1209,33 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bzg4bjihj"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "wait for background sleep task to print f-done",
+					"backgrounded": true,
+					"ambient": false,
+					"toolCallId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
@@ -1447,6 +1550,33 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b2yaaije5"
+				},
+				"event": {
+					"tag": "started",
+					"taskType": "local_bash",
+					"description": "Wait until background task output shows f-done",
+					"backgrounded": false,
+					"ambient": false,
+					"toolCallId": "toolu_01Ur2TQv5m2vHuxyD9WT3VPs"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
@@ -1515,6 +1645,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1l5vmrke"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
@@ -1531,8 +1684,6 @@
 				"partId": "toolu_01Hr35iPX5WuYH6NUADXimph",
 				"metadata": {
 					"providerTaskId": "b1l5vmrke",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586993364
 				}
 			}
@@ -1557,6 +1708,29 @@
 				"partId": "toolu_01Hr35iPX5WuYH6NUADXimph",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b1l5vmrke"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},
@@ -1642,6 +1816,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bzg4bjihj"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
@@ -1658,8 +1855,6 @@
 				"partId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ",
 				"metadata": {
 					"providerTaskId": "bzg4bjihj",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586993426
 				}
 			}
@@ -1684,6 +1879,29 @@
 				"partId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "bzg4bjihj"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},
@@ -1733,6 +1951,29 @@
 				"partId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ",
 				"result": null,
 				"outcome": "succeeded"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "b2yaaije5"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
 			}
 		}
 	},
@@ -1850,6 +2091,29 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "a881174de78335b2f"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -1868,8 +2132,6 @@
 					"description": "Running Wait until background task output shows f-done",
 					"subagentType": "general-purpose",
 					"providerTaskId": "a881174de78335b2f",
-					"pausedAt": null,
-					"pausedMs": 0,
 					"endTime": 1791586994532
 				}
 			}
@@ -1993,6 +2255,29 @@
 				"messageId": ""
 			},
 			"runId": "evt_<minted-0>"
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.task_event",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"key": {
+					"taskId": "a881174de78335b2f"
+				},
+				"event": {
+					"tag": "ended",
+					"outcome": "completed"
+				}
+			}
 		}
 	},
 	{

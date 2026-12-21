@@ -11,6 +11,7 @@ import {
 import { SqlClient } from "effect/sql";
 import type { EventPayloadMap } from "../../../contracts/stored-event.js";
 import {
+	type LedgerTaskRun,
 	type LedgerView,
 	ledgerTask,
 	type Task,
@@ -60,7 +61,7 @@ export type SessionBackground = SessionTasks & {
  */
 export type LedgerActivity = Pick<
 	LedgerView,
-	"active" | "servers" | "pendingConfirm"
+	"active" | "servers" | "pendingConfirm" | "taskRuns"
 >;
 
 type TaskDisplay = Pick<
@@ -96,42 +97,105 @@ const runOf = (
 	ancestorTaskIds: display?.ancestorTaskIds,
 });
 
-/** The view's open runs: live, or while Unknown (8.3) the last known list, checking. */
+/** A Task Run the ledger holds is the ledger's, beside the display its snapshot carried (hyx7k.4). */
+const withDisplay = (
+	run: LedgerTaskRun,
+	display: TaskDisplay | undefined,
+): TaskRunView => ({
+	...run,
+	detail: display?.detail,
+	childSessionId: display?.childSessionId,
+	ancestorTaskIds: display?.ancestorTaskIds,
+});
+
+/**
+ * The open runs: the ledger's open Task Runs, foreground included, as the ledger shows them; then
+ * each task of the view no Task Run holds, live or, while Unknown (8.3), the last known list,
+ * checking.
+ */
 const openRunsOf = (
 	view: LedgerView["tasks"],
 	display: ReadonlyMap<string, TaskDisplay>,
 	since: number,
-): TaskRunView[] =>
-	view.tag === "none"
-		? []
-		: (view.tag === "live" ? view.tasks : (view.stale ?? [])).map((task) =>
+	ledger: LedgerActivity | undefined,
+): TaskRunView[] => {
+	const runs = (ledger?.taskRuns ?? []).filter(({ state }) => state === "open");
+	const listed =
+		view.tag === "none"
+			? []
+			: view.tag === "live"
+				? view.tasks
+				: (view.stale ?? []);
+	return [
+		...runs.map((run) => withDisplay(run, display.get(run.key.taskId))),
+		...listed
+			.filter(
+				({ key }) =>
+					!runs.some(
+						(run) =>
+							run.key.taskId === key.taskId && run.key.runId === key.runId,
+					),
+			)
+			.map((task) =>
 				runOf(
 					task,
 					display.get(task.key.taskId),
 					since,
 					view.tag === "unknown",
 				),
-			);
+			),
+	];
+};
 
 /**
- * The session's runs: the view's open runs, then each remembered task the view no longer lists by
- * name, ended. `seen` keeps each named task's last run past its last listing: Claude's empty
- * snapshot lands before the notification that wakes it (8.3).
+ * The snapshot set's own tasks, and the ledger's ended Task Runs. An entry the ledger holds as a
+ * Task Run is the ledger's (hyx7k.4).
+ */
+const listedAndEnded = (
+	tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"],
+	ledger: LedgerActivity | undefined,
+	display: ReadonlyMap<string, TaskDisplay>,
+	since: number,
+) => {
+	const taskRuns = ledger?.taskRuns ?? [];
+	const held = new Set(taskRuns.map(({ key }) => key.taskId));
+	return {
+		listed: tasks
+			.filter(({ key }) => key.runId === undefined && !held.has(key.taskId))
+			.map((task) =>
+				runOf(ledgerTask(task), display.get(task.key.taskId), since, false),
+			),
+		ended: taskRuns
+			.filter((run) => run.state === "ended")
+			.map((run) => withDisplay(run, display.get(run.key.taskId))),
+	};
+};
+
+/**
+ * The session's runs: the view's open runs, each remembered task the view no longer lists by name,
+ * ended, then the ledger's ended Task Runs. `seen` keeps each named task's last run past its last
+ * listing, for snapshot tasks only: Claude's empty snapshot lands before the notification that
+ * wakes it (8.3). A Task Run's state is the ledger's alone.
  */
 const runsOf = (
 	open: readonly TaskRunView[],
 	listed: readonly TaskRunView[],
+	ended: readonly TaskRunView[],
 	remembered: ReadonlyMap<string, TaskRunView> = new Map(),
 ) => {
 	const seen = new Map([
 		...remembered,
 		...[...open, ...listed].flatMap((run) =>
-			run.description ? [[run.key.taskId, run] as const] : [],
+			run.key.runId === undefined && run.description
+				? [[run.key.taskId, run] as const]
+				: [],
 		),
 	]);
 	// A listed run without a description keeps its task's remembered name for a wake (8.3).
 	const named = new Set(
-		open.flatMap((run) => (run.description ? [run.key.taskId] : [])),
+		[...open, ...ended].flatMap((run) =>
+			run.description ? [run.key.taskId] : [],
+		),
 	);
 	return {
 		seen,
@@ -140,6 +204,7 @@ const runsOf = (
 			...[...seen.values()]
 				.filter((run) => !named.has(run.key.taskId))
 				.map((run) => ({ ...run, state: "ended" as const, checking: false })),
+			...ended,
 		],
 	};
 };
@@ -231,29 +296,35 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				taskIds(previous.view).join("\u0000") === taskIds(view).join("\u0000")
 					? previous.since
 					: (snapshot?.at ?? Date.now());
-			const open = openRunsOf(view, display, since);
-			const listed = (snapshot?.tasks ?? []).map((task) =>
-				runOf(ledgerTask(task), display.get(task.key.taskId), since, false),
+			const open = openRunsOf(view, display, since, ledger);
+			const { listed, ended } = listedAndEnded(
+				snapshot?.tasks ?? [],
+				ledger,
+				display,
+				since,
 			);
 			const next = {
 				view,
 				display,
 				since,
 				ledger,
-				...runsOf(open, listed, previous?.seen),
+				...runsOf(open, listed, ended, previous?.seen),
 			};
 			views.set(sessionId, next);
 			// A session not yet handed over shows no tasks, so a restart's first hand-over of none moves
 			// nothing and announces nothing.
-			const shown = (entry: typeof previous) =>
-				JSON.stringify([
+			const shown = (entry: typeof previous) => {
+				const ledger = entry?.ledger;
+				return JSON.stringify([
 					entry?.view ?? { tag: "none" },
 					[...(entry?.display ?? [])],
-					entry?.ledger?.active?.origin,
-					wakeOf(entry?.ledger),
-					serversOf(entry?.ledger),
-					entry?.ledger?.pendingConfirm?.snapshotEntry,
+					ledger?.active?.origin,
+					wakeOf(ledger),
+					serversOf(ledger),
+					ledger?.pendingConfirm?.snapshotEntry,
+					ledger?.taskRuns,
 				]);
+			};
 			const moved = shown(previous) !== shown(next);
 			if (moved) changed(sessionId);
 			return moved;

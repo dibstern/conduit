@@ -26,6 +26,7 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import type { LedgerTaskRun } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { EventDelivery } from "../../../src/lib/server/event-audiences.js";
 import { publishLedgerTasks } from "../../helpers/ledger-tasks.js";
 
@@ -346,6 +347,98 @@ describe("Session Activity", () => {
 				expect(activity.background.backgroundOf("s")?.wakeRun).toEqual({
 					task: "Build",
 				});
+			}),
+	);
+
+	// hyx7k.4 review round 2, written before the code: a wake naming a task's later run shows an
+	// earlier run's description; an open foreground Task Run never reaches Session Activity, so
+	// the session reads idle while it works (F11); a foreground run joins the background counts;
+	// a run the list and the ledger both name shows twice.
+	const run = (
+		taskId: string,
+		runId: string,
+		more: Partial<LedgerTaskRun> = {},
+	): LedgerTaskRun => ({
+		key: { taskId, runId },
+		taskType: "local_agent",
+		kind: "subagent",
+		description: `${taskId} ${runId}`,
+		state: "open",
+		checking: false,
+		paused: false,
+		pausedMs: 0,
+		backgrounded: true,
+		ambient: false,
+		openedAt: 1,
+		...more,
+	});
+	const noPrompts = { approvals: 0, questions: 0 };
+
+	it.effect("names a wake by the run it names, not its task's first run", () =>
+		Effect.gen(function* () {
+			const { background } = yield* makeSessionActivity;
+			background.publish("s", { tag: "none" }, undefined, {
+				active: {
+					runId: "wake",
+					inputs: [],
+					tag: "Running",
+					origin: "wake",
+					wakeTask: { taskId: "a", runId: "r2" },
+				},
+				taskRuns: [
+					run("a", "r1", { state: "ended", outcome: "completed" }),
+					run("a", "r2", { state: "ended", outcome: "completed" }),
+				],
+			});
+			expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
+		}),
+	);
+
+	it.effect(
+		"reads open foreground Task Runs from the ledger: work counts as working, never as a background task (F11)",
+		() =>
+			Effect.gen(function* () {
+				const { background } = yield* makeSessionActivity;
+				const listed = run("b", "r1");
+				background.publish(
+					"s",
+					{
+						tag: "live",
+						label: "s-runner:1",
+						tasks: [
+							{
+								key: listed.key,
+								taskType: listed.taskType,
+								description: listed.description,
+								ambient: false,
+								kind: "subagent",
+								class: "work",
+							},
+						],
+					},
+					undefined,
+					{ taskRuns: [run("a", "r1", { backgrounded: false }), listed] },
+				);
+				expect(
+					background.backgroundOf("s")?.tasks.map((task) => task.id),
+				).toEqual(["b"]);
+				expect(background.activityOf("s", noPrompts).label).toBe("working");
+				for (const quiet of [{ paused: true }, { ambient: true }]) {
+					background.publish("s", { tag: "none" }, undefined, {
+						taskRuns: [run("a", "r1", { backgrounded: false, ...quiet })],
+					});
+					expect(background.activityOf("s", noPrompts).label).toBe("idle");
+					expect(background.backgroundOf("s")).toBeUndefined();
+				}
+				background.publish("s", { tag: "none" }, undefined, {
+					taskRuns: [run("a", "r1", { backgrounded: false })],
+				});
+				expect(background.activityOf("s", noPrompts)).toMatchObject({
+					foreground: "idle",
+					label: "working",
+				});
+				// No background task, so the row shows no task chip and counts none.
+				expect(background.backgroundOf("s")).toBeUndefined();
 			}),
 	);
 

@@ -24,6 +24,7 @@ import {
 	type SessionPermissionModeValue,
 	type SessionStatusValue,
 	SessionUsageLimitedPayloadSchema,
+	TaskEventPayloadSchema,
 	TasksSnapshotPayloadSchema,
 	ToolFileChangeSchema,
 	ToolOutcomeSchema,
@@ -670,19 +671,29 @@ export function translateProviderRuntimeEventToDomain(
 			});
 		}
 
-		case "evidence.tasks_snapshot": {
-			const decoded = Schema.decodeUnknownResult(TasksSnapshotPayloadSchema)(
-				event.data,
-			);
-			if (Result.isFailure(decoded))
-				throw new TypeError("Invalid background task snapshot");
+		case "evidence.tasks_snapshot":
 			return singleEvent(
 				event,
 				state,
 				"evidence.tasks_snapshot",
-				decoded.success,
+				decodeEvidence(
+					TasksSnapshotPayloadSchema,
+					event.data,
+					"Invalid background task snapshot",
+				),
 			);
-		}
+
+		case "evidence.task_event":
+			return singleEvent(
+				event,
+				state,
+				"evidence.task_event",
+				decodeEvidence(
+					TaskEventPayloadSchema,
+					event.data,
+					"Invalid Task Run evidence",
+				),
+			);
 
 		case "provider.alive":
 			return singleEvent(event, state, "provider.alive", {});
@@ -720,6 +731,17 @@ function isSessionPermissionMode(
 	value: string | undefined,
 ): value is SessionPermissionModeValue {
 	return value != null && sessionPermissionModes.has(value);
+}
+
+/** Evidence the store keeps whole: a payload its schema rejects is a runner bug, so it throws. */
+function decodeEvidence<A>(
+	schema: Schema.Decoder<A>,
+	data: unknown,
+	invalid: string,
+): A {
+	const decoded = Schema.decodeUnknownResult(schema)(data);
+	if (Result.isFailure(decoded)) throw new TypeError(invalid);
+	return decoded.success;
 }
 
 /** What an approval card shows beyond the ask itself; none of it if malformed. */

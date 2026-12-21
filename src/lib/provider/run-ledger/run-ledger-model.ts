@@ -3,9 +3,10 @@
  * functions in run-ledger-decider.ts.
  */
 import { Schema } from "effect";
-import type {
-	CanonicalEvent,
-	InputRequest,
+import {
+	type CanonicalEvent,
+	type InputRequest,
+	TaskRunEventSchema,
 } from "../../contracts/stored-event.js";
 
 // The types a stored record reaches are Schemas, so the stored shape has one owner
@@ -176,6 +177,9 @@ export type Unsolicited = Extract<
 >;
 
 const kind = <K extends string>(name: K) => Schema.Literal(name);
+/** A Task Run's provider evidence: started, updated or ended (8.3, hyx7k.4). */
+export const TaskRunEvent = TaskRunEventSchema;
+export type TaskRunEvent = typeof TaskRunEvent.Type;
 const SnapshotTask = Schema.Struct({
 	key: TaskKey,
 	taskType: Schema.String,
@@ -256,16 +260,14 @@ export const Evidence = Schema.Union([
 		kind: kind("tasks_snapshot"),
 		tasks: Schema.Array(SnapshotTask),
 	}),
+	/**
+	 * 8.3 (hyx7k.4): one Task Run's provider evidence, by task id and the provider's run id. A
+	 * runner's list is tasks_snapshot; the ledger alone decides what each fact does to the run.
+	 */
 	Schema.Struct({
 		kind: kind("task_event"),
 		key: TaskKey,
-		event: Schema.Literals([
-			"started",
-			"completed",
-			"failed",
-			"killed",
-			"notification",
-		]),
+		event: TaskRunEvent,
 	}),
 	Schema.Struct({
 		kind: kind("turn_started"),
@@ -765,11 +767,51 @@ export type NativeCommand = { readonly commandId: string } & (
 );
 export type NativeCommandView = NativeCommand;
 
+/** Every way the ledger, not the provider, ends a Task Run lost or stopped (F6). */
+export const TaskRunReason = Schema.Literals([
+	"off list",
+	"stop unconfirmed",
+	"process ended",
+	"Run ended",
+	"runner exited idle",
+]);
+export type TaskRunReason = typeof TaskRunReason.Type;
+export const TaskRunOutcome = Schema.Literals([
+	"completed",
+	"failed",
+	"stopped",
+	"lost",
+]);
+export type TaskRunOutcome = typeof TaskRunOutcome.Type;
+/** 8.3 (hyx7k.4): one Task Run as the ledger shows it; kind is derived from taskType (8.2). */
+export interface LedgerTaskRun {
+	readonly key: TaskKey;
+	readonly parent?: TaskKey;
+	readonly toolCallId?: string;
+	readonly taskType: string;
+	readonly kind: string;
+	readonly description: string;
+	readonly state: "open" | "ended";
+	/** Open but unconfirmed: off its runner's Known list, or that list is Unknown. */
+	readonly checking: boolean;
+	readonly paused: boolean;
+	/** The pause clock: paused time before `pausedAt`, and when the current pause began. */
+	readonly pausedMs: number;
+	readonly pausedAt?: number;
+	readonly backgrounded: boolean;
+	readonly ambient: boolean;
+	readonly outcome?: TaskRunOutcome;
+	readonly reason?: TaskRunReason;
+	readonly openedAt: number;
+}
+
 export interface LedgerView {
 	readonly active?: ActiveRunView;
 	/** Work that may still act, in issue order. */
 	readonly live: readonly IssuedEffect[];
 	readonly tasks: TasksView;
+	/** 8.3 (hyx7k.4): the session's Task Runs in open order, every state; absent while it has none. */
+	readonly taskRuns?: readonly LedgerTaskRun[];
 	/**
 	 * 8.7: the session's live servers. Absent means none, so a view with no server equals one built
 	 * before 32.33.1 (3.13's model has none, 8.2).

@@ -42,13 +42,7 @@ import {
 } from "../conduit-tools.js";
 import type { EventSinkError } from "../event-sink-errors.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
-import {
-	type ListedTask,
-	type PauseClock,
-	pauseClock,
-	type QueryTasks,
-	type TaskFact,
-} from "../runner/runner-task-table.js";
+import { type ListedTask, type TaskFact } from "../runner/runner-task-table.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
 import { isSameModelIdentity } from "./claude-api-model-id.js";
@@ -190,23 +184,130 @@ export function claudeTaskNotificationMetadata(
 	};
 }
 
-/** A foreground task moved to the background, a status change, or its end; `tasks` clocks its pauses. */
+type TaskRunEvidence = ProviderRuntimeEventPayloadMap["evidence.task_event"];
+
+/** A plan is never work: the list drops it, and it opens no Task Run. */
+const isPlanTask = (type: string | undefined) =>
+	type === "plan" || type === "plan_mode";
+
+/**
+ * 8.3 (hyx7k.4): a task frame as its Task Run's evidence, keyed by the frame's own task and run
+ * id, never a fallback; the ledger alone decides what it changes. Undefined for a frame that
+ * reports no run fact. The daemon stamps the label.
+ */
+export function claudeTaskRunEvidence(
+	message: SDKMessage,
+): TaskRunEvidence | undefined {
+	if (message.type !== "system") return undefined;
+	switch (message.subtype) {
+		case "task_started":
+			return isPlanTask(message.task_type)
+				? undefined
+				: runEvidence(taskRunStarted(message), message);
+		case "task_updated":
+			return runEvidence(taskRunUpdate(message.patch), message);
+		case "task_notification":
+			return runEvidence({ tag: "ended", outcome: message.status }, message);
+		default:
+			return undefined;
+	}
+}
+
+function runEvidence(
+	event: TaskRunEvidence["event"] | undefined,
+	frame: { readonly task_id: string; readonly run_id?: string },
+): TaskRunEvidence | undefined {
+	return (
+		event && {
+			label: "",
+			key: {
+				taskId: frame.task_id,
+				...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
+			},
+			event,
+		}
+	);
+}
+
+function taskRunStarted(
+	message: SDKSystemLike & { subtype: "task_started" },
+): TaskRunEvidence["event"] {
+	return {
+		tag: "started",
+		taskType: message.task_type ?? "",
+		...(message.subagent_type === undefined
+			? {}
+			: { subagentType: message.subagent_type }),
+		description: message.description,
+		backgrounded: message.is_backgrounded === true,
+		ambient: message.ambient === true,
+		...(message.tool_use_id === undefined
+			? {}
+			: { toolCallId: message.tool_use_id }),
+		...(message.parent_task_id === undefined
+			? {}
+			: { parentTaskId: message.parent_task_id }),
+	};
+}
+
+type TaskPatch = (SDKSystemLike & { subtype: "task_updated" })["patch"];
+
+/** A patch's run facts: its end, or what changed of an open run; undefined when neither. */
+function taskRunUpdate(patch: TaskPatch): TaskRunEvidence["event"] | undefined {
+	const outcome = taskRunOutcome(patch.status);
+	if (outcome === undefined) return taskRunChange(patch);
+	return {
+		tag: "ended",
+		outcome,
+		...(patch.error === undefined ? {} : { error: patch.error }),
+		...(patch.description === undefined
+			? {}
+			: { description: patch.description }),
+		...(patch.total_paused_ms === undefined
+			? {}
+			: { pausedMs: patch.total_paused_ms }),
+	};
+}
+
+function taskRunOutcome(status: TaskPatch["status"]) {
+	switch (status) {
+		case "completed":
+		case "failed":
+			return status;
+		case "killed":
+			return "stopped";
+		default:
+			return undefined;
+	}
+}
+
+function taskRunChange(patch: TaskPatch): TaskRunEvidence["event"] | undefined {
+	const paused = patch.status === "paused" || patch.status === "running";
+	const change = {
+		...(patch.description === undefined
+			? {}
+			: { description: patch.description }),
+		...(paused ? { paused: patch.status === "paused" } : {}),
+		...(patch.total_paused_ms === undefined
+			? {}
+			: { pausedMs: patch.total_paused_ms }),
+		...(patch.is_backgrounded === true ? { backgrounded: true as const } : {}),
+	};
+	return Object.keys(change).length === 0
+		? undefined
+		: { tag: "updated", ...change };
+}
+
+/** A foreground task moved to the background, a status change, or its end. The Run Ledger owns whether it is paused (8.3). */
 export function claudeTaskUpdatedMetadata(
 	message: SDKSystemLike & { subtype: "task_updated" },
-	now: number,
-	tasks?: Pick<QueryTasks, "clockPause">,
-): Record<string, unknown> & PauseClock {
+): Record<string, unknown> {
 	const { patch } = message;
-	const report = {
-		status: patch.status,
-		totalPausedMs: patch.total_paused_ms,
-		endTime: patch.end_time,
-		ended: claudeTaskOutcome(patch.status) !== undefined,
-	};
 	return {
 		providerTaskId: message.task_id,
-		...(tasks?.clockPause(message.task_id, report, now) ??
-			pauseClock(report, now)),
+		...(patch.total_paused_ms === undefined
+			? {}
+			: { pausedMs: patch.total_paused_ms }),
 		...(patch.end_time !== undefined ? { endTime: patch.end_time } : {}),
 	};
 }
@@ -527,12 +628,13 @@ const TOOL_DETAIL_FIELDS = new Map([
 function publishedBackgroundTask(
 	ctx: ClaudeSessionContext,
 	task: ListedTask,
-): BackgroundTask {
+): PublishedTask {
 	const known = ctx.tasks?.facts.get(task.id);
 	const ancestorTaskIds = taskAncestors(ctx, task.id, known?.parentTaskId);
 	// Fields in a fixed order: the publish memo compares JSON.
 	return {
 		id: task.id,
+		...(task.runId === undefined ? {} : { runId: task.runId }),
 		type: task.type,
 		description: task.description,
 		...(task.ambient ? { ambient: true as const } : {}),
@@ -707,6 +809,14 @@ function taskIdentity(source: {
 	};
 }
 
+/** A listed task as the translator publishes it. */
+type PublishedTask = BackgroundTask & {
+	/** The SDK's run id (8.3): the list names that Task Run. */
+	readonly runId?: string;
+	/** The SDK's: not activity, but still a live task (8.2). */
+	readonly ambient?: true;
+};
+
 /**
  * Claude's background task list as the translator hands it on. Driven by the SDK's level
  * signal (`background_tasks_changed`, the full live set) rather than start/finish pairs, so a
@@ -718,10 +828,8 @@ export type BackgroundTaskTransition =
 			readonly kind: "snapshot";
 			// firstSeenAt is stamped by the runner; absent from runners that
 			// predate it.
-			readonly tasks: readonly (Omit<BackgroundTask, "firstSeenAt"> & {
+			readonly tasks: readonly (Omit<PublishedTask, "firstSeenAt"> & {
 				readonly firstSeenAt?: number;
-				/** The SDK's: not activity, but still a live task (8.2). */
-				readonly ambient?: true;
 			})[];
 	  }
 	| {
@@ -982,11 +1090,10 @@ export class ClaudeEventTranslator {
 	translate(
 		ctx: ClaudeSessionContext,
 		message: SDKMessage,
-		receivedAt?: number,
 		terminalRunIds: readonly string[] = [],
 	): Effect.Effect<void, EventSinkError> {
 		return this.collectWrites(() =>
-			this.translateMessage(ctx, message, receivedAt, terminalRunIds).pipe(
+			this.translateMessage(ctx, message, terminalRunIds).pipe(
 				Effect.andThen(Effect.suspend(() => this.heartbeat(ctx))),
 			),
 		);
@@ -1021,7 +1128,6 @@ export class ClaudeEventTranslator {
 		return new ClaudeEventTranslator(this.deps).translate(
 			ctx,
 			result,
-			undefined,
 			terminalRunIds,
 		);
 	}
@@ -1029,7 +1135,6 @@ export class ClaudeEventTranslator {
 	private translateMessage(
 		ctx: ClaudeSessionContext,
 		message: SDKMessage,
-		receivedAt?: number,
 		terminalRunIds: readonly string[] = [],
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
@@ -1041,7 +1146,7 @@ export class ClaudeEventTranslator {
 					if (message.state === "started") this.currentAssistantMessageId = "";
 					return;
 				case "system":
-					return yield* this.translateSystem(ctx, message, receivedAt);
+					return yield* this.translateSystem(ctx, message);
 				case "stream_event":
 					return yield* this.translateStreamEvent(ctx, message);
 				case "assistant":
@@ -1101,7 +1206,6 @@ export class ClaudeEventTranslator {
 	private translateSystem(
 		ctx: ClaudeSessionContext,
 		message: SDKSystemLike,
-		receivedAt?: number,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.suspend(() => {
 			switch (message.subtype) {
@@ -1141,7 +1245,7 @@ export class ClaudeEventTranslator {
 				case "init":
 					return this.translateInit(ctx, message);
 				default:
-					return this.translateTaskSystem(ctx, message, receivedAt);
+					return this.translateTaskSystem(ctx, message);
 			}
 		});
 	}
@@ -1149,7 +1253,6 @@ export class ClaudeEventTranslator {
 	private translateTaskSystem(
 		ctx: ClaudeSessionContext,
 		message: SDKSystemLike,
-		receivedAt?: number,
 	): Effect.Effect<void, EventSinkError> {
 		switch (message.subtype) {
 			// Token usage updates. The SDK type declares usage as
@@ -1163,7 +1266,7 @@ export class ClaudeEventTranslator {
 			case "task_notification":
 				return this.translateTaskNotification(ctx, message);
 			case "task_updated":
-				return this.translateTaskUpdated(ctx, message, receivedAt);
+				return this.translateTaskUpdated(ctx, message);
 			default:
 				// Ignore other system subtypes (hook_*, etc.)
 				return Effect.void;
@@ -1187,20 +1290,14 @@ export class ClaudeEventTranslator {
 	private translateTaskUpdated(
 		ctx: ClaudeSessionContext,
 		message: SDKSystemLike & { subtype: "task_updated" },
-		receivedAt?: number,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			const task = ctx.tasks?.facts.get(message.task_id);
 			if (!task) return;
-			const metadata = claudeTaskUpdatedMetadata(
-				message,
-				receivedAt ?? (yield* Clock.currentTimeMillis),
-				ctx.tasks,
-			);
 			yield* this.pushTaskMetadata(
 				ctx,
 				task.toolUseId,
-				metadata,
+				claudeTaskUpdatedMetadata(message),
 				message.patch.is_backgrounded === true,
 			);
 			// A foreground tool waits for its notification's summary or its result.
@@ -1226,6 +1323,7 @@ export class ClaudeEventTranslator {
 				)
 				.map((task) => ({
 					id: task.task_id,
+					...(task.run_id === undefined ? {} : { runId: task.run_id }),
 					type: task.task_type,
 					description: task.description,
 					...(task.ambient ? { ambient: true as const } : {}),

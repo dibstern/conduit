@@ -51,6 +51,29 @@ const declares = (
 ): Effect.Effect<true | undefined> =>
 	Effect.map(tools?.enabled ?? Effect.succeed(false), (on) => on || undefined);
 
+/**
+ * 2.1 row 215, 8.2, 8.3, 8.5: wake evidence, task snapshots, Task Run evidence and native command
+ * receipts are labelled by their runner and the querySeq the host stamped on their frame (6.1).
+ */
+const labelEvidence = (output: SessionOutput, label: string): SessionOutput =>
+	output.type === "event" &&
+	(output.event.type === "evidence.turn_started" ||
+		output.event.type === "evidence.turn_ended" ||
+		output.event.type === "evidence.tasks_snapshot" ||
+		output.event.type === "evidence.task_event" ||
+		output.event.type === "evidence.command_receipt")
+		? {
+				...output,
+				event: {
+					...output.event,
+					data: {
+						...(isRecord(output.event.data) ? output.event.data : {}),
+						label,
+					},
+				},
+			}
+		: output;
+
 export const connectRunner = (options: {
 	readonly socketPath: string;
 	readonly sessionId: string;
@@ -528,29 +551,10 @@ export const connectRunner = (options: {
 												}
 											},
 										};
-										// 2.1 row 215, 8.2, 8.5: wake evidence, task snapshots and native command receipts are labelled by
-										// their runner and the querySeq the host stamped on their frame (6.1).
-										const output =
-											message.output.type === "event" &&
-											(message.output.event.type === "evidence.turn_started" ||
-												message.output.event.type === "evidence.turn_ended" ||
-												message.output.event.type ===
-													"evidence.tasks_snapshot" ||
-												message.output.event.type ===
-													"evidence.command_receipt")
-												? {
-														...message.output,
-														event: {
-															...message.output.event,
-															data: {
-																...(isRecord(message.output.event.data)
-																	? message.output.event.data
-																	: {}),
-																label: `${options.runnerId}:${message.querySeq ?? 0}`,
-															},
-														},
-													}
-												: message.output;
+										const output = labelEvidence(
+											message.output,
+											`${options.runnerId}:${message.querySeq ?? 0}`,
+										);
 										const result = yield* options
 											.emit(output, options.sessionId)
 											.pipe(

@@ -755,8 +755,9 @@ describe("Tool rows on the Run Ledger", () => {
 						"s1",
 						{
 							label: "rn:1",
+							// No run id: the per-runner snapshot set, where a drop ends the task (8.3).
 							tasks: tasks.map((taskId) => ({
-								key: { taskId, runId: "r1" },
+								key: { taskId },
 								taskType: "local_bash",
 								description: "sleep 60",
 								ambient: false,

@@ -1,6 +1,8 @@
 /** A task its provider lists as live. */
 export interface ListedTask {
 	readonly id: string;
+	/** The provider's run id (8.3): the list names that Task Run. */
+	readonly runId?: string;
 	readonly type: string;
 	readonly description: string;
 	/** When the runner first saw it listed: the runner outlives server restarts, and the SDK gives no start time. */
@@ -21,27 +23,11 @@ export interface TaskFact {
 	readonly parentTaskId?: string;
 	/** Epoch ms when the runner first saw the task start: a running task's clock. */
 	readonly startedAt?: number;
-	readonly pausedAt?: number | null;
-	readonly pausedMs?: number;
 	/** The task runs on in the background, so its tool's result is a launch receipt. */
 	readonly background?: true;
 	/** The task's terminal report, independent of transcript read success. */
 	readonly outcome?: "completed" | "error" | "interrupted";
 	readonly failureMessage?: string;
-}
-
-/** A task's status report, as far as its pause clock needs it. */
-export interface TaskStatusReport {
-	readonly status?: string | undefined;
-	/** The provider's own paused total, which supersedes the runner's count. */
-	readonly totalPausedMs?: number | undefined;
-	readonly endTime?: number | undefined;
-	readonly ended: boolean;
-}
-
-export interface PauseClock {
-	readonly pausedAt: number | null;
-	readonly pausedMs: number;
 }
 
 /**
@@ -59,8 +45,6 @@ export interface QueryTasks {
 	end(): void;
 	/** Listed once and no longer: its provider dropped it, finished or not. */
 	readonly delisted: (taskId: string) => boolean;
-	/** A pause starts its clock once; a resume or an end adds the pause to the total. */
-	clockPause(taskId: string, report: TaskStatusReport, now: number): PauseClock;
 }
 
 /**
@@ -99,12 +83,6 @@ function makeQueryTasks(change: (apply: () => void) => void): QueryTasks {
 			}),
 		delisted: (taskId) =>
 			everListed.has(taskId) && !last.some((task) => task.id === taskId),
-		clockPause(taskId, report, now) {
-			const fact = facts.get(taskId);
-			const clock = pauseClock(report, now, fact);
-			if (fact) facts.set(taskId, { ...fact, ...clock });
-			return clock;
-		},
 	};
 }
 
@@ -161,24 +139,3 @@ export function makeRunnerTaskTable() {
 }
 
 export type RunnerTaskTable = ReturnType<typeof makeRunnerTaskTable>;
-
-/** A pause starts its clock once; a resume or an end adds the pause to the total. */
-export function pauseClock(
-	report: TaskStatusReport,
-	now: number,
-	{ pausedAt = null, pausedMs: knownPausedMs }: Partial<PauseClock> = {},
-): PauseClock {
-	const pausedMs = report.totalPausedMs ?? knownPausedMs ?? 0;
-	if (report.status === "paused")
-		return { pausedAt: pausedAt ?? now, pausedMs };
-	if (!report.ended && report.status !== "running")
-		return { pausedAt, pausedMs };
-	// Adds the pause that just ended, unless the provider's own total already counts it.
-	return {
-		pausedAt: null,
-		pausedMs:
-			report.totalPausedMs !== undefined || pausedAt === null
-				? pausedMs
-				: pausedMs + Math.max(0, (report.endTime ?? now) - pausedAt),
-	};
-}

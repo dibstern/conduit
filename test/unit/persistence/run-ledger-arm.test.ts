@@ -50,7 +50,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, Scope } from "effect";
+import { Effect, Logger, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
@@ -1534,6 +1534,96 @@ describe("Run Ledger arm", () => {
 						tasks: [expect.objectContaining({ detail: "pnpm test --watch" })],
 						at: 1003,
 					});
+				}),
+			),
+	);
+
+	it.effect(
+		"logs each Task Run that ends stopped or lost, with its reason, once (8.3)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					const logged: unknown[] = [];
+					const task = (
+						createdAt: number,
+						key: { readonly taskId: string; readonly runId: string },
+						event: EventPayloadMap["evidence.task_event"]["event"],
+					) =>
+						canonicalEvent(
+							"evidence.task_event",
+							"s1",
+							{ label: "rn:1", key, event },
+							at(createdAt, {}, "claude"),
+						);
+					const started = {
+						tag: "started",
+						taskType: "local_agent",
+						description: "Review",
+						backgrounded: true,
+						ambient: false,
+					} as const;
+					yield* commit([
+						makeSessionCreatedEvent("s1", {
+							provider: "claude",
+							createdAt: 1000,
+						}),
+						canonicalEvent(
+							"evidence.process_started",
+							"s1",
+							{ runnerId: "rn", label: "rn:1", reattached: false },
+							at(1001, {}, "claude"),
+						),
+						task(1002, { taskId: "t1", runId: "a" }, started),
+						task(1003, { taskId: "t2", runId: "b" }, started),
+						task(
+							1004,
+							{ taskId: "t1", runId: "a" },
+							{ tag: "ended", outcome: "stopped" },
+						),
+						canonicalEvent(
+							"evidence.process_lost",
+							"s1",
+							{ runnerId: "rn", retiredAt: 1005 },
+							at(1005, {}, "claude"),
+						),
+						// A real outcome after the loss replaces it, yet the run ended once.
+						task(
+							1006,
+							{ taskId: "t2", runId: "b" },
+							{ tag: "ended", outcome: "stopped" },
+						),
+					]).pipe(
+						Effect.provide(
+							Logger.layer([
+								Logger.make(({ message }) => void logged.push(message)),
+							]),
+						),
+					);
+					expect(
+						logged.filter(
+							(message) =>
+								Array.isArray(message) &&
+								String(message[0]).startsWith("Task Run ended"),
+						),
+					).toEqual([
+						[
+							"Task Run ended stopped",
+							{
+								sessionId: "s1",
+								key: { taskId: "t1", runId: "a" },
+								reason: "provider",
+							},
+						],
+						[
+							"Task Run ended lost",
+							{
+								sessionId: "s1",
+								key: { taskId: "t2", runId: "b" },
+								reason: "process ended",
+							},
+						],
+					]);
 				}),
 			),
 	);

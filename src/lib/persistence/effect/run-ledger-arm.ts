@@ -160,8 +160,8 @@ type TasksSnapshot = {
 	readonly at: number;
 };
 /**
- * What SessionActivity reads beyond tasks (8.1): the active Run, input or wake, Servers and the
- * pending confirm's snapshot entry (8.4).
+ * What SessionActivity reads beyond tasks (8.1): the active Run, input or wake, Servers, the
+ * pending confirm's snapshot entry (8.4) and the Task Runs (8.3).
  */
 const activityOf = (view: LedgerView) =>
 	JSON.stringify([
@@ -170,6 +170,7 @@ const activityOf = (view: LedgerView) =>
 		view.active?.origin === "wake" ? view.active.wakeTask : undefined,
 		[...(view.servers?.values() ?? [])],
 		view.pendingConfirm?.snapshotEntry,
+		view.taskRuns,
 	]);
 /**
  * SessionActivity's wakes for a committed change of a session's tasks view, active Run, Servers or
@@ -184,7 +185,10 @@ export const ledgerTasksWakes = new WeakMap<
 			sessionId: string,
 			tasks: LedgerView["tasks"],
 			snapshot: TasksSnapshot | undefined,
-			ledger: Pick<LedgerView, "active" | "servers" | "pendingConfirm">,
+			ledger: Pick<
+				LedgerView,
+				"active" | "servers" | "pendingConfirm" | "taskRuns"
+			>,
 		) => void
 	>
 >();
@@ -481,6 +485,45 @@ const silenceNote = (
 	});
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
+/** 8.2: the decider folds only a snapshot's 8.2 fields; the rest is display. */
+const snapshotFacts = (
+	tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"],
+) =>
+	tasks.map(({ key, taskType, subagentType, description, ambient }) => ({
+		key,
+		taskType,
+		...(subagentType === undefined ? {} : { subagentType }),
+		description,
+		ambient,
+	}));
+
+/** 8.3 (hyx7k.4): the daemon names every Task Run it ends lost or stopped, and why. */
+const logEndedTaskRuns = (
+	sessionId: string,
+	before: LedgerView,
+	view: LedgerView,
+) => {
+	const ended = new Set(
+		before.taskRuns
+			?.filter(({ state }) => state === "ended")
+			.map(({ key }) => JSON.stringify(key)),
+	);
+	return Effect.forEach(
+		view.taskRuns?.filter(
+			({ key, outcome }) =>
+				(outcome === "lost" || outcome === "stopped") &&
+				!ended.has(JSON.stringify(key)),
+		) ?? [],
+		({ key, outcome, reason }) =>
+			Effect.logInfo(`Task Run ended ${outcome}`, {
+				sessionId,
+				key,
+				reason: reason ?? "provider",
+			}),
+		{ discard: true },
+	);
+};
+
 export const commandFor = (
 	event: StoredEvent,
 	provider: ProviderKind,
@@ -845,15 +888,20 @@ export const commandFor = (
 						label: event.data.label,
 						eventId: event.eventId,
 						kind: "tasks_snapshot",
-						tasks: event.data.tasks.map(
-							({ key, taskType, subagentType, description, ambient }) => ({
-								key,
-								taskType,
-								...(subagentType === undefined ? {} : { subagentType }),
-								description,
-								ambient,
-							}),
-						),
+						tasks: snapshotFacts(event.data.tasks),
+					},
+				};
+			case "evidence.task_event":
+				// 8.3 (hyx7k.4): one Task Run's evidence, a fact the ledger alone applies.
+				return {
+					verb: "observe",
+					observation: {
+						tag: "Unsolicited",
+						label: event.data.label,
+						eventId: event.eventId,
+						kind: "task_event",
+						key: event.data.key,
+						event: event.data.event,
 					},
 				};
 			case "evidence.turn_ended": {
@@ -1020,6 +1068,7 @@ const FOLDED = [
 	"evidence.turn_ended",
 	"evidence.command_receipt",
 	"evidence.tasks_snapshot",
+	"evidence.task_event",
 	"evidence.interaction_resolved",
 	"evidence.delivery_indeterminate",
 	"evidence.hold_exhausted",
@@ -1446,6 +1495,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					handOver(event.sessionId, view, undefined);
 				// 3.1: during replay nothing is issued; the fold alone is rebuilt.
 				if (!ctx.replaying) {
+					yield* logEndedTaskRuns(event.sessionId, before, view);
 					let inserted = false;
 					for (const issued of decision.effects) {
 						const effect =
