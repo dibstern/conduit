@@ -640,6 +640,8 @@ fsPromises.rename = async (source, destination) => {
 syncBuiltinESMExports();
 // The fixture loads in the Keeper too, which ignores SIGINT; mark only the daemon's.
 if (process.env.CONDUIT_KEEPER_DAEMON === "1") process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// Each Daemon Generation measures itself; its snapshots reach the harness through the Keeper.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1" && process.env.CONDUIT_TEST_SUBPROCESS_BUDGET) (await import(${JSON.stringify(new URL("./daemon-budget-metrics.ts", import.meta.url).href)})).recordDaemonBudgetMetrics(process.env.CONDUIT_TEST_SUBPROCESS_BUDGET);
 const create = ClaudeDriver.create;
 const waitForGate = (gate, workspaceRoot) => Effect.promise(async () => {
   if (existsSync(gate)) {
