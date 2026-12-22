@@ -44,6 +44,11 @@ import {
 export interface KeeperOptions {
 	/** The CLI socket, which the config directory names, so it binds at start. */
 	readonly socketPath: string;
+	/**
+	 * The build the first generation runs, which the build record names until
+	 * a generation takes over and names its own.
+	 */
+	readonly buildId: string;
 	/** The Daemon Generation's entry module and arguments, forked with an IPC channel. */
 	readonly daemon: {
 		readonly modulePath: string;
@@ -551,6 +556,7 @@ const release = (keeper: Keeper) => {
  */
 export async function runKeeper({
 	socketPath,
+	buildId,
 	stderr,
 	daemon,
 	relay = (message) => process.send?.(message),
@@ -593,6 +599,9 @@ export async function runKeeper({
 		backoff: 0,
 	};
 	if (!(await bindCli(keeper))) return 1;
+	// A CLI of another build is refused in the first Warm-up too. Not before the
+	// bind: a start that loses the race would overwrite the winner's record.
+	recordBuild(socketPath, buildId);
 	const unhearSignals = hearSignals(keeper, signals);
 	void replace(keeper);
 	try {

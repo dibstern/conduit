@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import type { Rpc } from "effect/rpc";
+import { BUILD_ID } from "../lib/build-id.js";
 import {
 	GetProjects,
 	GetStatus,
@@ -57,6 +58,8 @@ export async function serve(
 	ctx.exit(
 		await runKeeper({
 			socketPath: DEFAULT_SOCKET_PATH,
+			// What the generation reports as SERVER_BUILD_ID; the Keeper loads no Effect to import it.
+			buildId: process.env["CONDUIT_SERVER_BUILD_ID"] ?? BUILD_ID,
 			daemon: { modulePath, args },
 			stderr: ctx.stderr,
 		}),

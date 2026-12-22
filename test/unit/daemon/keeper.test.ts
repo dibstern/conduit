@@ -69,6 +69,7 @@ const startKeeper = (
 	let stderr = "";
 	const exited = runKeeper({
 		socketPath: join(dir, "relay.sock"),
+		buildId: "keeper-build",
 		daemon: {
 			modulePath: fakeDaemon,
 			args: [],
@@ -196,6 +197,11 @@ describe("Keeper", () => {
 		});
 		// Bound before the daemon starts and held through warm-up, even on first boot.
 		await keeper.mark("warming");
+		// A CLI of another build is refused from the start, not routed to this one.
+		expect(JSON.parse(readFileSync(`${socketPath}.build`, "utf8"))).toEqual({
+			buildId: "keeper-build",
+			pid: process.pid,
+		});
 		const early = cliAnswer(socketPath);
 		const { at, pid, endpoints } = await keeper.mark("listening");
 		const main = portOf(endpoints?.["main"]);
