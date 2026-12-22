@@ -50,8 +50,11 @@
 // re-issue would spin. So the first re-issue is immediate (covers a server that
 // closed just this stream while the socket is healthy) and later ones back off to
 // a 1s ceiling, which is strictly cheaper than a reconnect attempt and never
-// outlives one. Re-issue is infinite because the transport's reconnect is
-// infinite: giving up would strand a consumer on a socket that later came back.
+// outlives one. A socket opening ends the backoff early: given `opened`, a
+// re-issue goes once a socket has opened since it last asked, so a restart's
+// streams resume when the socket does, not up to a backoff step later.
+// Re-issue is infinite because the transport's reconnect is infinite: giving
+// up would strand a consumer on a socket that later came back.
 //
 // **What the consumer sees during the gap: nothing.** No synthetic item, no
 // error, no re-snapshot. The stream pauses, continues, and ends the resume with
@@ -367,6 +370,31 @@ const record = (
 const reissueDelay = (failures: number): Duration.Duration =>
 	Duration.millis(Math.min(50 * 2 ** (failures - 1), 1000));
 
+/** Asks for the subscription, from a sequence when resuming. */
+export type ResumeIssue<A> = (
+	resumeFromSequence: number | undefined,
+	resumeBase?: ResumeBase,
+	resumePoint?: ResumePoint,
+) => Stream.Stream<A, WsRpcError | RpcClientError | DetailLengthMismatch>;
+
+export interface ResumeOptions<A> {
+	readonly from?: number | undefined;
+	readonly onTransportDrop?: () => void;
+	readonly ledger?: ResumeLedger;
+	/**
+	 * Counts the transport's socket opens. A re-issue waiting out its backoff
+	 * goes as soon as a socket has opened since it last asked, since that is
+	 * the first moment it can succeed.
+	 */
+	readonly opened?:
+		| {
+				readonly version: number;
+				readonly wait: (after: number) => Effect.Effect<void>;
+		  }
+		| undefined;
+	readonly saved?: A | undefined;
+}
+
 /**
  * True when THIS fiber has been interrupted — i.e. the consumer unsubscribed.
  *
@@ -397,17 +425,8 @@ const unsubscribed = Failure.isInterruptedByCaller;
  * fresh snapshot replaces it.
  */
 export const resumeStream = <A extends object>(
-	issue: (
-		resumeFromSequence: number | undefined,
-		resumeBase?: ResumeBase,
-		resumePoint?: ResumePoint,
-	) => Stream.Stream<A, WsRpcError | RpcClientError | DetailLengthMismatch>,
-	options: {
-		readonly from?: number | undefined;
-		readonly onTransportDrop?: () => void;
-		readonly ledger?: ResumeLedger;
-		readonly saved?: A | undefined;
-	} = {},
+	issue: ResumeIssue<A>,
+	options: ResumeOptions<A> = {},
 ): Stream.Stream<A, WsRpcError> =>
 	Stream.unwrap(
 		Effect.gen(function* () {
@@ -418,16 +437,22 @@ export const resumeStream = <A extends object>(
 				seen: nothingSeen,
 			});
 			const failures = yield* Ref.make(0);
+			const opened = options.opened;
+			// The opens counted when the last attempt asked.
+			const askedAt = yield* Ref.make(0);
 			const keep = (at: Cursor) => {
 				if (ledger !== undefined) ledger.cursor = at.open ?? at.closed;
 			};
 
 			const attempt = (): Stream.Stream<A, WsRpcError> =>
 				Stream.unwrap(
-					Effect.map(Ref.get(cursor), (at) =>
-						at.closed === undefined || ledger?.base === undefined
-							? issue(at.closed)
-							: issue(at.closed, ledger.base, ledger.point),
+					Ref.get(cursor).pipe(
+						Effect.tap(() => Ref.set(askedAt, opened?.version ?? 0)),
+						Effect.map((at) =>
+							at.closed === undefined || ledger?.base === undefined
+								? issue(at.closed)
+								: issue(at.closed, ledger.base, ledger.point),
+						),
 					),
 				).pipe(
 					Stream.filterEffect((envelope) =>
@@ -517,13 +542,19 @@ export const resumeStream = <A extends object>(
 					}),
 				);
 
+			const backoff = (previous: number) => {
+				const sleep = Effect.sleep(reissueDelay(previous));
+				return opened === undefined
+					? sleep
+					: Effect.flatMap(Ref.get(askedAt), (after) =>
+							Effect.race(sleep, opened.wait(after)),
+						);
+			};
 			const reissue = (): Stream.Stream<A, WsRpcError> =>
 				Stream.unwrap(
 					Ref.getAndUpdate(failures, (n) => n + 1).pipe(
 						Effect.flatMap((previous) =>
-							previous === 0
-								? Effect.void
-								: Effect.sleep(reissueDelay(previous)),
+							previous === 0 ? Effect.void : backoff(previous),
 						),
 						Effect.map(attempt),
 					),
