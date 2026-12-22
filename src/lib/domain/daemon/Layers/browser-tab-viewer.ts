@@ -10,6 +10,7 @@
 
 import { Clock, Effect, Queue, Stream } from "effect";
 import type {
+	BrowserCodec,
 	BrowserFrame,
 	BrowserStreamDown,
 	BrowserViewerKind,
@@ -41,6 +42,8 @@ export interface ViewerSlots {
 	/** The viewer drew frame `seq` `heldMs` after it arrived. */
 	readonly drawn: (seq: number, heldMs: number) => void;
 	readonly wantStats: (on: boolean) => void;
+	/** The picture codecs the viewer said it decodes. */
+	readonly decodes: (codecs: readonly BrowserCodec[]) => void;
 }
 
 const STATS_EVERY = "1 second";
@@ -267,5 +270,6 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 					link.roundTrip?.ms,
 				),
 			wantStats: (on) => stats.want(on),
+			decodes: (codecs) => stats.decodes(codecs),
 		} satisfies ViewerSlots;
 	});

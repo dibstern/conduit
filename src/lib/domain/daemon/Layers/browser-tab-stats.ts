@@ -1,11 +1,13 @@
 // A viewer's Stream stats: for each frame it drew, how long it took from
 // Chromium's paint to the viewer's screen and where that time went, and when
-// Chromium painted, and what the viewer's link was measured to carry. No clock
+// Chromium painted, what the viewer's link was measured to carry and which
+// codecs the viewer decodes. No clock
 // is shared with the viewer: it acks a frame as the frame arrives, so the ack
 // less half the link's round trip is when it arrived, and its drawn report says
 // how long the frame then waited to be drawn.
 
 import type {
+	BrowserCodec,
 	BrowserStreamDown,
 	BrowserStreamStats,
 } from "../../../contracts/browser.js";
@@ -29,6 +31,8 @@ export class StreamStats {
 	#probes = new Map<number, number>();
 	#drawn: Drawn[] = [];
 	#paints: number[] = [];
+	// What the viewer said it decodes; it stays while stats are off.
+	#decodes: Pick<BrowserStreamStats, "decodes"> = {};
 
 	/** Off forgets everything, so turning stats back on starts clean. */
 	want(on: boolean) {
@@ -90,10 +94,14 @@ export class StreamStats {
 		});
 	}
 
-	/** What changed since the last report and what the `link` was measured to carry, or nothing while stats are off. */
+	decodes(codecs: readonly BrowserCodec[]) {
+		this.#decodes = { decodes: codecs };
+	}
+
+	/** What changed since the last report, with what the `viewer` link was measured to carry and the viewer decodes, or nothing while stats are off. */
 	report(
 		now: number,
-		link: Pick<
+		viewer: Pick<
 			BrowserStreamStats,
 			"roundTripMs" | "bytesPerMs" | "budgetBytes"
 		>,
@@ -107,7 +115,8 @@ export class StreamStats {
 			onTheWay: [...this.#frames.values()].filter(
 				({ sent, ackedAt }) => sent !== undefined && ackedAt === undefined,
 			).length,
-			...link,
+			...viewer,
+			...this.#decodes,
 		};
 		this.#drawn = [];
 		this.#paints = [];

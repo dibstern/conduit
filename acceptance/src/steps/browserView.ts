@@ -21,6 +21,8 @@ const frame = (file: string, width: number, height: number) =>
 		seq: 0,
 		epoch: 0,
 		tier: "sharp",
+		codec: "jpeg",
+		key: true,
 	}) as const;
 export const FRAME = frame("checkout-frame.jpg", 726, 784);
 // Wider than the phone dock, so filling the dock would crop its sides.

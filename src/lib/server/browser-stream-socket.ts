@@ -137,6 +137,9 @@ const receive = (
 		Match.tag("wantStats", ({ on }) =>
 			Effect.sync(() => watching.wantStats(on)),
 		),
+		Match.tag("decodes", ({ codecs }) =>
+			Effect.sync(() => watching.decodes(codecs)),
+		),
 		Match.orElse(watching.send),
 	);
 

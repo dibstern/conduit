@@ -1013,6 +1013,8 @@ const sendFrame = (
 			seq: tab.seq,
 			epoch: tab.epoch,
 			tier: tab.tier,
+			codec: "jpeg",
+			key: true,
 		},
 		paintedAt,
 	);
@@ -1575,6 +1577,7 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			ack: viewer.ack,
 			drawn: viewer.drawn,
 			wantStats: viewer.wantStats,
+			decodes: viewer.decodes,
 		};
 	});
 

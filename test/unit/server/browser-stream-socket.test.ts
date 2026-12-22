@@ -67,6 +67,8 @@ describe("send", () => {
 		scrollY: 1200,
 		epoch: 2,
 		tier: "moving",
+		codec: "jpeg",
+		key: true,
 		data: new Uint8Array([255, 216, 255]),
 	};
 	const socket = (bufferedAmount: number) => {

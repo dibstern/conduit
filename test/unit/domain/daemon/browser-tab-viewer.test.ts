@@ -50,6 +50,8 @@ const frame = (n: number, bytes = 1): BrowserFrame => ({
 	scrollY: 0,
 	epoch: 0,
 	tier: "sharp",
+	codec: "jpeg",
+	key: true,
 	data: new Uint8Array(bytes).fill(n),
 });
 
