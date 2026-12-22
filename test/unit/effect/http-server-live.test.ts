@@ -7,8 +7,12 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Layer, type Scope } from "effect";
 import { expect } from "vitest";
 import type { DaemonLifecycleContext } from "../../../src/lib/daemon/daemon-lifecycle.js";
-import { HttpServersLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import {
+	HttpServersLive,
+	ServeLive,
+} from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
+import { TailscaleCliLive } from "../../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import {
 	EnsureCertsTag,
 	TlsCertLive,
@@ -65,7 +69,9 @@ function makeContext(): DaemonLifecycleContext {
 
 /** The daemon's HTTP endpoints over ctx, listening on their own. */
 const httpServers = (ctx: DaemonLifecycleContext, staticDir = "/nonexistent") =>
-	HttpServersLive(staticDir).pipe(
+	ServeLive.pipe(
+		Layer.provideMerge(HttpServersLive(staticDir)),
+		Layer.provide(TailscaleCliLive),
 		Layer.provide(Layer.succeed(DaemonLifecycleContextTag)(ctx)),
 		Layer.provide(selfListen(ctx.socketPath)),
 		Layer.provide(HttpServerRefLive),

@@ -25,6 +25,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import {
 	type DaemonLiveOptions,
 	makeDaemonGenerationLive,
+	ServeLive,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { StorageMonitorTag } from "../../../src/lib/domain/daemon/Layers/storage-monitor-layer.js";
@@ -118,7 +119,10 @@ const waitForTraceRecord = (
 describe("makeDaemonGenerationLive wiring", () => {
 	const makeDaemonLayer = (options: DaemonLiveOptions = makeMockOptions()) =>
 		Layer.fresh(
-			makeDaemonGenerationLive(options).pipe(Layer.provide(NodePath.layer)),
+			ServeLive.pipe(
+				Layer.provideMerge(makeDaemonGenerationLive(options)),
+				Layer.provide(NodePath.layer),
+			),
 		);
 
 	it.effect("provides DaemonEventBusTag (Tier 0)", () =>

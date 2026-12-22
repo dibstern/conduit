@@ -399,31 +399,47 @@ const recordBindings = (bindings: Partial<Record<PortEndpoint, PortBinding>>) =>
 	});
 
 /**
- * The daemon's HTTP endpoints: the main server (TLS with its plain-HTTP
- * redirect when certs exist) and, with TLS, the onboarding server on the next
- * port. The Keeper link puts them on their ports; a port it can't get fails
- * the start.
+ * The daemon's HTTP endpoints, not yet served: the main server (TLS with its
+ * plain-HTTP redirect when certs exist) and, with TLS, the onboarding server.
  */
 export const HttpServersLive = (staticDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const { port, host } = yield* (yield* DaemonSettings).get;
-			const main = yield* mainServer((yield* TlsCertTag).certs);
-			const onboarding = yield* onboardingServer(staticDir);
-			const bindings = yield* (yield* KeeperLink).serve({
-				main: { server: main, port, host },
-				...(onboarding && {
-					onboarding: {
-						server: onboarding,
-						// bindTarget moves it to the port after the one main got.
-						port: port === 0 ? 0 : port + 1,
-						host,
-					},
-				}),
-			});
-			yield* recordBindings(bindings);
+			yield* mainServer((yield* TlsCertTag).certs);
+			yield* onboardingServer(staticDir);
 		}),
 	);
+
+/**
+ * Serves the HTTP endpoints, built last: a connection reaches a generation only
+ * once it has started, its WebSocket upgrade handler included, and a start that
+ * fails has served nothing. The Keeper link puts them on their ports; a port it
+ * can't get fails the start. Tailscale Serve then points at the port main got.
+ */
+export const ServeLive = TailscaleServeLive.pipe(
+	Layer.provideMerge(
+		Layer.effectDiscard(
+			Effect.gen(function* () {
+				const ctx = yield* DaemonLifecycleContextTag;
+				const { port, host } = yield* (yield* DaemonSettings).get;
+				if (!ctx.httpServer)
+					return yield* Effect.die("ServeLive is built after HttpServersLive");
+				const bindings = yield* (yield* KeeperLink).serve({
+					main: { server: ctx.httpServer, port, host },
+					...(ctx.onboardingServer && {
+						onboarding: {
+							server: ctx.onboardingServer,
+							// bindTarget moves it to the port after the one main got.
+							port: port === 0 ? 0 : port + 1,
+							host,
+						},
+					}),
+				});
+				yield* recordBindings(bindings);
+			}),
+		),
+	),
+);
 
 /** Local clients use the browser RPC contract and handler layer. */
 export const DaemonRpcServerLive = Layer.effectDiscard(
@@ -1013,11 +1029,8 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const httpRequestHandler = makeDaemonHttpRouterLive(options.staticDir);
 	// The listening server is the server layer's, as t3code's HTTP layer owns
 	// its server (apps/server/src/server.ts:305-320).
-	const http = HttpServersLive(options.staticDir).pipe(
+	const servers = HttpServersLive(options.staticDir).pipe(
 		Layer.provideMerge(httpRequestHandler),
-	);
-	const servers = TailscaleServeLive.pipe(
-		Layer.provideMerge(http),
 		Layer.provideMerge(withLaunchRecovery),
 	);
 
