@@ -246,7 +246,7 @@
 		const shown = frame;
 		if (!shown) return;
 		const decode = ++decodes;
-		void createImageBitmap(shown.blob).then((picture) => {
+		void createImageBitmap(shown.picture).then((picture) => {
 			if (decode < drawnDecode) return picture.close();
 			drawnDecode = decode;
 			follower.seen(performance.now(), shown);

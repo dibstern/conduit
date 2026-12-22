@@ -181,7 +181,7 @@ export const BROWSER_STREAM_PATH = "/browser-stream";
  * for another, one loaded before the daemon updated, is refused with
  * BROWSER_STREAM_STALE and asked to reload.
  */
-export const BROWSER_STREAM_FORMAT = "4";
+export const BROWSER_STREAM_FORMAT = "5";
 export const BROWSER_STREAM_STALE = 4426;
 
 /** The picture codecs a viewer can decode. */
@@ -232,7 +232,8 @@ export type SelectMenu = typeof SelectMenu.Type;
  * changes when the page lays out afresh: a navigation, a new viewport size or
  * a new scroll region. `tier` is `moving` for the smaller, rougher frames sent
  * while the page moves, `sharp` otherwise. `codec` is how its picture is
- * coded, and `key` whether it decodes alone, as every JPEG does.
+ * coded: H.264 while it moves, for a viewer that decodes it, and JPEG
+ * otherwise. `key` is whether it decodes alone, as every JPEG does.
  */
 export const BrowserFrameHeader = Schema.Struct({
 	seq: NonNegativeInt,
@@ -244,7 +245,7 @@ export const BrowserFrameHeader = Schema.Struct({
 	maxScrollY: Schema.optionalKey(Schema.Finite),
 	epoch: NonNegativeInt,
 	tier: Schema.Literals(["moving", "sharp"]),
-	codec: Schema.Literal("jpeg"),
+	codec: BrowserCodec,
 	key: Schema.Boolean,
 });
 export type BrowserFrameHeader = typeof BrowserFrameHeader.Type;
@@ -295,7 +296,11 @@ export const BrowserStreamDown = Schema.Union([
 	 * sent but not yet acked. `roundTripMs` is the link's shortest recent round
 	 * trip; once its crossings were timed, `bytesPerMs` is its rate and
 	 * `budgetBytes` the bytes it may have on the way. `decodes` is what the
-	 * viewer said it decodes. Times are the daemon's epoch ms.
+	 * viewer said it decodes, `codec` how the last frame sent was coded, and
+	 * `videoOff` why a viewer that decodes H.264 gets JPEG. With video on,
+	 * `videoKbps` is its bitrate cap, none while the link keeps up, and
+	 * `keyframes` how many it has sent. Times are the
+	 * daemon's epoch ms.
 	 */
 	Schema.TaggedStruct("stats", {
 		drawn: Schema.Array(
@@ -314,6 +319,10 @@ export const BrowserStreamDown = Schema.Union([
 		bytesPerMs: Schema.optionalKey(Schema.Finite),
 		budgetBytes: Schema.optionalKey(Schema.Finite),
 		decodes: Schema.optionalKey(Schema.Array(BrowserCodec)),
+		codec: Schema.optionalKey(BrowserCodec),
+		videoOff: Schema.optionalKey(Schema.String),
+		videoKbps: Schema.optionalKey(NonNegativeInt),
+		keyframes: Schema.optionalKey(NonNegativeInt),
 	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
@@ -472,6 +481,8 @@ export const BrowserStreamUp = Schema.Union([
 	Schema.TaggedStruct("ack", { seq: NonNegativeInt }),
 	/** The picture codecs the viewer decodes; until it says, JPEG alone. */
 	Schema.TaggedStruct("decodes", { codecs: Schema.Array(BrowserCodec) }),
+	/** The viewer's video decoder lost its place: the next moving frame starts a keyframe. */
+	Schema.TaggedStruct("keyframe", {}),
 	/** Start or stop the viewer's stream stats. */
 	Schema.TaggedStruct("wantStats", { on: Schema.Boolean }),
 	/** While stats are on: the viewer drew frame `seq` `heldMs` after it arrived. */

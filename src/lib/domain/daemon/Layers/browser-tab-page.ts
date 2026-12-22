@@ -579,6 +579,7 @@ export type PageInput = Exclude<
 			| "ack"
 			| "wantStats"
 			| "decodes"
+			| "keyframe"
 			| "drawn"
 			| "viewerTheme"
 			| "viewerSize"
