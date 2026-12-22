@@ -16,11 +16,21 @@
 // a second the phone draws and how far behind Chromium's paint, during the drag and on a page that
 // moves on its own, against the stream's 30fps and 100ms target, which isn't met yet.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	createServer,
+	request as httpRequest,
+	type IncomingMessage,
+	type Server,
+} from "node:http";
+import { type AddressInfo, connect } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import type { Duplex } from "node:stream";
 import { Effect, Option, Schema } from "effect";
 import sharp from "sharp";
+import { WebSocket, WebSocketServer } from "ws";
 import {
 	BrowserStreamDown,
 	type BrowserStreamStats,
@@ -46,9 +56,9 @@ const ARTIFACTS = resolve("test-results/browser-scroll");
  * measured on the user's Tailscale, and a LAN, 100 Mbit/s. `misses` is where the stream may
  * still fall short of its target on the link, and any other miss fails. Some sit on the line
  * (the slow drag's lag p90 runs 94-127ms), so a miss is allowed, not required: a fix takes
- * its miss off the list to hold the gain. H.264 (gyl9e.4) sends a LAN drag about 60% more
- * frames, which a busy machine's phone page queues: its lag p90 ran 150-200ms at load 10-20,
- * and 150-230ms on both links at load 4-6, about 100ms of it before the phone's ack (gyl9e.5).
+ * its miss off the list to hold the gain. On a LAN the drag's H.264 runs 105-140ms behind, nearly
+ * all of it the phone page's main thread held in Commit by this headless Chromium's software
+ * compositing of video frames; the same drag as JPEG runs 16-19ms behind (gyl9e.6).
  */
 const LINKS = [
 	{
@@ -337,6 +347,7 @@ test.use({
 
 let executable = "";
 let devServer: number | undefined;
+let shaper: Server | undefined;
 test.beforeAll(async () => {
 	// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 	test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
@@ -348,6 +359,9 @@ test.afterEach(() => {
 		if (devServer) process.kill(devServer, "SIGKILL");
 	} catch {}
 	devServer = undefined;
+	shaper?.closeAllConnections();
+	shaper?.close();
+	shaper = undefined;
 });
 
 const decodeDown = Schema.decodeUnknownOption(
@@ -496,43 +510,102 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 			}[],
 			stats: [] as BrowserStreamStats[],
 		};
-		await phone.routeWebSocket(/viewer=full/, (socket) => {
-			const daemon = socket.connectToServer();
-			daemon.onMessage((message) => {
-				const now = Date.now();
-				const bytes = Buffer.byteLength(message);
-				link.freeAt = Math.max(link.freeAt, now) + bytes / net.bytesPerMs;
-				link.messages++;
-				link.bytes += bytes;
-				setTimeout(
-					() => {
-						socket.send(message);
-						if (typeof message === "string")
-							Option.map(decodeDown(message), (down) => {
-								if (down._tag === "stats") link.stats.push(down);
-							});
-						const picture =
-							typeof message === "string"
-								? Option.none()
-								: decodeBrowserPicture(new Uint8Array(message));
-						if (Option.isSome(picture) && picture.value._tag === "frame")
-							link.frames.push({
-								at: Date.now(),
-								bytes,
-								moving: picture.value.tier === "moving",
-								codec: picture.value.codec,
-								key: picture.value.key,
-							});
-					},
-					link.freeAt - now + net.roundTripMs / 2,
-				);
-			});
-			socket.onMessage((message) =>
-				setTimeout(() => daemon.send(message), net.roundTripMs / 2),
+		// The link sits outside the phone: Playwright's routeWebSocket runs the real socket in the page, so
+		// every frame and ack would cross the phone's busy main thread four times, not once (gyl9e.6).
+		const daemonUrl = new URL(harness.baseUrl);
+		const streams = new WebSocketServer({ noServer: true });
+		const proxy = createServer((request, response) => {
+			const upstream = httpRequest(
+				{
+					host: daemonUrl.hostname,
+					port: daemonUrl.port,
+					path: request.url,
+					method: request.method,
+					headers: request.headers,
+				},
+				(answer) => {
+					response.writeHead(answer.statusCode ?? 502, answer.headers);
+					answer.pipe(response);
+				},
 			);
+			upstream.on("error", () => response.destroy());
+			request.pipe(upstream);
 		});
+		proxy.on(
+			"upgrade",
+			(request: IncomingMessage, client: Duplex, head: Buffer) => {
+				if (!request.url?.includes("viewer=full")) {
+					// Every other socket passes as it is.
+					const upstream = connect(
+						Number(daemonUrl.port),
+						daemonUrl.hostname,
+						() => {
+							const lines = [`${request.method} ${request.url} HTTP/1.1`];
+							for (let i = 0; i < request.rawHeaders.length; i += 2)
+								lines.push(
+									`${request.rawHeaders[i]}: ${request.rawHeaders[i + 1]}`,
+								);
+							upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+							upstream.write(head);
+							client.pipe(upstream).pipe(client);
+						},
+					);
+					upstream.on("error", () => client.destroy());
+					client.on("error", () => upstream.destroy());
+					return;
+				}
+				streams.handleUpgrade(request, client, head, (socket) => {
+					const daemon = new WebSocket(`ws://${daemonUrl.host}${request.url}`);
+					const opened = new Promise((open) => daemon.once("open", open));
+					daemon.on("message", (data: Buffer, isBinary: boolean) => {
+						const now = Date.now();
+						const bytes = data.byteLength;
+						link.freeAt = Math.max(link.freeAt, now) + bytes / net.bytesPerMs;
+						link.messages++;
+						link.bytes += bytes;
+						setTimeout(
+							() => {
+								socket.send(data, { binary: isBinary });
+								if (!isBinary)
+									Option.map(decodeDown(data.toString()), (down) => {
+										if (down._tag === "stats") link.stats.push(down);
+									});
+								const picture = isBinary
+									? decodeBrowserPicture(new Uint8Array(data))
+									: Option.none();
+								if (Option.isSome(picture) && picture.value._tag === "frame")
+									link.frames.push({
+										at: Date.now(),
+										bytes,
+										moving: picture.value.tier === "moving",
+										codec: picture.value.codec,
+										key: picture.value.key,
+									});
+							},
+							link.freeAt - now + net.roundTripMs / 2,
+						);
+					});
+					socket.on("message", (data: Buffer, isBinary: boolean) => {
+						setTimeout(
+							() =>
+								void opened.then(() => {
+									daemon.send(data, { binary: isBinary });
+								}),
+							net.roundTripMs / 2,
+						);
+					});
+					daemon.on("close", () => socket.terminate());
+					daemon.on("error", () => socket.terminate());
+					socket.on("close", () => daemon.terminate());
+				});
+			},
+		);
+		shaper = proxy;
+		proxy.listen(0, daemonUrl.hostname);
+		await once(proxy, "listening");
+		const { port: proxyPort } = proxy.address() as AddressInfo;
 		await new AppPage(phone).goto(
-			`${harness.baseUrl}/s/${sessionId}?p=process-test`,
+			`http://${daemonUrl.hostname}:${proxyPort}/s/${sessionId}?p=process-test`,
 		);
 		await phone.getByTestId("session-bar-island-overflow").click();
 		await phone.getByTestId("overflow-view-browser").click();
