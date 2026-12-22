@@ -82,7 +82,7 @@ The same rule also fails when more distinct projects are pending than `wakes` ho
 
 ## Coverage record
 
-Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
+Sync commit: `72ed49e0a29cea450a0874f50e43aa5848d6b78a`.
 
 | Model element | Code |
 |---|---|
@@ -96,8 +96,8 @@ Sync commit: `13b0d16338714d3815858f65fc4c21fa3c923db1`.
 | KeeperLink `keeper`, `owner`, `held`, `KeeperStarts`, `TakesOver`, `Listens`, `Connects`, `Flushes`, `KeeperExits` | `src/lib/keeper/keeper.ts` |
 | KeeperLink `Warms`, `Serves`, `heard`, `StepsDown` on a closed channel | `src/lib/domain/daemon/Services/keeper-link.ts` `fromKeeper`; `selfListen` is the in-process stand-in |
 | KeeperLink `TakesLease`, `store`, `Exits` | `daemon-foreground.ts` `serverLease` (lease file `server.lock.sqlite`, `timeout: 0`) |
-| KeeperReplace `serving`, `candidate`, `warmed`, `queued`, `backoff`, `decision`, `Decide`, `StartsReplace`, `KeeperHearsWarmed`, `KeeperSendsTakeOver`, `WarmUpDeadline`, `StepDownDeadline`, `Listens`, `ReplaceEnds`, `RunsQueued`, `ServingGone`, `Recovers`, `Restarts`, `HoldCap`, `Connects` | `src/lib/keeper/keeper.ts` `Keeper`, `decide`, `stopGenerations`, `replace` (its self-update check), `endReplace`, `settle`, `recover`, `hold`, `bindPorts`, `routeTo`; deadlines `CONDUIT_WARM_UP_MS`, `CONDUIT_STEP_DOWN_MS`, `CONDUIT_BACKOFF_MS`, `CONDUIT_HOLD_MS` |
-| KeeperReplace `Warms`, `Serves`, `AsksReplace`, `AsksStop` | `src/lib/domain/daemon/Services/keeper-link.ts` `fromKeeper`; `src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts` `RestartWithConfig`, `Shutdown` |
+| KeeperReplace `serving`, `candidate`, `warmed`, `started`, `queued`, `backoff`, `decision`, `Decide`, `StartsReplace`, `KeeperHearsWarmed`, `KeeperSendsTakeOver`, `WarmUpDeadline`, `StepDownDeadline`, `Listens`, `ReplaceEnds`, `RunsQueued`, `ServingGone`, `Recovers`, `Restarts`, `HoldCap`, `Connects` | `src/lib/keeper/keeper.ts` `Keeper`, `decide`, `stopGenerations`, `replace` (its self-update check), `endReplace`, `settle`, `recover`, `hold`, `bindPorts`, `routeTo`; deadlines `CONDUIT_WARM_UP_MS`, `CONDUIT_STEP_DOWN_MS`, `CONDUIT_BACKOFF_MS`, `CONDUIT_HOLD_MS` |
+| KeeperReplace `Warms`, `Serves`, `Starts`, `AsksReplace`, `AsksStop` | `src/lib/domain/daemon/Services/keeper-link.ts` `fromKeeper` (`started` is sent once `daemon-foreground.ts` startup ends); `src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts` `RestartWithConfig`, `Shutdown` |
 | KeeperReplace `TakesLease`, `StepsDown`, `Exits`, `orphans` | `src/lib/domain/daemon/Layers/daemon-foreground.ts` `serverLease`, the step-down; `src/lib/domain/daemon/Layers/daemon-layers.ts` `recordBindings` |
 | ProjectWakes `queue`, `waking`, `held`, `EventArrives`, `Offer` | `src/lib/domain/daemon/Services/opencode-project-streams.ts` `wakes` (`Queue.sliding(64)`), `deliver`, `BUFFER_LIMIT` |
 | `StartAttaches`, `Detaches` | `opencode-project-streams.ts` `attach` and its detach; `src/lib/domain/project-services/Services/sse-stream-service.ts` `connectEffect`/`disconnectEffect`; `src/lib/domain/daemon/Layers/project-startup.ts` connect in `startProject` |
