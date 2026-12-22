@@ -23,4 +23,4 @@
 page {median((d) => d.page)} wait {median((d) => d.wait)} link {median((d) => d.link)} phone {median((d) => d.phone)}
 paints {at(intervals, 0.5)}/{at(intervals, 0.9)} · {kilobytes} KB
 {stats.onTheWay} on the way{stats.roundTripMs === undefined ? "" : ` · rtt ${Math.round(stats.roundTripMs)}`}{stats.bytesPerMs === undefined ? "" : ` · ${Math.round(stats.bytesPerMs)} KB/s`}{stats.budgetBytes === undefined ? "" : ` · budget ${Math.round(stats.budgetBytes / 1000)} KB`}
-decodes {stats.decodes?.join(" ") ?? "jpeg"} · sending {stats.codec ?? "jpeg"}{stats.videoOff ? ` · video off: ${stats.videoOff}` : ""}</div>
+decodes {stats.decodes?.join(" ") ?? "jpeg"} · sending {stats.codec ?? "jpeg"}{stats.videoKbps === undefined ? "" : ` · cap ${stats.videoKbps} kbps`}{stats.keyframes === undefined ? "" : ` · ${stats.keyframes} keyframes`}{stats.videoOff ? ` · video off: ${stats.videoOff}` : ""}</div>

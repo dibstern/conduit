@@ -297,7 +297,9 @@ export const BrowserStreamDown = Schema.Union([
 	 * trip; once its crossings were timed, `bytesPerMs` is its rate and
 	 * `budgetBytes` the bytes it may have on the way. `decodes` is what the
 	 * viewer said it decodes, `codec` how the last frame sent was coded, and
-	 * `videoOff` why a viewer that decodes H.264 gets JPEG. Times are the
+	 * `videoOff` why a viewer that decodes H.264 gets JPEG. With video on,
+	 * `videoKbps` is its bitrate cap, none while the link keeps up, and
+	 * `keyframes` how many it has sent. Times are the
 	 * daemon's epoch ms.
 	 */
 	Schema.TaggedStruct("stats", {
@@ -319,6 +321,8 @@ export const BrowserStreamDown = Schema.Union([
 		decodes: Schema.optionalKey(Schema.Array(BrowserCodec)),
 		codec: Schema.optionalKey(BrowserCodec),
 		videoOff: Schema.optionalKey(Schema.String),
+		videoKbps: Schema.optionalKey(NonNegativeInt),
+		keyframes: Schema.optionalKey(NonNegativeInt),
 	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
@@ -477,6 +481,8 @@ export const BrowserStreamUp = Schema.Union([
 	Schema.TaggedStruct("ack", { seq: NonNegativeInt }),
 	/** The picture codecs the viewer decodes; until it says, JPEG alone. */
 	Schema.TaggedStruct("decodes", { codecs: Schema.Array(BrowserCodec) }),
+	/** The viewer's video decoder lost its place: the next moving frame starts a keyframe. */
+	Schema.TaggedStruct("keyframe", {}),
 	/** Start or stop the viewer's stream stats. */
 	Schema.TaggedStruct("wantStats", { on: Schema.Boolean }),
 	/** While stats are on: the viewer drew frame `seq` `heldMs` after it arrived. */

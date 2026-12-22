@@ -1,7 +1,8 @@
 // A browser tab's H.264 frames, decoded in the order they came. Each unit
 // builds on the one before, so every one must reach the decoder; before a
-// keyframe, or after the decoder failed, there is nothing to build on and a
-// frame decodes to nothing, which leaves the last picture showing.
+// keyframe, or after the decoder failed, there is nothing to build on: a
+// frame decodes to nothing, which leaves the last picture showing, and the
+// tab is asked for a keyframe so the picture moves again.
 
 const H264_BASELINE = { codec: "avc1.42E01F", optimizeForLatency: true };
 
@@ -31,7 +32,7 @@ const showFrame = (frame: VideoFrame, next: Waiting | undefined) =>
 		)
 		.finally(() => frame.close());
 
-export const videoPictures = () => {
+export const videoPictures = (needKey: () => void) => {
 	let decoder: VideoDecoder | undefined;
 	// Frames handed to the decoder, oldest first; the decoder answers in that order and may skip one.
 	const waiting: Waiting[] = [];
@@ -45,8 +46,13 @@ export const videoPictures = () => {
 		if (decoder?.state === "configured") decoder.close();
 		fail();
 	};
+	// A failed decoder asks at once, so the picture moves again without waiting for the next delta.
+	const failed = () => {
+		shut();
+		needKey();
+	};
 	const open = () => {
-		const opened = new VideoDecoder({ output: show, error: fail });
+		const opened = new VideoDecoder({ output: show, error: failed });
 		opened.configure(H264_BASELINE);
 		return opened;
 	};
@@ -54,7 +60,10 @@ export const videoPictures = () => {
 		/** Frame `seq`'s picture, or nothing when it can't be decoded. */
 		decode: (seq: number, data: Uint8Array, key: boolean) =>
 			new Promise<ImageBitmap | undefined>((done) => {
-				if (decoder === undefined && !key) return done(undefined);
+				if (decoder === undefined && !key) {
+					needKey();
+					return done(undefined);
+				}
 				decoder ??= open();
 				waiting.push({ seq, done });
 				try {
@@ -66,7 +75,7 @@ export const videoPictures = () => {
 						}),
 					);
 				} catch {
-					shut();
+					failed();
 				}
 			}),
 		close: shut,

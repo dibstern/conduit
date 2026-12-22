@@ -47,7 +47,8 @@ const ARTIFACTS = resolve("test-results/browser-scroll");
  * still fall short of its target on the link, and any other miss fails. Some sit on the line
  * (the slow drag's lag p90 runs 94-127ms), so a miss is allowed, not required: a fix takes
  * its miss off the list to hold the gain. H.264 (gyl9e.4) sends a LAN drag about 60% more
- * frames, which a busy machine's phone page queues: its lag p90 ran 150-200ms at load 10-20.
+ * frames, which a busy machine's phone page queues: its lag p90 ran 150-200ms at load 10-20,
+ * and 150-230ms on both links at load 4-6, about 100ms of it before the phone's ack (gyl9e.5).
  */
 const LINKS = [
 	{
@@ -874,6 +875,10 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 			bead: "conduit-test-gyl9e.4",
 			// H.264 while it moves and JPEG once still (gyl9e.4), for a phone that said it decodes both (gyl9e.3).
 			pictures: { moving: pictures(true), still: pictures(false) },
+			// Moving keyframes: the first, then any from an ack timeout, a keyframe ask or a cap that halved (gyl9e.5).
+			keyframes: link.frames.filter((frame) => frame.moving && frame.key)
+				.length,
+			videoKbps: link.stats.at(-1)?.videoKbps,
 			decodes: link.stats.at(-1)?.decodes,
 			videoOff: link.stats.at(-1)?.videoOff,
 			target: STREAM_TARGET,

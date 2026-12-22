@@ -166,8 +166,11 @@ export const flvReader = (unit: (unit: Unit) => void) => {
 	};
 };
 
-/** An ffmpeg making `width` by `height` H.264 of the JPEGs written to it; it starts on a keyframe. */
-const startEncoder = (width: number, height: number) => {
+// A capped video's buffer holds two frames at 30 fps, so no frame takes much longer than two intervals to cross.
+const BUFFER_SECONDS = 1 / 15;
+
+/** An ffmpeg making `width` by `height` H.264 of the JPEGs written to it, at most `kbps` when given; it starts on a keyframe. */
+const startEncoder = (width: number, height: number, kbps?: number) => {
 	const { child: ffmpeg, stop } = spawnOwnedSubprocess(
 		"ffmpeg",
 		[
@@ -198,6 +201,14 @@ const startEncoder = (width: number, height: number) => {
 			"baseline",
 			"-crf",
 			"28",
+			...(kbps === undefined
+				? []
+				: [
+						"-maxrate",
+						`${kbps}k`,
+						"-bufsize",
+						`${Math.ceil(kbps * BUFFER_SECONDS)}k`,
+					]),
 			"-bf",
 			"0",
 			"-g",
@@ -245,43 +256,70 @@ const startEncoder = (width: number, height: number) => {
 export interface FrameEncoder {
 	/** Why this machine can't encode video, or nothing when it can. */
 	readonly unavailable: () => Promise<string | undefined>;
-	/** The frame as H.264, or as it came when ffmpeg failed it. */
-	readonly encode: (frame: BrowserFrame) => Effect.Effect<BrowserFrame>;
+	/** The frame as H.264, or as it came when ffmpeg failed it; `kbps` caps the video's bitrate. */
+	readonly encode: (
+		frame: BrowserFrame,
+		kbps?: number,
+	) => Effect.Effect<BrowserFrame>;
+	/** The next frame starts a keyframe. */
+	readonly keyframe: () => void;
+	/** The running video's bitrate cap, if it has one. */
+	readonly kbps: () => number | undefined;
 }
+
+interface Running {
+	readonly shape: string;
+	readonly kbps: number | undefined;
+	readonly encoder: ReturnType<typeof startEncoder>;
+}
+
+/**
+ * Whether `running` can't make this `shape` at `kbps`. Only a cap that halves,
+ * doubles, comes or goes restarts it, so a wavering link doesn't restart the
+ * video and a link that recovers isn't held to its old cap.
+ */
+const restarts = (
+	running: Running | undefined,
+	shape: string,
+	kbps: number | undefined,
+) => {
+	if (running?.shape !== shape) return true;
+	if (kbps === undefined || running.kbps === undefined)
+		return kbps !== running.kbps;
+	return kbps <= running.kbps / 2 || kbps >= running.kbps * 2;
+};
 
 /**
  * A viewer's encoder, which starts ffmpeg on the first frame and again on a
  * new epoch or size, so each of those starts on a keyframe. It scales every
  * picture to the frame's CSS viewport, so the video's size changes only there.
- * A failed frame stops ffmpeg, and the next starts it afresh.
+ * A failed frame stops ffmpeg, and the next starts it afresh, as does a
+ * keyframe asked for or a bitrate cap half the running one.
  */
 export const makeFrameEncoder = Effect.gen(function* () {
-	let running:
-		| {
-				readonly shape: string;
-				readonly encoder: ReturnType<typeof startEncoder>;
-		  }
-		| undefined;
+	let running: Running | undefined;
 	const stop = () => {
 		running?.encoder.stop();
 		running = undefined;
 	};
 	yield* Effect.addFinalizer(() => Effect.sync(stop));
-	const encoderFor = (frame: BrowserFrame) => {
+	const encoderFor = (frame: BrowserFrame, kbps: number | undefined) => {
 		// H.264 4:2:0 wants even sides.
 		const width = frame.width + (frame.width % 2);
 		const height = frame.height + (frame.height % 2);
 		const shape = `${frame.epoch} ${width}x${height}`;
-		if (running?.shape !== shape) {
+		if (running === undefined || restarts(running, shape, kbps)) {
 			stop();
-			running = { shape, encoder: startEncoder(width, height) };
+			running = { shape, kbps, encoder: startEncoder(width, height, kbps) };
 		}
 		return running.encoder;
 	};
-	return {
+	const frameEncoder: FrameEncoder = {
 		unavailable: videoUnavailable,
-		encode: (frame) => {
-			const encoder = encoderFor(frame);
+		keyframe: stop,
+		kbps: () => running?.kbps,
+		encode: (frame, kbps) => {
+			const encoder = encoderFor(frame, kbps);
 			return Effect.promise(() => encoder.encode(frame.data)).pipe(
 				Effect.timeoutOption(ENCODE_TIMEOUT),
 				Effect.map((unit): BrowserFrame => {
@@ -293,5 +331,6 @@ export const makeFrameEncoder = Effect.gen(function* () {
 				}),
 			);
 		},
-	} satisfies FrameEncoder;
+	};
+	return frameEncoder;
 }) satisfies Effect.Effect<FrameEncoder, never, Scope.Scope>;

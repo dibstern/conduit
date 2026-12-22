@@ -1579,6 +1579,7 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			drawn: viewer.drawn,
 			wantStats: viewer.wantStats,
 			decodes: viewer.decodes,
+			keyframe: viewer.keyframe,
 		};
 	});
 

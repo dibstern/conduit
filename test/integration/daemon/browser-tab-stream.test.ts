@@ -32,6 +32,8 @@
 // - a phone that decodes H.264 gets moving frames as JPEG, video ffmpeg can't
 //   decode, scroll tags out of order, a first unit or a new epoch's first unit
 //   that isn't a keyframe, or video once the page settles (conduit-test-gyl9e.4);
+// - a phone that asks for a keyframe gets the running video's next unit as a
+//   delta it can't decode (conduit-test-gyl9e.5);
 // - with no ffmpeg on PATH, a phone gets no frames, or stats don't say why.
 // Writes test-results/6zn97-7-tab-stream/report.json and captured frames.
 import { execFileSync, spawn } from "node:child_process";
@@ -1652,7 +1654,27 @@ describe("Browser tab stream", () => {
 								message._tag === "frame" && message.epoch >= loaded.epoch,
 						);
 				};
-				const runs = [await scrollRows(phone), await scrollRows(phone)];
+				/** Asks for a keyframe, then scrolls on down the same page, whose video is still running. */
+				const askedScroll = async (shown: Frame | undefined) => {
+					const from = phone.received.length;
+					phone.send({ _tag: "keyframe" });
+					const { moving } = await fingerScroll(
+						phone,
+						{ x: (shown?.width ?? 0) / 2, y: (shown?.height ?? 0) / 2 },
+						6,
+						80,
+					);
+					return phone
+						.frames(from)
+						.map(({ message }) => message)
+						.filter(
+							(message): message is Frame =>
+								message._tag === "frame" && message.epoch === moving.epoch,
+						);
+				};
+				const first = await scrollRows(phone);
+				const second = await scrollRows(phone);
+				const runs = [first, second, await askedScroll(second.at(-1))];
 				const video = runs.map((frames) =>
 					frames.filter((frame) => frame.codec === "h264"),
 				);
@@ -1714,7 +1736,7 @@ describe("Browser tab stream", () => {
 					const units = video[run] ?? [];
 					expect(moving.length).toBeGreaterThan(2);
 					expect(moving.every((frame) => frame.codec === "h264")).toBe(true);
-					// Each load is a new epoch, so its first unit decodes alone.
+					// Each load is a new epoch, and the last run asked, so its first unit decodes alone.
 					expect(units[0]?.key).toBe(true);
 					expect(units.slice(1).some((frame) => frame.key)).toBe(false);
 					const scrolls = units.map((frame) => frame.scrollY);

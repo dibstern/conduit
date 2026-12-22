@@ -2,7 +2,8 @@
 // - a delta before any keyframe reaches the decoder, which rejects it;
 // - a frame's picture goes to another frame, or out of order;
 // - a frame the decoder skipped never settles, and the frames after it wait forever;
-// - a decoder error leaves frames unsettled, or the next delta goes to a dead decoder;
+// - a decoder error leaves frames unsettled, asks for no keyframe, or the next delta goes to a dead decoder;
+// - closing the viewer asks for a keyframe it will never show;
 // - a VideoFrame stays open and starves the decoder's pool;
 // - closing the viewer leaves frames unsettled.
 
@@ -41,6 +42,7 @@ class FakeDecoder {
 
 beforeEach(() => {
 	FakeDecoder.made = [];
+	needKey.mockClear();
 	vi.stubGlobal("VideoDecoder", FakeDecoder);
 	vi.stubGlobal(
 		"EncodedVideoChunk",
@@ -58,6 +60,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const BYTES = new Uint8Array([0, 0, 0, 1]);
+const needKey = vi.fn();
 const decoder = () => {
 	const made = FakeDecoder.made.at(-1);
 	if (made === undefined) throw new Error("no decoder");
@@ -65,14 +68,15 @@ const decoder = () => {
 };
 
 describe("videoPictures", () => {
-	it("decodes nothing before a keyframe, and never hands the delta to a decoder", async () => {
-		const video = videoPictures();
+	it("decodes nothing before a keyframe, never hands the delta to a decoder, and asks for a keyframe", async () => {
+		const video = videoPictures(needKey);
 		await expect(video.decode(1, BYTES, false)).resolves.toBeUndefined();
 		expect(FakeDecoder.made).toHaveLength(0);
+		expect(needKey).toHaveBeenCalledOnce();
 	});
 
 	it("answers each frame with its own picture, in order, and closes each video frame", async () => {
-		const video = videoPictures();
+		const video = videoPictures(needKey);
 		const first = video.decode(1, BYTES, true);
 		const second = video.decode(2, BYTES, false);
 		expect(
@@ -88,7 +92,7 @@ describe("videoPictures", () => {
 	});
 
 	it("settles a frame the decoder skipped with nothing", async () => {
-		const video = videoPictures();
+		const video = videoPictures(needKey);
 		const skipped = video.decode(1, BYTES, true);
 		const shown = video.decode(2, BYTES, false);
 		decoder().emit(2);
@@ -100,17 +104,19 @@ describe("videoPictures", () => {
 		const closed = new Promise<void>((done) =>
 			vi.stubGlobal("createImageBitmap", async () => ({ close: done })),
 		);
-		const video = videoPictures();
+		const video = videoPictures(needKey);
 		void video.decode(1, BYTES, true);
 		decoder().emit(9);
 		await closed;
 	});
 
-	it("after a decoder error, settles what waited and waits for a keyframe on a new decoder", async () => {
-		const video = videoPictures();
+	it("after a decoder error, settles what waited, asks for a keyframe and waits for it on a new decoder", async () => {
+		const video = videoPictures(needKey);
 		const waiting = video.decode(1, BYTES, true);
+		expect(needKey).not.toHaveBeenCalled();
 		decoder().fail();
 		await expect(waiting).resolves.toBeUndefined();
+		expect(needKey).toHaveBeenCalledOnce();
 		await expect(video.decode(2, BYTES, false)).resolves.toBeUndefined();
 		expect(FakeDecoder.made).toHaveLength(1);
 		void video.decode(3, BYTES, true);
@@ -118,21 +124,23 @@ describe("videoPictures", () => {
 	});
 
 	it("settles a frame the decoder refused with nothing, and starts over on a keyframe", async () => {
-		const video = videoPictures();
+		const video = videoPictures(needKey);
 		void video.decode(1, BYTES, true);
 		decoder().state = "closed";
 		await expect(video.decode(2, BYTES, false)).resolves.toBeUndefined();
+		expect(needKey).toHaveBeenCalledOnce();
 		await expect(video.decode(3, BYTES, false)).resolves.toBeUndefined();
 		void video.decode(4, BYTES, true);
 		expect(FakeDecoder.made).toHaveLength(2);
 	});
 
 	it("closing settles what waited and closes the decoder", async () => {
-		const video = videoPictures();
+		const video = videoPictures(needKey);
 		const waiting = video.decode(1, BYTES, true);
 		const opened = decoder();
 		video.close();
 		await expect(waiting).resolves.toBeUndefined();
 		expect(opened.state).toBe("closed");
+		expect(needKey).not.toHaveBeenCalled();
 	});
 });

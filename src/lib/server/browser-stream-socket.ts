@@ -38,7 +38,10 @@ const MAX_UP_BYTES = 1024 * 1024;
 const MAX_WAITING_INPUT = 256;
 const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
 
-type ViewerInput = Exclude<BrowserStreamUp, { _tag: "ack" | "drawn" }>;
+type ViewerInput = Exclude<
+	BrowserStreamUp,
+	{ _tag: "ack" | "drawn" | "keyframe" }
+>;
 
 const answerDropped = (ws: WebSocket, message: BrowserStreamUp) => {
 	if (message._tag === "copy") ws.send(NOTHING_COPIED);
@@ -152,10 +155,12 @@ const serve = (
 		// Listening before attaching keeps what the viewer sends on open.
 		const inbox = yield* Queue.dropping<ViewerInput>(MAX_WAITING_INPUT);
 		// Acks skip the input queue, which a busy page holds up, so the next
-		// frame never waits on one, and drawn reports so their timing holds.
+		// frame never waits on one, as do drawn reports so their timing holds
+		// and keyframe asks so a lost picture comes back at once.
 		// They count only once the tab is attached.
 		let acked = (_seq: number) => {};
 		let drew = (_seq: number, _heldMs: number) => {};
+		let keyframed = () => {};
 		// A wheel moves the page from when it comes, not from when that queue lets it through.
 		let scrolled = () => {};
 		const offer = (message: ViewerInput) => {
@@ -164,6 +169,7 @@ const serve = (
 		const queue = Match.type<BrowserStreamUp>().pipe(
 			Match.tag("ack", ({ seq }) => acked(seq)),
 			Match.tag("drawn", ({ seq, heldMs }) => drew(seq, heldMs)),
+			Match.tag("keyframe", () => keyframed()),
 			Match.tag("wheel", (wheel) => {
 				scrolled();
 				offer(wheel);
@@ -192,6 +198,7 @@ const serve = (
 			);
 		acked = watching.ack;
 		drew = watching.drawn;
+		keyframed = watching.keyframe;
 		scrolled = watching.scrolled;
 		yield* Effect.raceFirst(
 			Effect.raceFirst(closed(ws), watching.gone),

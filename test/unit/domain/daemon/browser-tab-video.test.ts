@@ -4,7 +4,9 @@
 // goes without the SPS and PPS a decoder needs, or a delta frame carries them;
 // holding a frame for good when ffmpeg dies or stalls, rather than sending it
 // as its JPEG; or reusing one ffmpeg across epochs, so a new page starts on a
-// delta frame. Real ffmpeg's output is checked in browser-tab-stream.test.ts.
+// delta frame; or restarting ffmpeg for every small change in the bitrate
+// cap, or not when the cap halves or a keyframe is asked for. Real ffmpeg's
+// output is checked in browser-tab-stream.test.ts.
 
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -159,6 +161,50 @@ describe("frame encoder", () => {
 				expect(readFileSync(join(dir, "ffmpeg.starts"), "utf8")).toBe(
 					"started\nstarted\n",
 				);
+			}),
+	);
+
+	it.effect(
+		"starts a new ffmpeg on a keyframe ask, a cap half or twice the running one, or a cap lifted, not on a small change",
+		() =>
+			Effect.gen(function* () {
+				const dir = fakeFfmpeg(
+					`echo "$*" >> "$0.starts"\n/bin/cat ${JSON.stringify(writeFlv())}\nexec /bin/cat >/dev/null`,
+				);
+				const encoder = yield* makeFrameEncoder;
+				// The fake prints a keyframe and a delta at once, so a frame for each must be waiting.
+				yield* Effect.all(
+					[encoder.encode(frame(1), 1000), encoder.encode(frame(1), 800)],
+					{ concurrency: "unbounded" },
+				);
+				yield* encoder.encode(frame(1), 500);
+				encoder.keyframe();
+				yield* encoder.encode(frame(1), 500);
+				expect(encoder.kbps()).toBe(500);
+				yield* Effect.all(
+					[encoder.encode(frame(1), 1000), encoder.encode(frame(1), 1999)],
+					{ concurrency: "unbounded" },
+				);
+				yield* Effect.all(
+					[encoder.encode(frame(1)), encoder.encode(frame(1))],
+					{
+						concurrency: "unbounded",
+					},
+				);
+				expect(encoder.kbps()).toBeUndefined();
+				const caps = readFileSync(join(dir, "ffmpeg.starts"), "utf8")
+					.trim()
+					.split("\n")
+					.map((args) =>
+						/ -maxrate (\S+) -bufsize (\S+) /.exec(args)?.slice(1),
+					);
+				expect(caps).toEqual([
+					["1000k", "67k"],
+					["500k", "34k"],
+					["500k", "34k"],
+					["1000k", "67k"],
+					undefined,
+				]);
 			}),
 	);
 

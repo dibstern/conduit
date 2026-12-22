@@ -45,6 +45,8 @@ export interface ViewerSlots {
 	readonly wantStats: (on: boolean) => void;
 	/** The picture codecs the viewer said it decodes. */
 	readonly decodes: (codecs: readonly BrowserCodec[]) => void;
+	/** The viewer's video decoder lost its place, so the next moving frame starts a keyframe. */
+	readonly keyframe: () => void;
 }
 
 const STATS_EVERY = "1 second";
@@ -55,6 +57,14 @@ const CROSSINGS_TO_TRUST = 2;
 const ROUND_TRIP_KEEP_MS = 10_000;
 // An ack this late means the link lost what is on the way.
 const ACK_TIMEOUT_MS = 1000;
+// Video takes this share of a link that holds frames back, so a moving picture keeps its frame rate.
+const VIDEO_SHARE = 0.8;
+// Below this a moving picture is mush, however slow the link.
+const MIN_VIDEO_KBPS = 300;
+// A link that held frames back this recently still caps the video, so a cap isn't lost and remade at every keyframe.
+const CAP_KEEP_MS = 10_000;
+// A viewer's keyframe asks closer together than this are one.
+const KEYFRAME_EVERY_MS = 500;
 
 const framesPerSecond = (kind: BrowserViewerKind) =>
 	kind === "thumbnail" ? BROWSER_THUMBNAIL_FPS : BROWSER_STREAM_MAX_FPS;
@@ -72,6 +82,11 @@ interface Link {
 	readonly rates: readonly number[];
 	// The shortest round trip lately, and when it came.
 	readonly roundTrip: { readonly ms: number; readonly at: number } | undefined;
+	// The fastest crossing lately, and when it came. A small frame's crossing is mostly the
+	// viewer's own delay, so only the fastest says what the link carries.
+	readonly fastest:
+		| { readonly bytesPerMs: number; readonly at: number }
+		| undefined;
 	// The frame being timed, and when its probe's ack came.
 	readonly timing:
 		| { readonly seq: number; readonly probeAckedAt: number | undefined }
@@ -82,12 +97,27 @@ const UNTRIED: Link = {
 	unacked: [],
 	rates: [],
 	roundTrip: undefined,
+	fastest: undefined,
 	timing: undefined,
 };
 
-/** An ack ACK_TIMEOUT_MS late means the link lost what is on the way, so it starts over. */
-const expire = (link: Link, now: number): Link =>
-	now < (link.unacked[0]?.sentAt ?? now) + ACK_TIMEOUT_MS ? link : UNTRIED;
+/**
+ * An ack ACK_TIMEOUT_MS late means the link lost what is on the way, so it starts over and says so to `lost`.
+ * It keeps what the loss says the link carries at most, so the next keyframe is capped to cross in time.
+ */
+const expire = (link: Link, now: number, lost: () => void): Link => {
+	const oldest = link.unacked[0];
+	if (oldest === undefined || now < oldest.sentAt + ACK_TIMEOUT_MS) return link;
+	lost();
+	const bytes = link.unacked.reduce((sum, sent) => sum + sent.bytes, 0);
+	return {
+		...UNTRIED,
+		fastest:
+			bytes > 0
+				? { bytesPerMs: bytes / (now - oldest.sentAt), at: now }
+				: link.fastest,
+	};
+};
 
 /** The link's shortest recent round trip and, once enough crossings timed it, its rate and the bytes it may have on the way: what it carries in a round trip and one frame `interval`. */
 const measure = (link: Link, interval: number) => {
@@ -161,11 +191,18 @@ const acked = (link: Link, seq: number, now: number): Link => {
 			timing: { seq, probeAckedAt: now },
 		};
 	// The frame's bytes crossed between its probe's ack and its own; a gap under a ms reads as one.
-	const crossing = Math.max(1, now - (link.timing.probeAckedAt ?? now));
+	const rate =
+		sent.bytes / Math.max(1, now - (link.timing.probeAckedAt ?? now));
 	return {
 		...link,
 		unacked,
-		rates: [sent.bytes / crossing, ...link.rates].slice(0, CROSSINGS_TO_TRUST),
+		rates: [rate, ...link.rates].slice(0, CROSSINGS_TO_TRUST),
+		fastest:
+			link.fastest !== undefined &&
+			link.fastest.bytesPerMs > rate &&
+			now - link.fastest.at < ROUND_TRIP_KEEP_MS
+				? link.fastest
+				: { bytesPerMs: rate, at: now },
 		timing: undefined,
 	};
 };
@@ -186,11 +223,42 @@ const offer = (offers: Offers, now: number, interval: number): Offers =>
 				count: offers.count + 1,
 			};
 
-// The pacer picks the frame before it is encoded, so every unit encoded goes.
-const picture = (video: FrameEncoder | undefined, frame: BrowserFrame) =>
-	video !== undefined && frame.tier === "moving"
-		? video.encode(frame)
-		: Effect.succeed(frame);
+interface VideoCap {
+	readonly kbps: number;
+	readonly at: number;
+}
+
+/** The video's cap at `now`: a new one from the fastest crossing lately when the `link` has no room for a frame, else the `kept` one. */
+const capFor = (
+	kept: VideoCap | undefined,
+	link: Link,
+	interval: number,
+	now: number,
+): VideoCap | undefined =>
+	hasRoom(link, interval) || link.fastest === undefined
+		? kept
+		: {
+				kbps: Math.max(
+					MIN_VIDEO_KBPS,
+					Math.floor(link.fastest.bytesPerMs * 8 * VIDEO_SHARE),
+				),
+				at: now,
+			};
+
+/** The `cap`'s rate while it is under CAP_KEEP_MS old at `now`. */
+const liveKbps = (cap: VideoCap | undefined, now: number) =>
+	cap !== undefined && now - cap.at < CAP_KEEP_MS ? cap.kbps : undefined;
+
+/** What the stats say of a viewer's `video`: nothing until it has some. */
+const videoStats = (video: FrameEncoder | undefined, keyframes: number) => {
+	const videoKbps = video?.kbps();
+	return {
+		...(video !== undefined && { keyframes }),
+		...(videoKbps !== undefined && { videoKbps }),
+	};
+};
+
+const isKeyframe = (frame: BrowserFrame) => frame.codec === "h264" && frame.key;
 
 /** Hands `on` the encoder once a full view that decodes H.264 can have video, or tells its stats why not. Thumbnails and mini players stay JPEG. */
 const offerVideo = (
@@ -209,6 +277,48 @@ const offerVideo = (
 		);
 };
 
+/** A viewer's video: none until a full view that decodes H.264 may have it, then its moving frames capped to what a link that holds frames back carries. */
+const viewerVideo = (
+	kind: BrowserViewerKind,
+	encoder: FrameEncoder | undefined,
+	stats: StreamStats,
+) => {
+	let video: FrameEncoder | undefined;
+	let cap: VideoCap | undefined;
+	let askedAt = Number.NEGATIVE_INFINITY;
+	let keyframes = 0;
+	return {
+		decodes: (codecs: ReadonlyArray<BrowserCodec>) =>
+			offerVideo(kind, encoder, codecs, stats, (on) => {
+				video = on;
+			}),
+		/** Caps the video when `link` has no room for a frame at `now`. */
+		pace: (link: Link, interval: number, now: number) => {
+			cap = capFor(cap, link, interval, now);
+		},
+		// The pacer picks the frame before it is encoded, so every unit encoded goes.
+		picture: (frame: BrowserFrame, now: number) =>
+			video === undefined || frame.tier !== "moving"
+				? Effect.succeed(frame)
+				: video.encode(frame, liveKbps(cap, now)).pipe(
+						Effect.tap((sent) =>
+							Effect.sync(() => {
+								keyframes += Number(isKeyframe(sent));
+							}),
+						),
+					),
+		/** The next moving frame starts a keyframe. */
+		restart: () => video?.keyframe(),
+		/** The viewer asked for a keyframe at `now`, honoured once every KEYFRAME_EVERY_MS. */
+		asked: (now: number) => {
+			if (now - askedAt < KEYFRAME_EVERY_MS) return;
+			askedAt = now;
+			video?.keyframe();
+		},
+		report: () => videoStats(video, keyframes),
+	};
+};
+
 /** A viewer's slots; with an `encoder`, a full view that decodes H.264 gets its moving frames as video. */
 export const makeViewerSlots = (
 	kind: BrowserViewerKind,
@@ -224,13 +334,13 @@ export const makeViewerSlots = (
 		let taken = 0;
 		let link = UNTRIED;
 		const stats = new StreamStats();
-		// The encoder once the viewer may have video.
-		let video: FrameEncoder | undefined;
+		const video = viewerVideo(kind, encoder, stats);
 		// A frame waits out the viewer's interval and for room on the link, and
 		// the newest one then goes; every other tag goes at once.
 		const take = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
-			link = expire(link, now);
+			link = expire(link, now, video.restart);
+			video.pace(link, interval, now);
 			const due = now >= nextFrameAt && hasRoom(link, interval);
 			const batch: BrowserStreamDown[] = [];
 			// Taken before the frame encodes, so whatever lands meanwhile waits for the next take.
@@ -243,7 +353,7 @@ export const makeViewerSlots = (
 					batch.push(message);
 					continue;
 				}
-				const encoded = yield* picture(video, message);
+				const encoded = yield* video.picture(message, now);
 				const sentAt = yield* Clock.currentTimeMillis;
 				const sent = send(link, encoded, sentAt);
 				link = sent.link;
@@ -278,10 +388,10 @@ export const makeViewerSlots = (
 				Stream.merge(
 					Stream.tick(STATS_EVERY).pipe(
 						Stream.map(() =>
-							stats.report(
-								clock.currentTimeMillisUnsafe(),
-								measure(link, interval),
-							),
+							stats.report(clock.currentTimeMillisUnsafe(), {
+								...measure(link, interval),
+								...video.report(),
+							}),
 						),
 					),
 				),
@@ -295,7 +405,7 @@ export const makeViewerSlots = (
 			},
 			ack: (seq) => {
 				const now = clock.currentTimeMillisUnsafe();
-				link = acked(expire(link, now), seq, now);
+				link = acked(expire(link, now, video.restart), seq, now);
 				stats.acked(seq, now);
 				Queue.offerUnsafe(kicks, undefined);
 			},
@@ -309,9 +419,8 @@ export const makeViewerSlots = (
 			wantStats: (on) => stats.want(on),
 			decodes: (codecs) => {
 				stats.decodes(codecs);
-				offerVideo(kind, encoder, codecs, stats, (on) => {
-					video = on;
-				});
+				video.decodes(codecs);
 			},
+			keyframe: () => video.asked(clock.currentTimeMillisUnsafe()),
 		} satisfies ViewerSlots;
 	});

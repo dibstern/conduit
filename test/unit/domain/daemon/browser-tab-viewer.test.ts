@@ -57,6 +57,11 @@ const frame = (n: number, bytes = 1): BrowserFrame => ({
 	data: new Uint8Array(bytes).fill(n),
 });
 
+const moving = (n: number, bytes = 1): BrowserFrame => ({
+	...frame(n, bytes),
+	tier: "moving",
+});
+
 const navigation = (url: string): BrowserStreamDown => ({
 	_tag: "navigation",
 	url,
@@ -66,10 +71,11 @@ const navigation = (url: string): BrowserStreamDown => ({
 	canGoForward: false,
 });
 
-/** The test's link: it carries `bytesPerMs` one message after another and takes `roundTripMs` there and back, and the viewer acks each probe and frame as it lands; a stalled link acks nothing. */
+/** The test's link: it carries `bytesPerMs` one message after another and takes `roundTripMs` there and back, and the viewer acks each probe and frame as it lands, `overheadMs` after the one before when busy; a stalled link acks nothing. */
 interface Link {
 	bytesPerMs: number;
 	roundTripMs: number;
+	overheadMs: number;
 	stalled: boolean;
 	freeAt: number;
 }
@@ -77,6 +83,7 @@ interface Link {
 const linkOf = (bytesPerMs: number, roundTripMs: number): Link => ({
 	bytesPerMs,
 	roundTripMs,
+	overheadMs: 0,
 	stalled: false,
 	freeAt: 0,
 });
@@ -85,9 +92,10 @@ const linkOf = (bytesPerMs: number, roundTripMs: number): Link => ({
 const reading = (
 	kind: BrowserViewerKind,
 	link: Link = linkOf(Number.POSITIVE_INFINITY, 0),
+	encoder?: FrameEncoder,
 ) =>
 	Effect.gen(function* () {
-		const viewer = yield* makeViewerSlots(kind);
+		const viewer = yield* makeViewerSlots(kind, encoder);
 		const seen: Array<BrowserStreamDown & { readonly at: number }> = [];
 		yield* viewer.down.pipe(
 			Stream.runForEach((message) =>
@@ -97,7 +105,10 @@ const reading = (
 					if (message._tag !== "frame" && message._tag !== "probe") return;
 					const now = yield* Clock.currentTimeMillis;
 					const bytes = message._tag === "frame" ? message.data.length : 0;
-					link.freeAt = Math.max(link.freeAt, now) + bytes / link.bytesPerMs;
+					link.freeAt =
+						Math.max(link.freeAt, now) +
+						bytes / link.bytesPerMs +
+						link.overheadMs;
 					const ms = link.freeAt - now + link.roundTripMs;
 					const ack = Effect.sync(() => viewer.ack(message.seq));
 					yield* ms === 0
@@ -502,14 +513,150 @@ describe("stream stats", () => {
 // Video can fail by: encoding before the viewer says it decodes H.264, or for
 // a thumbnail or mini player; encoding a sharp frame, which must stay a crisp
 // JPEG; or, on a machine that can't encode, sending video anyway or not saying
-// why it sends none.
+// why it sends none. Its recovery and rate can fail by: going on with deltas
+// after the link lost a frame, so the viewer's decoder has nothing to build on;
+// restarting the video for every keyframe ask in a burst; capping a link that
+// has room, or not capping one that holds frames back; or not reporting the
+// cap and keyframes the viewer's stats show.
 describe("video", () => {
 	/** An encoder that marks each frame it encodes, on a machine that can't encode when `reason` says why. */
 	const encoder = (reason?: string): FrameEncoder => ({
 		unavailable: () => Promise.resolve(reason),
 		encode: (sent) => Effect.succeed({ ...sent, codec: "h264", key: false }),
+		keyframe: () => undefined,
+		kbps: () => undefined,
 	});
-	const moving = (n: number): BrowserFrame => ({ ...frame(n), tier: "moving" });
+
+	/** An encoder that records the cap of each frame it encodes and each keyframe asked for; the first frame, and the next after an ask, are keyframes. */
+	const recording = () => {
+		const record = { caps: [] as Array<number | undefined>, keyframes: 0 };
+		let key = true;
+		const recorder: FrameEncoder = {
+			unavailable: () => Promise.resolve(undefined),
+			keyframe: () => {
+				record.keyframes += 1;
+				key = true;
+			},
+			kbps: () => record.caps.at(-1),
+			encode: (sent, kbps) =>
+				Effect.sync(() => {
+					record.caps.push(kbps);
+					const wasKey = key;
+					key = false;
+					return { ...sent, codec: "h264", key: wasKey };
+				}),
+		};
+		return { record, recorder };
+	};
+
+	/** A full view on `link` with video on, encoding with `recorder`. */
+	const watching = (link: Link, recorder: FrameEncoder) =>
+		Effect.gen(function* () {
+			const read = yield* reading("full", link, recorder);
+			read.viewer.decodes(["jpeg", "h264"]);
+			yield* Effect.promise(() => Promise.resolve());
+			return read;
+		});
+
+	it.effect("starts a keyframe once the link loses what was on the way", () =>
+		Effect.gen(function* () {
+			const { record, recorder } = recording();
+			const { viewer } = yield* watching(
+				{ ...linkOf(1, 0), stalled: true },
+				recorder,
+			);
+			viewer.deliver(moving(1));
+			yield* TestClock.adjust("40 millis");
+			viewer.deliver(moving(2));
+			expect(record.keyframes).toBe(0);
+			yield* TestClock.adjust("1 second");
+			expect(record.keyframes).toBe(1);
+			expect(record.caps).toHaveLength(2);
+		}),
+	);
+
+	it.effect("honours one keyframe ask each half second", () =>
+		Effect.gen(function* () {
+			const { record, recorder } = recording();
+			const { viewer } = yield* watching(linkOf(1, 0), recorder);
+			viewer.keyframe();
+			yield* TestClock.adjust("100 millis");
+			viewer.keyframe();
+			expect(record.keyframes).toBe(1);
+			yield* TestClock.adjust("500 millis");
+			viewer.keyframe();
+			expect(record.keyframes).toBe(2);
+		}),
+	);
+
+	it.effect(
+		"caps the video to what a link that holds frames back carries, and reports it",
+		() =>
+			Effect.gen(function* () {
+				const { record, recorder } = recording();
+				const { viewer, seen } = yield* watching(linkOf(50, 40), recorder);
+				viewer.wantStats(true);
+				for (const n of range(1, 40)) {
+					viewer.deliver(moving(n, 10_000));
+					yield* TestClock.adjust("40 millis");
+				}
+				yield* TestClock.adjust("1 second");
+				// 50 bytes a ms is 400 kbps, of which video takes 80%.
+				expect(record.caps[0]).toBeUndefined();
+				expect(record.caps.at(-1)).toBe(320);
+				expect(
+					seen.filter((message) => message._tag === "stats").at(-1),
+				).toMatchObject({ videoKbps: 320, keyframes: 1 });
+			}),
+	);
+
+	it.effect(
+		"caps the video to the fastest crossing lately, not to small frames' crossings that are mostly the viewer's overhead",
+		() =>
+			Effect.gen(function* () {
+				const { record, recorder } = recording();
+				const { viewer } = yield* watching(
+					{ ...linkOf(12_500, 4), overheadMs: 60 },
+					recorder,
+				);
+				for (const n of range(1, 30)) {
+					viewer.deliver(moving(n, n === 1 ? 26_000 : 2000));
+					yield* TestClock.adjust("40 millis");
+				}
+				// 26 kB crossed in about 62ms, about 420 bytes a ms; a 2 kB frame's 60ms reads as 33.
+				expect(record.caps.at(-1)).toBeGreaterThan(2000);
+			}),
+	);
+
+	it.effect(
+		"caps the video after a frame too big to cross before its ack times out, so keyframes don't time out forever",
+		() =>
+			Effect.gen(function* () {
+				const { record, recorder } = recording();
+				const { viewer } = yield* watching(linkOf(32, 40), recorder);
+				for (const n of range(1, 100)) {
+					viewer.deliver(moving(n, 40_000));
+					yield* TestClock.adjust("40 millis");
+				}
+				// 40 kB not across in a second is under 40 bytes a ms, 320 kbps of which video gets 256: the floor.
+				expect(record.caps.at(-1)).toBe(300);
+			}),
+	);
+
+	it.effect("leaves the video uncapped on a link with room", () =>
+		Effect.gen(function* () {
+			const { record, recorder } = recording();
+			const { viewer } = yield* watching(
+				linkOf(Number.POSITIVE_INFINITY, 0),
+				recorder,
+			);
+			for (const n of range(1, 10)) {
+				viewer.deliver(moving(n, 10_000));
+				yield* TestClock.adjust("40 millis");
+			}
+			expect(record.caps).toEqual(Array(10).fill(undefined));
+		}),
+	);
 
 	/** The codecs of `frames` sent to a `kind` viewer that decodes `codecs`. */
 	const sent = (

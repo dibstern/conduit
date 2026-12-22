@@ -109,7 +109,7 @@ export class StreamStats {
 		now: number,
 		viewer: Pick<
 			BrowserStreamStats,
-			"roundTripMs" | "bytesPerMs" | "budgetBytes"
+			"roundTripMs" | "bytesPerMs" | "budgetBytes" | "videoKbps" | "keyframes"
 		>,
 	): readonly BrowserStreamStats[] {
 		if (!this.#on) return [];

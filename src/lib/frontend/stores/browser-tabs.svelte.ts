@@ -324,7 +324,9 @@ export class BrowserViewer {
 		const arrivedAt = performance.now();
 		const picture: Promise<Blob | ImageBitmap | undefined> =
 			header.codec === "h264"
-				? (this.#video ??= videoPictures()).decode(header.seq, data, header.key)
+				? (this.#video ??= videoPictures(() =>
+						this.#send({ _tag: "keyframe" }),
+					)).decode(header.seq, data, header.key)
 				: // Blob takes only an unshared buffer, which a copy is.
 					Promise.resolve(new Blob([data.slice()], { type: "image/jpeg" }));
 		this.#showing = this.#showing

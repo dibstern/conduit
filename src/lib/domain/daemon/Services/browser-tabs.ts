@@ -103,10 +103,10 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 	}
 }
 
-/** What a viewer sends, but a copy, which its own call answers, its acks and stream stats, and the codecs it decodes. */
+/** What a viewer sends, but a copy, which its own call answers, its acks and stream stats, the codecs it decodes and its keyframe asks. */
 export type BrowserTabInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "ack" | "wantStats" | "drawn" | "decodes" }
+	{ _tag: "copy" | "ack" | "wantStats" | "drawn" | "decodes" | "keyframe" }
 >;
 
 /** The first answer to a dialog wins; a later one, or one with no dialog open, gets this. */
@@ -164,6 +164,8 @@ export interface BrowserTabViewer {
 	readonly wantStats: (on: boolean) => void;
 	/** The viewer said which picture codecs it decodes. */
 	readonly decodes: (codecs: readonly BrowserCodec[]) => void;
+	/** The viewer's video decoder lost its place. */
+	readonly keyframe: () => void;
 }
 
 /**
