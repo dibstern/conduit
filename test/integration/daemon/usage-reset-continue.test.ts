@@ -14,8 +14,10 @@ import {
 	NO_OPENCODE_HEALTH,
 } from "../../../src/lib/account-directory.js";
 import type { UsageReading } from "../../../src/lib/contracts/limit-recovery.js";
+import { makeWorktreeLive } from "../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { AccountDirectoryStateLive } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { Usage } from "../../../src/lib/domain/daemon/Services/usage.js";
+import { SessionWorkspaceLive } from "../../../src/lib/domain/project-services/Layers/session-workspace-layer.js";
 import { AgentServiceTag } from "../../../src/lib/domain/project-services/Services/agent-service.js";
 import { AlertsLive } from "../../../src/lib/domain/project-services/Services/alerts.js";
 import { ContinuationTag } from "../../../src/lib/domain/project-services/Services/continuation.js";
@@ -155,6 +157,9 @@ const fixture = Effect.gen(function* () {
 		SessionInboxLive.pipe(
 			Layer.provide(DaemonTurnsOrOwn),
 			Layer.provide(NoSessionTitles),
+			Layer.provide(
+				Layer.merge(SessionWorkspaceLive, makeWorktreeLive(tmpdir())),
+			),
 		),
 	).pipe(
 		Effect.provide(InputDraftsLive),

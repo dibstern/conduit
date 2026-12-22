@@ -9,6 +9,13 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import {
+	get as httpGet,
+	type IncomingHttpHeaders,
+	type IncomingMessage,
+} from "node:http";
+import { get as httpsGet } from "node:https";
+import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -29,6 +36,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
+import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 
 // Run after building: CONDUIT_TEST_DIST=dist npx --no-install vitest run
 // --config vitest.integration.config.ts test/integration/daemon/serve-foreground.test.ts
@@ -213,10 +221,10 @@ describe("foreground conduit serve", () => {
 				{
 					ticket: "conduit-test-85kb.16",
 					dist: DIST,
-					expectedScenarios: 18,
+					expectedScenarios: 20,
 					passed:
-						scenarios.length === 18 &&
-						cleanup.length === 18 &&
+						scenarios.length === 20 &&
+						cleanup.length === 20 &&
 						cleanup.every((entry) => entry["passed"] && entry["verified"]),
 					scenarios,
 					cleanup,
@@ -261,7 +269,7 @@ describe("foreground conduit serve", () => {
 		noPidArtifacts();
 
 		await harness.signal(signal);
-		expect(initial.exitCode).toBe(0);
+		expect(initial.exitCode).toBe(75);
 		expect(initial.signal).toBeNull();
 		expect(alive(initial.pid)).toBe(false);
 		for (const pid of [
@@ -330,6 +338,50 @@ describe("foreground conduit serve", () => {
 		});
 	}, 60_000);
 
+	it("steps the daemon down keeping its runner when the Keeper is killed", async () => {
+		harness = await ProcessHarness.start({
+			dist: DIST,
+			foregroundCli: true,
+			restartProof: true,
+		});
+		const keeper = harness.generations[0];
+		if (!keeper) throw new Error("Initial server generation missing");
+		pids.add(keeper.pid);
+		const browser = await harness.connect();
+		const sessionId = await browser.createSession("keeper-killed");
+		await browser.send(sessionId, "before-kill");
+		const runner = harness.marks.find((mark) => mark.kind === "runner-started");
+		if (runner?.kind !== "runner-started")
+			throw new Error("Claude runner identity missing");
+		pids.add(runner.pid);
+		const daemons = execFileSync("pgrep", ["-P", String(keeper.pid)], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number);
+		for (const pid of daemons) pids.add(pid);
+		expect(daemons).toHaveLength(1);
+
+		process.kill(keeper.pid, "SIGKILL");
+		await harness.waitForExit();
+		// The daemon holds the server lease until it has stepped down.
+		const lease = new Database(join(harness.configDir, "server.lock.sqlite"), {
+			timeout: 15_000,
+		});
+		lease.exec("BEGIN IMMEDIATE");
+		lease.close();
+		expect(alive(runner.pid)).toBe(true);
+
+		await harness.restart();
+		const reconnected = await harness.connect(sessionId);
+		expect(
+			(await reconnected.send(sessionId, "after-kill")).chunks.join(""),
+		).toContain("Echo(after-kill)");
+		expect(harness.runnerPids()).toEqual([runner.pid]);
+		scenarios.push({ keeperKilled: true, keeper, daemons, runner });
+	});
+
 	// Recovery failures must be local to one project. Signals cannot weaken a
 	// later explicit stop or an ordinary project removal while recovery waits.
 	it("keeps healthy projects usable when one persisted project cannot be recovered", async () => {
@@ -386,7 +438,7 @@ describe("foreground conduit serve", () => {
 		}
 	}, 60_000);
 
-	it("lets explicit Shutdown override SIGINT while eager recovery is pending", async () => {
+	it("keeps every child when Shutdown follows SIGINT while eager recovery is pending", async () => {
 		harness = await ProcessHarness.start({
 			dist: DIST,
 			foregroundCli: true,
@@ -418,22 +470,22 @@ describe("foreground conduit serve", () => {
 			);
 			const replacement = harness.generations.at(-1);
 			if (!replacement) throw new Error("Missing replacement generation");
-			process.kill(replacement.pid, "SIGINT");
+			// Ctrl-C reaches the Keeper's whole process group.
+			process.kill(-replacement.pid, "SIGINT");
 			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true));
+			// The signal decided first, so the stop can't be answered as one.
 			const response = await sendRpcRequest(
 				join(harness.configDir, "relay.sock"),
 				{ _tag: "Shutdown" },
-			);
-			expect(response).toEqual({ ok: true });
+			).catch((cause: unknown) => String(cause));
+			expect(response).not.toEqual({ ok: true });
 			writeFileSync(release, "finish recovery");
 			await harness.waitForExit();
-			expect(replacement.exitCode).toBe(0);
+			expect(replacement.exitCode).toBe(75);
 			const children = [...pids];
-			await vi.waitFor(() => expect(children.filter(alive)).toEqual([]), {
-				timeout: 5000,
-			});
+			expect(children.filter(alive)).toEqual(children);
 			scenarios.push({
-				explicitStopOverridesRestart: true,
+				firstStepDownRequestDecides: true,
 				response,
 				children,
 				replacement,
@@ -696,7 +748,7 @@ describe("foreground conduit serve", () => {
 				);
 				if (command === "signal") {
 					await harness.signal("SIGINT");
-					expect(harness.generations.at(-1)?.exitCode).toBe(0);
+					expect(harness.generations.at(-1)?.exitCode).toBe(75);
 					expect(alive(failed.runner.pid)).toBe(true);
 					attempts.push({ command, status, runnerPreserved: true });
 				} else {
@@ -1177,7 +1229,7 @@ describe("foreground conduit serve", () => {
 				).not.toContain(removed.projectSlug);
 			}
 			// Shutdown may interrupt the response; either way, removal must reach disk.
-			expect(harness.generations.at(-1)?.exitCode).toBe(0);
+			expect(harness.generations.at(-1)?.exitCode).toBe(75);
 			const persisted = Either.getOrThrowWith(
 				loadDaemonConfigResult(harness.configDir),
 				(error) => error,
@@ -1499,20 +1551,20 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		const server = harness.generations[0];
 		if (!server) throw new Error("Server generation missing");
 		pids.add(server.pid);
-		const socketPath = join(harness.configDir, "relay.sock");
+		const interruptMarker = join(harness.root, "sigint-observed");
 		const shutdown = harness.signal("SIGINT");
 		try {
-			// Socket removal proves that graceful disposal has begun.
-			await vi.waitFor(() => expect(existsSync(socketPath)).toBe(false), {
+			// The group's SIGINT reached the daemon, so its step-down has been asked for.
+			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true), {
 				interval: 10,
 				timeout: 2000,
 			});
 			expect(alive(server.pid)).toBe(true);
 			const secondAt = performance.now();
-			process.kill(server.pid, "SIGINT");
+			process.kill(-server.pid, "SIGINT");
 			await shutdown;
 			const elapsedMs = performance.now() - secondAt;
-			expect(server.exitCode).toBe(0);
+			expect(server.exitCode).toBe(75);
 			expect(server.signal).toBeNull();
 			expect(elapsedMs).toBeLessThan(1500);
 			scenarios.push({ secondInterrupt: true, server, elapsedMs });
@@ -1605,4 +1657,101 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 			autoServedProjects: autoServed.projects.map((project) => project.slug),
 		});
 	}, 45_000);
+
+	it("serves TLS on the main port and the onboarding page on the next through the Keeper", async () => {
+		harness = ProcessHarness.create({ dist: DIST, foregroundCli: true });
+		// The harness persists tls: false, which outranks serve's HTTPS default.
+		const configPath = join(harness.configDir, "daemon.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(configPath, "utf8")),
+				tls: true,
+			}),
+		);
+		const certs = makeTestTlsCerts();
+		const certDir = join(harness.configDir, "certs");
+		mkdirSync(certDir, { recursive: true });
+		writeFileSync(join(certDir, "key.pem"), certs.key);
+		writeFileSync(join(certDir, "cert.pem"), certs.cert);
+		// The CA download falls back to this when mkcert has no CA root.
+		writeFileSync(join(certDir, "rootCA.pem"), certs.cert);
+		const port = await freePortPair();
+		await harness.restart({
+			cliArgs: ["serve", "--port", String(port), "--host", "127.0.0.1"],
+			exactCliArgs: true,
+			skipBrowserProbe: true,
+		});
+		const status = await harness.requestRpc({ _tag: "GetStatus" });
+		expect(status.tlsEnabled).toBe(true);
+		expect(status.port).toBe(port);
+		const health = await get(`https://127.0.0.1:${port}/health`);
+		expect(health.status).toBe(200);
+		expect(JSON.parse(health.body)).toMatchObject({ tlsEnabled: true });
+		const plain = await get(`http://127.0.0.1:${port}/plain`);
+		expect(plain.status).toBe(301);
+		expect(plain.headers.location).toBe(`https://127.0.0.1:${port}/plain`);
+		const setupInfo = await get(`http://127.0.0.1:${port + 1}/api/setup-info`);
+		expect(setupInfo.status).toBe(200);
+		expect(JSON.parse(setupInfo.body)).toMatchObject({
+			httpsUrl: `https://127.0.0.1:${port}`,
+			httpUrl: `http://127.0.0.1:${port + 1}`,
+		});
+		const ca = await get(`http://127.0.0.1:${port + 1}/ca/download`);
+		expect(ca.status).toBe(200);
+		expect(ca.headers["content-type"]).toBe("application/x-x509-ca-cert");
+		expect((await harness.runCli(["stop"])).code).toBe(0);
+		await harness.waitForExit();
+		expect(existsSync(join(harness.configDir, "relay.sock"))).toBe(false);
+		scenarios.push({
+			tlsThroughKeeper: true,
+			port,
+			status: { port: status.port, tlsEnabled: status.tlsEnabled },
+			responses: {
+				health: health.status,
+				plainRedirect: plain.headers.location,
+				setupInfo: JSON.parse(setupInfo.body),
+				caDownload: ca.status,
+			},
+		});
+	});
 });
+
+/**
+ * A free port whose successor is free too, below the ephemeral ranges (32768
+ * up on Linux, 49152 up on macOS), so a parallel test's port-0 bind takes
+ * neither before the server binds them.
+ */
+async function freePortPair(): Promise<number> {
+	const free = (port: number) =>
+		new Promise<boolean>((resolve) => {
+			const probe = createNetServer();
+			probe.once("error", () => resolve(false));
+			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+		});
+	for (;;) {
+		const port = 20_000 + Math.floor(Math.random() * 12_000);
+		if ((await free(port)) && (await free(port + 1))) return port;
+	}
+}
+
+function get(
+	url: string,
+): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+	return new Promise((resolve, reject) => {
+		const answer = (res: IncomingMessage) => {
+			let body = "";
+			res.setEncoding("latin1");
+			res.on("data", (chunk: string) => {
+				body += chunk;
+			});
+			res.on("end", () =>
+				resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+			);
+		};
+		const request = url.startsWith("https:")
+			? httpsGet(url, { rejectUnauthorized: false }, answer)
+			: httpGet(url, answer);
+		request.on("error", reject);
+	});
+}

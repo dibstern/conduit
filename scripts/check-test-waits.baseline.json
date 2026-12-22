@@ -1080,12 +1080,12 @@
 		"timeout-override": 12
 	},
 	"test/integration/daemon/serve-foreground.test.ts": {
-		"polling": 32,
+		"polling": 31,
 		"real-wait": 1,
 		"timeout-override": 16
 	},
 	"test/integration/daemon/server-update.test.ts": {
-		"polling": 4,
+		"polling": 3,
 		"timeout-override": 5
 	},
 	"test/integration/daemon/service-stored-config.test.ts": {

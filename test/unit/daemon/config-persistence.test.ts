@@ -37,7 +37,6 @@ let tempDir: string;
 function makeSampleConfig(overrides?: Partial<DaemonConfig>): DaemonConfig {
 	return {
 		configVersion: CURRENT_CONFIG_VERSION,
-		pid: 12345,
 		port: 2633,
 		pinHash: null,
 		tls: false,
@@ -193,11 +192,16 @@ describe("loadDaemonConfigResult", () => {
 		});
 	});
 	it("returns parsed config from valid JSON file", () => {
-		const config = makeSampleConfig({ pid: 99999, port: 3000 });
+		const config = makeSampleConfig({ port: 3000 });
 		mkdirSync(tempDir, { recursive: true });
 		writeFileSync(
 			join(tempDir, "daemon.json"),
-			JSON.stringify({ ...config, dangerouslySkipPermissions: true }),
+			// A server from before the Keeper wrote its pid here.
+			JSON.stringify({
+				...config,
+				pid: 99999,
+				dangerouslySkipPermissions: true,
+			}),
 		);
 
 		const loaded = Either.getOrThrowWith(
@@ -206,7 +210,7 @@ describe("loadDaemonConfigResult", () => {
 		);
 		expect(loaded).not.toBeNull();
 		assert.exists(loaded, "expected daemon config");
-		expect(loaded.pid).toBe(99999);
+		expect(loaded).not.toHaveProperty("pid");
 		expect(loaded.port).toBe(3000);
 		expect(loaded.pinHash).toBeNull();
 		expect(loaded).not.toHaveProperty("dangerouslySkipPermissions");
@@ -240,12 +244,12 @@ describe("loadDaemonConfigResult", () => {
 
 describe("saveDaemonConfig", () => {
 	it("writes valid JSON that can be loaded back", async () => {
-		const config = makeSampleConfig({ pid: 42, debug: true });
+		const config = makeSampleConfig({ debug: true });
 		await saveDaemonConfig(config, tempDir);
 
 		const raw = readFileSync(join(tempDir, "daemon.json"), "utf-8");
 		const parsed = JSON.parse(raw);
-		expect(parsed.pid).toBe(42);
+		expect(parsed).not.toHaveProperty("pid");
 		expect(parsed.debug).toBe(true);
 	});
 
@@ -274,7 +278,6 @@ describe("saveDaemonConfig", () => {
 
 	it("round-trip: save then load returns same data", async () => {
 		const config = makeSampleConfig({
-			pid: 7777,
 			port: 8080,
 			pinHash: "abc123",
 			tls: true,
@@ -497,7 +500,6 @@ describe("syncRecentProjects", () => {
 describe("DaemonConfig with instances", () => {
 	it("saves and loads config with instances array", async () => {
 		const config: DaemonConfig = {
-			pid: 1234,
 			port: 2633,
 			pinHash: null,
 			tls: false,
@@ -531,7 +533,6 @@ describe("DaemonConfig with instances", () => {
 
 	it("loads config without instances array (backward compat)", async () => {
 		const config: DaemonConfig = {
-			pid: 1234,
 			port: 2633,
 			pinHash: null,
 			tls: false,

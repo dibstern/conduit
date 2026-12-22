@@ -1825,7 +1825,7 @@ describe("Effect runtime boundary grep", () => {
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const optionsStart = source.indexOf("export interface DaemonLiveOptions");
 		const makeDaemonStart = source.indexOf(
-			"export const makeDaemonLive",
+			"export const makeDaemonGenerationLive",
 			optionsStart,
 		);
 		expect(optionsStart).toBeGreaterThanOrEqual(0);
@@ -1858,7 +1858,7 @@ describe("Effect runtime boundary grep", () => {
 			"export interface DaemonLiveOptions",
 		);
 		const makeDaemonStart = daemonLayers.indexOf(
-			"export const makeDaemonLive",
+			"export const makeDaemonGenerationLive",
 			optionsStart,
 		);
 		expect(optionsStart).toBeGreaterThanOrEqual(0);

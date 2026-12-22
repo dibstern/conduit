@@ -101,12 +101,8 @@
 			"lib.daemon.config-persistence.resolveOpenCodeInstanceUrl": 9,
 			"lib.daemon.config-persistence.sanitizeRestartMetadata": 28
 		},
-		"src/lib/daemon/daemon-lifecycle.ts": {
-			"lib.daemon.daemon-lifecycle.startHttpServer": 12,
-			"lib.daemon.daemon-lifecycle.startOnboardingServer": 22
-		},
 		"src/lib/daemon/daemon-rpc-server.ts": {
-			"lib.daemon.daemon-rpc-server.makeDaemonRpcSocketLayer": 18
+			"lib.daemon.daemon-rpc-server.makeDaemonRpcSocketLayer": 7
 		},
 		"src/lib/daemon/daemon-utils.ts": {
 			"lib.daemon.daemon-utils.readDaemonBuild": 6
@@ -132,7 +128,7 @@
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
 			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 52,
-			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 37
+			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 29
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
 			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 26
@@ -325,7 +321,7 @@
 		"src/lib/domain/project-services/Layers/session-workspace-layer.ts": {
 			"lib.domain.project-services.Layers.session-workspace-layer.inherit": 7,
 			"lib.domain.project-services.Layers.session-workspace-layer.projectFor": 7,
-			"lib.domain.project-services.Layers.session-workspace-layer.record": 23,
+			"lib.domain.project-services.Layers.session-workspace-layer.record": 22,
 			"lib.domain.project-services.Layers.session-workspace-layer.resolve": 34
 		},
 		"src/lib/domain/project-services/Services/agent-service.ts": {
@@ -431,7 +427,7 @@
 			"lib.domain.project-services.Services.session-inbox.act": 20,
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
 			"lib.domain.project-services.Services.session-inbox.commit": 23,
-			"lib.domain.project-services.Services.session-inbox.decideInbox": 47,
+			"lib.domain.project-services.Services.session-inbox.decideInbox": 45,
 			"lib.domain.project-services.Services.session-inbox.readView": 33,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
@@ -632,8 +628,7 @@
 			"lib.frontend.stores.message-surfacing.svelte.validLevel": 4
 		},
 		"src/lib/frontend/stores/permissions.svelte.ts": {
-			"lib.frontend.stores.permissions.svelte.toPermission": 8,
-			"lib.frontend.stores.permissions.svelte.toQuestion": 8
+			"lib.frontend.stores.permissions.svelte.toPermission": 8
 		},
 		"src/lib/frontend/stores/project-settings.ts": {
 			"lib.frontend.stores.project-settings.applyProjectSetting": 14,
@@ -734,7 +729,7 @@
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
-			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 76,
+			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 73,
 			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 10,
 			"lib.frontend.stores.turn-panel.svelte.revealTurnTarget": 7
 		},
@@ -946,7 +941,6 @@
 			"lib.frontend.utils.turns.thinkingVerb": 3,
 			"lib.frontend.utils.turns.toolPreviewId": 3,
 			"lib.frontend.utils.turns.toolSubject": 17,
-			"lib.frontend.utils.turns.turnLog": 15,
 			"lib.frontend.utils.turns.turnStats": 21,
 			"lib.frontend.utils.turns.workingTime": 30
 		},
@@ -984,7 +978,7 @@
 		},
 		"src/lib/handlers/permissions.ts": {
 			"lib.handlers.permissions.expirePrompt": 4,
-			"lib.handlers.permissions.handleAskUserResponse": 74,
+			"lib.handlers.permissions.handleAskUserResponse": 73,
 			"lib.handlers.permissions.handlePermissionResponse": 65,
 			"lib.handlers.permissions.handleQuestionReject": 54,
 			"lib.handlers.permissions.persistPermissionRule": 13,
@@ -1836,7 +1830,7 @@
 			"lib.server.static-files.serveStaticFile": 10
 		},
 		"src/lib/server/ws-rpc-handler.ts": {
-			"lib.server.ws-rpc-handler.runRpcWebSocketConnection": 18,
+			"lib.server.ws-rpc-handler.runRpcWebSocketConnection": 17,
 			"lib.server.ws-rpc-handler.withSlowRpcLogging": 31,
 			"lib.server.ws-rpc-handler.WsRpcWebSocketHandler.onConnection": 16
 		},
@@ -1876,7 +1870,7 @@
 			"lib.session.auto-settle-reader.readPersistedAutoSettleFacts": 18
 		},
 		"src/lib/session/claude-worktree-state.ts": {
-			"lib.session.claude-worktree-state.projectClaudeWorktreeState": 28
+			"lib.session.claude-worktree-state.projectClaudeWorktreeState": 27
 		},
 		"src/lib/session/session-compactions.ts": {
 			"lib.session.session-compactions.makeSessionCompactions": 13

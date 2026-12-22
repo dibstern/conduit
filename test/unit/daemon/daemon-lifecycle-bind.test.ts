@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { DaemonLifecycleContext } from "../../../src/lib/daemon/daemon-lifecycle.js";
 import {
 	closeHttpServer,
-	startHttpServer,
+	createHttpServer,
 } from "../../../src/lib/daemon/daemon-lifecycle.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 
@@ -17,6 +17,8 @@ function makeContext(): DaemonLifecycleContext {
 		upgradeServer: null,
 		onboardingServer: null,
 		clientCount: 0,
+		mainPort: 0,
+		onboardingPort: null,
 		socketPath: "/tmp/conduit-daemon-lifecycle-bind.sock",
 		router: {
 			async handleRequest(_req, res) {
@@ -25,6 +27,16 @@ function makeContext(): DaemonLifecycleContext {
 			},
 		},
 	};
+}
+
+/** Listen the way the Keeper link does: on the server the context created. */
+async function startTlsServer(ctx: DaemonLifecycleContext): Promise<number> {
+	createHttpServer(ctx, { key: fixtureCerts.key, cert: fixtureCerts.cert });
+	await new Promise<void>((resolve) =>
+		ctx.httpServer?.listen(0, "127.0.0.1", resolve),
+	);
+	ctx.mainPort = boundAddress(ctx).port;
+	return ctx.mainPort;
 }
 
 function boundAddress(ctx: DaemonLifecycleContext): AddressInfo {
@@ -91,52 +103,11 @@ function httpGet(
 	});
 }
 
-describe("startHttpServer bind config", () => {
-	it("binds to 127.0.0.1 and returns the actual port", async () => {
-		const ctx = makeContext();
-		try {
-			const actualPort = await startHttpServer(ctx, {
-				port: 0,
-				host: "127.0.0.1",
-			});
-			const addr = boundAddress(ctx);
-
-			expect(addr.address).toBe("127.0.0.1");
-			expect(addr.port).toBeGreaterThan(0);
-			expect(actualPort).toBe(addr.port);
-		} finally {
-			await closeHttpServer(ctx);
-		}
-	});
-
-	it("binds to 0.0.0.0 and returns the actual port", async () => {
-		const ctx = makeContext();
-		try {
-			const actualPort = await startHttpServer(ctx, {
-				port: 0,
-				host: "0.0.0.0",
-			});
-			const addr = boundAddress(ctx);
-
-			expect(addr.address).toBe("0.0.0.0");
-			expect(addr.port).toBeGreaterThan(0);
-			expect(actualPort).toBe(addr.port);
-		} finally {
-			await closeHttpServer(ctx);
-		}
-	});
-
+describe("createHttpServer in TLS mode", () => {
 	it("uses the protocol-detection wrapper in TLS mode and redirects HTTP to the actual port", async () => {
 		const ctx = makeContext();
 		try {
-			const actualPort = await startHttpServer(ctx, {
-				port: 0,
-				host: "127.0.0.1",
-				tls: {
-					key: fixtureCerts.key,
-					cert: fixtureCerts.cert,
-				},
-			});
+			const actualPort = await startTlsServer(ctx);
 
 			expect(ctx.upgradeServer).not.toBeNull();
 			expect(actualPort).toBe(boundAddress(ctx).port);
@@ -159,14 +130,7 @@ describe("startHttpServer bind config", () => {
 	it("clears both TLS protocol-detection server handles on close", async () => {
 		const ctx = makeContext();
 
-		await startHttpServer(ctx, {
-			port: 0,
-			host: "127.0.0.1",
-			tls: {
-				key: fixtureCerts.key,
-				cert: fixtureCerts.cert,
-			},
-		});
+		await startTlsServer(ctx);
 
 		expect(ctx.httpServer).not.toBeNull();
 		expect(ctx.upgradeServer).not.toBeNull();
@@ -179,14 +143,7 @@ describe("startHttpServer bind config", () => {
 
 	it("closes idle keep-alive TLS connections instead of waiting for the shutdown timeout", async () => {
 		const ctx = makeContext();
-		await startHttpServer(ctx, {
-			port: 0,
-			host: "127.0.0.1",
-			tls: {
-				key: fixtureCerts.key,
-				cert: fixtureCerts.cert,
-			},
-		});
+		await startTlsServer(ctx);
 		const agent = new HttpsAgent({
 			keepAlive: true,
 			rejectUnauthorized: false,

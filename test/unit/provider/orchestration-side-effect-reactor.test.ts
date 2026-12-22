@@ -1187,7 +1187,6 @@ describe("ProviderSideEffectReactor", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				const config: DaemonConfig = {
-					pid: 1234,
 					port: 2633,
 					pinHash: null,
 					tls: false,

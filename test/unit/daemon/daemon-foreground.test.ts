@@ -8,10 +8,19 @@ import {
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect, Layer, Result } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+	defaultDaemonConfig,
+	loadDaemonConfigResult,
+} from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import {
+	KeeperLink,
+	selfListen,
+} from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { ENV } from "../../../src/lib/env.js";
 
 async function listen(server: Server): Promise<number> {
@@ -132,6 +141,67 @@ describe("startForegroundDaemon", () => {
 			process.emit("SIGTERM");
 			await daemon.stopped;
 			expect(existsSync(socketPath)).toBe(false);
+		} finally {
+			await daemon.stop();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps a setting the serving generation saved during Warm-up", async () => {
+		const root = mkdtempSync(join(tmpdir(), "conduit-foreground-overlap-"));
+		const configDir = join(root, "config");
+		const staticDir = join(root, "static");
+		mkdirSync(configDir);
+		mkdirSync(staticDir);
+		writeFileSync(join(staticDir, "index.html"), "<html>ok</html>");
+		const save = (autoSettleAfterDays: number) =>
+			writeFileSync(
+				join(configDir, "daemon.json"),
+				JSON.stringify({ ...defaultDaemonConfig(), autoSettleAfterDays }),
+			);
+		save(1);
+		let takeOver!: () => void;
+		const tookOver = new Promise<void>((resolve) => {
+			takeOver = resolve;
+		});
+		// A Keeper that says to take over only once the test lets it.
+		const keeperLink = (socketPath: string) => {
+			const link = selfListen(socketPath);
+			return Layer.merge(
+				link,
+				Layer.effect(
+					KeeperLink,
+					Effect.gen(function* () {
+						return KeeperLink.of({
+							...(yield* KeeperLink),
+							takeOver: Effect.promise(() => tookOver),
+						});
+					}),
+				).pipe(Layer.provide(link)),
+			);
+		};
+		const starting = startForegroundDaemon(
+			{
+				port: 0,
+				configDir,
+				socketPath: join(root, "relay.sock"),
+				staticDir,
+				tlsEnabled: false,
+				smartDefault: false,
+				logLevel: "error",
+				logFormat: "json",
+			},
+			keeperLink,
+		);
+		// It read daemon.json before its first await; the serving one saves now.
+		save(3);
+		takeOver();
+		const daemon = await starting;
+		try {
+			const saved = loadDaemonConfigResult(configDir);
+			expect(Result.isSuccess(saved) && saved.success).toMatchObject({
+				autoSettleAfterDays: 3,
+			});
 		} finally {
 			await daemon.stop();
 			rmSync(root, { recursive: true, force: true });

@@ -245,7 +245,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 		() =>
 			Effect.gen(function* () {
 				const config: DaemonConfig = {
-					pid: 1234,
 					port: 2633,
 					pinHash: null,
 					tls: false,
@@ -298,7 +297,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 		() =>
 			Effect.gen(function* () {
 				const config: DaemonConfig = {
-					pid: 1234,
 					port: 2633,
 					pinHash: null,
 					tls: false,
@@ -351,7 +349,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 		() =>
 			Effect.gen(function* () {
 				const config: DaemonConfig = {
-					pid: 1234,
 					port: 2633,
 					pinHash: null,
 					tls: false,

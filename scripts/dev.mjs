@@ -156,8 +156,8 @@ async function stopChild() {
 
 /** The server on this config dir: its PID, and its status if it answers within `timeoutMs`. */
 async function probe(timeoutMs) {
-	const pid = rpc.readDaemonBuild(rpc.socket)?.pid;
-	if (pid === undefined) return undefined;
+	const build = rpc.readDaemonBuild(rpc.socket);
+	if (build === undefined) return undefined;
 	const status = await rpc
 		.sendRpcRequest(
 			rpc.socket,
@@ -165,7 +165,7 @@ async function probe(timeoutMs) {
 			{ requestTimeoutMs: timeoutMs, startupRetries: 0 },
 		)
 		.catch(() => undefined);
-	return { pid, status };
+	return { ...build, status };
 }
 
 /**
@@ -302,29 +302,40 @@ async function connect() {
 }
 
 /**
- * Asks an answering service to restart, or SIGKILLs an unresponsive one for its
- * supervisor to respawn. An answering service still running after the grace
- * also gets SIGKILL: a clean exit would stay stopped.
+ * Asks an answering service to replace its server, or SIGKILLs one that is not
+ * answering or refused the ask for its supervisor to respawn. A Replace keeps
+ * the Keeper's PID, so the service is up once its build record names the build
+ * just made.
  */
 async function restartService(pid, answered, signal) {
 	if (mode !== "service") log("dev:all is driving the conduit service");
 	mode = "service";
 	if (answered) {
-		await rpc
+		const asked = await rpc
 			.sendRpcRequest(
 				rpc.socket,
 				{ _tag: "RestartWithConfig" },
 				{ requestTimeoutMs: ANSWER_MS },
 			)
-			.catch((error) => log(`${error.message}; stopping PID ${pid}`));
-		await stopProcess(pid);
+			.then(
+				() => true,
+				(error) => {
+					log(`${error.message}; stopping PID ${pid}`);
+					return false;
+				},
+			);
+		if (!asked) await stopProcess(pid);
 	} else {
 		log(
 			`conduit service PID ${pid} is not answering; killing it for its supervisor to respawn`,
 		);
 		await stopProcess(pid, "SIGKILL");
 	}
-	return waitUntilUp("conduit service", (up) => up.pid !== pid, signal);
+	return waitUntilUp(
+		"conduit service",
+		(up) => up.pid !== pid || up.buildId === lastBuildId,
+		signal,
+	);
 }
 
 /**

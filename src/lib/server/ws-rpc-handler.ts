@@ -14,10 +14,6 @@ import {
 import { Socket, SocketServer } from "effect/socket";
 import { Statement } from "effect/sql";
 import type { WebSocket } from "ws";
-import {
-	type OnSuccessfulShutdownResponse,
-	withRpcShutdownResponse,
-} from "../daemon/daemon-rpc-server.js";
 import { withReadRequestContext } from "../domain/daemon/Services/read-request.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
 import { SessionDirectory } from "../domain/daemon/Services/session-directory.js";
@@ -250,7 +246,6 @@ const runRpcWebSocketConnection = <R>(
 	ws: WebSocket,
 	ip: string,
 	serverLayer: Layer.Layer<Layer.Success<typeof WsRpcServerLayer>, never, R>,
-	onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse,
 	browserConnections?: Set<() => void>,
 	secure = false,
 ) =>
@@ -356,15 +351,7 @@ const runRpcWebSocketConnection = <R>(
 				spanPrefix: "RpcServer",
 			}).pipe(
 				Effect.provideService(CurrentEventDelivery, delivery),
-				Effect.provideService(
-					RpcServer.Protocol,
-					onSuccessfulShutdownResponse
-						? withRpcShutdownResponse(
-								requestProtocol,
-								onSuccessfulShutdownResponse,
-							)
-						: requestProtocol,
-				),
+				Effect.provideService(RpcServer.Protocol, requestProtocol),
 				Effect.provide(serverLayer),
 				Effect.interruptible,
 				Effect.forkScoped,
@@ -382,7 +369,6 @@ const runRpcWebSocketConnection = <R>(
 export const makeRoutedWsRpcWebSocketHandler = (
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: DaemonRpcHandlers,
-	onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse,
 ) =>
 	Effect.gen(function* () {
 		const browserConnections = yield* Effect.serviceOption(
@@ -410,7 +396,6 @@ export const makeRoutedWsRpcWebSocketHandler = (
 							ws,
 							ip,
 							serverLayer,
-							onSuccessfulShutdownResponse,
 							Option.getOrUndefined(browserConnections),
 							secure,
 						),

@@ -250,6 +250,9 @@ names. Capture and fixture files use mode 0600.
   completes without a native reply request. The local Responses mock does not
   expose async delivery metadata; these payloads follow the generated CLI
   0.162.1 `AgentMessageThreadItem` and `AsyncUserInputQuestion` schemas.
+- `async-question-single.jsonl` is `async-question.jsonl` trimmed by hand to its
+  first question, `Which route?` with `Fast`, `Safe` and `Scenic`. One
+  single-select question is the shape whose strip offers its options as chips.
 - `async-question-answer.jsonl` derives from a real steer capture by inserting
   that async message before `turn/steer`. The answer is ordinary text, one
   title and answer per block with a blank line between questions. The first

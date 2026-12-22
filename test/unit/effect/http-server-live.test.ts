@@ -5,13 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer, type Scope } from "effect";
-import { expect, onTestFinished, vi } from "vitest";
+import { expect } from "vitest";
 import type { DaemonLifecycleContext } from "../../../src/lib/daemon/daemon-lifecycle.js";
-import * as daemonLifecycle from "../../../src/lib/daemon/daemon-lifecycle.js";
-import {
-	makeHttpServerLive,
-	makeOnboardingServerLive,
-} from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { HttpServersLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	EnsureCertsTag,
@@ -19,7 +15,9 @@ import {
 	TlsCertTag,
 } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { DaemonLifecycleContextTag } from "../../../src/lib/domain/daemon/Services/daemon-lifecycle-context.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+import { selfListen } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { DaemonHttpRequestHandlerTag } from "../../../src/lib/domain/server/Layers/http-router-layer.js";
 import { HttpServerRefLive } from "../../../src/lib/domain/server/Services/http-server-ref.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
@@ -58,10 +56,21 @@ function makeContext(): DaemonLifecycleContext {
 		upgradeServer: null,
 		onboardingServer: null,
 		clientCount: 0,
+		mainPort: 0,
+		onboardingPort: null,
 		socketPath: "/tmp/conduit-http-server-live.sock",
 		router: null,
 	};
 }
+
+/** The daemon's HTTP endpoints over ctx, listening on their own. */
+const httpServers = (ctx: DaemonLifecycleContext, staticDir = "/nonexistent") =>
+	HttpServersLive(staticDir).pipe(
+		Layer.provide(Layer.succeed(DaemonLifecycleContextTag)(ctx)),
+		Layer.provide(selfListen(ctx.socketPath)),
+		Layer.provide(HttpServerRefLive),
+		Layer.provide(TestRequestHandlerLive),
+	);
 
 const TestRequestHandlerLive = Layer.succeed(DaemonHttpRequestHandlerTag)({
 	async handleRequest(_req, res) {
@@ -142,80 +151,36 @@ function activeTlsLayer(caCertDer: Buffer | null = null) {
 	});
 }
 
-describe("makeHttpServerLive", () => {
+describe("HttpServersLive", () => {
 	it.effect("binds to the host from DaemonSettings", () => {
 		const ctx = makeContext();
-		const configLayer = settingsLayer({
-			...baseConfig,
-			host: "127.0.0.1",
-			port: 0,
-		});
-		const testLayer = makeHttpServerLive(ctx).pipe(
-			Layer.provideMerge(configLayer),
+		const testLayer = httpServers(ctx).pipe(
+			Layer.provideMerge(settingsLayer({ ...baseConfig, host: "127.0.0.1" })),
 			Layer.provide(NullTlsLayer),
-			Layer.provide(HttpServerRefLive),
-			Layer.provide(TestRequestHandlerLive),
 		);
 
 		return Effect.sync(() => {
 			const addr = boundAddress(ctx);
 			expect(addr.address).toBe("127.0.0.1");
 			expect(addr.port).toBeGreaterThan(0);
+			expect(ctx.onboardingServer).toBeNull();
 		}).pipe(Effect.provide(Layer.fresh(testLayer)));
 	});
 
 	it.effect("writes the actual bound port back to the settings", () => {
 		const ctx = makeContext();
-		const configLayer = settingsLayer({
-			...baseConfig,
-			port: 0,
-		});
-		const testLayer = makeHttpServerLive(ctx).pipe(
-			Layer.provideMerge(configLayer),
+		const testLayer = httpServers(ctx).pipe(
+			Layer.provideMerge(settingsLayer(baseConfig)),
 			Layer.provide(NullTlsLayer),
-			Layer.provide(HttpServerRefLive),
-			Layer.provide(TestRequestHandlerLive),
 		);
 
 		return Effect.gen(function* () {
-			const ref = yield* DaemonSettings;
-			const config = yield* ref.get;
-			const addr = boundAddress(ctx);
-
-			expect(config.port).toBe(addr.port);
+			const config = yield* (yield* DaemonSettings).get;
+			expect(config.port).toBe(boundAddress(ctx).port);
+			expect(ctx.mainPort).toBe(config.port);
 			expect(config.port).toBeGreaterThan(0);
 		}).pipe(Effect.provide(Layer.fresh(testLayer)));
 	});
-
-	it.effect(
-		"uses TLS material from TlsCertTag and starts the upgrade server",
-		() => {
-			const ctx = makeContext();
-			const configLayer = settingsLayer({
-				...baseConfig,
-				port: 0,
-				host: "127.0.0.1",
-				tlsEnabled: true,
-			});
-			const tlsLayer = Layer.succeed(TlsCertTag)({
-				certs: fixtureCerts,
-				caRootPath: null,
-				caCertDer: null,
-				caCertPem: null,
-			});
-			const testLayer = makeHttpServerLive(ctx).pipe(
-				Layer.provideMerge(configLayer),
-				Layer.provide(tlsLayer),
-				Layer.provide(HttpServerRefLive),
-				Layer.provide(TestRequestHandlerLive),
-			);
-
-			return Effect.sync(() => {
-				expect(ctx.upgradeServer).not.toBeNull();
-				expect(boundAddress(ctx).port).toBeGreaterThan(0);
-			}).pipe(Effect.provide(Layer.fresh(testLayer)));
-		},
-	);
 
 	it.effect(
 		"uses real TlsCertLive handoff and binds TLS to 0.0.0.0 when host was not explicit",
@@ -224,7 +189,6 @@ describe("makeHttpServerLive", () => {
 			const configLayer = settingsLayer({
 				...baseConfig,
 				host: "127.0.0.1",
-				port: 0,
 				tlsEnabled: true,
 				hostExplicit: false,
 			});
@@ -235,126 +199,57 @@ describe("makeHttpServerLive", () => {
 				Layer.provideMerge(configLayer),
 				Layer.provide(ensureCertsLayer),
 			);
-			const testLayer = makeHttpServerLive(ctx).pipe(
-				Layer.provideMerge(tlsLayer),
-				Layer.provide(HttpServerRefLive),
-				Layer.provide(TestRequestHandlerLive),
-			);
+			const testLayer = httpServers(ctx).pipe(Layer.provideMerge(tlsLayer));
 
 			return Effect.gen(function* () {
-				const ref = yield* DaemonSettings;
-				const config = yield* ref.get;
-				const addr = boundAddress(ctx);
-
+				const config = yield* (yield* DaemonSettings).get;
 				expect(config.host).toBe("0.0.0.0");
-				expect(addr.address).toBe("0.0.0.0");
+				expect(boundAddress(ctx).address).toBe("0.0.0.0");
 				expect(ctx.upgradeServer).not.toBeNull();
 			}).pipe(Effect.provide(Layer.fresh(testLayer)));
 		},
 	);
-});
-
-describe("makeOnboardingServerLive", () => {
-	it.effect("skips when TlsCertTag has no certs", () => {
-		return withStaticDir((staticDir) => {
-			const ctx = makeContext();
-			const configLayer = settingsLayer(baseConfig);
-			const testLayer = makeOnboardingServerLive(ctx, staticDir).pipe(
-				Layer.provideMerge(configLayer),
-				Layer.provide(NullTlsLayer),
-			);
-
-			return Effect.sync(() => {
-				expect(ctx.onboardingServer).toBeNull();
-			}).pipe(Effect.provide(Layer.fresh(testLayer)));
-		});
-	});
-
-	it.effect("binds to the host from DaemonSettings when TLS is active", () => {
-		return withStaticDir((staticDir) => {
-			const ctx = makeContext();
-			const configLayer = settingsLayer({
-				...baseConfig,
-				host: "127.0.0.1",
-				port: 0,
-			});
-			const testLayer = makeOnboardingServerLive(ctx, staticDir).pipe(
-				Layer.provideMerge(configLayer),
-				Layer.provide(activeTlsLayer()),
-			);
-
-			return Effect.sync(() => {
-				const addr = ctx.onboardingServer?.address();
-				if (!addr || typeof addr === "string") {
-					throw new Error("Onboarding server did not bind");
-				}
-				expect(addr.address).toBe("127.0.0.1");
-				expect(addr.port).toBeGreaterThan(0);
-			}).pipe(Effect.provide(Layer.fresh(testLayer)));
-		});
-	});
-
-	it.effect("serves CA DER material from TlsCertTag", () => {
-		return withStaticDir((staticDir) => {
-			const ctx = makeContext();
-			const caPayload = Buffer.from("test-ca-der");
-			const configLayer = settingsLayer({
-				...baseConfig,
-				host: "127.0.0.1",
-				port: 0,
-			});
-			const testLayer = makeOnboardingServerLive(ctx, staticDir).pipe(
-				Layer.provideMerge(configLayer),
-				Layer.provide(activeTlsLayer(caPayload)),
-			);
-
-			return Effect.gen(function* () {
-				const response = yield* Effect.promise(() =>
-					httpGet(onboardingPort(ctx), "/ca/download"),
-				);
-				expect(response.status).toBe(200);
-				expect(response.body).toEqual(caPayload);
-				expect(response.headers["content-type"]).toBe(
-					"application/x-x509-ca-cert",
-				);
-			}).pipe(Effect.provide(Layer.fresh(testLayer)));
-		});
-	});
 
 	it.effect(
-		"uses the actual main-server port in composed setup-info when HTTP started with port 0",
-		() => {
-			return withStaticDir((staticDir) => {
+		"serves CA DER material from TlsCertTag on the onboarding port",
+		() =>
+			withStaticDir((staticDir) => {
 				const ctx = makeContext();
-				const realStart = daemonLifecycle.startOnboardingServer;
-				const start = vi
-					.spyOn(daemonLifecycle, "startOnboardingServer")
-					.mockImplementation((context, deps, config) => {
-						expect(config.httpsPort).toBe(boundAddress(ctx).port);
-						expect(config.listenPort).toBe(config.httpsPort + 1);
-						// The adjacent port can belong to another process on the host.
-						return realStart(context, deps, { ...config, listenPort: 0 });
-					});
-				onTestFinished(() => start.mockRestore());
-				const configLayer = settingsLayer({
-					...baseConfig,
-					host: "127.0.0.1",
-					port: 0,
-					tlsEnabled: true,
-				});
-				const upstream = Layer.merge(configLayer, activeTlsLayer());
-				const httpLayer = makeHttpServerLive(ctx).pipe(
-					Layer.provideMerge(upstream),
-					Layer.provide(HttpServerRefLive),
-					Layer.provide(TestRequestHandlerLive),
+				const caPayload = Buffer.from("test-ca-der");
+				const testLayer = httpServers(ctx, staticDir).pipe(
+					Layer.provideMerge(settingsLayer(baseConfig)),
+					Layer.provide(activeTlsLayer(caPayload)),
 				);
-				const testLayer = makeOnboardingServerLive(ctx, staticDir).pipe(
-					Layer.provideMerge(httpLayer),
+
+				return Effect.gen(function* () {
+					expect(ctx.upgradeServer).not.toBeNull();
+					expect(ctx.onboardingPort).toBe(onboardingPort(ctx));
+					const response = yield* Effect.promise(() =>
+						httpGet(onboardingPort(ctx), "/ca/download"),
+					);
+					expect(response.status).toBe(200);
+					expect(response.body).toEqual(caPayload);
+					expect(response.headers["content-type"]).toBe(
+						"application/x-x509-ca-cert",
+					);
+				}).pipe(Effect.provide(Layer.fresh(testLayer)));
+			}),
+	);
+
+	it.effect(
+		"reports the main port it got in setup-info when started on port 0",
+		() =>
+			withStaticDir((staticDir) => {
+				const ctx = makeContext();
+				const testLayer = httpServers(ctx, staticDir).pipe(
+					Layer.provideMerge(
+						settingsLayer({ ...baseConfig, tlsEnabled: true }),
+					),
+					Layer.provide(activeTlsLayer()),
 				);
 
 				return Effect.gen(function* () {
 					const mainPort = boundAddress(ctx).port;
-					expect(start).toHaveBeenCalledOnce();
 					const response = yield* Effect.promise(() =>
 						httpGet(onboardingPort(ctx), "/api/setup-info"),
 					);
@@ -366,7 +261,6 @@ describe("makeOnboardingServerLive", () => {
 					expect(body.httpsUrl).toContain(`:${mainPort}`);
 					expect(body.httpsUrl).not.toContain(":0");
 				}).pipe(Effect.provide(Layer.fresh(testLayer)));
-			});
-		},
+			}),
 	);
 });

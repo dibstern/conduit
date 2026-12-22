@@ -34,6 +34,7 @@ const CONTEXT_WINDOW_OPTIONS_BY_MODEL: Readonly<
 	"claude-opus-4-7": undefined,
 	"claude-opus-4-6": OPTIONS_1M_DEFAULT,
 	"claude-opus-4-5": undefined,
+	"claude-sonnet-5-5": OPTIONS_200K_DEFAULT,
 	"claude-sonnet-5": OPTIONS_200K_DEFAULT,
 	"claude-sonnet-4-6": OPTIONS_200K_DEFAULT,
 	"claude-haiku-4-5": undefined,

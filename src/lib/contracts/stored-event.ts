@@ -21,6 +21,7 @@ import {
 } from "./project-setup.js";
 import { holdingSessionRefs, SessionRef } from "./session-ref-schema.js";
 import {
+	NewWorktreeFailureSchema,
 	SessionLaunchKindSchema,
 	SessionWorkspaceSchema,
 	SessionWorktreeOwnershipSchema,
@@ -965,6 +966,17 @@ export const CanonicalEvents = {
 	/** The session's unfinished Workspace Intent was undone: what it made outside the store is gone. */
 	"session.workspace_undone": live(
 		Schema.Struct({ sessionId: Schema.String.pipe(SessionRef(false)) }),
+	),
+	/** A closed session asked for a New worktree; it starts once the session is idle. */
+	"session.new_worktree_requested": live(
+		Schema.Struct({ sessionId: Schema.String.pipe(SessionRef(false)) }),
+	),
+	/** The New worktree attempt failed; the session stays in the main folder. */
+	"session.new_worktree_failed": live(
+		Schema.Struct({
+			sessionId: Schema.String.pipe(SessionRef(false)),
+			reason: NewWorktreeFailureSchema,
+		}),
 	),
 	/** The launched session's workspace is ready for its first turn. */
 	"session.launch_ready": live(

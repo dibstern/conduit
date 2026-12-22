@@ -367,7 +367,9 @@ syncBuiltinESMExports();
 		const startupReads = probe.filter(
 			({ kind, writer }) => kind === "read" && !writer,
 		);
-		expect(startupReads).toHaveLength(1);
+		// Warm-up reads it to fail early; Takeover reads it once more and seeds
+		// both from that read, as the serving generation may save meanwhile.
+		expect(startupReads).toHaveLength(2);
 		evidence = {
 			startupReads: startupReads.length,
 			probe,

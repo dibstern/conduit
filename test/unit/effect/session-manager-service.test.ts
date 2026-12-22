@@ -202,7 +202,6 @@ function makeReadQueryEffect(
 
 function makeNamedOpenCodeDaemonConfig(): DaemonConfig {
 	return {
-		pid: process.pid,
 		port: 2633,
 		pinHash: null,
 		tls: false,

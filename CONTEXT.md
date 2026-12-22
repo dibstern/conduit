@@ -748,10 +748,28 @@ new user message and stays inside the last Turn. A **Segment** is activity and
 its trailing reply, ending at a result or a **Hand-back**. A Hand-back is an
 AskUserQuestion or ExitPlanMode call that pauses for the reader.
 
+An **Answer message** is the reader's answer to a blocking AskUserQuestion,
+shown as a reader message once the tool result arrives: "Answered: <q>" (one
+line per header for a question set) above the answer, with secrets masked. It
+leads a **Continuation**: the rest of the same Turn, up to the next Answer
+message or the Turn's end. A Continuation owns nothing durable. The Turn stays
+one provider turn, and its strip keeps every Turn-wide fact: time, counts,
+bill, recap, diff, ExplainAsk, Picks, minimised state, bulk read and Q&A, all
+covering every Continuation. Only the Full log splits: the strip's log ends at
+the "Asked <q>" row, and each Continuation has a row reading "Continued for
+<time> · <counts>" that folds its own log. A Continuation with no work has no
+row. A Codex async question's answer arrives as a follow-up user message whose
+inputId is "async-question:<request id>:<call id>"; that message is shown as
+the question's Answer message and leads a new Turn. A declined or unanswered
+question, or a plan Hand-back, makes no Answer message; its row reads
+"Asked <q> · Skipped" or "· Not answered". An answered question's row is just
+"Asked <q>".
+
 **Live**, **Waiting** and **Settled** are derived phases. Only the transcript's
 last Turn can be Live or Waiting. While the session is processing, an open
 last segment is Live and a last segment ended by an open Hand-back is Waiting.
-Otherwise the Turn is Settled. Waiting uses the same pick rules as Live.
+Otherwise the Turn is Settled. Waiting uses the same pick rules as Live. A
+Turn Waiting on a question the Question dock answers keeps the Live default.
 
 The **Turn panel** owns whether the Turn is **Collapsed** or **Open**, and
 which view an Open Turn shows. A Collapsed panel has no active view. A
@@ -762,10 +780,24 @@ message-level override, or the global `defaultLevel` when there is no override.
 With Jev off, the only Show stop is Full log.
 
 A **Q&A tab** lists a Turn's Hand-backs in order, with their questions or plans
-and answers. Open Hand-backs are answered there. Each has a ? pin and log row
-that opens Q&A at that entry, with Jev on or off. A Waiting Turn opens on Q&A
-unless the reader has picked a view. Answering returns to the Live default,
-Full log; a pick made while Waiting ends when work resumes.
+and answers, leaving out the questions the Question dock answers and answered
+question sets, whose answer is their Answer message. Open Hand-backs are
+answered there. Each listed Hand-back has a ? pin and log row that opens Q&A at
+that entry, with Jev on or off; an answered question's ? pin and Asked row
+reveal its Answer message. A Waiting Turn opens on Q&A unless the reader has
+picked a view or the dock answers its question. Answering returns to the Live
+default, Full log; a pick made while Waiting ends when work resumes.
+
+The **Question dock** sits above the composer and answers a blocking question
+asked alone, by the session or a child in its family. It shows one request at
+a time, with a count of the rest. Such a question has no Q&A entry and no card;
+its log row reads "Asking" with "Answer below", and its ? pin and row focus the
+dock. Question sets and Answer anytime questions keep their cards.
+
+**Answer mode** is the composer while the dock is up: its box is the docked
+question's typed answer, and the session's draft is parked, unchanged, until
+the request leaves. The draft's controls are absent. Its primary reads
+"Answer", and its menu can send the typed text as a normal message instead.
 
 A **Pick** chooses a message level, Full log, Q&A, the **Tasks tab** or the
 **Usage tab**, which shows the Turn's economics and notable events. A **live pick** applies only to the

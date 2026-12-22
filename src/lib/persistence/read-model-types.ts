@@ -37,6 +37,8 @@ export interface SessionRow {
 	resumes?: string | null;
 	/** JSON array of WorktreeMarker, oldest first. */
 	worktree_markers?: string | null;
+	/** JSON NewWorktree; NULL until a Worktree Closure, and again once the closed folders move. */
+	new_worktree?: string | null;
 	/** JSON SessionWorkspace. NULL uses the project's main folders. */
 	workspace?: string | null;
 	/** Suggested worktree inferred from the latest turn's writes. */

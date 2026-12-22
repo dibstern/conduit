@@ -22,7 +22,7 @@ import {
 } from "../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import {
 	type DaemonLiveOptions,
-	makeDaemonLive,
+	makeDaemonGenerationLive,
 } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonOrchestration } from "../../src/lib/domain/daemon/Services/daemon-orchestration.js";
@@ -127,9 +127,11 @@ export function createInProcessDaemon() {
 	};
 }
 
-const makeDaemonRuntime = (options: Parameters<typeof makeDaemonLive>[0]) =>
+const makeDaemonRuntime = (
+	options: Parameters<typeof makeDaemonGenerationLive>[0],
+) =>
 	ManagedRuntime.make(
-		makeDaemonLive(options).pipe(Layer.provide(NodePath.layer)),
+		makeDaemonGenerationLive(options).pipe(Layer.provide(NodePath.layer)),
 	);
 type DaemonRuntime = ReturnType<typeof makeDaemonRuntime>;
 type DaemonServices = ManagedRuntime.ManagedRuntime.Services<DaemonRuntime>;

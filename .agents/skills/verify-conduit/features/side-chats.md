@@ -9,7 +9,7 @@ A user asks a side question with `$btw <question>` (or `$side <question>`) in a 
 - `side-list` opens the parent's side-thread panel and reopens a thread.
 - `side-follow-up` continues the side thread.
 - `side-mid-turn` asks a side question while the parent's turn is still running.
-- `side-permission` and `side-question` answer a permission or question raised inside the side thread.
+- `side-permission` answers a permission raised inside the side thread; `side-question` answers its question in the Question dock (see [Questions](./questions.md)).
 - `side-opencode`, `side-claude`, `side-cursor`, `side-codex` are the same journey per harness.
 
 ## How to get to it (user POV)
@@ -78,7 +78,7 @@ $V send "Remember the word 'alpha'. Reply with only: ok, remembered." --harness 
 $V hold --opencode permission.asked                     # or question.asked
 $V send "\$btw Use the bash tool to run printf 'side-thread-approval'. Do not answer without running this command." --no-wait
 $V screenshot --file "$D/05-pending.png"
-$V click 'role=button[name="Allow"]'                    # question: click 'text=Use the word '"'"'Alpha'"'"'', then 'role=button[name="Submit"]'
+$V click 'role=button[name="Allow"]'                    # question: click '.question-dock-option:has-text("Use the word '"'"'Alpha'"'"'")', or '[data-testid=question-dock-skip]'
 $V release
 $V wait-settle
 $V store sql "select session_id, type, status from pending_approvals" > "$D/06-approvals.json"
@@ -95,7 +95,7 @@ Check these results:
 - Codex: the side thread replies `Hello from the mock model.`, and the store has it with `side_thread:1`.
 - Mid-turn: the side thread replies `pong` while the parent's turn is still `running` in the store. After `release`, the parent replies `The file contains: CONDUIT-EXTRA-FOLDER-MARKER-7f3a`.
 - Permission: the side thread shows a Permission Required card for `bash`. The parent's sidebar row shows **Approve**, and a toast reads `1 session needs attention`. After Allow and release, the approval is `resolved` and the side thread's turn is `completed`.
-- Question: the card reads `Choice`, `Which word should we use?` with Alpha, Beta and Other. The parent row shows **Reply**. After Alpha, Submit and release, the side thread replies `Alpha it is.`
+- Question: the Question dock reads `OpenCode asks`, `Choice`, `Which word should we use?` with Alpha and Beta and an answer box. The parent row shows **Reply**, and the parent's dock names the side thread. Clicking Alpha answers in one click; after release, the side thread replies `Alpha it is.`
 - The store has the side thread with `side_thread:1`, `permission_mode:"ask"`, `parent_id` and `forked_from` set to the parent, and the question as its title. Its messages start with the inherited parent turn.
 
 ## Gotchas

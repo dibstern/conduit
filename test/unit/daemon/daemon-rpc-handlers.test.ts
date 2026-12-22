@@ -14,7 +14,6 @@ import { expect, vi } from "vitest";
 import { hashPin } from "../../../src/lib/auth.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
 import { WsRpcError, WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
-import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import {
 	TailscaleCliTag,
@@ -22,6 +21,7 @@ import {
 	TailscaleServeLive,
 } from "../../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 
 import {
 	type ProjectParts,
@@ -534,33 +534,35 @@ describe("daemon control through the shared RPC group", () => {
 		),
 	);
 
-	for (const command of ["Shutdown", "RestartWithConfig"] as const) {
+	for (const [command, keepChildren] of [
+		["Shutdown", false],
+		["RestartWithConfig", true],
+	] as const) {
 		it.effect(
-			`${command} marks shutdown without completing the shutdown signal`,
-			() => {
-				const layer = makeDaemonRpcTestLayer();
-				return Effect.gen(function* () {
-					const signal = yield* ShutdownSignalTag;
+			`${command} asks to step down keeping children: ${keepChildren}`,
+			() =>
+				Effect.gen(function* () {
+					const stepDown = yield* ShutdownSignalTag;
 					const client = yield* makeClient;
 					const result =
 						command === "Shutdown"
 							? yield* client.Shutdown({})
 							: yield* client.RestartWithConfig({});
 					expect(result).toEqual({ ok: true });
-					expect(yield* Deferred.isDone(signal)).toBe(false);
-					const settings = yield* (yield* DaemonSettings).get;
-					expect(settings.shuttingDown).toBe(true);
-					if (command === "RestartWithConfig") {
-						expect(settings).toMatchObject({
-							port: 0,
-							tlsEnabled: false,
-							pinHash: null,
-						});
-					}
-				}).pipe(Effect.provide(layer));
-			},
+					expect(yield* Deferred.await(stepDown)).toEqual({ keepChildren });
+				}).pipe(Effect.provide(makeDaemonRpcTestLayer())),
 		);
 	}
+
+	it.effect("Shutdown after a signal fails, as the server restarts", () =>
+		Effect.gen(function* () {
+			yield* Deferred.succeed(yield* ShutdownSignalTag, { keepChildren: true });
+			const result = yield* Effect.result((yield* makeClient).Shutdown({}));
+			expect(Either.isFailure(result)).toBe(true);
+			if (Either.isFailure(result))
+				expect(result.failure).toBeInstanceOf(WsRpcError);
+		}).pipe(Effect.provide(makeDaemonRpcTestLayer())),
+	);
 
 	it.effect(
 		"lists and inspects instances with stable added IDs and typed missing-instance errors",

@@ -41,28 +41,33 @@
 	import { insertComposerReference, messageReplies, removeComposerReference, type ReplyReference } from "../input/composer-reference.svelte.js";
 	import { clock, serverNow } from "../../stores/clock.svelte.js";
 	import { reveal } from "../../stores/reveal.svelte.js";
+	import { pendingQuestionFor } from "../../stores/permissions.svelte.js";
 	import { primaryTranscript, type TranscriptView } from "../../stores/transcript.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
 	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
 	import { TASK_GROUP_LOOKS, type TaskGroup, taskKind } from "../../utils/task-kinds.js";
-	import type { ModelExecution, UserMessage } from "../../types.js";
+	import type { ModelExecution, ToolMessage, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 	import Tooltip from "../ui/Tooltip.svelte";
 	import {
+		continuationTime,
 		countsPhrase,
 		currentStepLabel,
 		economics,
 		fmtDuration,
+		isAnsweredQuestion,
 		isHandBack,
+		isOpenHandBack,
 		plural,
 		stepDurations,
 		stripLayout,
 		toolPreviewId,
+		type Continuation,
 		type Segment,
 		type TranscriptMark,
 		type Turn,
@@ -75,15 +80,19 @@
 	import BrowserVisitRow from "./BrowserVisitRow.svelte";
 	import ActivityStrip from "./ActivityStrip.svelte";
 	import TurnLog from "./TurnLog.svelte";
+	import AnswerMessage from "./AnswerMessage.svelte";
+	import ContinuationRow from "./ContinuationRow.svelte";
 	import TurnShowBar from "./TurnShowBar.svelte";
 	import TurnDiff from "../diff/TurnDiff.svelte";
 	import TurnUsage from "./TurnUsage.svelte";
 	import TurnQa from "./TurnQa.svelte";
+	import { focusDock } from "../input/QuestionDock.svelte";
+	import { answersInDock } from "../../utils/question-outcome.js";
 	import TurnTasksTab from "./TurnTasksTab.svelte";
 	import { turnLog } from "../../utils/turns.js";
 	import AssistantHeader from "./AssistantHeader.svelte";
 
-	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, renderResume, runLabel = { kind: "working" }, tasks = { groups: [], finished: [], byId: new Map() }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
+	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, continuations = [], renderResume, runLabel = { kind: "working" }, tasks = { groups: [], finished: [], byId: new Map() }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
 		get viewId() { return view.id; },
 		get sessionId() { return sessionId; }, get turn() { return turn; }, get hasTasks() { return tasks.byId.size > 0; },
 		get jev() { return surfacingActive; }, get processing() { return turn.live; },
@@ -98,6 +107,8 @@
 		segment: Segment;
 		final: boolean;
 		entries?: readonly TurnLogEntry[];
+		/** The work after each Answer message, from turnLog; the strip still covers it. */
+		continuations?: readonly Continuation[];
 		renderResume?: Snippet<[TranscriptMark]>;
 		/** The tasks this turn launched, read once by the turn card. */
 		tasks?: TurnTasks;
@@ -491,10 +502,26 @@
 		const index = segment.activity.findIndex((part) => part.uuid === id);
 		if (index < 0) return;
 		const part = segment.activity[index];
-		if (part?.type === "tool" && isHandBack(part)) { openQa(id); return; }
+		const open = part?.type === "tool" && isHandBack(part) ? openHandBack(part) : undefined;
+		if (open) { open(); return; }
 		const pin = surfacingActive ? surface.pins.find((pin) => pin.part.uuid === id) : undefined;
 		if (pin) pick(pin);
 		else void jumpTo(index);
+	}
+	let answerEls = $state<Record<string, HTMLElement>>({});
+	/** An answered question's Answer message holds its answer, the Question dock
+	 *  holds an open question, and Q&A holds plans. */
+	function openHandBack(part: ToolMessage): (() => void) | undefined {
+		const pending = pendingQuestionFor(part.id);
+		if (isAnsweredQuestion(part)) return () => void openAnswer(part);
+		if (!answersInDock(part, pending)) return () => void openQa(part.uuid);
+		return pending && isOpenHandBack(part, pending) ? () => void focusDock(pending) : undefined;
+	}
+	async function openAnswer(tool: ToolMessage) {
+		const answer = answerEls[`answer:${tool.id}`]?.querySelector<HTMLElement>("[data-answer-for]");
+		if (!answer) return;
+		await repositionTarget(answer);
+		answer.focus({ preventScroll: true });
 	}
 	async function openQa(id: string) {
 		await onreposition({
@@ -620,6 +647,28 @@
 	<SurfacingMessageCard kind="preview" card={pin} />
 {/snippet}
 
+<!-- One row renderer for the Turn's Full log and each Continuation's log. -->
+	{#snippet row(entry: TurnLogEntry)}
+		{@const i = entry.index}
+		{#if entry.kind === "resumed"}
+			{@render renderResume?.(entry.resume)}
+		{:else if entry.kind === "visit"}
+		<!-- A jump to any of the visit's steps lands on its row. -->
+		{@const pendingId = panel.pending?.target.kind === "step" ? panel.pending.target.id : undefined}
+		{@const stepId = entry.steps.find(({ tool }) => tool.uuid === pendingId)?.tool.uuid ?? entry.uuid}
+		<div class="focus:bg-selection focus:outline-none" data-log-part={entry.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: stepId }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1">
+			<BrowserVisitRow visit={entry} duration={durations && entry.steps.reduce((sum, step) => sum + (durations[step.index] ?? 0), 0)} {sessionId} />
+		</div>
+		{:else}
+		{@const part = entry.part}
+		{@const latestLiveStep = live && i === segment.activity.length - 1}
+		{@const category = surfacingActive && part.type === "assistant" ? surface.messages.find((message) => message.part.uuid === part.uuid) : undefined}
+		<div class="focus:bg-selection focus:outline-none" data-log-part={part.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: part.uuid }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1" data-testid={part.type === "tool" && part.status === "running" ? "turn-running" : undefined}>
+			<ActivityRow {part} {tasks} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={part.type === "tool" && isHandBack(part) ? openHandBack(part) : undefined} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
+		</div>
+		{/if}
+	{/snippet}
+
 {#snippet turnHeading()}
 			<div data-testid={live ? "turn-live-head" : undefined} class="flex items-center gap-[6px] min-w-0 {phone && (stuck || (surfacingActive && listedTasks > 0)) ? 'flex-wrap' : ''}">
 				<Tooltip interaction="passive" bind:open={headTooltip}>
@@ -740,30 +789,9 @@
 					{/snippet}
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
-		{#if qa || qaMounted}<div hidden={!qa} onclickcapture={panel.hold}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
+		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks.filter((tool) => !answersInDock(tool, pendingQuestionFor(tool.id)))} {sessionId} /></div>{/if}
 		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} pending={panel.pending} onland={panel.ack} onreveal={repositionTarget} /></div>{/if}
-		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.phase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {onreposition}>
-			{#snippet row(entry: TurnLogEntry)}
-				{@const i = entry.index}
-				{#if entry.kind === "resumed"}
-					{@render renderResume?.(entry.resume)}
-				{:else if entry.kind === "visit"}
-				<!-- A jump to any of the visit's steps lands on its row. -->
-				{@const pendingId = panel.pending?.target.kind === "step" ? panel.pending.target.id : undefined}
-				{@const stepId = entry.steps.find(({ tool }) => tool.uuid === pendingId)?.tool.uuid ?? entry.uuid}
-				<div class="focus:bg-selection focus:outline-none" data-log-part={entry.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: stepId }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1">
-					<BrowserVisitRow visit={entry} duration={durations && entry.steps.reduce((sum, step) => sum + (durations[step.index] ?? 0), 0)} {sessionId} />
-				</div>
-				{:else}
-				{@const part = entry.part}
-				{@const latestLiveStep = live && i === segment.activity.length - 1}
-				{@const category = surfacingActive && part.type === "assistant" ? surface.messages.find((message) => message.part.uuid === part.uuid) : undefined}
-				<div class="focus:bg-selection focus:outline-none" data-log-part={part.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: part.uuid }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1" data-testid={part.type === "tool" && part.status === "running" ? "turn-running" : undefined}>
-					<ActivityRow {part} {tasks} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
-				</div>
-				{/if}
-			{/snippet}
-		</TurnLog>
+		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.foldPhase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {row} {onreposition} />
 		{#if !minimised}
 			<TurnShowBar {panel} {counts} {bill} running={final ? listedTasks : 0} onlevelchange={followLatest}>
 				<!-- A live run's capture is not recorded until it ends. -->
@@ -773,6 +801,17 @@
 		</div>
 	</div>
 </div>
+<!-- Each answered question's Answer message leads a Continuation of this Turn;
+     the strip above keeps every Turn-wide fact. -->
+{#each continuations as continuation, index (continuation.key)}
+	{@const running = live && index === continuations.length - 1}
+	<div class="msg-container" bind:this={answerEls[continuation.key]}><AnswerMessage tool={continuation.question} /></div>
+	{#if continuation.entries.length > 0}
+		<ContinuationRow key={continuation.key} duration={continuationTime(continuation, running && turn.live ? now : undefined)} counts={countsPhrase(turnStats(continuation.segment))} open={panel.continuationOpen(continuation.key)} ontoggle={() => panel.toggleContinuation(continuation.key)}>
+			<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode="shown" phase={running ? panel.phase : "settled"} pending={panel.pending} stepCount={continuation.entries.filter((entry) => entry.kind !== "resumed").length} entries={continuation.entries} {row} {onreposition} />
+		</ContinuationRow>
+	{/if}
+{/each}
 
 <style>
 	/* Sticky insets start inside scrollport padding; clear only visible chrome. */

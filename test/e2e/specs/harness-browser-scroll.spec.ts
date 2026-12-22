@@ -485,7 +485,13 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 			freeAt: 0,
 			messages: 0,
 			bytes: 0,
-			frames: [] as { at: number; bytes: number; moving: boolean }[],
+			frames: [] as {
+				at: number;
+				bytes: number;
+				moving: boolean;
+				codec: string;
+				key: boolean;
+			}[],
 			stats: [] as BrowserStreamStats[],
 		};
 		await phone.routeWebSocket(/viewer=full/, (socket) => {
@@ -512,6 +518,8 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 								at: Date.now(),
 								bytes,
 								moving: picture.value.tier === "moving",
+								codec: picture.value.codec,
+								key: picture.value.key,
 							});
 					},
 					link.freeAt - now + net.roundTripMs / 2,
@@ -845,15 +853,27 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 				},
 			};
 		};
-		const stream = {
-			bead: "conduit-test-gyl9e.1",
-			target: STREAM_TARGET,
-			roundTripMs: percentile(
-				link.stats.flatMap(({ roundTripMs }) =>
-					roundTripMs === undefined ? [] : [roundTripMs],
+		// The median of what the daemon measured the link to carry, over every report that had it.
+		const measured = (key: "roundTripMs" | "bytesPerMs" | "budgetBytes") =>
+			round(
+				percentile(
+					link.stats.flatMap((report) => report[key] ?? []),
+					0.5,
 				),
-				0.5,
-			),
+			);
+		const stream = {
+			bead: "conduit-test-gyl9e.3",
+			// Every frame's codec and key flag, and what the phone told the daemon it decodes (gyl9e.3).
+			pictures: [
+				...new Set(
+					link.frames.map(({ codec, key }) => `${codec}${key ? " key" : ""}`),
+				),
+			],
+			decodes: link.stats.at(-1)?.decodes,
+			target: STREAM_TARGET,
+			roundTripMs: measured("roundTripMs"),
+			kBps: measured("bytesPerMs"),
+			budgetKB: round(measured("budgetBytes") / 1000),
 			// The slow drag's continuous stretch: the holds after it paint nothing new.
 			drag: streamed(drag.down, drag.down + DRAG.slowEnd),
 			glide: streamed(glide.from, glide.to),
@@ -1032,6 +1052,11 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 				`the header showed in the panel in ${metrics.headerGhosts} refreshes`,
 		].filter(Boolean);
 		expect(missed, JSON.stringify(metrics)).toEqual([]);
+
+		expect(stream.pictures, "every frame is a JPEG key picture").toEqual([
+			"jpeg key",
+		]);
+		expect(stream.decodes, "the phone said what it decodes").toContain("jpeg");
 
 		const streamMissed = (["drag", "glide"] as const).flatMap((window) => [
 			...(stream[window].fps < STREAM_TARGET.fps ? [`${window} fps`] : []),

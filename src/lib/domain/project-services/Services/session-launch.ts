@@ -385,7 +385,7 @@ const prepare = (plan: PreparedLaunchPlan, sessionId: string) =>
 						);
 						return true;
 					}),
-				steps.report,
+				{ report: steps.report },
 			),
 		(steps) => steps.clear,
 	).pipe(Effect.asVoid, Effect.withSpan("session.launch.prepare"));

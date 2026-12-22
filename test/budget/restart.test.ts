@@ -159,7 +159,8 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 		const harness = ProcessHarness.create({
 			dist: process.env["CONDUIT_TEST_DIST"] ?? "dist",
 			logLevel: "warn",
-			respawnOnExit: true,
+			// A real Keeper, so RestartWithConfig runs the Replace a user gets.
+			foregroundCli: true,
 		});
 		const metricsDir = join(harness.root, "restart-budget");
 		mkdirSync(metricsDir);
@@ -179,8 +180,9 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 			milestonesMs: Milestones;
 			totalMs: number;
 			diagnostics: {
-				daemonSpawnedMs: number;
 				daemonReadyMs: number;
+				/** When the old generation's socket dropped; the outage is totalMs minus this. */
+				droppedMs: number;
 				windowMs: number;
 				launches: DaemonBudgetMeasurement["launches"];
 				cpuMs: DaemonBudgetMeasurement["cpuMs"];
@@ -231,51 +233,35 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 			for (let restart = 0; restart < RESTARTS; restart++) {
 				// test-waits-allow real-wait: restarts are seconds apart, as a developer's are, so one boot's tail stays out of the next clock.
 				await sleep(2000);
-				const known = new Set(harness.generations.map(({ pid }) => pid));
 				requestMetrics("begin");
 				const triggeredAt = Date.now();
-				await harness.requestRpc({ _tag: "RestartWithConfig" });
-				// The respawned daemon is the harness child once a browser reaches it.
-				await page.waitForFunction((since) => {
-					const { drops, opens } = window.restartBudget;
-					const dropped = drops.find((at) => at >= since);
-					return dropped !== undefined && opens.some((at) => at >= dropped);
+				// Settles once the next Daemon Generation serves.
+				const servedAt = harness.replaceServer().then(() => Date.now());
+				// A tick made after the old socket dropped reached the page only
+				// through the next generation, so the runner reattached and still streams.
+				const reached = await page.waitForFunction((since) => {
+					const timeline = window.restartBudget;
+					const dropped = timeline.drops.find((at) => at >= since);
+					if (dropped === undefined) return false;
+					const reconnected = timeline.opens.find((at) => at >= dropped);
+					if (reconnected === undefined) return false;
+					const rendered = (entries: [number, number][]) =>
+						entries.find(([openedAt]) => openedAt >= reconnected)?.[1];
+					const milestones = {
+						reconnected,
+						sessionList: rendered(timeline.sessionList),
+						openSession: rendered(timeline.openSession),
+						streaming: timeline.ticks.find(([madeAt]) => madeAt > dropped)?.[1],
+					};
+					return Object.values(milestones).every((at) => at !== undefined)
+						? { milestones, dropped }
+						: false;
 				}, triggeredAt);
-				const ready = await harness.waitForMark(
-					(mark) =>
-						mark.kind === "startup-phase" &&
-						mark.phase === "ready-received" &&
-						!known.has(mark.pid),
-				);
-				if (ready.kind !== "startup-phase" || ready.phase !== "ready-received")
-					throw new Error("not a ready mark");
-				const spawnedAt = ready.at - ready.elapsedMs;
-				// A tick made after the old daemon exited reached the page only
-				// through the new daemon, so the runner reattached and still streams.
-				const reached = await page.waitForFunction(
-					({ since, spawnedAt }) => {
-						const timeline = window.restartBudget;
-						const dropped = timeline.drops.find((at) => at >= since);
-						if (dropped === undefined) return false;
-						const reconnected = timeline.opens.find((at) => at >= dropped);
-						if (reconnected === undefined) return false;
-						const rendered = (entries: [number, number][]) =>
-							entries.find(([openedAt]) => openedAt >= reconnected)?.[1];
-						const milestones = {
-							reconnected,
-							sessionList: rendered(timeline.sessionList),
-							openSession: rendered(timeline.openSession),
-							streaming: timeline.ticks.find(
-								([madeAt]) => madeAt > spawnedAt,
-							)?.[1],
-						};
-						return Object.values(milestones).every((at) => at !== undefined)
-							? milestones
-							: false;
-					},
-					{ since: triggeredAt, spawnedAt },
-				);
-				const reachedAt = (await reached.jsonValue()) as Milestones;
+				const { milestones: reachedAt, dropped } =
+					(await reached.jsonValue()) as {
+						milestones: Milestones;
+						dropped: number;
+					};
 				const milestonesMs = Object.fromEntries(
 					MILESTONES.map((milestone) => [
 						milestone,
@@ -293,8 +279,8 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 					milestonesMs,
 					totalMs: Math.max(...Object.values(milestonesMs)),
 					diagnostics: {
-						daemonSpawnedMs: spawnedAt - triggeredAt,
-						daemonReadyMs: ready.at - triggeredAt,
+						daemonReadyMs: (await servedAt) - triggeredAt,
+						droppedMs: dropped - triggeredAt,
 						windowMs: Math.round(snapshot.measurement.durationMs),
 						launches: snapshot.measurement.launches,
 						cpuMs: snapshot.measurement.cpuMs,

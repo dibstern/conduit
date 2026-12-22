@@ -84,6 +84,14 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		produced: false,
 		reason: "Session Workspace's Workspace Intent journal",
 	},
+	"session.new_worktree_requested": {
+		produced: false,
+		reason: "Session Workspace's New worktree journal",
+	},
+	"session.new_worktree_failed": {
+		produced: false,
+		reason: "Session Workspace's New worktree journal",
+	},
 	"session.launch_ready": {
 		produced: false,
 		reason: "Conduit-owned launch journal, appended only by Session Launch",

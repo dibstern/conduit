@@ -119,6 +119,8 @@
 	$effect(() => {
 		if (!visible || !tabId) return;
 		const attached = new BrowserViewer(tabId);
+		// Video is for a phone's link; a desktop viewer stays on JPEG.
+		if (matchMedia("(pointer: coarse)").matches) attached.decodeVideo();
 		viewer = attached;
 		return () => {
 			attached.close();

@@ -77,32 +77,32 @@ describe("daemon settings across restarts", () => {
 			});
 			return { pid: generation.pid, status: observed, saved: saved(current) };
 		};
-		const keepAwakeChild = async (pid: number) => {
+		const childrenOf = (pid: number) =>
+			execFileSync("pgrep", ["-P", String(pid)], {
+				encoding: "utf8",
+				timeout: 2000,
+				maxBuffer: 4096,
+			})
+				.trim()
+				.split(/\s+/);
+		const keepAwakeChild = async (keeperPid: number) => {
 			if (process.platform !== "darwin") return null;
 			// test-waits-allow polling: child ownership is observable only through the OS process table.
 			return vi
 				.waitFor(
 					() => {
-						const pids = execFileSync("pgrep", ["-P", String(pid)], {
-							encoding: "utf8",
-							timeout: 2000,
-							maxBuffer: 4096,
-						});
+						// The Keeper's one child is the Daemon Generation, which owns keep-awake.
+						const daemon = Number(childrenOf(keeperPid)[0]);
 						const rows = execFileSync(
 							"ps",
-							[
-								"-o",
-								"pid=,ppid=,command=",
-								"-p",
-								pids.trim().split(/\s+/).join(","),
-							],
+							["-o", "pid=,ppid=,command=", "-p", childrenOf(daemon).join(",")],
 							{ encoding: "utf8", timeout: 2000, maxBuffer: 16384 },
 						);
 						const child = rows.split("\n").find((row) => {
 							const match = /^\s*\d+\s+(\d+)\s+(?:\S*\/)?sleep 86400$/.exec(
 								row,
 							);
-							return Number(match?.[1]) === pid;
+							return Number(match?.[1]) === daemon;
 						});
 						expect(child).toBeDefined();
 						return child?.trim();
@@ -154,15 +154,18 @@ describe("daemon settings across restarts", () => {
 				runnable: true,
 			});
 		await browser.close();
-		// RestartWithConfig must also leave the next generation usable.
-		await sendRpcRequest(socket, { _tag: "RestartWithConfig" });
-		await current.waitForExit();
-		await start(["serve", "--port", "0"]);
+		// RestartWithConfig replaces the Daemon Generation under the same Keeper,
+		// which must leave the next generation usable on the same port.
+		const replaced = await current.replaceServer();
 		const third = await boot();
-		expect(third.status.port).not.toBe(second.status.port);
+		expect(third.pid).toBe(second.pid);
+		expect(replaced.next).not.toBe(replaced.previous);
+		expect(third.status.port).toBe(second.status.port);
+		expect(third.status.keepAwake).toBe(true);
 		await sendRpcRequest(socket, { _tag: "Shutdown" });
 		await current.waitForExit();
-		expect(current.generations.every((g) => g.exitCode === 0)).toBe(true);
+		// ADR-0012: SIGTERM keeps children (75); Shutdown exits 0.
+		expect(current.generations.map((g) => g.exitCode)).toEqual([75, 0]);
 		mkdirSync("test-results/daemon-settings-restart", { recursive: true });
 		writeFileSync(
 			REPORT,
@@ -170,6 +173,7 @@ describe("daemon settings across restarts", () => {
 				{
 					first,
 					second,
+					replaced,
 					third,
 					firstChild,
 					secondChild,

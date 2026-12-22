@@ -22,10 +22,12 @@
 	import Textarea from "../ui/Textarea.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 
-	let { move, enterSends }: {
+	let { move, enterSends, joined = false }: {
 		move: MessageMove;
 		/** False on phones, where Enter starts a new line and Send is tapped. */
 		enterSends: boolean;
+		/** Sits under the Question dock. */
+		joined?: boolean;
 	} = $props();
 
 	const working = $derived(turn().working);
@@ -57,7 +59,7 @@
 		<TextButton tone="accent" touchTarget disabled={move.sending} onclick={() => cancelMessageMove()}>Cancel</TextButton>
 	</div>
 </ComposerStrip>
-<ComposerFrame editing compact={sessionViewState.compact} data-testid="message-edit">
+<ComposerFrame editing {joined} compact={sessionViewState.compact} data-testid="message-edit">
 	<Textarea bind:element={field} bind:value={move.draft} chrome="bare" size="content" rows={3} aria-label="Edit message" enterkeyhint={enterSends ? "send" : "enter"} class="composer-text-metrics max-h-[var(--composer-field-max,120px)] w-full resize-none" {onkeydown} />
 	<div class="flex justify-end gap-[3px]">
 		{#if working}

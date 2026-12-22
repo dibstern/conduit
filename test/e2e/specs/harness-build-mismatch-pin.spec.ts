@@ -17,7 +17,7 @@
 //   non-zero with the same mismatch message;
 // - `conduit stop` sends the Shutdown RPC, or cannot stop a mismatched daemon:
 //   it must exit 0 only once the recorded pid has exited (SIGTERM, then a
-//   bounded wait), and the stopped daemon leaves no build file;
+//   bounded wait), and the stopped Keeper leaves no build file;
 // - a matching CLI is refused: `conduit --list` against its own build exits 0.
 //
 //   CONDUIT_TEST_DIST=dist pnpm exec playwright test \
@@ -35,8 +35,9 @@ import { AppPage } from "../page-objects/app.page.js";
 const ARTIFACT = resolve("test-results/16c8-6-build-mismatch.json");
 
 test.describe.configure({ retries: 0 });
-// Started below with a startup bound that tolerates a loaded machine.
-test.use({ startHarness: false });
+// Started below with a startup bound that tolerates a loaded machine. Through
+// `conduit serve`, so a Keeper writes the build record with its own pid.
+test.use({ startHarness: false, harnessOptions: { foregroundCli: true } });
 const STARTUP_TIMEOUT_MS = 60_000;
 const CLI = { timeoutMs: 60_000 };
 

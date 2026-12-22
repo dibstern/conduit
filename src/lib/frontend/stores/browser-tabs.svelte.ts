@@ -4,6 +4,7 @@ import {
 	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
 	BROWSER_STREAM_STALE,
+	type BrowserCodec,
 	type BrowserDriver,
 	type BrowserFrame,
 	BrowserStreamDown,
@@ -167,8 +168,21 @@ type StreamSlots = {
 } & { frame?: ShownFrame };
 type ViewerReport = Extract<
 	BrowserStreamUp,
-	{ _tag: "viewerTheme" | "viewerSize" | "wantStats" }
+	{ _tag: "viewerTheme" | "viewerSize" | "wantStats" | "decodes" }
 >;
+
+// Constrained Baseline, which every phone with WebCodecs decodes in hardware.
+const H264_BASELINE = { codec: "avc1.42E01F", optimizeForLatency: true };
+
+/** The picture codecs this browser decodes: JPEG always, H.264 where WebCodecs has it. */
+// A browser without WebCodecs throws on VideoDecoder, which reads as JPEG only.
+const decodable = (): Promise<readonly BrowserCodec[]> =>
+	Promise.resolve()
+		.then(() => VideoDecoder.isConfigSupported(H264_BASELINE))
+		.then(
+			({ supported }) => (supported ? ["jpeg", "h264"] : ["jpeg"]),
+			() => ["jpeg"],
+		);
 
 /** An up message's fields, the tag left to the viewer. */
 type PageInput<T extends BrowserStreamUp["_tag"]> = Omit<
@@ -236,6 +250,13 @@ export class BrowserViewer {
 		this.#tabId = tabId;
 		this.#viewer = viewer;
 		this.#dial();
+	}
+
+	/** Tells the tab which picture codecs this browser decodes; a viewer that never asks gets JPEG. */
+	decodeVideo(): void {
+		void decodable().then((codecs) =>
+			this.#report({ _tag: "decodes", codecs }),
+		);
 	}
 
 	#dial(): void {

@@ -1,13 +1,18 @@
 import type { Rpc } from "effect/rpc";
 import { GetStatus } from "../lib/contracts/ws-rpc.js";
-import { type CommandContext, handleServe } from "./cli-command-handlers.js";
+import { KEEPER_DAEMON_ENV } from "../lib/keeper/protocol.js";
+import { type CommandContext, serve } from "./cli-command-handlers.js";
 
 export async function handleDefault(ctx: CommandContext): Promise<void> {
 	const { checkDaemon } = ctx;
 
-	// No server yet: serve in the foreground, like `npx vite`.
-	if (!(await checkDaemon().catch(() => false))) {
-		return handleServe(ctx, () => showServerUrl(ctx));
+	// No server yet: serve in the foreground, like `npx vite`. A Daemon
+	// Generation is that server; its Keeper holds the socket it would probe.
+	if (
+		process.env[KEEPER_DAEMON_ENV] === "1" ||
+		!(await checkDaemon().catch(() => false))
+	) {
+		return serve(ctx, () => showServerUrl(ctx));
 	}
 	return showServerUrl(ctx);
 }

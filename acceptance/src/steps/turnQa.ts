@@ -5,74 +5,16 @@ import { chooseShowStop } from "./turnActivityShow.js";
 
 export const turnQaHandlers: StepHandler[] = [
 	{
-		name: "draft Q&A answer",
-		match: /^I draft an answer in Q&A$/,
+		name: "assert no stored Turn open choice",
+		match: /^no Turn open or collapse choice is stored$/,
 		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.getByRole("textbox", { name: "Type your answer", exact: true })
-				.fill("Canary rollout");
-		},
-	},
-	{
-		name: "assert Q&A draft retained",
-		match: /^Q&A keeps the unfinished answer$/,
-		run: async ({ world }) => {
-			await expect(
-				world.page
-					.getByRole("region", { name: "Turn Q&A", exact: true })
-					.getByRole("textbox", { name: "Type your answer", exact: true }),
-			).toHaveValue("Canary rollout");
-		},
-	},
-	{
-		name: "select Q&A staging option",
-		match: /^I select the Q&A staging option$/,
-		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.locator(".question-card")
-				.getByText("Staging", { exact: true })
-				.click();
-		},
-	},
-	{
-		name: "assert Q&A option retained",
-		match: /^Q&A keeps the selected staging option$/,
-		run: async ({ world }) => {
-			await expect(
-				world.page
-					.getByRole("region", { name: "Turn Q&A", exact: true })
-					.locator(".question-card")
-					.getByRole("radio")
-					.first(),
-			).toBeChecked();
-		},
-	},
-	{
-		name: "dismiss Q&A async question",
-		match: /^I dismiss the Q&A async question$/,
-		run: async ({ world }) => {
-			await world.page
-				.getByRole("region", { name: "Turn Q&A", exact: true })
-				.getByRole("button", { name: "Dismiss question", exact: true })
-				.click();
-			const request = await requireRpcControl(world.page).waitForRequest(
-				(candidate) => candidate.tag === "RejectQuestion",
-			);
-			expect(request.payload["toolId"]).toBe("waiting-question");
-		},
-	},
-	{
-		name: "assert Q&A async dismissal retained",
-		match: /^the Q&A async question stays dismissed$/,
-		run: async ({ world }) => {
-			const qa = world.page.getByRole("region", {
-				name: "Turn Q&A",
-				exact: true,
-			});
-			await expect(qa.locator(".question-card")).toHaveCount(0);
-			await expect(qa).toContainText("Dismissed");
+			expect(
+				await world.page.evaluate(() =>
+					Object.keys(localStorage).filter((key) =>
+						key.startsWith("surfacing-turn-minimised:"),
+					),
+				),
+			).toEqual([]);
 		},
 	},
 	{
@@ -138,7 +80,7 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(entry).toBeFocused();
 			await expect(entry).toBeInViewport();
 			await expect(entry).toContainText(
-				match[1] === "1" ? "Which target?" : "Deploy to staging.",
+				match[1] === "1" ? "Deploy to staging." : "Deploy to production.",
 			);
 		},
 	},
@@ -196,9 +138,68 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(
 				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
 			).toBeVisible();
-			await expect(panel.locator(".question-card")).toBeVisible();
+			await expect(
+				panel.locator(".question-card, .permission-card"),
+			).toBeVisible();
 			await expect(panel.locator(".step-log:visible")).toHaveCount(0);
 			await expect(panel.getByTestId("turn-show-bar")).toBeVisible();
+		},
+	},
+	{
+		name: "assert docked waiting question keeps the Live default",
+		match:
+			/^the waiting Turn stays (open|folded) on its Live default with the question docked$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const panel = page.locator("#messages .turn-activity");
+			// A docked question is no hand-back, so Jev off keeps a live Turn folded.
+			await expect(
+				panel.getByTestId("surfacing-minimise-toggle"),
+			).toHaveAttribute(
+				"aria-expanded",
+				match[1] === "open" ? "true" : "false",
+			);
+			await expect(
+				panel.getByRole("region", { name: "Turn Q&A", exact: true }),
+			).toHaveCount(0);
+			await expect(page.locator(".question-card")).toHaveCount(0);
+			await expect(page.getByTestId("question-dock-question")).toHaveText(
+				"Which target?",
+			);
+			if (match[1] === "folded") return;
+			await expect(
+				panel.getByRole("region", { name: /^Turn log,/ }),
+			).toBeVisible();
+			await expect(
+				panel.getByTestId("turn-hand-back-row").last(),
+			).toContainText("Asking Which target?");
+			await expect(panel.getByTestId("question-answer-below")).toHaveText(
+				"Answer below",
+			);
+		},
+	},
+	{
+		name: "activate the docked waiting question from the Turn",
+		match: /^I activate the waiting question by (pin|Asked row)$/,
+		run: async ({ world, match }) => {
+			const panel = world.page.locator("#messages .turn-activity");
+			// An async question waits on a strip, with no Answer box to leave.
+			const box = world.page.locator("#answer-input");
+			if (await box.count()) await box.blur();
+			await panel
+				.getByTestId(
+					match[1] === "pin" ? "turn-hand-back-pin" : "turn-hand-back-row",
+				)
+				.last()
+				.click();
+		},
+	},
+	{
+		name: "assert the dock's Answer box has focus",
+		match: /^the dock's Answer box has focus$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator("#answer-input")).toBeFocused();
+			await expect(world.page.getByTestId("question-dock")).toBeInViewport();
 		},
 	},
 	{
@@ -265,7 +266,7 @@ export const turnQaHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert ordered Q&A history",
-		match: /^Q&A lists the question and plan with their answers in order$/,
+		match: /^Q&A lists both plans with their answers in order$/,
 		run: async ({ world }) => {
 			const qa = world.page.getByRole("region", {
 				name: "Turn Q&A",
@@ -274,10 +275,9 @@ export const turnQaHandlers: StepHandler[] = [
 			await expect(qa).toBeVisible();
 			const entries = qa.locator("[data-qa-entry]");
 			await expect(entries).toHaveCount(2);
-			await expect(entries.nth(0)).toContainText("Which target?");
-			await expect(entries.nth(0)).toContainText("Staging");
-			await expect(entries.nth(0)).toContainText("Answered");
-			await expect(entries.nth(1)).toContainText("Deploy to staging.");
+			await expect(entries.nth(0)).toContainText("Deploy to staging.");
+			await expect(entries.nth(0)).toContainText("Approved");
+			await expect(entries.nth(1)).toContainText("Deploy to production.");
 			await expect(entries.nth(1)).toContainText("Approved");
 			await expect(
 				world.page

@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -416,7 +416,6 @@ export class ProcessHarness {
 		// dialog stays shut over the specs that are not about it.
 		const config: DaemonConfig = {
 			avatar: { kind: "initial" },
-			pid: 0,
 			port: 0,
 			pinHash: null,
 			tls: false,
@@ -639,7 +638,10 @@ fsPromises.rename = async (source, destination) => {
   return rename(source, destination);
 };
 syncBuiltinESMExports();
-process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// The fixture loads in the Keeper too, which ignores SIGINT; mark only the daemon's.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1") process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// Each Daemon Generation measures itself; its snapshots reach the harness through the Keeper.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1" && process.env.CONDUIT_TEST_SUBPROCESS_BUDGET) (await import(${JSON.stringify(new URL("./daemon-budget-metrics.ts", import.meta.url).href)})).recordDaemonBudgetMetrics(process.env.CONDUIT_TEST_SUBPROCESS_BUDGET);
 const create = ClaudeDriver.create;
 const waitForGate = (gate, workspaceRoot) => Effect.promise(async () => {
   if (existsSync(gate)) {
@@ -1431,6 +1433,8 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 					LOG_LEVEL: this.logLevel ?? this.claudeReplay?.logLevel ?? "error",
 				}),
 				stdio: ["ignore", "pipe", "pipe", "ipc"],
+				// The Keeper's own process group, which a terminal's Ctrl-C reaches.
+				detached: this.foregroundCli,
 			},
 		);
 		this.child = child;
@@ -2101,6 +2105,53 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		}
 	}
 
+	/**
+	 * Asks for a Replace (RestartWithConfig over the CLI socket by default) and
+	 * waits until the next Daemon Generation serves under the same Keeper.
+	 */
+	async replaceServer(
+		ask: () => Promise<unknown> = () =>
+			this.requestRpc({ _tag: "RestartWithConfig" }),
+	): Promise<{ previous: number; next: number }> {
+		const keeper = this.child;
+		const stdout = keeper?.stdout;
+		if (!this.foregroundCli || keeper?.pid === undefined || !stdout)
+			throw new Error("A Replace needs the foreground CLI's Keeper");
+		// The Keeper's one child is the Daemon Generation it serves.
+		const daemon = () =>
+			Number(
+				execFileSync("pgrep", ["-P", String(keeper.pid)], {
+					encoding: "utf8",
+					timeout: 2000,
+					maxBuffer: 4096,
+				}).trim(),
+			);
+		const previous = daemon();
+		let printed = "";
+		const record = (data: Buffer) => {
+			printed += data.toString();
+		};
+		stdout.on("data", record);
+		const signal = AbortSignal.timeout(
+			remainingTimeout(
+				this.deadline,
+				this.deadline === undefined ? STARTUP_TIMEOUT_MS : undefined,
+			),
+		);
+		try {
+			await ask();
+			// A generation prints Ready. once it serves, which in a Replace is
+			// after the one it replaced has exited.
+			while (!printed.includes("Ready."))
+				await once(stdout, "data", { signal });
+		} catch (cause) {
+			throw new Error(`Server was not replaced\n${this.logs}`, { cause });
+		} finally {
+			stdout.off("data", record);
+		}
+		return { previous, next: daemon() };
+	}
+
 	async disconnectParent(): Promise<void> {
 		const child = this.child;
 		if (!child) throw new Error("No server child to disconnect");
@@ -2133,9 +2184,20 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		// the server open until the harness deadline kills it before runner cleanup.
 		if (signal !== "SIGKILL")
 			for (const browser of this.browsers) await browser.close();
-		child.kill(signal);
+		// Under the Keeper, Ctrl-C and a crash reach its whole process group;
+		// SIGTERM, as a service manager sends it, reaches the Keeper alone.
+		const signalServer = (sent: NodeJS.Signals) => {
+			if (!this.foregroundCli || sent === "SIGTERM" || child.pid === undefined)
+				return child.kill(sent);
+			try {
+				return process.kill(-child.pid, sent);
+			} catch {
+				return false;
+			}
+		};
+		signalServer(signal);
 		// Bound server disposal even if an independent runner is unresponsive.
-		const force = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+		const force = setTimeout(() => signalServer("SIGKILL"), timeoutMs);
 		try {
 			await this.exit;
 		} finally {

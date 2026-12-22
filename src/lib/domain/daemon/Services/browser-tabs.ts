@@ -7,6 +7,7 @@
 import { Context, Data, type Effect, type Scope, type Stream } from "effect";
 import type { Page } from "playwright-core";
 import type {
+	BrowserCodec,
 	BrowserDriver,
 	BrowserNavigation,
 	BrowserOpenTarget,
@@ -102,10 +103,10 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 	}
 }
 
-/** What a viewer sends, but a copy, which its own call answers, and its acks and stream stats. */
+/** What a viewer sends, but a copy, which its own call answers, its acks and stream stats, and the codecs it decodes. */
 export type BrowserTabInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "ack" | "wantStats" | "drawn" }
+	{ _tag: "copy" | "ack" | "wantStats" | "drawn" | "decodes" }
 >;
 
 /** The first answer to a dialog wins; a later one, or one with no dialog open, gets this. */
@@ -161,6 +162,8 @@ export interface BrowserTabViewer {
 	readonly drawn: (seq: number, heldMs: number) => void;
 	/** Starts or stops the `stats` messages `down` sends once a second. */
 	readonly wantStats: (on: boolean) => void;
+	/** The viewer said which picture codecs it decodes. */
+	readonly decodes: (codecs: readonly BrowserCodec[]) => void;
 }
 
 /**

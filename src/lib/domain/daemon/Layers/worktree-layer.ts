@@ -235,6 +235,86 @@ const checkoutPercents = (onPercent: (percent: number) => void) => {
 	};
 };
 
+/** Another checkout that has the branch checked out, which stops Git adding this one. */
+const branchHolder = (git: Git, checkout: SessionWorktreeOwnership) =>
+	git(checkout.folder, ["worktree", "list", "--porcelain", "-z"]).pipe(
+		Effect.map((listed) =>
+			listed
+				.split("\0\0")
+				.map((entry) => entry.split("\0"))
+				.find(
+					(fields) =>
+						fields.includes(`branch refs/heads/${checkout.branchName}`) &&
+						!fields.includes(`worktree ${checkout.path}`),
+				)?.[0]
+				?.replace(/^worktree /, ""),
+		),
+		Effect.orElseSucceed(() => undefined),
+	);
+
+/** Whether a worktree may take `candidate`: nothing is there, and no claim of the session's names it. */
+const vacant = (
+	candidate: string,
+	claims: readonly SessionWorktreeOwnership[] = [],
+) =>
+	claims.some((owned) => owned.path === candidate)
+		? Promise.resolve(false)
+		: lstat(candidate).then(
+				() => false,
+				() => true,
+			);
+
+/** The session's latest earlier checkout of `source` whose branch survives. */
+const reusableClaim = (
+	source: string,
+	branches: ReadonlySet<string>,
+	claims: readonly SessionWorktreeOwnership[] = [],
+) =>
+	claims
+		.filter(
+			(owned) => owned.folder === source && branches.has(owned.branchName),
+		)
+		.at(-1);
+
+/** The requested branch, or else the branch a target reuses. */
+const chosenBranch = (
+	requested: string | undefined,
+	targets: readonly { readonly reuse: SessionWorktreeOwnership | undefined }[],
+) => requested ?? targets.find((target) => target.reuse)?.reuse?.branchName;
+
+/** A target's checkout: its surviving branch checked out again, or a new branch from its base. */
+const plannedCheckout = (target: {
+	readonly source: string;
+	readonly path: string;
+	readonly branch: string;
+	readonly head: string;
+	readonly reuse: SessionWorktreeOwnership | undefined;
+}): PlannedCheckout =>
+	target.reuse
+		? {
+				folder: target.source,
+				path: target.path,
+				base: target.reuse.branchName,
+				// Its launch base, so removal still proves the branch was Conduit's.
+				head: target.reuse.head,
+				branch: { kind: "reuse", name: target.reuse.branchName },
+			}
+		: {
+				folder: target.source,
+				path: target.path,
+				base: target.branch,
+				head: target.head,
+			};
+
+/**
+ * Whether a folder's checkout differs from the one its repository's new branch starts at. A reused
+ * branch keeps its own commits, so any folder of its repository shares it.
+ */
+const basesDiffer = (
+	checkout: PlannedCheckout,
+	target: { readonly head: string },
+) => checkout.branch === undefined && checkout.head !== target.head;
+
 /**
  * Checks out each repository's worktree in turn. The percent is the mean across
  * checkouts, reported once per 5% step: Git prints every percent, and each
@@ -266,6 +346,23 @@ const checkOut = (
 						Queue.offerUnsafe(
 							percents,
 							Math.floor((index * 100 + percent) / (checkouts.length * 5)) * 5,
+						),
+					),
+				).pipe(
+					Effect.catch((failure) =>
+						branchHolder(git, checkout).pipe(
+							Effect.flatMap((holder) =>
+								holder === undefined
+									? Effect.fail(failure)
+									: Effect.fail(
+											new WorktreeCreationError({
+												path: holder,
+												reason: "branch-in-use",
+												branch: checkout.branchName,
+												message: `Branch ${checkout.branchName} is checked out at ${holder}`,
+											}),
+										),
+							),
 						),
 					),
 				),
@@ -466,10 +563,10 @@ const claimCheckout = (
 
 /**
  * Removes the registration of a worktree Git was stopped from adding before it
- * set HEAD, which `worktree remove` refuses as no repository: the admin entries
- * whose gitdir names the folder's `.git` file, and that file while it links
- * back to one of them. `worktree prune` would also remove other worktrees'
- * stale entries.
+ * set HEAD, which `worktree remove` refuses as no repository, or of one deleted
+ * from disk: the admin entries whose gitdir names the folder's `.git` file, and
+ * that file while it links back to one of them. `worktree prune` would also
+ * remove other worktrees' stale entries.
  */
 const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 	git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
@@ -484,7 +581,12 @@ const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 						() => undefined,
 					);
 				const entries: string[] = [];
-				for (const id of await readdir(admin))
+				// A repository with no linked worktree left has no admin folder.
+				const ids = await readdir(admin).catch((cause: unknown) => {
+					if (hasCode(cause, "ENOENT")) return [];
+					throw cause;
+				});
+				for (const id of ids)
 					if ((await link(join(admin, id), "gitdir")) === gitFile)
 						entries.push(join(admin, id));
 				// Missing after an interrupted undo; linking elsewhere, another checkout's.
@@ -1532,6 +1634,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							owned.path,
 							repositories.length > 0,
 						);
+					} else {
+						// A deleted checkout's registration still holds its branch.
+						yield* unregisterUnstarted(git, state.source, owned.path);
 					}
 					// Never infer ref ownership from whichever user branch happens to be checked out.
 					if (
@@ -1691,6 +1796,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				requestedBranch,
 				report = () => Effect.void,
 				fromOrigin = false,
+				claims,
 			) =>
 				Effect.gen(function* () {
 					if (!fromOrigin) yield* report("fetch", { status: "skipped" });
@@ -1803,7 +1909,8 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 									reason: "branch-exists",
 									message: `Worktree branch already exists: ${requestedBranch}`,
 								});
-							// Anything already at a candidate, even an empty folder, is someone else's.
+							// Anything already at a candidate, even an empty folder, is someone else's;
+							// a claimed one is the session's earlier checkout, gone or not.
 							const path = yield* Effect.tryPromise({
 								try: async () => {
 									for (let attempt = 1; ; attempt++) {
@@ -1812,13 +1919,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 											folder,
 											attempt,
 										);
-										if (
-											!(await lstat(candidate).then(
-												() => true,
-												() => false,
-											))
-										)
-											return candidate;
+										if (await vacant(candidate, claims)) return candidate;
 									}
 								},
 								catch: (cause) =>
@@ -1837,6 +1938,8 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								head,
 								branches,
 								path,
+								// The session's earlier branch, while it survives, is checked out again.
+								reuse: reusableClaim(source, branches, claims),
 							};
 						}),
 					);
@@ -1854,7 +1957,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							.replace(/^-+|-+$/g, "")
 							.slice(0, 12) || "new";
 					const branchName =
-						requestedBranch ??
+						chosenBranch(requestedBranch, targets) ??
 						generatedBranchName(
 							label,
 							new Set(targets.flatMap((target) => [...target.branches])),
@@ -1864,13 +1967,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					for (const target of targets) {
 						// Folders of one repository share its checkout; Git permits a branch
 						// to be checked out only once in the same common directory.
-						const checkout = checkouts.get(target.commonDir) ?? {
-							folder: target.source,
-							path: target.path,
-							base: target.branch,
-							head: target.head,
-						};
-						if (checkout.head !== target.head)
+						const checkout =
+							checkouts.get(target.commonDir) ?? plannedCheckout(target);
+						if (basesDiffer(checkout, target))
 							return yield* new WorktreeCreationError({
 								path: target.folder.path,
 								reason: "unsupported-project",

@@ -39,6 +39,8 @@ export const reserveNewWorktree = (
 		readonly folders: readonly string[];
 		readonly base?: string | undefined;
 		readonly fromOrigin?: boolean | undefined;
+		/** The session's earlier checkouts, which New worktree retires or reopens. */
+		readonly claims?: readonly SessionWorktreeOwnership[] | undefined;
 	},
 	report?: LaunchStepReport,
 ) =>
@@ -55,6 +57,7 @@ export const reserveNewWorktree = (
 			undefined,
 			report,
 			plan.fromOrigin,
+			plan.claims,
 		);
 		return {
 			kind: "new-worktree",

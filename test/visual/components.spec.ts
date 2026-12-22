@@ -26,9 +26,23 @@ interface StoryEntry {
 
 const VIEWPORT_CAPTURE_TAG = "viewport-capture";
 const PHONE_VIEWPORT_TAG = "visual-phone-viewport";
+/** A 393x667 phone, short enough that its open keyboard folds the Question dock. */
+const SHORT_PHONE_VIEWPORT_TAG = "visual-short-phone-viewport";
 const POINTER_HOVER_TAG = "visual-pointer-hover";
 
 const LIGHT_STORY_IDS = new Set([
+	// The Answer message's quote border and the settled Asked rows' dim tails.
+	"chat-answermessage--single",
+	"chat-answermessage--question-set",
+	"chat-answermessage--secret",
+	"chat-answermessage--codex-follow-up",
+	"chat-toolquestioncard--log-answered",
+	"chat-toolquestioncard--log-skipped",
+	"chat-toolquestioncard--log-not-answered",
+	// The Continuation row's chevron, dim counts and ticking time.
+	"chat-continuationrow--folded",
+	"chat-continuationrow--open",
+	"chat-continuationrow--live",
 	"overlays-connectoverlay--connecting",
 	"ui-conduitlogo--loading",
 	"ui-sessionstatusglyph--running",
@@ -97,6 +111,36 @@ const LIGHT_STORY_IDS = new Set([
 	"overlays-settingspanel--default",
 	// Terminal output consumes the JS-side theme palette as well as CSS tokens.
 	"terminal-terminaltab--with-output",
+	// The Question dock and the frame it joins.
+	"ui-composerstrip--strip",
+	"ui-composerstrip--dock",
+	"ui-composerstrip--dock-collapsed",
+	"ui-button--chip",
+	"ui-composerframe--default",
+	"ui-composerframe--joined",
+	"input-questiondock--single-select-picked",
+	"input-questiondock--multi-select",
+	"input-questiondock--secret",
+	"input-questiondock--options-only",
+	"input-questiondock--skip-open-code",
+	"input-questiondock--more-waiting",
+	"input-questiondock--child-asker",
+	"input-questiondock--submitting",
+	"input-questiondock--send-error",
+	"input-questiondock--parked-draft",
+	"input-questiondock--menu-open",
+	"input-questiondock--above-edit",
+	"input-questiondock--answered-tab",
+	"input-questiondock--tabs-overflowing",
+	"ui-tabs--question",
+	"input-questiondock--async-strip",
+	"input-questiondock--async-strip-no-chips",
+	"input-questiondock--async-strip-overflow",
+	"input-questiondock--blocking-collapsed",
+	"input-questiondock--async-expanded",
+	"input-questiondock--phone-keyboard-fold",
+	"input-questiondock--phone-keyboard-expanded",
+	"chat-toolquestioncard--async-open",
 ]);
 
 /** Fidelity-gate mode for migration swap commits — see playwright.config.ts. */
@@ -490,6 +534,9 @@ if (stories.length > 0) {
 		["file-fileviewer--back-to-file-tree", "all"],
 		// Behavior-only: clicks through to Done; its contract is the play().
 		["pages-setuppage--done-on-localhost", "all"],
+		// Phone states: the mobile capture is the baseline.
+		["input-questiondock--phone-keyboard-fold", "desktop"],
+		["input-questiondock--phone-keyboard-expanded", "desktop"],
 
 		// Renders no pixels at either width, so both captures were blank. Note it
 		// is deliberately NOT added to build-health's EXPECTED_EMPTY_ROOT: it does
@@ -636,6 +683,8 @@ if (stories.length > 0) {
 						if (!viewport) throw new Error("Phone story requires a viewport");
 						await page.setViewportSize({ ...viewport, width: 393 });
 					}
+					if (story.tags?.includes(SHORT_PHONE_VIEWPORT_TAG))
+						await page.setViewportSize({ width: 393, height: 667 });
 					await pinRandomness(page);
 					await pinClock(page);
 					// a11y.manual skips the addon's axe pass. Pixels never depend on it,

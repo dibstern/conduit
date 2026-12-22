@@ -3,9 +3,13 @@
 import { describe, expect, it } from "vitest";
 import { historyToChatMessages } from "../../../src/lib/frontend/utils/history-logic.js";
 import {
+	continuationTime,
 	fmtDuration,
 	segmentTurns,
 	stepDurations,
+	type Turn,
+	type TurnLogEntry,
+	turnLog,
 	workingTime,
 } from "../../../src/lib/frontend/utils/turns.js";
 import type {
@@ -51,6 +55,86 @@ function message(
 ): MessageWithParts {
 	return partialFake<MessageWithParts>(value);
 }
+
+const EARLIER = "Postgres or SQLite?";
+const laterWork = part({
+	id: "p2",
+	created_at: T0 + 41_000,
+	ended_at: T0 + 61_000,
+	sort_order: 3,
+});
+
+function text(id: string, body: string, at: number, order = 0): MessagePartRow {
+	return part({
+		id,
+		message_id: id === "up" ? "u1" : "m1",
+		type: "text",
+		text: body,
+		tool_name: null,
+		call_id: null,
+		status: null,
+		result: null,
+		created_at: at,
+		sort_order: order,
+	});
+}
+
+/** A prompt whose Turn reads, says something and asks a question the reader
+ *  answers (or, with `outcome`, doesn't); `later` follows the answer. */
+function askedTurn(
+	later: MessagePartRow[],
+	outcome: Partial<MessagePartRow> = {},
+): Turn {
+	const rows: MessageWithParts[] = [
+		message({
+			id: "u1",
+			session_id: "s1",
+			role: "user",
+			text: "go",
+			created_at: T0,
+			updated_at: T0,
+			parts: [text("up", "go", T0)],
+		}),
+		message({
+			id: "m1",
+			session_id: "s1",
+			role: "assistant",
+			text: "",
+			created_at: T0 + 1_000,
+			updated_at: T0 + 61_000,
+			parts: [
+				part({ id: "p1", created_at: T0 + 1_000, sort_order: 0 }),
+				text("t1", EARLIER, T0 + 2_000, 1),
+				part({
+					id: "q1",
+					tool_name: "AskUserQuestion",
+					result: "Which database should I use?\nPostgreSQL",
+					created_at: T0 + 5_000,
+					ended_at: T0 + 35_000,
+					sort_order: 2,
+					...outcome,
+				}),
+				...later,
+			],
+		}),
+	];
+	const { messages } = messageRowsToHistory(rows, { pageSize: 50 });
+	const [turn, ...rest] = segmentTurns(historyToChatMessages(messages), false);
+	if (!turn || rest.length > 0) throw new Error("expected one Turn");
+	return turn;
+}
+
+/** A log entry's part, named by its tool id or its text. */
+const named = (entries: readonly TurnLogEntry[]) =>
+	entries.map((entry) =>
+		entry.kind !== "step"
+			? entry.kind
+			: entry.part.type === "tool"
+				? entry.part.id
+				: entry.part.type === "assistant"
+					? entry.part.rawText
+					: entry.part.type,
+	);
 
 describe("activity timings", () => {
 	it("keeps per-step wall-clock for a finished turn", () => {
@@ -192,6 +276,53 @@ describe("activity timings", () => {
 		// The header still reads the turn's wall clock, which overlapping steps
 		// must not be summed into.
 		expect(workingTime(turn, T0 + 20_000)).toBe(20_000);
+	});
+
+	it("keeps an answered question's Turn whole and continues it after the answer", () => {
+		const turn = askedTurn([laterWork, text("t2", "Done", T0 + 62_000, 4)]);
+		const log = turnLog(turn);
+
+		// The Turn's own facts still cover every part, work after the answer included.
+		expect(log.segment.activity.map((p) => p.uuid)).toHaveLength(4);
+		expect(named(log.entries)).toEqual(["p1", EARLIER, "q1"]);
+		expect(log.continuations.map((c) => c.key)).toEqual(["answer:q1"]);
+		expect(named(log.continuations[0]?.entries ?? [])).toEqual(["p2"]);
+		expect(log.segment.reply.map((p) => p.rawText)).toEqual(["Done"]);
+		// Its Answer message stands in for the question in Q&A.
+		expect(log.handBacks).toEqual([]);
+	});
+
+	it("times a Continuation from the answer, not from the question", () => {
+		// The reader's think time is the gap before the answer; the Continuation
+		// runs from the answer to its last work, or to now while it runs.
+		const [continuation] = turnLog(askedTurn([laterWork])).continuations;
+		if (!continuation) throw new Error("expected a Continuation");
+
+		expect(continuationTime(continuation)).toBe(26_000);
+		expect(continuationTime(continuation, T0 + 70_000)).toBe(35_000);
+	});
+
+	it("keeps the words before an answered question in the work before it", () => {
+		const log = turnLog(askedTurn([]));
+		expect(named(log.entries)).toEqual(["p1", EARLIER, "q1"]);
+		expect(log.segment.reply).toEqual([]);
+		expect(log.continuations[0]?.entries).toEqual([]);
+	});
+
+	it("gives a words-only Continuation no work, so the reply follows the answer", () => {
+		const log = turnLog(askedTurn([text("t2", "Done", T0 + 41_000, 4)]));
+		expect(log.continuations.map((c) => c.entries)).toEqual([[]]);
+		expect(log.segment.reply.map((p) => p.rawText)).toEqual(["Done"]);
+	});
+
+	it.each([
+		["declined", { status: "error", result: "User declined to answer" }],
+		["unanswered", { result: '""' }],
+	] as const)("leaves a %s question in one log with its Q&A", (_, outcome) => {
+		const log = turnLog(askedTurn([laterWork], outcome));
+		expect(log.continuations).toEqual([]);
+		expect(named(log.entries)).toEqual(["p1", EARLIER, "q1", "p2"]);
+		expect(log.handBacks.map((tool) => tool.id)).toEqual(["q1"]);
 	});
 
 	it("keeps sub-second steps legible instead of rounding them to 0.0s", () => {

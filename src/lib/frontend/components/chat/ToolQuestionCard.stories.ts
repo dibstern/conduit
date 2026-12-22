@@ -266,7 +266,9 @@ const asyncMessage: ToolMessage = {
 	result: "null",
 };
 
-export const AsyncOptions: Story = {
+/** An open Answer anytime question: the dock answers it, so the row reads
+ *  Asked with the note Open. */
+export const AsyncOpen: Story = {
 	args: { message: asyncMessage },
 	beforeEach: () => {
 		applyApprovalEnvelope({
@@ -285,45 +287,11 @@ export const AsyncOptions: Story = {
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
-		await expect(canvas.getByText("Answer anytime")).toBeVisible();
-		await expect(
-			canvas.getByRole("button", { name: "Dismiss question" }),
-		).toBeVisible();
-	},
-};
-
-const asyncFreeTextQuestions: AskUserQuestion[] = [
-	{
-		header: "",
-		question: "What else should I consider?",
-		options: [],
-		multiSelect: false,
-		custom: true,
-	},
-];
-
-export const AsyncFreeText: Story = {
-	...AsyncOptions,
-	args: {
-		message: {
-			...asyncMessage,
-			input: { delivery: "async", questions: asyncFreeTextQuestions },
-		},
-	},
-	beforeEach: () => {
-		applyApprovalEnvelope({
-			_tag: "upsert",
-			sequence: 1,
-			item: {
-				_tag: "question",
-				toolId: asyncMessage.id,
-				toolUseId: asyncMessage.id,
-				sessionId: "test-session",
-				providerId: "codex",
-				delivery: "async",
-				questions: asyncFreeTextQuestions,
-			},
-		});
+		await expect(canvasElement).toHaveTextContent(
+			"Asked Which database should I use?",
+		);
+		await expect(canvas.getByTestId("question-open")).toHaveTextContent("Open");
+		await expect(canvas.queryByRole("button")).not.toBeInTheDocument();
 	},
 };
 
@@ -333,6 +301,15 @@ export const AsyncAnswered: Story = {
 			...asyncMessage,
 			result: "Which database should I use?\nPostgreSQL",
 		},
+	},
+	// Codex quotes the question above the answer; the card reads the choice.
+	play: async ({ canvasElement }) => {
+		await expect(
+			canvasElement.querySelector(".question-raw-answer"),
+		).toBeNull();
+		await expect(
+			canvasElement.querySelector('[data-chosen="true"]'),
+		).toHaveTextContent("PostgreSQL");
 	},
 };
 
@@ -345,4 +322,40 @@ export const AsyncDismissed: Story = {
 			canvas.queryByRole("button", { name: "Dismiss question" }),
 		).not.toBeInTheDocument();
 	},
+};
+
+/** A settled Asked row: the answer lives in the Answer message, never here. */
+const expectAskedRow =
+	(label: string): NonNullable<Story["play"]> =>
+	async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await expect(canvas.getByTestId("turn-hand-back-label")).toHaveTextContent(
+			label,
+		);
+		await expect(canvas.getByTestId("turn-hand-back-row")).toHaveTextContent(
+			/^\?/,
+		);
+		await expect(canvas.queryByText(/→|Staging/)).toBeNull();
+	};
+
+export const LogAnswered: Story = {
+	args: { message: mockQuestionAnswered, presentation: "log" },
+	play: expectAskedRow("Asked Where should this be deployed?"),
+};
+
+export const LogSkipped: Story = {
+	args: { message: mockQuestionSkipped, presentation: "log" },
+	play: expectAskedRow("Asked Shall I proceed with the refactor? · Skipped"),
+};
+
+export const LogNotAnswered: Story = {
+	args: {
+		message: {
+			...mockQuestionAnswered,
+			status: "error",
+			result: "The run ended before an answer.",
+		},
+		presentation: "log",
+	},
+	play: expectAskedRow("Asked Where should this be deployed? · Not answered"),
 };

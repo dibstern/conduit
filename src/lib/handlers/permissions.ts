@@ -251,6 +251,21 @@ function formatAnswers(rawAnswers: Record<string, string>): string[][] {
 }
 
 /**
+ * The follow-up message that answers a Codex async question: each question
+ * above its answer. The browser shows it as the Answer message of the call its
+ * commandId names.
+ */
+export const asyncAnswerFollowUp = (
+	question: PendingQuestion,
+	answers: Record<string, string>,
+) => ({
+	text: question.questions
+		.map((item, index) => `${item.question}\n${answers[String(index)] ?? ""}`)
+		.join("\n\n"),
+	commandId: `async-question:${question.requestId}${question.toolCallId ? `:${question.toolCallId}` : ""}`,
+});
+
+/**
  * Persist that an approval stopped being pending, and say so out loud if it
  * cannot be.
  *
@@ -789,13 +804,7 @@ export const handleAskUserResponse = (
 					const input = {
 						clientId,
 						sessionId: question.sessionId,
-						text: question.questions
-							.map(
-								(item, index) =>
-									`${item.question}\n${answers[String(index)] ?? ""}`,
-							)
-							.join("\n\n"),
-						commandId: `async-question:${question.requestId}`,
+						...asyncAnswerFollowUp(question, answers),
 					};
 					const sent = yield* sendMessageToSession({
 						...input,

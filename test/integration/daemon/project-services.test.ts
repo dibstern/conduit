@@ -36,7 +36,7 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeDaemonLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { makeDaemonGenerationLive } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonOrchestration } from "../../../src/lib/domain/daemon/Services/daemon-orchestration.js";
 import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { DaemonStoreAvailability } from "../../../src/lib/domain/daemon/Services/daemon-store-availability.js";
@@ -111,7 +111,7 @@ const start = (scenario: string) => {
 	});
 	const boot = () => {
 		const daemon = ManagedRuntime.make(
-			makeDaemonLive({
+			makeDaemonGenerationLive({
 				configDir,
 				socketPath: join(configDir, "relay.sock"),
 				staticDir: root,

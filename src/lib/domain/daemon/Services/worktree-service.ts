@@ -102,6 +102,8 @@ export interface WorktreeService {
 		branchName?: string,
 		report?: LaunchStepReport,
 		fromOrigin?: boolean,
+		/** The session's earlier checkouts: their paths are skipped, and a surviving branch is checked out again. */
+		claims?: readonly SessionWorktreeOwnership[],
 	) => Effect.Effect<WorktreeIntent, WorktreeCreationError>;
 	/** Writes a planned launch's branches and checkouts. Failure undoes the intent. */
 	readonly materialize: (

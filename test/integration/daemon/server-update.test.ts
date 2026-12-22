@@ -484,11 +484,7 @@ describe("supervised server build updates", () => {
 	}, 30_000);
 
 	it("restarts through an authenticated project browser and re-adopts the live Claude runner", async () => {
-		const {
-			harness: owned,
-			generation,
-			serviceEnvironment,
-		} = await start("service");
+		const { harness: owned, generation } = await start("service");
 		const browser = await owned.connect();
 		await initialStatus(followStatus(generation.port), false);
 		const sessionId = await browser.createSession("server update restart");
@@ -516,6 +512,8 @@ describe("supervised server build updates", () => {
 		const cursor = pinned.frames.length;
 		writeFileSync(markerPath, JSON.stringify({ buildId: randomUUID() }));
 		const update = await status(pinned, true, cursor);
+		// The Replace starts the ready build, so the next generation is current.
+		writeFileSync(markerPath, JSON.stringify({ buildId: BUILD_ID }));
 
 		const rpcUrl = `ws://127.0.0.1:${generation.port}/rpc`;
 		const protocol = RpcClient.layerProtocolSocket().pipe(
@@ -530,19 +528,22 @@ describe("supervised server build updates", () => {
 			),
 			Layer.provide(RpcSerialization.layerJson),
 		);
-		const restarted = await Effect.runPromise(
-			Effect.scoped(
-				Effect.gen(function* () {
-					const client = yield* RpcClient.make(WsRpcGroup);
-					return yield* client.RestartWithConfig({});
-				}),
-			).pipe(Effect.provide(protocol), Effect.timeout(10_000)),
-		);
+		let restarted: unknown;
+		const replaced = await owned.replaceServer(async () => {
+			restarted = await Effect.runPromise(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const client = yield* RpcClient.make(WsRpcGroup);
+						return yield* client.RestartWithConfig({});
+					}),
+				).pipe(Effect.provide(protocol), Effect.timeout(10_000)),
+			);
+		});
 		expect(restarted).toEqual({ ok: true });
-		await owned.waitForExit({ keepBrowsersOpen: true });
-		expect(generation.exitCode).toBe(75);
-		expect(generation.signal).toBeNull();
-		expect(testRunnerAlive(generation.pid)).toBe(false);
+		// The Keeper stays; only its Daemon Generation was replaced.
+		expect(owned.generations).toEqual([generation]);
+		expect(testRunnerAlive(generation.pid)).toBe(true);
+		expect(testRunnerAlive(replaced.previous)).toBe(false);
 		expect(testRunnerAlive(runner.pid)).toBe(true);
 		const readProof = () =>
 			readFileSync(join(owned.root, "sdk-proof.ndjson"), "utf8")
@@ -556,25 +557,13 @@ describe("supervised server build updates", () => {
 			),
 		).toEqual([]);
 
-		writeFileSync(markerPath, JSON.stringify({ buildId: BUILD_ID }));
-		await owned.restart({
-			serviceEnvironment,
-			opencodeUrl: probeUrl,
-			skipBrowserProbe: true,
-		});
-		const replacement = owned.generations[1];
-		if (!replacement)
-			throw new Error("Replacement server generation is missing");
 		await sendRpcRequest(join(owned.configDir, "relay.sock"), {
 			_tag: "SetPin",
 			pin: null,
 		});
 		const reconnected = await owned.connect(sessionId);
-		await vi.waitFor(() => expect(replacement.fakeSdkActive).toBe(true), {
-			timeout: 2000,
-		});
 		const replacementInitial = await initialStatus(
-			followStatus(replacement.port),
+			followStatus(generation.port),
 			false,
 		);
 		const afterPrompt = "after-build-restart";
@@ -590,7 +579,7 @@ describe("supervised server build updates", () => {
 			rpcUrl,
 			pinRequired: true,
 			generation,
-			replacement,
+			replaced,
 			runner,
 			queryId: query.queryId,
 			update,

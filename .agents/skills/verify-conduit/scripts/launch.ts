@@ -698,6 +698,11 @@ function numberArg(args: Args, name: string, fallback: number) {
 }
 async function unique(selector: string) {
 	const locator = currentPage().locator(selector);
+	// A card or dock can render just after the command that caused it; give it a moment.
+	await locator
+		.first()
+		.waitFor({ state: "attached", timeout: 5_000 })
+		.catch(() => undefined);
 	const count = await locator.count();
 	if (count !== 1)
 		throw new ControlError(
@@ -729,6 +734,19 @@ function turnState(id: string | null) {
 			).map((row) => String(row["state"]))
 		: [];
 }
+// A blocking question keeps the turn running until answered, in this session or a child's.
+// "Answer anytime" (async) questions don't block, so they don't stop a wait.
+function pendingQuestion(id: string | null) {
+	if (!id) return null;
+	const [row] = query(
+		`WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_id = tree.id)
+		SELECT pending_approvals.id FROM pending_approvals JOIN tree ON pending_approvals.session_id = tree.id
+		WHERE type = 'question' AND status = 'pending' AND json_extract(details, '$.delivery') IS NOT 'async'
+		ORDER BY created_at LIMIT 1`,
+		[id],
+	);
+	return row ? String(row["id"]) : null;
+}
 async function settle(timeout: number) {
 	const started = performance.now();
 	let quietSince = started;
@@ -737,6 +755,15 @@ async function settle(timeout: number) {
 	while (performance.now() - started < timeout) {
 		const id = sessionId();
 		const states = turnState(id);
+		const requestId = pendingQuestion(id);
+		if (requestId)
+			return {
+				settled: false as const,
+				waitingOn: "question" as const,
+				requestId,
+				ms: Math.round(performance.now() - started),
+				turnStatus: states[0] ?? null,
+			};
 		const dom = await currentPage().evaluate(() => ({
 			quietMs:
 				performance.now() -
@@ -769,7 +796,7 @@ async function settle(timeout: number) {
 		};
 		if (inactive && dom.quietMs >= 300 && now - quietSince >= 750)
 			return {
-				settled: true,
+				settled: true as const,
 				ms: Math.round(performance.now() - started),
 				turnStatus: states[0] ?? null,
 			};
@@ -1082,13 +1109,11 @@ async function operate(op: string, args: Args): Promise<unknown> {
 				await rows.first().waitFor({ state: "visible" });
 				const available = await rows.evaluateAll((elements) =>
 					elements.flatMap((element) => {
-						const token = [...element.querySelectorAll("span")]
-							.map((span) => span.textContent?.trim() ?? "")
-							.find((text) => /^project:\S+$/.test(text));
-						return token
+						const slug = element.getAttribute("data-project-slug");
+						return slug
 							? [
 									{
-										slug: token.slice("project:".length),
+										slug,
 										name:
 											element.querySelector(".truncate")?.textContent?.trim() ??
 											"",
@@ -1107,9 +1132,9 @@ async function operate(op: string, args: Args): Promise<unknown> {
 						`${matches.length ? "ambiguous" : "unknown"} project '${project}'; available projects: ${available.map(({ name, slug }) => `${name} (${slug})`).join(", ") || "none"}`,
 						"run select-project with one of the listed slugs; use snapshot to inspect the scope menu or add a project first",
 					);
-				const row = rows.filter({
-					has: p.getByText(`project:${target.slug}`, { exact: true }),
-				});
+				const row = p.locator(
+					`[role=menuitemradio][data-project-slug="${target.slug}"]`,
+				);
 				if ((await row.count()) !== 1)
 					throw new ControlError(
 						"project menu changed during selection",
@@ -1157,6 +1182,7 @@ async function operate(op: string, args: Args): Promise<unknown> {
 			await send.click();
 			await p.waitForURL(/\/s\/[^/?]+/, { timeout });
 			let turnStatus = turnState(sessionId())[0] ?? null;
+			let question = {};
 			if (!args["noWait"]) {
 				while (
 					turnState(sessionId()).length <=
@@ -1169,11 +1195,15 @@ async function operate(op: string, args: Args): Promise<unknown> {
 						);
 					await pollDelay(40);
 				}
-				turnStatus = (
-					await settle(
-						Math.max(1, timeout - Math.round(performance.now() - started)),
-					)
-				).turnStatus;
+				const settled = await settle(
+					Math.max(1, timeout - Math.round(performance.now() - started)),
+				);
+				turnStatus = settled.turnStatus;
+				if (!settled.settled)
+					question = {
+						waitingOn: settled.waitingOn,
+						requestId: settled.requestId,
+					};
 			}
 			// A failed turn renders no assistant text, so only a reply added by this send counts.
 			const fresh =
@@ -1184,6 +1214,7 @@ async function operate(op: string, args: Args): Promise<unknown> {
 				sessionId: sessionId(),
 				reply: fresh ? await replies.last().textContent() : null,
 				turnStatus,
+				...question,
 				ms: Math.round(performance.now() - started),
 			};
 		}
@@ -1304,7 +1335,7 @@ async function operate(op: string, args: Args): Promise<unknown> {
 			}
 			if (kind === "sessions")
 				return query(
-					"SELECT id, provider, model_provider, model_id, title, status FROM sessions ORDER BY created_at, id",
+					"SELECT id, provider, model_provider, model_id, title FROM sessions ORDER BY created_at, id",
 				);
 			if (kind !== "messages" && kind !== "turns")
 				throw new ControlError(
