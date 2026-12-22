@@ -370,6 +370,34 @@ const record = (
 const reissueDelay = (failures: number): Duration.Duration =>
 	Duration.millis(Math.min(50 * 2 ** (failures - 1), 1000));
 
+/**
+ * Paces one stream's re-issues. The first goes at once; later ones back off,
+ * cut short by a socket opening since the last attempt asked. A delivered item
+ * starts the count over.
+ */
+const makeReissuePacer = (opened: ResumeOptions<never>["opened"]) =>
+	Effect.gen(function* () {
+		const failures = yield* Ref.make(0);
+		// The opens counted when the last attempt asked.
+		const askedAt = yield* Ref.make(0);
+		const backoff = (previous: number) => {
+			const sleep = Effect.sleep(reissueDelay(previous));
+			return opened === undefined
+				? sleep
+				: Effect.flatMap(Ref.get(askedAt), (after) =>
+						Effect.race(sleep, opened.wait(after)),
+					);
+		};
+		return {
+			asked: Ref.update(askedAt, () => opened?.version ?? 0),
+			delivered: Ref.set(failures, 0),
+			wait: Effect.flatMap(
+				Ref.getAndUpdate(failures, (n) => n + 1),
+				(previous) => (previous === 0 ? Effect.void : backoff(previous)),
+			),
+		};
+	});
+
 /** Asks for the subscription, from a sequence when resuming. */
 export type ResumeIssue<A> = (
 	resumeFromSequence: number | undefined,
@@ -436,10 +464,7 @@ export const resumeStream = <A extends object>(
 				open: undefined,
 				seen: nothingSeen,
 			});
-			const failures = yield* Ref.make(0);
-			const opened = options.opened;
-			// The opens counted when the last attempt asked.
-			const askedAt = yield* Ref.make(0);
+			const pacer = yield* makeReissuePacer(options.opened);
 			const keep = (at: Cursor) => {
 				if (ledger !== undefined) ledger.cursor = at.open ?? at.closed;
 			};
@@ -447,7 +472,7 @@ export const resumeStream = <A extends object>(
 			const attempt = (): Stream.Stream<A, WsRpcError> =>
 				Stream.unwrap(
 					Ref.get(cursor).pipe(
-						Effect.tap(() => Ref.set(askedAt, opened?.version ?? 0)),
+						Effect.tap(() => pacer.asked),
 						Effect.map((at) =>
 							at.closed === undefined || ledger?.base === undefined
 								? issue(at.closed)
@@ -457,7 +482,7 @@ export const resumeStream = <A extends object>(
 				).pipe(
 					Stream.filterEffect((envelope) =>
 						Effect.gen(function* () {
-							yield* Ref.set(failures, 0);
+							yield* pacer.delivered;
 							const step = yield* Ref.modify(cursor, (from) => {
 								const step = advance(from, envelope);
 								return [step, step.cursor];
@@ -542,23 +567,8 @@ export const resumeStream = <A extends object>(
 					}),
 				);
 
-			const backoff = (previous: number) => {
-				const sleep = Effect.sleep(reissueDelay(previous));
-				return opened === undefined
-					? sleep
-					: Effect.flatMap(Ref.get(askedAt), (after) =>
-							Effect.race(sleep, opened.wait(after)),
-						);
-			};
 			const reissue = (): Stream.Stream<A, WsRpcError> =>
-				Stream.unwrap(
-					Ref.getAndUpdate(failures, (n) => n + 1).pipe(
-						Effect.flatMap((previous) =>
-							previous === 0 ? Effect.void : backoff(previous),
-						),
-						Effect.map(attempt),
-					),
-				);
+				Stream.unwrap(Effect.map(pacer.wait, attempt));
 
 			const saved = options.saved;
 			if (saved === undefined || ledger === undefined) return attempt();

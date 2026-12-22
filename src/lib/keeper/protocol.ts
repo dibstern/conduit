@@ -40,6 +40,8 @@ export type DaemonMessage =
 			readonly keeper: "serving";
 			readonly endpoints: Partial<Record<PortEndpoint, PortRequest>>;
 	  }
+	/** Startup ran: a generation that exits after this crashed, not failed to start. */
+	| { readonly keeper: "started" }
 	| { readonly keeper: "ask"; readonly ask: "replace" | "stop" };
 
 export type KeeperMessage =

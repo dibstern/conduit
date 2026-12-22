@@ -24,6 +24,7 @@ import {
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
 import { isDaemonRunning } from "../../../daemon/daemon-utils.js";
+import { SERVER_BUILD_ID } from "../../../env.js";
 import {
 	bindTarget,
 	type DaemonMessage,
@@ -35,7 +36,6 @@ import {
 	type PortEndpoint,
 	type PortRequest,
 } from "../../../keeper/protocol.js";
-import { SERVER_BUILD_ID } from "../../../server/build-update.js";
 import { isRecord } from "../../../utils.js";
 
 /** A server that never listens itself, and the port it asks for. */
@@ -65,6 +65,8 @@ export class KeeperLink extends Context.Service<
 		 * steps this one down keeping the children once it has warmed up.
 		 */
 		readonly ask: (ask: "replace" | "stop") => Effect.Effect<void>;
+		/** Says startup ran, so the Keeper restarts this generation if it crashes. */
+		readonly started: Effect.Effect<void>;
 		/** Each time a Replace this generation asked for failed in Warm-up, so it serves on. */
 		readonly replaceFailed: Stream.Stream<void>;
 	}
@@ -307,6 +309,7 @@ export const fromKeeper = (
 				Effect.sync(() => channel.send?.(message));
 			return KeeperLink.of({
 				ask: (ask) => send({ keeper: "ask", ask }),
+				started: send({ keeper: "started" }),
 				replaceFailed: Stream.fromPubSub(link.replaceFailed),
 				takeOver: send({ keeper: "warmed", buildId: SERVER_BUILD_ID }).pipe(
 					Effect.andThen(Deferred.await(link.takenOver)),
@@ -418,6 +421,7 @@ export const selfListen = (socketPath: string) =>
 					),
 				ask: (ask) =>
 					Effect.sync(() => requestStepDown(stepDown, ask === "replace")),
+				started: Effect.void,
 				// With no Keeper, a replace is a step-down, so it never fails in Warm-up.
 				replaceFailed: Stream.empty,
 			});

@@ -1,15 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { Effect, Layer, PubSub } from "effect";
-import { BUILD_ID } from "../build-id.js";
 import {
 	DaemonEvent,
 	DaemonEventBusTag,
 } from "../domain/daemon/Services/daemon-pubsub.js";
+import { SERVER_BUILD_ID } from "../env.js";
 import { isRecord } from "../utils.js";
-
-// Captured once so detection and the connection handshake use the same identity.
-export const SERVER_BUILD_ID =
-	process.env["CONDUIT_SERVER_BUILD_ID"] ?? BUILD_ID;
 
 let restartAvailable = false;
 

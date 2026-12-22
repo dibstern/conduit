@@ -59,7 +59,7 @@ KeeperReplace:
 - `OneCandidate`: a replace asked for during a Replace sets the replace-queued flag; it never spawns a second candidate.
 - `StopIsFull`: exit 0 stops every child even when the stop comes mid-Replace. The Keeper takes ask{stop} only from the generation it routes to; the one stepping down for a Replace answers "restarting, not stopping".
 - `NeverEmpty`: a running Keeper always has a live generation or waits out a backoff to restart one; when its last one exits with no Replace in flight, it restarts it or exits.
-- `CrashRestarts`: once the main port was bound, the Keeper never exits 1. A generation lost unasked (a crash, or a Replace that fails after the old one stepped down) is restarted after a backoff; only a stop decision ends the Keeper.
+- `CrashRestarts`: once a generation said it started (its startup ran, after it began serving), the Keeper never exits 1; a first generation that fails before then is a failed start, and the Keeper exits 1. A generation lost unasked (a crash, or a Replace that fails after the old one stepped down) is restarted after a backoff; only a stop decision ends the Keeper.
 - `OnlyStopKills`: only `conduit stop` stops the runners. A crash, its restart, a Replace, a signal and a self-update keep them.
 
 ProjectWakes:

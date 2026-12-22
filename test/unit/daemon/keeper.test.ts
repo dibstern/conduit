@@ -348,6 +348,22 @@ describe("Keeper", () => {
 		expect(existsSync(join(dir, "relay.sock"))).toBe(false);
 	});
 
+	it("exits 1 when its first generation fails its start after binding, as a failed recovery does", async () => {
+		const dir = configDir();
+		const keeper = startKeeper(dir, {
+			CONDUIT_FAKE_DAEMON_PORT: "0",
+			CONDUIT_FAKE_DAEMON_START: "fail",
+		});
+		expect(await keeper.exited).toBe(1);
+		expect(keeper.stderr()).not.toMatch(/starting one in/);
+		expect(steps(timeline(dir))).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"exit:1",
+		]);
+	});
+
 	it("exits 1 without a daemon when the CLI socket can't be bound", async () => {
 		const dir = join(configDir(), "locked");
 		mkdirSync(dir, { mode: 0o500 });

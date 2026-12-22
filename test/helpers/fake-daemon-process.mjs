@@ -7,7 +7,9 @@
 // stepping down are also marked to the test, through the Keeper's relay.
 //
 // Each CONDUIT_FAKE_DAEMON_* setting is a comma list, one value per generation
-// in spawn order; the last value repeats. WARM_MS "crash" exits during Warm-up.
+// in spawn order; the last value repeats. WARM_MS "crash" exits during Warm-up;
+// START "fail" exits once listening, before saying it started, as a failed
+// recovery does.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
@@ -98,6 +100,8 @@ process.on("message", (message, socket) => {
 		// Like the real daemon, a port it could not get fails its start.
 		if (Object.values(message.endpoints).some((b) => !("port" in b)))
 			process.exit(1);
+		if (pick("START") === "fail") process.exit(1);
+		process.send({ keeper: "started" });
 		// A Shutdown or a restart is asked of the Keeper, as the real daemon does.
 		const ask = pick("ASK");
 		if (ask) process.send({ keeper: "ask", ask });

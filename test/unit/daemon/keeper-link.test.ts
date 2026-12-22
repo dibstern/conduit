@@ -22,11 +22,11 @@ import {
 	ShutdownSignalTag,
 	selfListen,
 } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
+import { SERVER_BUILD_ID } from "../../../src/lib/env.js";
 import type {
 	DaemonMessage,
 	KeeperEndpoint,
 } from "../../../src/lib/keeper/protocol.js";
-import { SERVER_BUILD_ID } from "../../../src/lib/server/build-update.js";
 
 /** A Keeper that answers each link message as the real one does. */
 const scriptedKeeper = (mainPort: number) => {

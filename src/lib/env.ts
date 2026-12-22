@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { BUILD_ID } from "./build-id.js";
 import type { LogFormat, LogLevel } from "./logger.js";
 
 function resolveConfigDir(
@@ -101,6 +102,10 @@ export const resolveTraceConfig = (
 		sessionId: env["CONDUIT_TRACE_SESSION"] || undefined,
 	};
 };
+
+/** The build this server reports; tests set CONDUIT_SERVER_BUILD_ID to play another. */
+export const SERVER_BUILD_ID: string =
+	process.env["CONDUIT_SERVER_BUILD_ID"] ?? BUILD_ID;
 
 // Read at process startup. Override via CLI flags or environment.
 

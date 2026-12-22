@@ -115,6 +115,8 @@ interface Keeper {
 	replaceQueued: boolean;
 	/** Restarts since a generation last served; each doubles the delay, up to 30s. */
 	backoff: number;
+	/** True once any generation finished its startup. Until then an exit is a failed start. */
+	started: boolean;
 	/** The Keeper's one stop decision; it decides the exit code. */
 	stepDown?: { readonly keepChildren: boolean };
 }
@@ -368,11 +370,11 @@ const decide = (keeper: Keeper, keepChildren: boolean) => {
 
 /**
  * Nothing serves and no Replace is in flight. A Keeper that decided to stop, or
- * whose first generation never bound the main port, exits. Any other restarts
+ * whose first generation never finished starting, exits. Any other restarts
  * the generation on the build on disk after a backoff, holding new connections.
  */
 const recover = (keeper: Keeper) => {
-	if (keeper.stepDown || !keeper.ports.has("main"))
+	if (keeper.stepDown || !keeper.started)
 		return keeper.finish(exitCode(keeper));
 	const delay = Math.min(
 		keeper.deadlines.backoff * 2 ** keeper.backoff++,
@@ -504,6 +506,7 @@ const spawn = (keeper: Keeper): Generation => {
 	};
 	child.on("message", (message: unknown) => {
 		if (!isLinkMessage<DaemonMessage>(message)) keeper.relay(message);
+		else if (message.keeper === "started") keeper.started = true;
 		else if (message.keeper === "ask") hearAsk(keeper, generation, message.ask);
 	});
 	void generation.exited.then(() => settle(keeper, generation));
@@ -599,6 +602,7 @@ export async function runKeeper({
 		candidate: undefined,
 		replaceQueued: false,
 		backoff: 0,
+		started: false,
 	};
 	if (!(await bindCli(keeper))) return 1;
 	// A CLI of another build is refused in the first Warm-up too. Not before the

@@ -672,7 +672,6 @@
 			"lib.frontend.stores.selection.svelte.watchSelection": 69
 		},
 		"src/lib/frontend/stores/server-status.svelte.ts": {
-			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10,
 			"lib.frontend.stores.server-status.svelte.loadServerStatus": 3,
 			"lib.frontend.stores.server-status.svelte.refreshServerStatus": 4
 		},
@@ -810,7 +809,7 @@
 			"lib.frontend.transport.resume.holdRow": 10,
 			"lib.frontend.transport.resume.payloadOf": 11,
 			"lib.frontend.transport.resume.record": 26,
-			"lib.frontend.transport.resume.resumeStream": 25
+			"lib.frontend.transport.resume.resumeStream": 24
 		},
 		"src/lib/frontend/transport/rpc-errors.ts": {
 			"lib.frontend.transport.rpc-errors.isPromptSettled": 3
@@ -822,7 +821,7 @@
 			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 10
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
-			"lib.frontend.transport.shared-client.connectWebSocket": 15,
+			"lib.frontend.transport.shared-client.connectWebSocket": 14,
 			"lib.frontend.transport.shared-client.logRpcFrames": 18,
 			"lib.frontend.transport.shared-client.makeSubscriptions": 19
 		},

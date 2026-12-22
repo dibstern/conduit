@@ -393,6 +393,12 @@ function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 	}
 }
 
+/** A socket opened: the control socket marks the transport open, then the caller hears. */
+const socketOpened = (trafficClass: TrafficClass, onOpen?: () => void) => {
+	if (trafficClass === "control") markControlSocketOpen();
+	onOpen?.();
+};
+
 const connectWebSocket: WsRpcConnect = ({
 	url,
 	trafficClass,
@@ -469,10 +475,7 @@ const connectWebSocket: WsRpcConnect = ({
 				// reacting to `connected` can therefore issue requests immediately.
 				Layer.provide(
 					Layer.succeed(RpcClient.ConnectionHooks, {
-						onConnect: Effect.sync(() => {
-							if (trafficClass === "control") markControlSocketOpen();
-							onOpen?.();
-						}),
+						onConnect: Effect.sync(() => socketOpened(trafficClass, onOpen)),
 						onDisconnect: Effect.void,
 					}),
 				),

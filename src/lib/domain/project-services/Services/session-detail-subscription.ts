@@ -25,6 +25,7 @@ import {
 	type SessionDetailItemSchema,
 	type SessionDetailWindowRequest,
 } from "../../../contracts/ws-rpc.js";
+import { SERVER_BUILD_ID } from "../../../env.js";
 import {
 	type ReadQueryEffectError,
 	ReadQueryEffectTag,
@@ -37,7 +38,6 @@ import {
 	PAGE_FRAME_BUDGET,
 	PAGE_MESSAGES,
 } from "../../../persistence/session-history-adapter.js";
-import { SERVER_BUILD_ID } from "../../../server/build-update.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { OpenCodeHistoryReconcileTag } from "./opencode-runtime-ingress-service.js";
 import { stream } from "./read-model-subscription.js";

@@ -411,10 +411,10 @@ export const HttpServersLive = (staticDir: string) =>
 	);
 
 /**
- * Serves the HTTP endpoints, built last: a connection reaches a generation only
- * once it has started, its WebSocket upgrade handler included, and a start that
- * fails has served nothing. The Keeper link puts them on their ports; a port it
- * can't get fails the start. Tailscale Serve then points at the port main got.
+ * Serves the HTTP endpoints, built after the rest of the generation: a
+ * connection reaches it only once every layer is up, its WebSocket upgrade
+ * handler included. The Keeper link puts them on their ports; a port it can't
+ * get fails the start. Tailscale Serve then points at the port main got.
  */
 export const ServeLive = TailscaleServeLive.pipe(
 	Layer.provideMerge(
@@ -568,15 +568,21 @@ const makeDaemonWarmUpLive = ({
 
 /**
  * A Daemon Generation: Warm-up's layers, then Takeover's once the Keeper says to
- * take over (without a Keeper, at once), on the config read at that moment.
+ * take over (without a Keeper, at once), on the config read at that moment. It
+ * serves last.
  */
 export const makeDaemonGenerationLive = (options: DaemonLiveOptions) =>
-	Layer.unwrap(
-		Effect.gen(function* () {
-			yield* (yield* KeeperLink).takeOver;
-			return makeDaemonLive({ ...options, ...options.readConfig?.() });
-		}),
-	).pipe(Layer.provideMerge(makeDaemonWarmUpLive(options)));
+	ServeLive.pipe(
+		Layer.provideMerge(
+			Layer.unwrap(
+				Effect.gen(function* () {
+					yield* (yield* KeeperLink).takeOver;
+					return makeDaemonLive({ ...options, ...options.readConfig?.() });
+				}),
+			),
+		),
+		Layer.provideMerge(makeDaemonWarmUpLive(options)),
+	);
 
 /**
  * Compose all daemon lifecycle Layers into a single Layer using tiered

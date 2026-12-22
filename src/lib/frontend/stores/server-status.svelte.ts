@@ -110,27 +110,31 @@ export async function shutdownServer(): Promise<void> {
 export function applyServerStatus(status: ServerStatus): void {
 	const previous = last;
 	last = status;
-	if (previous === null) {
-		serverStatus.restartAccepted = false;
-		if (serverStatus.status !== null) void refreshServerStatus();
+	if (previous !== null) {
+		applyStatusChange(previous, status);
+		return;
 	}
+	serverStatus.restartAccepted = false;
+	if (serverStatus.status !== null) void refreshServerStatus();
+	handleProtocolVersion(status.protocolVersion);
+	void handleBuildId(status.buildId);
+	handleServerUpdate(status.restartAvailable);
+}
+
+/** Reacts to what changed since this connection's last status. */
+function applyStatusChange(previous: ServerStatus, status: ServerStatus): void {
 	if (
-		previous === null ||
 		previous.protocolVersion !== status.protocolVersion ||
 		previous.buildId !== status.buildId
 	) {
 		handleProtocolVersion(status.protocolVersion);
 		void handleBuildId(status.buildId);
 	}
-	if (previous?.restartAvailable !== status.restartAvailable) {
+	if (previous.restartAvailable !== status.restartAvailable)
 		handleServerUpdate(status.restartAvailable);
-	}
-	if (
-		previous !== null &&
-		previous.sessionsRevision !== status.sessionsRevision
-	)
+	if (previous.sessionsRevision !== status.sessionsRevision)
 		void refreshListedSessions();
-	if (previous !== null && previous.restartFailures !== status.restartFailures)
+	if (previous.restartFailures !== status.restartFailures)
 		handleRestartFailed();
 }
 

@@ -41,6 +41,7 @@ import {
 	saveGlobalSettings,
 } from "../../../daemon/global-settings.js";
 import { getRecent } from "../../../daemon/recent-projects.js";
+import { SERVER_BUILD_ID } from "../../../env.js";
 import { formatErrorDetail } from "../../../errors.js";
 import { getLogLevel } from "../../../logger.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
@@ -54,7 +55,6 @@ import { CursorAccountResources } from "../../../provider/cursor/cursor-account-
 import {
 	getRestartAvailable,
 	isServerSupervised,
-	SERVER_BUILD_ID,
 } from "../../../server/build-update.js";
 import { daemonSettingsSetters } from "../../../server/ws-rpc/settings.js";
 import {

@@ -7,8 +7,8 @@
    one when that fails), answers listening and passes the held connections on. A replace
    asked for during a Replace sets the replace-queued flag. A signal or ask{stop} makes
    the Keeper's one stop decision at any point of a Replace. A serving generation lost
-   unasked once the main port is bound is restarted after a backoff, and connections are
-   held meanwhile (the hold cap may close them). A Replace that finds the Keeper's own
+   unasked once a generation said it started is restarted after a backoff, and connections
+   are held meanwhile (the hold cap may close them). A Replace that finds the Keeper's own
    files changed steps down keeping the children and exits 75 (self-update).
    Code: src/lib/keeper/keeper.ts. *)
 EXTENDS Naturals, FiniteSets
@@ -22,7 +22,7 @@ CONSTANTS
     Coalesce,      \* a replace asked for during a Replace is queued, not started
     RoutedStops,   \* the Keeper takes ask{stop} only from the generation it routes to
     SettlesOnExit, \* the Keeper acts when its last generation exits: it exits or restarts one
-    RestartsLost,  \* a generation lost unasked after the main port was bound is restarted
+    RestartsLost,  \* a generation lost unasked after one said it started is restarted
     UpdateKeeps    \* a self-update steps down keeping the children
 
 None == 0
@@ -48,13 +48,14 @@ VARIABLES
     held,       \* Keeper: it holds a connection it has not passed on
     backoff,    \* Keeper: it waits out a backoff before it restarts a lost generation
     opened,     \* ghost: the main port was bound once
+    started,    \* Keeper: a generation said it started, so its startup ran
     refused,    \* ghost: a connection was refused after the main port was first bound
     lost,       \* ghost: a connection went to the old generation after the candidate warmed
     stopAsked,  \* ghost: the Keeper took ask{stop} as its stop decision
     killed      \* ghost: a generation stopped its children
 
 vars == <<keeper, gen, told, store, orphans, next, serving, candidate, warmed, queued,
-          decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
+          decision, bound, held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 TypeOK ==
     /\ keeper \in {"running", "exit0", "exit1", "exit75"}
@@ -67,7 +68,7 @@ TypeOK ==
     /\ warmed \in BOOLEAN /\ queued \in BOOLEAN
     /\ decision \in {"none", "keep", "stop"}
     /\ bound \in BOOLEAN /\ held \in BOOLEAN /\ backoff \in BOOLEAN
-    /\ opened \in BOOLEAN /\ refused \in BOOLEAN /\ lost \in BOOLEAN
+    /\ opened \in BOOLEAN /\ started \in BOOLEAN /\ refused \in BOOLEAN /\ lost \in BOOLEAN
     /\ stopAsked \in BOOLEAN /\ killed \in BOOLEAN
 
 Running == keeper = "running"
@@ -93,7 +94,7 @@ Init ==
     /\ serving = None /\ candidate = 1 /\ warmed = FALSE /\ queued = FALSE
     /\ decision = "none"
     /\ bound = FALSE /\ held = FALSE /\ backoff = FALSE
-    /\ opened = FALSE /\ refused = FALSE /\ lost = FALSE
+    /\ opened = FALSE /\ started = FALSE /\ refused = FALSE /\ lost = FALSE
     /\ stopAsked = FALSE /\ killed = FALSE
 
 \* The generation leaves the store; its children outlive it unless it stopped them.
@@ -103,10 +104,10 @@ Released(g, stopped) ==
     /\ killed' = (killed \/ (g \in store /\ stopped))
 
 \* keeper.ts recover: nothing serves and no Replace is in flight. A Keeper that decided
-\* to stop, or never bound the main port, exits; any other waits out a backoff and then
-\* restarts the generation, holding new connections meanwhile.
+\* to stop, or whose first generation never said it started, exits; any other waits out
+\* a backoff and then restarts the generation, holding new connections meanwhile.
 Recovers ==
-    IF decision = "none" /\ bound /\ RestartsLost
+    IF decision = "none" /\ started /\ RestartsLost
     THEN backoff' = TRUE /\ UNCHANGED <<keeper, held>>
     ELSE keeper' = Code /\ held' = FALSE /\ UNCHANGED backoff
 
@@ -157,7 +158,7 @@ Warms(g) ==
     /\ gen[g] = "warming"
     /\ gen' = [gen EXCEPT ![g] = "warmed"]
     /\ UNCHANGED <<keeper, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
+                   decision, bound, held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* daemon-foreground.ts serverLease: BEGIN IMMEDIATE with timeout 0, before the store
 \* opens. Held by another generation, the start fails. The holder adopts kept children.
@@ -170,21 +171,21 @@ TakesLease(g) ==
             /\ store' = store \cup {g}
             /\ orphans' = FALSE
     /\ UNCHANGED <<keeper, told, next, serving, candidate, warmed, queued, decision, bound,
-                   held, backoff, opened, refused, lost, stopAsked, killed>>
+                   held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* keeper-link.ts serve: the ready point; serving{endpoints}, then wait for listening.
 Serves(g) ==
     /\ gen[g] = "holding"
     /\ gen' = [gen EXCEPT ![g] = "binding"]
     /\ UNCHANGED <<keeper, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
+                   decision, bound, held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* daemon-foreground.ts: the step-down starts once the start is done and a stepDown came.
 StepsDown(g) ==
     /\ gen[g] = "serving" /\ told[g] # "none"
     /\ gen' = [gen EXCEPT ![g] = "down"]
     /\ UNCHANGED <<keeper, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
+                   decision, bound, held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* The daemon exits after its step-down or a failed start; only a stop stops its children.
 Exits(g) ==
@@ -192,7 +193,7 @@ Exits(g) ==
     /\ gen' = [gen EXCEPT ![g] = "exited"]
     /\ Released(g, told[g] = "stop")
     /\ ServingGone(g)
-    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, refused,
+    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, started, refused,
                    lost, stopAsked>>
 
 \* A crash anywhere: the warm crash, or a later one. Its children are detached and
@@ -204,7 +205,7 @@ Crashes(g) ==
     /\ gen' = [gen EXCEPT ![g] = "exited"]
     /\ Released(g, FALSE)
     /\ ServingGone(g)
-    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, refused,
+    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, started, refused,
                    lost, stopAsked>>
 
 \* daemon-ws-rpc-layer.ts RestartWithConfig relays ask{replace}, also from a generation
@@ -217,7 +218,7 @@ AsksReplace(g) ==
             /\ UNCHANGED <<keeper, gen, told, store, orphans, killed, next, candidate, warmed,
                            decision>>
        ELSE StartsReplace
-    /\ UNCHANGED <<serving, bound, held, backoff, opened, refused, lost, stopAsked>>
+    /\ UNCHANGED <<serving, bound, held, backoff, opened, started, refused, lost, stopAsked>>
 
 \* `conduit stop` relayed as ask{stop}. From a generation it does not route to the Keeper
 \* ignores it; that daemon answers from its own step-down ("restarting, not stopping").
@@ -226,7 +227,7 @@ AsksStop(g) ==
     /\ IF (RoutedStops => g = RouteTo) /\ decision = "none"
        THEN Decide("stop") /\ stopAsked' = TRUE
        ELSE UNCHANGED <<decision, told, gen, store, orphans, killed, keeper, stopAsked>>
-    /\ UNCHANGED <<next, serving, candidate, warmed, queued, bound, held, backoff, opened,
+    /\ UNCHANGED <<next, serving, candidate, warmed, queued, bound, held, backoff, opened, started,
                    refused, lost>>
 
 -----------------------------------------------------------------------------
@@ -236,7 +237,7 @@ AsksStop(g) ==
 Signal ==
     /\ Running /\ decision = "none"
     /\ Decide("keep")
-    /\ UNCHANGED <<next, serving, candidate, warmed, queued, bound, held, backoff, opened,
+    /\ UNCHANGED <<next, serving, candidate, warmed, queued, bound, held, backoff, opened, started,
                    refused, lost, stopAsked>>
 
 \* keeper.ts replace: warmed arrives. Hold new connections, then step the old generation
@@ -249,7 +250,7 @@ KeeperHearsWarmed ==
     /\ gen' = IF serving = None \/ ~WaitForExit
               THEN [gen EXCEPT ![candidate] = "takingOver"] ELSE gen
     /\ UNCHANGED <<keeper, store, orphans, next, serving, candidate, queued, decision, bound,
-                   held, backoff, opened, refused, lost, stopAsked, killed>>
+                   held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* keeper.ts replace: the old generation exited, so takeOver goes out, unless the Keeper
 \* decided to stop meanwhile: then it kills the candidate.
@@ -262,14 +263,14 @@ KeeperSendsTakeOver ==
        ELSE /\ gen' = [gen EXCEPT ![candidate] = "exited"]
             /\ Released(candidate, FALSE)
     /\ UNCHANGED <<keeper, told, next, serving, candidate, warmed, queued, decision, bound,
-                   held, backoff, opened, refused, lost, stopAsked>>
+                   held, backoff, opened, started, refused, lost, stopAsked>>
 
 \* The warm-up deadline: a candidate the Keeper has not heard warmed in time is killed.
 WarmUpDeadline ==
     /\ Running /\ candidate # None /\ ~warmed /\ gen[candidate] \in {"warming", "warmed"}
     /\ gen' = [gen EXCEPT ![candidate] = "exited"]
     /\ UNCHANGED <<keeper, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
+                   decision, bound, held, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* The step-down deadline: an old generation still stepping down is SIGKILLed.
 StepDownDeadline ==
@@ -278,7 +279,7 @@ StepDownDeadline ==
     /\ gen' = [gen EXCEPT ![serving] = "exited"]
     /\ Released(serving, FALSE)
     /\ ServingGone(serving)
-    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, refused,
+    /\ UNCHANGED <<told, next, candidate, warmed, queued, decision, bound, opened, started, refused,
                    lost, stopAsked>>
 
 \* keeper.ts replace: serving arrives. Bind a new or changed port, answer listening, and
@@ -303,8 +304,16 @@ Listens ==
           /\ bound' = FALSE
           /\ gen' = [gen EXCEPT ![candidate] = "down"]
           /\ UNCHANGED <<opened, serving, held, candidate, warmed>>
-    /\ UNCHANGED <<keeper, told, store, orphans, next, queued, decision, backoff, refused, lost,
-                   stopAsked, killed>>
+    /\ UNCHANGED <<keeper, told, store, orphans, next, queued, decision, backoff, started,
+                   refused, lost, stopAsked, killed>>
+
+\* daemon-foreground.ts startup ends with KeeperLink.started; the Keeper's spawn handler
+\* records it. Startup runs once the generation serves.
+Starts(g) ==
+    /\ Running /\ gen[g] = "serving" /\ ~started
+    /\ started' = TRUE
+    /\ UNCHANGED <<keeper, gen, told, store, orphans, next, serving, candidate, warmed, queued,
+                   decision, bound, held, backoff, opened, refused, lost, stopAsked, killed>>
 
 \* keeper.ts endReplace: the candidate is gone (a crash, a deadline, a stop or a failed
 \* start). The old generation keeps serving if it still can, and gets the held
@@ -315,7 +324,7 @@ ReplaceEnds ==
     /\ IF serving = None
        THEN Recovers
        ELSE held' = FALSE /\ UNCHANGED <<keeper, backoff>>
-    /\ UNCHANGED <<gen, told, store, orphans, next, serving, queued, decision, bound, opened,
+    /\ UNCHANGED <<gen, told, store, orphans, next, serving, queued, decision, bound, opened, started,
                    refused, lost, stopAsked, killed>>
 
 \* keeper.ts endReplace: once a Replace ends with a generation serving, the queued one
@@ -323,7 +332,7 @@ ReplaceEnds ==
 RunsQueued ==
     /\ Running /\ queued /\ candidate = None /\ serving # None /\ decision = "none"
     /\ StartsReplace
-    /\ UNCHANGED <<serving, bound, held, backoff, opened, refused, lost, stopAsked>>
+    /\ UNCHANGED <<serving, bound, held, backoff, opened, started, refused, lost, stopAsked>>
 
 \* keeper.ts recover: the backoff ends and the Keeper restarts the generation on the build
 \* on disk, through a Replace with nothing serving.
@@ -331,7 +340,7 @@ Restarts ==
     /\ Running /\ backoff /\ decision = "none"
     /\ backoff' = FALSE
     /\ StartsReplace
-    /\ UNCHANGED <<serving, bound, held, opened, refused, lost, stopAsked>>
+    /\ UNCHANGED <<serving, bound, held, opened, started, refused, lost, stopAsked>>
 
 \* keeper.ts hold: a connection held past the hold cap is closed. It was not refused: its
 \* client waited for a generation that took too long to come.
@@ -339,7 +348,7 @@ HoldCap ==
     /\ Running /\ held
     /\ held' = FALSE
     /\ UNCHANGED <<keeper, gen, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, backoff, opened, refused, lost, stopAsked, killed>>
+                   decision, bound, backoff, opened, started, refused, lost, stopAsked, killed>>
 
 \* A client connects to the main port. The CLI socket is bound for the Keeper's life.
 Connects ==
@@ -353,14 +362,14 @@ Connects ==
             ELSE /\ held' = TRUE
                  /\ UNCHANGED <<refused, lost>>
     /\ UNCHANGED <<keeper, gen, told, store, orphans, next, serving, candidate, warmed, queued,
-                   decision, bound, backoff, opened, stopAsked, killed>>
+                   decision, bound, backoff, opened, started, stopAsked, killed>>
 
 Done == ~Running /\ UNCHANGED vars
 
 Next ==
     \/ \E g \in Gens :
         \/ Warms(g) \/ TakesLease(g) \/ Serves(g) \/ StepsDown(g) \/ Exits(g)
-        \/ Crashes(g) \/ AsksReplace(g) \/ AsksStop(g)
+        \/ Crashes(g) \/ AsksReplace(g) \/ AsksStop(g) \/ Starts(g)
     \/ Signal \/ KeeperHearsWarmed \/ KeeperSendsTakeOver \/ WarmUpDeadline
     \/ StepDownDeadline \/ Listens \/ ReplaceEnds \/ RunsQueued \/ Restarts \/ HoldCap
     \/ Connects \/ Done
@@ -392,9 +401,9 @@ NeverEmpty ==
                \/ candidate # None /\ gen[candidate] = "exited"
                \/ backoff
 
-\* Once the main port was bound the Keeper never exits 1: a generation lost unasked is
-\* restarted after a backoff, and only a stop decision ends the Keeper.
-CrashRestarts == keeper = "exit1" => ~opened
+\* Once a generation said it started the Keeper never exits 1: a generation lost unasked
+\* is restarted after a backoff, and only a stop decision ends the Keeper.
+CrashRestarts == keeper = "exit1" => ~started
 
 \* Only `conduit stop` stops the runners: a crash, its restart, a Replace, a signal and a
 \* self-update all keep them.

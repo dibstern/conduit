@@ -70,7 +70,6 @@ import { ProviderAdapters } from "../Services/provider-adapters.js";
 import {
 	type DaemonLiveOptions,
 	makeDaemonGenerationLive,
-	ServeLive,
 } from "./daemon-layers.js";
 
 export { OpenCodeUnavailableError };
@@ -381,65 +380,63 @@ export async function startForegroundDaemon(
 				}).pipe(Effect.ensuring(Effect.sync(() => lease.close()))),
 		),
 	);
-	// Startup finishes before the generation serves, so a start that fails served nothing.
-	const startup = Layer.effectDiscard(
-		Effect.gen(function* () {
-			projectState = yield* ProjectRegistryTag;
-			const projects = yield* ProjectServices;
-			const adapters = yield* ProviderAdapters;
-			// The registry owns startup colour and repository-identity refreshes.
-			yield* persistProjectRegistry;
-			yield* persistInstanceState;
-			// Persist CLI overrides and migrated settings before startup completes.
-			yield* (yield* DaemonSettings).update((current) => current);
-			// Every recovery project opens in its generation before the shared
-			// pass starts. Starting them together avoids serial startup
-			// waiting on a project that has not yet reached the barrier.
-			yield* Effect.forEach(
-				adapters.recoveryProjects,
-				(slug) =>
-					projects
-						.open(slug)
-						.pipe(
-							Effect.catchCause((cause) =>
-								Failure.isInterruptedOnly(cause)
-									? Effect.failCause(cause)
-									: adapters
-											.projectFailed(slug)
-											.pipe(
-												Effect.andThen(
-													Effect.logError(
-														`Failed to recover project "${slug}"`,
-														cause,
-													),
-												),
-											),
-							),
-						),
-				{
-					concurrency: Math.max(1, adapters.recoveryProjects.length),
-					discard: true,
-				},
-			);
-			yield* adapters.recover;
-			yield* (yield* DaemonOrchestration).start;
-		}),
-	);
 	runtime = ManagedRuntime.make(
-		ServeLive.pipe(
-			Layer.provideMerge(startup),
-			Layer.provideMerge(
-				makeDaemonGenerationLive({
-					...liveOptions,
-					serverLease,
-					keeperLink: keeperLink(socketPath),
-				}),
-			),
-			Layer.provide(NodePath.layer),
-		),
+		makeDaemonGenerationLive({
+			...liveOptions,
+			serverLease,
+			keeperLink: keeperLink(socketPath),
+		}).pipe(Layer.provide(NodePath.layer)),
 	);
 	try {
 		handle = await runRuntimeEffect(runtime, DaemonHandleTag);
+		// Startup runs once the generation serves, so a project slow to recover
+		// doesn't hold the daemon. It ends by telling the Keeper it started: an
+		// exit before that is a failed start, not a crash to restart from.
+		projectState = await runRuntimeEffect(runtime, ProjectRegistryTag);
+		await runRuntimeEffect(
+			runtime,
+			Effect.gen(function* () {
+				const projects = yield* ProjectServices;
+				const adapters = yield* ProviderAdapters;
+				// The registry owns startup colour and repository-identity refreshes.
+				yield* persistProjectRegistry;
+				yield* persistInstanceState;
+				// Persist CLI overrides and migrated settings before startup completes.
+				yield* (yield* DaemonSettings).update((current) => current);
+				// Every recovery project opens in its generation before the shared
+				// pass starts. Starting them together avoids serial startup
+				// waiting on a project that has not yet reached the barrier.
+				yield* Effect.forEach(
+					adapters.recoveryProjects,
+					(slug) =>
+						projects
+							.open(slug)
+							.pipe(
+								Effect.catchCause((cause) =>
+									Failure.isInterruptedOnly(cause)
+										? Effect.failCause(cause)
+										: adapters
+												.projectFailed(slug)
+												.pipe(
+													Effect.andThen(
+														Effect.logError(
+															`Failed to recover project "${slug}"`,
+															cause,
+														),
+													),
+												),
+								),
+							),
+					{
+						concurrency: Math.max(1, adapters.recoveryProjects.length),
+						discard: true,
+					},
+				);
+				yield* adapters.recover;
+				yield* (yield* DaemonOrchestration).start;
+				yield* (yield* KeeperLink).started;
+			}),
+		);
 		({ startupStatus, onboardingPort } = await runRuntimeEffect(
 			runtime,
 			Effect.all({

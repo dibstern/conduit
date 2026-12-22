@@ -36,7 +36,7 @@ rows=(
 	"KeeperReplace|OneCandidate|PASS||guard: back-to-back Replaces coalesce"
 	"KeeperReplace|StopIsFull|PASS||guard: a stop during a Replace still stops every child"
 	"KeeperReplace|NeverEmpty|PASS||guard: a running Keeper always has a generation"
-	"KeeperReplace|CrashRestarts|PASS||guard: a generation lost after the port was bound is restarted"
+	"KeeperReplace|CrashRestarts|PASS||guard: a generation lost after one said it started is restarted"
 	"KeeperReplace|OnlyStopKills|PASS||guard: a crash, its restart and a self-update keep the runners"
 	"KeeperReplace|OneStoreHolder|PASS|LeaseGuards=FALSE|waiting for the old generation's exit alone excludes"
 	"KeeperReplace|OneStoreHolder|PASS|WaitForExit=FALSE|the server lease alone excludes"

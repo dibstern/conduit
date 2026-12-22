@@ -2,7 +2,6 @@
 
 import { resolve } from "node:path";
 import type { Rpc } from "effect/rpc";
-import { BUILD_ID } from "../lib/build-id.js";
 import {
 	GetProjects,
 	GetStatus,
@@ -13,7 +12,7 @@ import {
 	Shutdown,
 } from "../lib/contracts/ws-rpc.js";
 import type { SendRPC } from "../lib/daemon/daemon-rpc-client.js";
-import { ENV } from "../lib/env.js";
+import { ENV, SERVER_BUILD_ID } from "../lib/env.js";
 import { formatErrorDetail } from "../lib/errors.js";
 import { KEEPER_DAEMON_ENV } from "../lib/keeper/protocol.js";
 import type { CLIOptions } from "./cli-core.js";
@@ -58,8 +57,7 @@ export async function serve(
 	ctx.exit(
 		await runKeeper({
 			socketPath: DEFAULT_SOCKET_PATH,
-			// What the generation reports as SERVER_BUILD_ID; the Keeper loads no Effect to import it.
-			buildId: process.env["CONDUIT_SERVER_BUILD_ID"] ?? BUILD_ID,
+			buildId: SERVER_BUILD_ID,
 			daemon: { modulePath, args },
 			stderr: ctx.stderr,
 		}),
