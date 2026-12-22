@@ -123,15 +123,16 @@ Session Workspace service writes it, as a `session.workspace_changed` canonical
 event through the session-command seam. An empty map means the project's main
 folders; its projection keeps fallback and origin metadata when needed, otherwise
 it is NULL. Existing sessions keep that default. Current branch names
-are read from git, never stored in the workspace. Conduit launch events retain
-the originally created checkout, branch and committed base as deletion
-provenance; forks inherit the workspace without that ownership. A branch rename
+are read from git, never stored in the workspace. Conduit launch and New
+worktree moves retain the created checkout, branch and committed base as
+deletion provenance; forks inherit the workspace without that ownership. A branch rename
 validates every launch-owned checkout, renames their branches together and rolls
 back Git failures. It records updated branch ownership as a
 `session.workspace_changed` event with cause `branch-rename`, leaving workspace
 paths, move cause and pending moves unchanged. Deletion follows that latest
-owned branch name. The git pill offers Rename branch only with launch ownership
-and refreshes git status immediately after a rename.
+owned branch name. The git pill offers Rename branch only while a session
+launched in a New worktree holds a live claim, its launch's or a later New
+worktree's, and refreshes git status immediately after a rename.
 
 Deleting a session inspects its launch-created checkouts, including ones left
 behind after a move or folder detach. Uncommitted changes, unpushed commits,
@@ -257,6 +258,34 @@ no longer live: branch rename ignores it, while session deletion still
 processes every claim. Forks copy the parent's complete worktrees map and
 origin as a launch move before their first turn.
 
+A closure opens the session's New worktree, `sessions.new_worktree`, which
+collects the closed folders until a move maps them. The latest closure divider
+carries its live state. Its New worktree button needs the provider's
+`supportsWorktree` and `supportsNewWorktree`, so OpenCode shows none and its
+request is refused. A request records `session.new_worktree_requested` and is
+pending; the inbox drain starts it once the session is idle and not Preparing.
+Behind a running turn the divider reads "New worktree after this turn · Stop
+and switch", and Stop and switch is a plain Stop. A pending or creating New
+worktree holds every message sent meanwhile, so they run in the new worktree.
+A duplicate or stale request or start records nothing.
+
+The attempt undoes the session's unfinished Workspace Intents and retires its
+checkouts gone from disk, deleting a branch only when merged. Then it provisions
+a `new-worktree` Workspace Intent for the closed folders; its
+`session.workspace_reserved` makes the state creating ("Creating worktree…").
+It reopens the session's latest surviving branch, otherwise starts a new branch
+from each folder's current HEAD, at a path no earlier checkout of the session
+claimed. The ready commit records `session.workspace_changed` with cause
+`new-worktree`: the state clears, a `new-worktree` marker shows "Now in new
+worktree · <branch>", and the session owns the checkouts as it would a
+launch's. A failure records `session.new_worktree_failed` with reason
+`branch-in-use` (the branch is checked out elsewhere), `git-failed` or
+`restarted`, shows "Couldn't create worktree: <reason> · Try again", and
+releases the held messages to run in the main folder. A project close or
+restart mid-attempt undoes it and fails it as `restarted`; after a crash,
+startup recovery does both. A request still pending survives either, and its
+project's drain starts it.
+
 ## Session Launch
 
 **Session Launch** turns a send into a session, for every launch kind: local,
@@ -295,8 +324,9 @@ See [ADR-0019](docs/adr/0019-a-launch-is-a-phase-of-the-session.md).
 
 ## Setup Script
 
-A **Setup Script** prepares a New worktree session before its first agent turn.
-The daemon project setting takes precedence over the Project File. Empty or
+A **Setup Script** prepares a New worktree session before its first agent turn,
+and runs again in each new worktree a Worktree Closure's New worktree makes,
+before the next turn. The daemon project setting takes precedence over the Project File. Empty or
 whitespace-only settings clear the override. Local sessions never run setup.
 Creation returns as soon as the session exists; its first turn waits for the
 launch to be ready and for setup to finish. The script runs in the Effective Working Directory through
