@@ -245,7 +245,9 @@ worktree declaration acknowledges its effective working directory. Both states
 survive daemon restarts without additional session columns.
 
 **Worktree Closure**: a mapped worktree that is gone, its path missing or no
-longer a checkout, maps back to its main folder whatever its origin. The Session
+longer a checkout, maps back to its main folder whatever its origin. A project
+folder chosen to work in is mapped to itself, is not a worktree, and never
+closes. The Session
 Workspace service's folder lookup records it as one `session.workspace_changed`
 with cause `missing`, under the workspace lock, so turns, files, diff and
 terminals all see it first, using the same pending Claude directive rules as a

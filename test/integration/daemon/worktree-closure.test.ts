@@ -4,6 +4,8 @@ Failure modes, written before implementation:
   gone path, or records no closure and leaves the next send to record another.
 - Concurrent lookups each record a closure instead of one.
 - A folder that exists but is not a checkout is treated as live.
+- A session working in another of its project's own folders closes because
+  that folder is not a checkout, though it was never a worktree.
 - A Conduit-created worktree still blocks the next message instead of
   continuing in the main folder.
 - Closing one folder of a multi-folder session remaps the others too.
@@ -452,6 +454,30 @@ describe("Worktree Closure through the built daemon", () => {
 			options: { cwd: main },
 		});
 		expect(closures(fixture, sessionId)).toHaveLength(1);
+	});
+
+	it("keeps a session started in another of its project's folders there, though that folder is not a checkout", async () => {
+		const { fixture, socket } = await start("own-plain-folder");
+		const notes = join(fixture.root, "notes");
+		mkdirSync(notes);
+		await sendRpcRequest(socket, {
+			_tag: "SaveProject",
+			slug: "process-test",
+			folders: [fixture.projectDir, notes],
+		});
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Own plain folder",
+			undefined,
+			"claude",
+			{ draftId: randomUUID(), worktreePath: notes },
+		);
+		await browser.send(sessionId, "In the notes folder.");
+		expect(lastPrompt(fixture)).toMatchObject({
+			prompt: "In the notes folder.",
+			options: { cwd: notes },
+		});
+		expect(closures(fixture, sessionId)).toHaveLength(0);
 	});
 
 	it("records the closure before the sticky Claude directive and acknowledges ExitWorktree", async () => {
