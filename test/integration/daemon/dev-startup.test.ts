@@ -3,11 +3,15 @@
 // second dev:all that leaves the first running on its port (each respawns the
 // server the other replaced) or hijacks another port's server, and a server
 // that cannot act on signals (a blocked event loop) wedging a restart, a
-// takeover or Ctrl-C.
+// takeover or Ctrl-C. A cycle that leaves the server on the old build, starts
+// a new Keeper instead of Replacing, or says nothing when the new build cannot
+// serve.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+	appendFileSync,
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -25,6 +29,7 @@ import {
 	getServicePaths,
 } from "../../../src/bin/cli-service.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { readDaemonBuild } from "../../../src/lib/daemon/daemon-utils.js";
 
 /** A checkout with the real script and build, where `pnpm build` is a no-op. */
 function makeRoot(): string {
@@ -68,6 +73,43 @@ export default {
 	return root;
 }
 
+/**
+ * makeRoot with a build of its own, so a cycle moves the server onto a new
+ * build: `pnpm build` stamps a fresh build ID as scripts/build.mjs does. One
+ * made while `broken-build` exists throws on load, and one made while
+ * `keeper-update` exists changes the Keeper's own file.
+ */
+function makeBuildingRoot(): string {
+	const root = makeRoot();
+	const dist = resolve(process.env["CONDUIT_TEST_DIST"] ?? "dist");
+	rmSync(join(root, "dist"));
+	mkdirSync(join(root, "dist"));
+	cpSync(join(dist, "src"), join(root, "dist/src"), { recursive: true });
+	symlinkSync(join(dist, "frontend"), join(root, "dist/frontend"));
+	writeFileSync(
+		join(root, "build.cjs"),
+		`const { randomUUID } = require("node:crypto");
+const { appendFileSync, existsSync, writeFileSync } = require("node:fs");
+const buildId = randomUUID();
+writeFileSync(
+	"dist/src/lib/build-id.js",
+	existsSync("broken-build")
+		? 'throw new Error("this build cannot load");\\n'
+		: \`export const BUILD_ID = "\${buildId}";\\n\`,
+);
+if (existsSync("keeper-update"))
+	appendFileSync("dist/src/lib/keeper/keeper.js", \`// \${buildId}\\n\`);
+writeFileSync("dist/build-ready.json", JSON.stringify({ buildId }));
+`,
+	);
+	writeFileSync(
+		join(root, "bin/pnpm"),
+		`#!/bin/sh\nexec "${process.execPath}" build.cjs\n`,
+		{ mode: 0o755 },
+	);
+	return root;
+}
+
 /** Distinct free ports, all held until every one is chosen. */
 async function reservePorts(count: number): Promise<number[]> {
 	const servers = Array.from({ length: count }, () =>
@@ -90,7 +132,12 @@ async function reservePorts(count: number): Promise<number[]> {
 	return ports;
 }
 
-function startDev(root: string, configDir: string, args: string[]) {
+function startDev(
+	root: string,
+	configDir: string,
+	args: string[],
+	env: NodeJS.ProcessEnv = {},
+) {
 	const child = spawn(process.execPath, ["scripts/dev.mjs", ...args], {
 		cwd: root,
 		env: {
@@ -101,6 +148,7 @@ function startDev(root: string, configDir: string, args: string[]) {
 			XDG_CONFIG_HOME: join(root, "home", ".config"),
 			CONDUIT_SERVICE_LABEL: undefined,
 			PATH: `${join(root, "bin")}:${process.env["PATH"] ?? ""}`,
+			...env,
 		},
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -299,11 +347,15 @@ const isGone = (pid: number) => {
 };
 
 /**
- * One dev:all on its own port and config. `freeze` SIGSTOPs a server, which
- * then acts on no signal but SIGKILL, as when its event loop is blocked.
+ * One dev:all on its own port and config, whose runs and logs are written to
+ * test-results/dev-startup/<name>.json. `freeze` SIGSTOPs a server, which then
+ * acts on no signal but SIGKILL, as when its event loop is blocked.
  */
-async function frozenFixture(name: string) {
-	const root = makeRoot();
+async function devFixture(
+	name: string,
+	root = makeRoot(),
+	env: NodeJS.ProcessEnv = {},
+) {
 	const configDir = join(root, "config");
 	const [port = 0] = await reservePorts(1);
 	writeFileSync(
@@ -328,7 +380,7 @@ async function frozenFixture(name: string) {
 		);
 		mkdirSync("test-results/dev-startup", { recursive: true });
 		writeFileSync(
-			`test-results/dev-startup/frozen-${name}.json`,
+			`test-results/dev-startup/${name}.json`,
 			JSON.stringify(
 				{
 					name,
@@ -345,9 +397,10 @@ async function frozenFixture(name: string) {
 	});
 	return {
 		root,
+		configDir,
 		port,
 		start: () => {
-			const run = startDev(root, configDir, []);
+			const run = startDev(root, configDir, [], env);
 			runs.push(run);
 			return run;
 		},
@@ -359,17 +412,105 @@ async function frozenFixture(name: string) {
 }
 
 it("a restart replaces a server that cannot act on signals", async () => {
-	const fixture = await frozenFixture("restart");
+	const fixture = await devFixture("frozen-restart");
 	const run = fixture.start();
 	await within(10_000, run.printed("[dev] ready"));
 	const old = readyPid(run.logs());
 	const restarted = run.printed("[dev] ready", run.logs().length);
 	fixture.freeze(old);
 	writeFileSync(join(fixture.root, "src/changed.ts"), "export {};\n");
-	// The stop grace, a force-kill and a boot.
+	// The answer wait, a force-kill and a boot.
 	await within(20_000, restarted);
 	expect(readyPid(run.logs())).not.toBe(old);
 	expect(isGone(old)).toBe(true);
+	const response = await fetch(`http://127.0.0.1:${fixture.port}/health`);
+	expect(response.ok).toBe(true);
+});
+
+/** Replace deadlines short enough for a failed Replace to be reported in a test. */
+const replaceDeadlines = {
+	CONDUIT_WARM_UP_MS: "5000",
+	CONDUIT_STEP_DOWN_MS: "3000",
+};
+const builtId = (root: string): string =>
+	JSON.parse(readFileSync(join(root, "dist/build-ready.json"), "utf8")).buildId;
+
+it("a change Replaces the server onto the new build under the same Keeper", async () => {
+	const fixture = await devFixture(
+		"replace",
+		makeBuildingRoot(),
+		replaceDeadlines,
+	);
+	const run = fixture.start();
+	await within(10_000, run.printed("[dev] ready"));
+	const keeper = readyPid(run.logs());
+	const first = builtId(fixture.root);
+	const replaced = run.printed("[dev] ready", run.logs().length);
+	writeFileSync(join(fixture.root, "src/changed.ts"), "export {};\n");
+	await within(15_000, replaced);
+	const next = builtId(fixture.root);
+	expect(next).not.toBe(first);
+	expect(readyPid(run.logs())).toBe(keeper);
+	expect(readDaemonBuild(join(fixture.configDir, "relay.sock"))).toEqual({
+		buildId: next,
+		pid: keeper,
+	});
+	expect(run.logs()).not.toContain("still on build");
+	const response = await fetch(`http://127.0.0.1:${fixture.port}/health`);
+	expect(response.ok).toBe(true);
+});
+
+it("a build that cannot serve is reported with the daemon log's tail, the old one still serving", async () => {
+	const fixture = await devFixture(
+		"still-on-build",
+		makeBuildingRoot(),
+		replaceDeadlines,
+	);
+	const run = fixture.start();
+	await within(10_000, run.printed("[dev] ready"));
+	const keeper = readyPid(run.logs());
+	const serving = builtId(fixture.root);
+	writeFileSync(join(fixture.root, "broken-build"), "");
+	appendFileSync(join(fixture.configDir, "daemon.log"), "daemon log marker\n");
+	const from = run.logs().length;
+	writeFileSync(join(fixture.root, "src/changed.ts"), "export {};\n");
+	// The Replace's deadlines, 5s + 3s + 5s, then the report.
+	await within(20_000, run.printed(`[dev] still on build ${serving}`, from));
+	const report = run.logs().slice(from);
+	expect(report).toContain("daemon log marker");
+	expect(report).not.toContain("[dev] ready");
+	expect(readDaemonBuild(join(fixture.configDir, "relay.sock"))).toEqual({
+		buildId: serving,
+		pid: keeper,
+	});
+	const response = await fetch(`http://127.0.0.1:${fixture.port}/health`);
+	expect(response.ok).toBe(true);
+});
+
+it("a Keeper updated on disk exits 75 and is started again on the new build", async () => {
+	const fixture = await devFixture(
+		"keeper-update",
+		makeBuildingRoot(),
+		replaceDeadlines,
+	);
+	const run = fixture.start();
+	await within(10_000, run.printed("[dev] ready"));
+	const old = readyPid(run.logs());
+	writeFileSync(join(fixture.root, "keeper-update"), "");
+	const from = run.logs().length;
+	const restarted = run.printed("[dev] ready", from);
+	writeFileSync(join(fixture.root, "src/changed.ts"), "export {};\n");
+	await within(20_000, restarted);
+	expect(run.logs().slice(from)).toContain(
+		"[dev] server exited 75; starting it again",
+	);
+	const keeper = readyPid(run.logs());
+	expect(keeper).not.toBe(old);
+	expect(isGone(old)).toBe(true);
+	expect(readDaemonBuild(join(fixture.configDir, "relay.sock"))).toEqual({
+		buildId: builtId(fixture.root),
+		pid: keeper,
+	});
 	const response = await fetch(`http://127.0.0.1:${fixture.port}/health`);
 	expect(response.ok).toBe(true);
 });
@@ -378,7 +519,7 @@ it.each([
 	"ready",
 	"booting",
 ] as const)("a second dev:all takes over from a run whose server froze while %s", async (when) => {
-	const fixture = await frozenFixture(`takeover-${when}`);
+	const fixture = await devFixture(`frozen-takeover-${when}`);
 	const a = fixture.start();
 	let old = Number.NaN;
 	if (when === "ready") {
@@ -422,7 +563,7 @@ it.each([
 	bound,
 	exitCode,
 }) => {
-	const fixture = await frozenFixture(`ctrl-c-${presses}`);
+	const fixture = await devFixture(`frozen-ctrl-c-${presses}`);
 	const run = fixture.start();
 	await within(10_000, run.printed("[dev] ready"));
 	const old = readyPid(run.logs());
@@ -442,7 +583,7 @@ it.each([
 // together used to take each other for the old run, wait out each other's
 // stop and kill each other, so neither was left.
 it("two dev:all started together leave exactly one running", async () => {
-	const fixture = await frozenFixture("together");
+	const fixture = await devFixture("frozen-together");
 	const runs = [fixture.start(), fixture.start()] as const;
 	const replaced = await within(
 		20_000,
@@ -531,7 +672,7 @@ function supervise(root: string, configDir: string) {
 // A wedged service cannot say it is supervised. Stopped like any old server, its
 // supervisor respawned it into a race with the server dev:all started in its place.
 it("dev:all restarts a wedged service through its supervisor, never racing it", async () => {
-	const fixture = await frozenFixture("service");
+	const fixture = await devFixture("service");
 	const service = supervise(fixture.root, join(fixture.root, "config"));
 	const old = await within(10_000, service.started);
 	fixture.freeze(old);

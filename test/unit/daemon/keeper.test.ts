@@ -47,7 +47,11 @@ const configDir = () => {
 	return dir;
 };
 
-const startKeeper = (dir: string, env: Record<string, string> = {}) => {
+const startKeeper = (
+	dir: string,
+	env: Record<string, string> = {},
+	ownFiles?: readonly string[],
+) => {
 	const marks: TimelineEvent[] = [];
 	const waiting: Array<() => void> = [];
 	const wake = () => {
@@ -81,6 +85,7 @@ const startKeeper = (dir: string, env: Record<string, string> = {}) => {
 			wake();
 		},
 		signals,
+		...(ownFiles && { ownFiles }),
 	});
 	/** A generation's mark of this event, relayed by the Keeper. */
 	const mark = (event: string, generation = 1): Promise<TimelineEvent> =>
@@ -145,7 +150,17 @@ const pollPort = (port: number) => {
 	};
 };
 
-/** The answer to a GET; /replace and /stop also ask the Keeper for it. */
+const expectNoRefusal = (polled: { answered: number; refused: number }) => {
+	expect(polled.refused).toBe(0);
+	expect(polled.answered).toBeGreaterThan(0);
+};
+
+const keptChildren = (dir: string) =>
+	timeline(dir)
+		.filter((e) => e.event === "stepDown")
+		.every((e) => e.keepChildren);
+
+/** The answer to a GET; /replace and /stop also ask the Keeper for it, and /crash goes unanswered. */
 const httpBody = (port: number, path = "/") =>
 	new Promise<string>((resolve, reject) => {
 		get({ host: "127.0.0.1", port, path, agent: false }, (response) => {
@@ -356,16 +371,6 @@ describe("Replace", () => {
 		const main = portOf(first.endpoints?.["main"]);
 		return { dir, keeper, first, main, poller: pollPort(main) };
 	};
-
-	const expectNoRefusal = (polled: { answered: number; refused: number }) => {
-		expect(polled.refused).toBe(0);
-		expect(polled.answered).toBeGreaterThan(0);
-	};
-
-	const keptChildren = (dir: string) =>
-		timeline(dir)
-			.filter((e) => e.event === "stepDown")
-			.every((e) => e.keepChildren);
 
 	it("keeps the serving generation serving through Warm-up, then hands every endpoint over", async () => {
 		const { dir, keeper, first, main, poller } = await replacing({
@@ -605,6 +610,130 @@ describe("Replace", () => {
 		expect(events.find((e) => e.event === "stepDown")).toMatchObject({
 			keepChildren: false,
 		});
+		expectOneStoreHolder(events);
+	});
+});
+
+// A generation lost after the main port bound is restarted on the build on
+// disk, after a backoff that doubles until a generation serves. Connections
+// wait for it, up to the hold cap.
+describe("Crash recovery", () => {
+	const crashed = async (env: Record<string, string>) => {
+		const dir = configDir();
+		const keeper = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0", ...env });
+		const first = await keeper.mark("listening");
+		const main = portOf(first.endpoints?.["main"]);
+		const poller = pollPort(main);
+		await httpBody(main, "/crash").catch(() => undefined);
+		return { dir, keeper, main, poller };
+	};
+
+	/** How long after the generation before it exited each one started warming. */
+	const waited = (events: readonly TimelineEvent[], generation: number) => {
+		const at = (event: string, g: number) =>
+			events.find((e) => e.event === event && e.generation === g)?.at ?? NaN;
+		return at("warming", generation) - at("exit", generation - 1);
+	};
+
+	it("restarts a crashed generation after a doubling backoff, holding connections, and starts over once one serves", async () => {
+		const { dir, keeper, main, poller } = await crashed({
+			// The second and third crash in Warm-up, so each doubles the delay.
+			CONDUIT_FAKE_DAEMON_WARM_MS: "0,crash,crash,0",
+			CONDUIT_BACKOFF_MS: "100",
+		});
+		const fourth = await keeper.mark("listening", 4);
+		expect(fourth.endpoints).toEqual({ main: { port: main } });
+		expect(await httpBody(main)).toBe(`${fourth.pid} ${main}`);
+		await httpBody(main, "/crash").catch(() => undefined);
+		const fifth = await keeper.mark("listening", 5);
+		expect(await httpBody(main)).toBe(`${fifth.pid} ${main}`);
+		expectNoRefusal(poller.stop());
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		expect(keeper.stderr().match(/starting one in \d+ms/g)).toEqual([
+			"starting one in 100ms",
+			"starting one in 200ms",
+			"starting one in 400ms",
+			"starting one in 100ms",
+		]);
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"exit:1",
+			"warming:2",
+			"exit:2",
+			"warming:3",
+			"exit:3",
+			"warming:4",
+			"holds:4",
+			"listening:4",
+			"exit:4",
+			"warming:5",
+			"holds:5",
+			"listening:5",
+			"stepDown:5",
+			"exit:5",
+		]);
+		for (const [index, delay] of [100, 200, 400, 100].entries())
+			expect(waited(events, index + 2)).toBeGreaterThanOrEqual(delay);
+		expectOneStoreHolder(events);
+	});
+
+	it("closes connections held past the hold cap, and a stop in the backoff exits at once", async () => {
+		const { dir, keeper, main, poller } = await crashed({
+			CONDUIT_BACKOFF_MS: "20000",
+			CONDUIT_HOLD_MS: "200",
+		});
+		await keeper.logged("starting one in 20000ms");
+		const heldFrom = Date.now();
+		await expect(httpBody(main)).rejects.toThrow(/socket hang up|ECONNRESET/);
+		expect((await cliAnswer(join(dir, "relay.sock"))).text).toBe("");
+		expect(Date.now() - heldFrom).toBeGreaterThanOrEqual(400);
+		expect(poller.stop().refused).toBe(0);
+		keeper.signals.emit("SIGTERM");
+
+		expect(await keeper.exited).toBe(75);
+		expect(steps(timeline(dir))).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"exit:1",
+		]);
+	});
+
+	it("steps down keeping the children and exits 75 when a Replace finds the Keeper changed on disk", async () => {
+		const dir = configDir();
+		const own = join(dir, "keeper.js");
+		writeFileSync(own, "first build");
+		const keeper = startKeeper(dir, { CONDUIT_FAKE_DAEMON_PORT: "0" }, [own]);
+		const first = await keeper.mark("listening");
+		const main = portOf(first.endpoints?.["main"]);
+		// A rebuild that leaves the Keeper as it was replaces the generation.
+		writeFileSync(own, "first build");
+		await httpBody(main, "/replace");
+		const second = await keeper.mark("listening", 2);
+		writeFileSync(own, "second build");
+		expect(await httpBody(main, "/replace")).toBe(`${second.pid} ${main}`);
+
+		expect(await keeper.exited).toBe(75);
+		expect(keeper.stderr()).toContain("The Keeper was updated on disk");
+		const events = timeline(dir);
+		expect(steps(events)).toEqual([
+			"warming:1",
+			"holds:1",
+			"listening:1",
+			"warming:2",
+			"stepDown:1",
+			"exit:1",
+			"holds:2",
+			"listening:2",
+			"stepDown:2",
+			"exit:2",
+		]);
+		expect(keptChildren(dir)).toBe(true);
 		expectOneStoreHolder(events);
 	});
 });

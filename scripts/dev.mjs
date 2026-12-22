@@ -1,10 +1,21 @@
-// dev:all: rebuild on change, then restart the server onto the new build.
-// Cycles run one at a time, and a newer change cuts the running one's waits
-// short. Every stop is bounded (stopProcess), and a server is up only once it
-// answers, so a server that cannot act on signals (a blocked event loop) costs
-// a cycle the stop grace, never a hang.
+// dev:all: rebuild on change, then move the server onto the new build: an
+// answering one, dev:all's own or the service, Replaces its Daemon Generation
+// (RestartWithConfig), and one is started when none runs. Cycles run one at a
+// time, and a newer change cuts the running one's waits short. Every stop is
+// bounded (stopProcess), and a server is up only once it answers, so a server
+// that cannot act on signals (a blocked event loop) costs a cycle the answer
+// wait, never a hang.
 import { spawn, spawnSync } from "node:child_process";
-import { openSync, readFileSync, statSync, watch, writeSync } from "node:fs";
+import {
+	closeSync,
+	fstatSync,
+	openSync,
+	readFileSync,
+	readSync,
+	statSync,
+	watch,
+	writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,8 +30,15 @@ const serveArgs = args.includes("--log-level")
 
 /** How long a stopped process gets to exit before SIGKILL. */
 const GRACE_MS = 10_000;
-/** How long a server dev:all did not start gets to answer before it counts as wedged. */
+/** How long a server gets to answer before it counts as wedged. */
 const ANSWER_MS = 10_000;
+/** How long a Replace may take: its Keeper's Warm-up and Step-down deadlines, and a few seconds to serve. */
+const REPLACE_MS =
+	(Number(process.env.CONDUIT_WARM_UP_MS) || 30_000) +
+	(Number(process.env.CONDUIT_STEP_DOWN_MS) || 15_000) +
+	5_000;
+/** SUPERVISED_RESTART_EXIT_CODE: a Keeper asking to be started again, as on a self-update. */
+const RESTART_EXIT_CODE = 75;
 
 const shutdown = new AbortController();
 const stopped = new Promise((resolve) =>
@@ -147,11 +165,11 @@ function build() {
 	});
 }
 
-async function stopChild() {
+async function stopChild(signal = "SIGINT") {
 	const server = child;
 	// Cleared first, so its exit reads as requested and is not restarted.
 	child = undefined;
-	if (server) await stopProcess(-server.pid, "SIGINT");
+	if (server) await stopProcess(-server.pid, signal);
 }
 
 /** The server on this config dir: its PID, and its status if it answers within `timeoutMs`. */
@@ -170,16 +188,16 @@ async function probe(timeoutMs) {
 
 /**
  * Waits until the server answering on this config dir satisfies `isUp`. A boot
- * on a big store can take minutes, so this has no deadline: it notes progress,
- * and a newer request or the shutdown ends it (undefined).
+ * on a big store can take minutes, so this has no deadline of its own: it notes
+ * progress, and a newer request, the shutdown or `ended` ends it (undefined).
  */
-async function waitUntilUp(label, isUp, signal, exited = () => false) {
+async function waitUntilUp(label, isUp, signal, ended = () => false) {
 	const started = Date.now();
 	let noted = started;
 	const aborted = new Promise((resolve) =>
 		signal.addEventListener("abort", resolve, { once: true }),
 	);
-	while (!signal.aborted && !exited()) {
+	while (!signal.aborted && !ended()) {
 		const up = await Promise.race([probe(2_000), aborted]);
 		if (up?.status && isUp(up)) return up;
 		if (Date.now() - noted >= 15_000) {
@@ -301,80 +319,74 @@ async function connect() {
 	};
 }
 
-/**
- * Asks an answering service to replace its server, or SIGKILLs one that is not
- * answering or refused the ask for its supervisor to respawn. A Replace keeps
- * the Keeper's PID, so the service is up once its build record names the build
- * just made.
- */
-async function restartService(pid, answered, signal) {
-	if (mode !== "service") log("dev:all is driving the conduit service");
-	mode = "service";
-	if (answered) {
-		const asked = await rpc
-			.sendRpcRequest(
-				rpc.socket,
-				{ _tag: "RestartWithConfig" },
-				{ requestTimeoutMs: ANSWER_MS },
-			)
-			.then(
-				() => true,
-				(error) => {
-					log(`${error.message}; stopping PID ${pid}`);
-					return false;
-				},
-			);
-		if (!asked) await stopProcess(pid);
-	} else {
-		log(
-			`conduit service PID ${pid} is not answering; killing it for its supervisor to respawn`,
-		);
-		await stopProcess(pid, "SIGKILL");
+/** The last few KB of a file, from its first whole line; empty when it cannot be read. */
+function tail(path, bytes = 4_000) {
+	try {
+		const fd = openSync(path, "r");
+		try {
+			const { size } = fstatSync(fd);
+			const buffer = Buffer.alloc(Math.min(bytes, size));
+			readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+			const text = buffer.toString("utf8");
+			return buffer.length < size ? text.slice(text.indexOf("\n") + 1) : text;
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return "";
 	}
-	return waitUntilUp(
-		"conduit service",
-		(up) => up.pid !== pid || up.buildId === lastBuildId,
-		signal,
-	);
+}
+
+/** Notes once that dev:all drives the service, and labels what it drives. */
+function drive(kind) {
+	if (kind === "service" && mode !== "service")
+		log("dev:all is driving the conduit service");
+	mode = kind;
 }
 
 /**
- * Replaces the server with one on the current build and returns it once it
- * answers. Undefined when the wait was cut short or dev:all refused to run.
+ * Asks the answering server, dev:all's own or the service, to Replace its
+ * Daemon Generation with one on the build just made. Its Keeper's PID stays,
+ * so it is up once its build record names that build. One still on another
+ * build once the Replace's deadlines have passed is reported with the daemon
+ * log's tail and left for the next change: the same build would fail again.
  */
-async function restart(signal) {
-	log("restarting");
-	await stopChild();
-	if (shutdown.signal.aborted) return;
-	const old = await probe(ANSWER_MS);
-	if (shutdown.signal.aborted) return;
-	// A config dir holds one server, so it cannot serve another port too.
-	if (old?.status && old.status.port !== rpc.port) {
-		fail(
-			new Error(
-				`conduit for ${rpc.configDir} already serves port ${old.status.port}; set CONDUIT_CONFIG_DIR to run another on port ${rpc.port}`,
-			),
+async function replace(pid, kind, signal) {
+	drive(kind);
+	const asked = await rpc
+		.sendRpcRequest(
+			rpc.socket,
+			{ _tag: "RestartWithConfig" },
+			{ requestTimeoutMs: ANSWER_MS },
+		)
+		.then(
+			() => true,
+			(error) => {
+				log(`PID ${pid} did not take the restart: ${error.message}`);
+				return false;
+			},
 		);
-		return;
-	}
-	const servicePid = old?.status
-		? old.status.supervised
-			? old.pid
-			: undefined
-		: await rpc.supervisedServicePid(rpc.configDir);
-	if (shutdown.signal.aborted) return;
-	if (servicePid !== undefined)
-		return restartService(servicePid, Boolean(old?.status), signal);
-	// Unsupervised, or not answering at all: an old server in ours' way.
-	if (old && isConduitServer(commandOf(old.pid))) {
-		log(
-			`stopping old conduit PID ${old.pid}${old.status ? "" : " (not answering)"}`,
+	if (!asked) return { asked };
+	const deadline = Date.now() + REPLACE_MS;
+	const up = await waitUntilUp(
+		kind === "child" ? "server" : "conduit service",
+		(up) => up.buildId === lastBuildId,
+		signal,
+		// dev:all's own that exits ends the wait; a 75 has asked for a restart.
+		() => Date.now() >= deadline || (kind === "child" && child?.pid !== pid),
+	);
+	if (!up && !signal.aborted && Date.now() >= deadline) {
+		const served = rpc.readDaemonBuild(rpc.socket)?.buildId ?? "none";
+		console.error(
+			`[dev] still on build ${served}, not ${lastBuildId}, after ${REPLACE_MS / 1000}s; waiting for the next change. The daemon log ends:\n${tail(join(rpc.configDir, "daemon.log"))}`,
 		);
-		await stopProcess(old.pid, "SIGTERM");
 	}
-	await freePort(rpc.port);
-	if (shutdown.signal.aborted) return;
-	mode = "child";
+	return { asked, up };
+}
+
+/** Starts a server dev:all owns, and returns it once it answers. */
+function startChild(signal) {
+	drive("child");
 	// A server dev:all spawns is not the service, even when dev:all runs in one.
 	const server = launch(
 		process.execPath,
@@ -386,9 +398,12 @@ async function restart(signal) {
 	server.once("exit", (code, exitSignal) => {
 		if (child !== server) return;
 		child = undefined;
-		log(`server exited (${exitSignal ?? code}); restarting in 2s`);
-		// Paced so a server that crashes on boot does not spin.
-		setTimeout(() => request("restart"), 2_000);
+		if (code !== RESTART_EXIT_CODE)
+			return log(
+				`server exited (${exitSignal ?? code}); waiting for the next change`,
+			);
+		log(`server exited ${code}; starting it again`);
+		request("restart");
 	});
 	return waitUntilUp(
 		"server",
@@ -396,6 +411,65 @@ async function restart(signal) {
 		signal,
 		() => child !== server,
 	);
+}
+
+/**
+ * Moves the server onto the current build and returns it once it answers:
+ * dev:all's own or the service Replaces its Daemon Generation, and one is
+ * started when none runs. One not answering, or refusing the Replace, is
+ * killed: the service for its supervisor to respawn, dev:all's own to be
+ * started again. Undefined when the wait was cut short, the Replace left the
+ * old build serving, or dev:all refused to run.
+ */
+async function restart(signal) {
+	log("restarting");
+	const old = await probe(ANSWER_MS);
+	if (shutdown.signal.aborted) return;
+	// A config dir holds one server, so it cannot serve another port too.
+	if (old?.status && old.status.port !== rpc.port) {
+		fail(
+			new Error(
+				`conduit for ${rpc.configDir} already serves port ${old.status.port}; set CONDUIT_CONFIG_DIR to run another on port ${rpc.port}`,
+			),
+		);
+		return;
+	}
+	const ours = child !== undefined && old?.pid === child.pid;
+	if (old?.status && (ours || old.status.supervised)) {
+		const replaced = await replace(old.pid, ours ? "child" : "service", signal);
+		if (replaced.asked) return replaced.up;
+	}
+	// dev:all's own starts over: one not answering is wedged and gets no grace.
+	await stopChild(ours && !old.status ? "SIGKILL" : "SIGINT");
+	if (shutdown.signal.aborted) return;
+	const servicePid = old?.status
+		? old.status.supervised
+			? old.pid
+			: undefined
+		: await rpc.supervisedServicePid(rpc.configDir);
+	if (shutdown.signal.aborted) return;
+	if (servicePid !== undefined) {
+		drive("service");
+		log(
+			`killing conduit service PID ${servicePid} for its supervisor to respawn`,
+		);
+		await stopProcess(servicePid, "SIGKILL");
+		return waitUntilUp(
+			"conduit service",
+			(up) => up.pid !== servicePid || up.buildId === lastBuildId,
+			signal,
+		);
+	}
+	// Unsupervised, or not answering at all: an old server in ours' way.
+	if (old && !ours && isConduitServer(commandOf(old.pid))) {
+		log(
+			`stopping old conduit PID ${old.pid}${old.status ? "" : " (not answering)"}`,
+		);
+		await stopProcess(old.pid, "SIGTERM");
+	}
+	await freePort(rpc.port);
+	if (shutdown.signal.aborted) return;
+	return startChild(signal);
 }
 
 /** Instant UI reload on top of whichever server dev:all drives. */

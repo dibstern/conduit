@@ -2,14 +2,15 @@
 // CLI socket at start, the main and onboarding ports when a Daemon Generation
 // serves, and passes every connection unread to the generation it routes to.
 // Each generation, the first boot's included, comes through a Replace, which
-// overlaps the serving generation with the next. It never reads a byte and
-// never opens the store, so it stays free of Effect.
+// overlaps the serving generation with the next; one lost unasked is restarted.
+// It never reads a byte and never opens the store, so it stays free of Effect.
 
 import { type ChildProcess, fork } from "node:child_process";
 import {
 	chmodSync,
 	lstatSync,
 	mkdirSync,
+	readFileSync,
 	renameSync,
 	rmSync,
 	unlinkSync,
@@ -24,6 +25,7 @@ import {
 	type Socket,
 } from "node:net";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	bindTarget,
 	type DaemonMessage,
@@ -48,10 +50,16 @@ export interface KeeperOptions {
 		readonly args: readonly string[];
 		/**
 		 * The Keeper's own environment by default. CONDUIT_WARM_UP_MS and
-		 * CONDUIT_STEP_DOWN_MS set the Replace's deadlines.
+		 * CONDUIT_STEP_DOWN_MS set the Replace's deadlines, CONDUIT_BACKOFF_MS
+		 * the first restart's delay, and CONDUIT_HOLD_MS the hold cap.
 		 */
 		readonly env?: NodeJS.ProcessEnv;
 	};
+	/**
+	 * The files the Keeper runs: a Replace that finds one changed exits 75, so
+	 * the supervisor starts the new Keeper. This module and protocol.js by default.
+	 */
+	readonly ownFiles?: readonly string[];
 	readonly stderr: { write(text: string): void };
 	/** Takes what the daemon sends off the link: the Keeper's own parent by default. */
 	readonly relay?: (message: unknown) => void;
@@ -74,8 +82,18 @@ interface Keeper {
 	readonly stderr: KeeperOptions["stderr"];
 	readonly daemon: KeeperOptions["daemon"];
 	readonly relay: (message: unknown) => void;
-	/** How long a candidate has to warm up, and the generation it replaces to step down. */
-	readonly deadlines: { readonly warmUp: number; readonly stepDown: number };
+	/**
+	 * How long a candidate has to warm up, the generation it replaces to step
+	 * down, the first restart to wait, and a connection to stay held.
+	 */
+	readonly deadlines: {
+		readonly warmUp: number;
+		readonly stepDown: number;
+		readonly backoff: number;
+		readonly hold: number;
+	};
+	/** True once the Keeper's own files changed on disk: a newer Keeper is built. */
+	readonly updated: () => boolean;
 	readonly ports: Map<
 		PortEndpoint,
 		{ readonly server: Server; readonly host: string }
@@ -90,6 +108,8 @@ interface Keeper {
 	candidate: Generation | undefined;
 	/** A replace asked for during a Replace, run once it ends. */
 	replaceQueued: boolean;
+	/** Restarts since a generation last served; each doubles the delay, up to 30s. */
+	backoff: number;
 	/** The Keeper's one stop decision; it decides the exit code. */
 	stepDown?: { readonly keepChildren: boolean };
 }
@@ -146,9 +166,12 @@ const listen = (
 
 const portOf = (server: Server) => (server.address() as AddressInfo).port;
 
-/** Nobody while a warmed candidate waits to take over: new connections wait for it. */
+/**
+ * Nobody while a warmed candidate waits to take over, or once the serving
+ * generation's channel closed: new connections wait for the next one.
+ */
 const routeTo = ({ serving, candidate }: Keeper) =>
-	candidate?.warmed ? undefined : serving;
+	candidate?.warmed || !serving?.child.connected ? undefined : serving;
 
 /** Hands a connection over unread. A daemon that is gone never took it. */
 const pass = (
@@ -161,6 +184,18 @@ const pass = (
 	else daemon.send(message, socket, (error) => error && socket.destroy());
 };
 
+/** Holds a connection until a generation takes it, and closes it once held past the hold cap. */
+const hold = (keeper: Keeper, endpoint: KeeperEndpoint, socket: Socket) => {
+	const entry = { endpoint, socket };
+	keeper.held.push(entry);
+	setTimeout(() => {
+		const index = keeper.held.indexOf(entry);
+		if (index === -1) return;
+		keeper.held.splice(index, 1);
+		socket.destroy();
+	}, keeper.deadlines.hold).unref();
+};
+
 /** Accepts on an endpoint, holding each connection until a generation takes it. */
 const bind = async (
 	keeper: Keeper,
@@ -171,7 +206,7 @@ const bind = async (
 		socket.on("error", () => socket.destroy());
 		const daemon = routeTo(keeper);
 		if (daemon) pass(daemon.child, endpoint, socket);
-		else keeper.held.push({ endpoint, socket });
+		else hold(keeper, endpoint, socket);
 	});
 	server.on("error", (error) =>
 		keeper.stderr.write(`Keeper ${endpoint} listener: ${error.message}\n`),
@@ -294,33 +329,63 @@ const replaceServing = async (
 };
 
 /**
- * ADR-0012: 0 is a full stop and stays stopped, 75 a signal and is restarted,
- * and 1 a daemon that exited unasked, as a failed start.
+ * ADR-0012: 0 is a full stop and stays stopped, 75 a signal or a self-update
+ * and is restarted, and 1 a first start that failed before the main port bound.
  */
 const exitCode = ({ stepDown }: Keeper): number =>
 	!stepDown ? 1 : stepDown.keepChildren ? SUPERVISED_RESTART_EXIT_CODE : 0;
 
 /**
- * The Keeper's one stop decision; the first request wins. The serving generation
- * steps down, and so does a candidate taking over; any other candidate holds
- * nothing and is killed.
+ * The serving generation steps down, and so does a candidate taking over; any
+ * other candidate holds nothing and is killed.
  */
-const decide = (keeper: Keeper, keepChildren: boolean) => {
-	if (keeper.stepDown) return;
-	keeper.stepDown = { keepChildren };
-	const { serving, candidate } = keeper;
-	const message: KeeperMessage = { keeper: "stepDown", keepChildren };
+const stopGenerations = (
+	{ serving, candidate }: Keeper,
+	message: KeeperMessage,
+) => {
 	// A warmed candidate's Replace has already stepped the serving generation down.
 	if (serving && !candidate?.warmed) send(serving.child, message);
 	if (candidate?.warmed && !serving) send(candidate.child, message);
 	else candidate?.child.kill("SIGKILL");
 };
 
-/** Ends a Replace: routes to the generation serving, runs a queued one, or exits with none left. */
+/**
+ * The Keeper's one stop decision; the first request wins. With no generation,
+ * as during a backoff, the Keeper exits at once.
+ */
+const decide = (keeper: Keeper, keepChildren: boolean) => {
+	if (keeper.stepDown) return;
+	keeper.stepDown = { keepChildren };
+	if (!keeper.serving && !keeper.candidate)
+		return keeper.finish(exitCode(keeper));
+	stopGenerations(keeper, { keeper: "stepDown", keepChildren });
+};
+
+/**
+ * Nothing serves and no Replace is in flight. A Keeper that decided to stop, or
+ * whose first generation never bound the main port, exits. Any other restarts
+ * the generation on the build on disk after a backoff, holding new connections.
+ */
+const recover = (keeper: Keeper) => {
+	if (keeper.stepDown || !keeper.ports.has("main"))
+		return keeper.finish(exitCode(keeper));
+	const delay = Math.min(
+		keeper.deadlines.backoff * 2 ** keeper.backoff++,
+		30_000,
+	);
+	keeper.stderr.write(
+		`No Daemon Generation serves; starting one in ${delay}ms.\n`,
+	);
+	setTimeout(() => {
+		if (!keeper.stepDown) void replace(keeper);
+	}, delay).unref();
+};
+
+/** Ends a Replace: routes to the generation serving, runs a queued one, or recovers with none left. */
 const endReplace = (keeper: Keeper) => {
 	keeper.candidate = undefined;
 	const { serving } = keeper;
-	if (!serving) return keeper.finish(exitCode(keeper));
+	if (!serving) return recover(keeper);
 	for (const { endpoint, socket } of keeper.held.splice(0))
 		pass(serving.child, endpoint, socket);
 	if (keeper.replaceQueued && !keeper.stepDown) void replace(keeper);
@@ -360,16 +425,24 @@ const takeOver = async (
 	// An endpoint with no port fails the daemon's start, and it exits.
 	if (Object.values(bindings).some((binding) => !("port" in binding)))
 		await candidate.exited;
-	else keeper.serving = candidate;
+	else {
+		keeper.serving = candidate;
+		keeper.backoff = 0;
+	}
 };
 
 /**
  * Spawns the next Daemon Generation and hands the endpoints to it once it has
  * warmed up and the serving one has exited. A candidate that fails before
- * Takeover leaves the serving generation serving.
+ * Takeover leaves the serving generation serving. A newer Keeper on disk steps
+ * down instead, keeping the children, and exits 75 for its supervisor to start.
  */
 const replace = async (keeper: Keeper): Promise<void> => {
 	keeper.replaceQueued = false;
+	if (keeper.updated()) {
+		keeper.stderr.write("The Keeper was updated on disk, so it restarts.\n");
+		return decide(keeper, true);
+	}
 	const candidate = spawn(keeper);
 	keeper.candidate = candidate;
 	const warmed = await warmUp(keeper, candidate);
@@ -393,11 +466,11 @@ const hearAsk = (keeper: Keeper, from: Generation, ask: "replace" | "stop") => {
 	}
 };
 
-/** The serving generation's exit, with no Replace in flight, ends the Keeper. */
+/** The serving generation's exit, with no Replace in flight, leaves the Keeper to recover. */
 const settle = (keeper: Keeper, generation: Generation) => {
 	if (keeper.serving !== generation) return;
 	keeper.serving = undefined;
-	if (!keeper.candidate) keeper.finish(exitCode(keeper));
+	if (!keeper.candidate) recover(keeper);
 };
 
 /** Forks a Daemon Generation. Its asks reach the Keeper; anything else off the link goes up the relay. */
@@ -454,6 +527,14 @@ const hearSignals = (
 	};
 };
 
+/** The Keeper's deadlines, each from its `CONDUIT_*_MS` variable when set. */
+const deadlinesFrom = (env: NodeJS.ProcessEnv): Keeper["deadlines"] => ({
+	warmUp: Number(env["CONDUIT_WARM_UP_MS"]) || 30_000,
+	stepDown: Number(env["CONDUIT_STEP_DOWN_MS"]) || 15_000,
+	backoff: Number(env["CONDUIT_BACKOFF_MS"]) || 1_000,
+	hold: Number(env["CONDUIT_HOLD_MS"]) || 30_000,
+});
+
 /** Closing removes the CLI socket file; the callback would wait on connections. */
 const release = (keeper: Keeper) => {
 	keeper.cli?.close();
@@ -464,8 +545,8 @@ const release = (keeper: Keeper) => {
 
 /**
  * Serves Daemon Generations, one Replace at a time, and resolves the Keeper's
- * exit code: its stop decision's once the last generation exits (1 when one
- * exits unasked, as when a port can't be bound), or 1 when a server is already
+ * exit code: its stop decision's once the last generation exits (1 when the
+ * first exits before the main port binds), or 1 when a server is already
  * running or the CLI socket can't be bound.
  */
 export async function runKeeper({
@@ -474,12 +555,24 @@ export async function runKeeper({
 	daemon,
 	relay = (message) => process.send?.(message),
 	signals = process,
+	ownFiles = [
+		fileURLToPath(import.meta.url),
+		fileURLToPath(new URL("./protocol.js", import.meta.url)),
+	],
 }: KeeperOptions): Promise<number> {
 	if (!(await claimSocket(socketPath))) {
 		stderr.write(`A Conduit server is already listening at ${socketPath}.\n`);
 		return 1;
 	}
-	const env = daemon.env ?? process.env;
+	const read = () =>
+		ownFiles.map((file) => {
+			try {
+				return readFileSync(file, "utf8");
+			} catch {
+				return "";
+			}
+		});
+	const started = read();
 	let finish: (code: number) => void = () => {};
 	const finished = new Promise<number>((resolve) => {
 		finish = resolve;
@@ -489,16 +582,15 @@ export async function runKeeper({
 		stderr,
 		daemon,
 		relay,
-		deadlines: {
-			warmUp: Number(env["CONDUIT_WARM_UP_MS"]) || 30_000,
-			stepDown: Number(env["CONDUIT_STEP_DOWN_MS"]) || 15_000,
-		},
+		deadlines: deadlinesFrom(daemon.env ?? process.env),
+		updated: () => read().some((text, index) => text !== started[index]),
 		ports: new Map(),
 		held: [],
 		finish,
 		serving: undefined,
 		candidate: undefined,
 		replaceQueued: false,
+		backoff: 0,
 	};
 	if (!(await bindCli(keeper))) return 1;
 	const unhearSignals = hearSignals(keeper, signals);

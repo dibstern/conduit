@@ -287,28 +287,34 @@ Explicit full stop and project
 removal terminate registered runners after the project closes. The server refuses
 an occupied configured port before acquiring runtime resources.
 
-`pnpm dev:all` rebuilds on save and restarts the running Conduit while sessions
-keep running. When the server answering on its config dir is supervised, it
-asks that service to restart; otherwise it stops that server and owns a
-foreground child. Ctrl-C stops that child and leaves a service running. Failed
-builds leave the current server running. It also runs Vite, proxied to that
-server, for instant UI hot reload. For a child server, pass options with
-`pnpm dev:all -- --port 2700`.
+`pnpm dev:all` rebuilds on save and moves the running Conduit onto the new build
+while sessions keep running. The server answering on its config dir, dev:all's
+own foreground child or a supervised service, is asked to Replace its Daemon
+Generation (`RestartWithConfig`), so its Keeper and endpoints stay. With no
+server it starts a foreground child. Ctrl-C stops that child and leaves a
+service running. Failed builds leave the current server running. It also runs
+Vite, proxied to that server, for instant UI hot reload. For a child server,
+pass options with `pnpm dev:all -- --port 2700`.
 
 `scripts/dev.mjs` runs one cycle (build, restart, wait) at a time, and a newer
-change cuts short the running cycle's waits. A server is up once it answers
-`GetStatus` from the expected PID, so a slow boot only prints progress. Every
-stop is bounded: a signal, 10s grace, then `SIGKILL`, so a server whose event
-loop is blocked costs a cycle 10s, never a hang. A server dev:all did not start
-that does not answer within 10s is stopped and replaced, unless launchd/systemd
-identifies it as the service on this config dir; that service gets `SIGKILL` for
-its supervisor to respawn, never a replacement child. Concurrent dev:all runs
-on one port keep the latest arrival. A service still running 10s after
-`RestartWithConfig` gets `SIGKILL`, never `SIGTERM`: its supervisor
-respawns a killed process but leaves a clean exit stopped. A second Ctrl-C kills
-every process group dev:all started and exits 130.
-`test/integration/daemon/dev-startup.test.ts` freezes servers with `SIGSTOP` to
-cover these paths.
+change cuts short the running cycle's waits. A Replace is done once the build
+record names the new build. A server still on another build after the Keeper's
+Warm-up and Step-down deadlines (`CONDUIT_WARM_UP_MS`, `CONDUIT_STEP_DOWN_MS`)
+and 5s more prints `still on build X` with the tail of `daemon.log`, and
+dev:all waits for the next change. The Keeper restarts a crashed Daemon
+Generation itself, so dev:all starts its child again only when that Keeper
+exits 75 (a Keeper update). A started server is up once it answers `GetStatus`
+from the expected PID, so a slow boot only prints progress. Every stop is
+bounded: a signal, 10s grace, then `SIGKILL`. A server that does not answer
+within 10s, or refuses the Replace, is wedged: dev:all's own child is stopped
+and started again, and launchd/systemd's service on this config dir gets
+`SIGKILL` for its supervisor to respawn, never `SIGTERM` (a supervisor leaves a
+clean exit stopped) and never a replacement child. An unsupervised server
+dev:all did not start is stopped and replaced by a child. Concurrent dev:all
+runs on one port keep the latest arrival. A second Ctrl-C kills every process
+group dev:all started and exits 130.
+`test/integration/daemon/dev-startup.test.ts` covers these paths with real
+builds and servers frozen with `SIGSTOP`.
 
 `SIGINT` and `SIGTERM` mark DaemonSettings as shutting down and dispose the server while preserving
 independent runners, terminals and managed OpenCode for re-adoption. The process

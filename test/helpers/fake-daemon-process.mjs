@@ -55,9 +55,11 @@ const endpoints = Object.fromEntries(
 			{ port: Number(port), host: "127.0.0.1" },
 		]),
 );
-// GET /replace or /stop asks it of the Keeper, as the real daemon's RPCs do.
+// GET /replace or /stop asks it of the Keeper, as the real daemon's RPCs do;
+// GET /crash exits unasked, unanswered.
 const http = createServer((request, response) => {
 	const ask = request.url?.slice(1);
+	if (ask === "crash") process.exit(1);
 	if (ask === "replace" || ask === "stop") process.send({ keeper: "ask", ask });
 	response.end(`${process.pid} ${request.socket.localPort}`);
 });
