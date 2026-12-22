@@ -36,6 +36,8 @@ rows=(
 	"KeeperReplace|OneCandidate|PASS||guard: back-to-back Replaces coalesce"
 	"KeeperReplace|StopIsFull|PASS||guard: a stop during a Replace still stops every child"
 	"KeeperReplace|NeverEmpty|PASS||guard: a running Keeper always has a generation"
+	"KeeperReplace|CrashRestarts|PASS||guard: a generation lost after the port was bound is restarted"
+	"KeeperReplace|OnlyStopKills|PASS||guard: a crash, its restart and a self-update keep the runners"
 	"KeeperReplace|OneStoreHolder|PASS|LeaseGuards=FALSE|waiting for the old generation's exit alone excludes"
 	"KeeperReplace|OneStoreHolder|PASS|WaitForExit=FALSE|the server lease alone excludes"
 	"KeeperReplace|OneStoreHolder|FAIL|WaitForExit=FALSE LeaseGuards=FALSE|teeth: takeOver before the old exits, without the lease"
@@ -44,6 +46,8 @@ rows=(
 	"KeeperReplace|OneCandidate|FAIL|Coalesce=FALSE|teeth: a replace during a Replace spawns another candidate"
 	"KeeperReplace|StopIsFull|FAIL|RoutedStops=FALSE|teeth: ask{stop} from the generation stepping down for a Replace"
 	"KeeperReplace|NeverEmpty|FAIL|SettlesOnExit=FALSE|teeth: the Keeper outlives its last generation"
+	"KeeperReplace|CrashRestarts|FAIL|RestartsLost=FALSE|teeth: the Keeper exits 1 when its serving generation crashes"
+	"KeeperReplace|OnlyStopKills|FAIL|UpdateKeeps=FALSE|teeth: a self-update steps down stopping the children"
 )
 
 work="$(mktemp -d)"
