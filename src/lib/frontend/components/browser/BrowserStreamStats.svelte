@@ -3,7 +3,8 @@
 
 	// The last second's stream stats: frames drawn, how far behind Chromium's paint
 	// they reached the screen, and where that time went, in ms; then what the link
-	// is measured to carry, and the codecs this viewer told the daemon it decodes.
+	// is measured to carry, the codecs this viewer told the daemon it decodes,
+	// how the last frame was sent, and why video is off when it is.
 	let { stats }: { stats: BrowserStreamStats } = $props();
 
 	const at = (values: readonly number[], share: number) => {
@@ -22,4 +23,4 @@
 page {median((d) => d.page)} wait {median((d) => d.wait)} link {median((d) => d.link)} phone {median((d) => d.phone)}
 paints {at(intervals, 0.5)}/{at(intervals, 0.9)} · {kilobytes} KB
 {stats.onTheWay} on the way{stats.roundTripMs === undefined ? "" : ` · rtt ${Math.round(stats.roundTripMs)}`}{stats.bytesPerMs === undefined ? "" : ` · ${Math.round(stats.bytesPerMs)} KB/s`}{stats.budgetBytes === undefined ? "" : ` · budget ${Math.round(stats.budgetBytes / 1000)} KB`}
-decodes {stats.decodes?.join(" ") ?? "jpeg"}</div>
+decodes {stats.decodes?.join(" ") ?? "jpeg"} · sending {stats.codec ?? "jpeg"}{stats.videoOff ? ` · video off: ${stats.videoOff}` : ""}</div>

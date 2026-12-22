@@ -30,11 +30,13 @@ import { Clock, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import type {
+	BrowserCodec,
 	BrowserFrame,
 	BrowserStreamDown,
 	BrowserStreamStats,
 	BrowserViewerKind,
 } from "../../../../src/lib/contracts/browser.js";
+import type { FrameEncoder } from "../../../../src/lib/domain/daemon/Layers/browser-tab-video.js";
 import {
 	makeViewerSlots,
 	type ViewerSlots,
@@ -494,5 +496,126 @@ describe("stream stats", () => {
 					bytesPerMs: 500,
 				});
 			}),
+	);
+});
+
+// Video can fail by: encoding before the viewer says it decodes H.264, or for
+// a thumbnail or mini player; encoding a sharp frame, which must stay a crisp
+// JPEG; or, on a machine that can't encode, sending video anyway or not saying
+// why it sends none.
+describe("video", () => {
+	/** An encoder that marks each frame it encodes, on a machine that can't encode when `reason` says why. */
+	const encoder = (reason?: string): FrameEncoder => ({
+		unavailable: () => Promise.resolve(reason),
+		encode: (sent) => Effect.succeed({ ...sent, codec: "h264", key: false }),
+	});
+	const moving = (n: number): BrowserFrame => ({ ...frame(n), tier: "moving" });
+
+	/** The codecs of `frames` sent to a `kind` viewer that decodes `codecs`. */
+	const sent = (
+		kind: BrowserViewerKind,
+		codecs: readonly BrowserCodec[],
+		frames: readonly BrowserFrame[],
+		reason?: string,
+	) =>
+		Effect.gen(function* () {
+			const viewer = yield* makeViewerSlots(kind, encoder(reason));
+			viewer.wantStats(true);
+			viewer.decodes(codecs);
+			yield* Effect.promise(() => Promise.resolve());
+			const seen: BrowserStreamDown[] = [];
+			yield* viewer.down.pipe(
+				Stream.runForEach((message) =>
+					Effect.sync(() => {
+						seen.push(message);
+						if (message._tag === "frame" || message._tag === "probe")
+							viewer.ack(message.seq);
+					}),
+				),
+				Effect.forkChild,
+			);
+			for (const next of frames) {
+				viewer.deliver(next);
+				yield* TestClock.adjust("300 millis");
+			}
+			yield* TestClock.adjust("2 seconds");
+			const report = seen.find(
+				(message): message is BrowserStreamStats =>
+					message._tag === "stats" && message.decodes !== undefined,
+			);
+			return {
+				codecs: framesIn(seen).map((message) => message.codec),
+				videoOff: report?.videoOff,
+			};
+		});
+
+	it.effect(
+		"sends a full view that decodes H.264 its moving frames as video",
+		() =>
+			Effect.gen(function* () {
+				expect(
+					yield* sent(
+						"full",
+						["jpeg", "h264"],
+						[moving(1), frame(2), moving(3)],
+					),
+				).toEqual({ codecs: ["h264", "jpeg", "h264"], videoOff: undefined });
+			}),
+	);
+
+	it.effect(
+		"keeps JPEG for a viewer that decodes only JPEG, and for a thumbnail",
+		() =>
+			Effect.gen(function* () {
+				expect(yield* sent("full", ["jpeg"], [moving(1)])).toEqual({
+					codecs: ["jpeg"],
+					videoOff: undefined,
+				});
+				expect(yield* sent("thumbnail", ["jpeg", "h264"], [moving(1)])).toEqual(
+					{
+						codecs: ["jpeg"],
+						videoOff: undefined,
+					},
+				);
+			}),
+	);
+
+	it.effect("sends a message that replaced one while a frame encoded", () =>
+		Effect.gen(function* () {
+			const viewer = yield* makeViewerSlots("full", {
+				...encoder(),
+				encode: (sent) => Effect.as(Effect.sleep("50 millis"), sent),
+			});
+			viewer.decodes(["jpeg", "h264"]);
+			yield* Effect.promise(() => Promise.resolve());
+			const focused: boolean[] = [];
+			yield* viewer.down.pipe(
+				Stream.runForEach((message) =>
+					Effect.sync(() => {
+						if (message._tag === "editableFocus") focused.push(message.focused);
+					}),
+				),
+				Effect.forkChild,
+			);
+			viewer.deliver(moving(1));
+			viewer.deliver({ _tag: "editableFocus", focused: true });
+			yield* TestClock.adjust("10 millis");
+			viewer.deliver({ _tag: "editableFocus", focused: false });
+			yield* TestClock.adjust("100 millis");
+			expect(focused).toEqual([true, false]);
+		}),
+	);
+
+	it.effect("keeps JPEG and says why on a machine that can't encode", () =>
+		Effect.gen(function* () {
+			expect(
+				yield* sent(
+					"full",
+					["jpeg", "h264"],
+					[moving(1)],
+					"ffmpeg has no libx264",
+				),
+			).toEqual({ codecs: ["jpeg"], videoOff: "ffmpeg has no libx264" });
+		}),
 	);
 });

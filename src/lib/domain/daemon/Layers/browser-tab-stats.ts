@@ -1,7 +1,7 @@
 // A viewer's Stream stats: for each frame it drew, how long it took from
 // Chromium's paint to the viewer's screen and where that time went, and when
-// Chromium painted, what the viewer's link was measured to carry and which
-// codecs the viewer decodes. No clock
+// Chromium painted, what the viewer's link was measured to carry, which
+// codecs the viewer decodes and which it is sent. No clock
 // is shared with the viewer: it acks a frame as the frame arrives, so the ack
 // less half the link's round trip is when it arrived, and its drawn report says
 // how long the frame then waited to be drawn.
@@ -31,8 +31,9 @@ export class StreamStats {
 	#probes = new Map<number, number>();
 	#drawn: Drawn[] = [];
 	#paints: number[] = [];
-	// What the viewer said it decodes; it stays while stats are off.
-	#decodes: Pick<BrowserStreamStats, "decodes"> = {};
+	// What the viewer said it decodes and why it gets no video; they stay while stats are off.
+	#viewer: Pick<BrowserStreamStats, "decodes" | "videoOff"> = {};
+	#codec: Pick<BrowserStreamStats, "codec"> = {};
 
 	/** Off forgets everything, so turning stats back on starts clean. */
 	want(on: boolean) {
@@ -54,6 +55,7 @@ export class StreamStats {
 	sent(messages: readonly BrowserStreamDown[], now: number) {
 		if (!this.#on) return;
 		for (const message of messages) {
+			if (message._tag === "frame") this.#codec = { codec: message.codec };
 			if (message._tag === "probe") this.#probes.set(message.seq, now);
 			const timing =
 				message._tag === "frame" ? this.#frames.get(message.seq) : undefined;
@@ -95,7 +97,11 @@ export class StreamStats {
 	}
 
 	decodes(codecs: readonly BrowserCodec[]) {
-		this.#decodes = { decodes: codecs };
+		this.#viewer = { ...this.#viewer, decodes: codecs };
+	}
+
+	videoOff(reason: string) {
+		this.#viewer = { ...this.#viewer, videoOff: reason };
 	}
 
 	/** What changed since the last report, with what the `viewer` link was measured to carry and the viewer decodes, or nothing while stats are off. */
@@ -116,7 +122,8 @@ export class StreamStats {
 				({ sent, ackedAt }) => sent !== undefined && ackedAt === undefined,
 			).length,
 			...viewer,
-			...this.#decodes,
+			...this.#viewer,
+			...this.#codec,
 		};
 		this.#drawn = [];
 		this.#paints = [];

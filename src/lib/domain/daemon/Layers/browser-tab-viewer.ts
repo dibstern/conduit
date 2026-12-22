@@ -20,6 +20,7 @@ import {
 	BROWSER_THUMBNAIL_FPS,
 } from "../../../contracts/page-constants.js";
 import { StreamStats } from "./browser-tab-stats.js";
+import type { FrameEncoder } from "./browser-tab-video.js";
 
 /** Since a viewer's last tally: the frames it could have taken, and took. */
 export interface ViewerTally {
@@ -185,7 +186,34 @@ const offer = (offers: Offers, now: number, interval: number): Offers =>
 				count: offers.count + 1,
 			};
 
-export const makeViewerSlots = (kind: BrowserViewerKind) =>
+// The pacer picks the frame before it is encoded, so every unit encoded goes.
+const picture = (video: FrameEncoder | undefined, frame: BrowserFrame) =>
+	video !== undefined && frame.tier === "moving"
+		? video.encode(frame)
+		: Effect.succeed(frame);
+
+/** Hands `on` the encoder once a full view that decodes H.264 can have video, or tells its stats why not. Thumbnails and mini players stay JPEG. */
+const offerVideo = (
+	kind: BrowserViewerKind,
+	encoder: FrameEncoder | undefined,
+	codecs: ReadonlyArray<BrowserCodec>,
+	stats: StreamStats,
+	on: (video: FrameEncoder) => void,
+) => {
+	if (kind !== "full" || encoder === undefined || !codecs.includes("h264"))
+		return;
+	void encoder
+		.unavailable()
+		.then((reason) =>
+			reason === undefined ? on(encoder) : stats.videoOff(reason),
+		);
+};
+
+/** A viewer's slots; with an `encoder`, a full view that decodes H.264 gets its moving frames as video. */
+export const makeViewerSlots = (
+	kind: BrowserViewerKind,
+	encoder?: FrameEncoder,
+) =>
 	Effect.gen(function* () {
 		const slots = new Map<BrowserStreamDown["_tag"], BrowserStreamDown>();
 		const kicks = yield* Queue.sliding<void>(1);
@@ -196,6 +224,8 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		let taken = 0;
 		let link = UNTRIED;
 		const stats = new StreamStats();
+		// The encoder once the viewer may have video.
+		let video: FrameEncoder | undefined;
 		// A frame waits out the viewer's interval and for room on the link, and
 		// the newest one then goes; every other tag goes at once.
 		const take = Effect.gen(function* () {
@@ -203,17 +233,24 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 			link = expire(link, now);
 			const due = now >= nextFrameAt && hasRoom(link, interval);
 			const batch: BrowserStreamDown[] = [];
-			for (const message of slots.values()) {
-				if (message._tag !== "frame") batch.push(message);
-				else if (due) {
-					const sent = send(link, message, now);
-					link = sent.link;
-					batch.push(...sent.messages);
-					stats.sent(sent.messages, now);
-					nextFrameAt = now + interval;
-					taken += 1;
-				} else continue;
-				slots.delete(message._tag);
+			// Taken before the frame encodes, so whatever lands meanwhile waits for the next take.
+			const picked = [...slots.values()].filter(
+				(message) => message._tag !== "frame" || due,
+			);
+			for (const message of picked) slots.delete(message._tag);
+			for (const message of picked) {
+				if (message._tag !== "frame") {
+					batch.push(message);
+					continue;
+				}
+				const encoded = yield* picture(video, message);
+				const sentAt = yield* Clock.currentTimeMillis;
+				const sent = send(link, encoded, sentAt);
+				link = sent.link;
+				batch.push(...sent.messages);
+				stats.sent(sent.messages, sentAt);
+				nextFrameAt = sentAt + interval;
+				taken += 1;
 			}
 			if (slots.has("frame")) {
 				if (batch.length === 0)
@@ -270,6 +307,11 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 					link.roundTrip?.ms,
 				),
 			wantStats: (on) => stats.want(on),
-			decodes: (codecs) => stats.decodes(codecs),
+			decodes: (codecs) => {
+				stats.decodes(codecs);
+				offerVideo(kind, encoder, codecs, stats, (on) => {
+					video = on;
+				});
+			},
 		} satisfies ViewerSlots;
 	});

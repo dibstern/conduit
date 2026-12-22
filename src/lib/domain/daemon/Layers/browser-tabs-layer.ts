@@ -128,6 +128,7 @@ import {
 	WATCH_SELECTS,
 	watchMotion,
 } from "./browser-tab-page.js";
+import { makeFrameEncoder } from "./browser-tab-video.js";
 import { makeViewerSlots, type ViewerSlots } from "./browser-tab-viewer.js";
 
 /** One Session Browser Context. A crash leaves it listed under its tabs but no longer reused. */
@@ -1544,7 +1545,7 @@ const forgetSize = (r: Registry, tab: Tab, viewer: ViewerSlots) =>
 const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 	Effect.gen(function* () {
 		const tab = yield* liveTab(r, tabId);
-		const viewer = yield* makeViewerSlots(kind);
+		const viewer = yield* makeViewerSlots(kind, yield* makeFrameEncoder);
 		yield* Effect.acquireRelease(
 			Effect.sync(() => {
 				tab.viewers.add(viewer);

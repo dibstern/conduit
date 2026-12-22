@@ -22,6 +22,7 @@ import {
 } from "../../contracts/page-constants.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { videoPictures } from "../utils/video-pictures.js";
 import { sessionState } from "./session.svelte.js";
 import { sessionViewState } from "./session-view.svelte.js";
 
@@ -151,13 +152,13 @@ export function navigateBrowserTab(
 }
 
 /**
- * A frame as a viewer holds it: its JPEG as a Blob in place of the bytes, for a canvas to
- * decode, and as an object URL of that Blob, for an img. `arrivedAt` is when it came, on
- * performance.now()'s clock.
+ * A frame as a viewer holds it: in place of the bytes, a JPEG's Blob for a canvas to decode
+ * and its object URL for an img, or a decoded video frame's bitmap. `arrivedAt` is when it
+ * came, on performance.now()'s clock.
  */
 export type ShownFrame = Omit<BrowserFrame, "data"> & {
-	readonly blob: Blob;
-	readonly src: string;
+	readonly picture: Blob | ImageBitmap;
+	readonly src: string | undefined;
 	readonly arrivedAt: number;
 };
 type StreamSlots = {
@@ -189,6 +190,11 @@ type PageInput<T extends BrowserStreamUp["_tag"]> = Omit<
 	Extract<BrowserStreamUp, { _tag: T }>,
 	"_tag"
 >;
+
+// A Blob has no close; checking for it keeps ImageBitmap out of places that lack it.
+const release = (picture: Blob | ImageBitmap | undefined) => {
+	if (picture !== undefined && "close" in picture) picture.close();
+};
 
 const decodeDown = Schema.decodeUnknownOption(
 	Schema.fromJsonString(BrowserStreamDown),
@@ -223,6 +229,9 @@ export class BrowserViewer {
 	#socket: WebSocket | null = null;
 	#redial: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
+	// Decodes the tab's H.264 frames, from the first one; a viewer sent none never has one.
+	#video: ReturnType<typeof videoPictures> | undefined;
+	#showing = Promise.resolve();
 	/** The pinch not yet sent: the latest point, scaled by every step since the last one went. */
 	#pinch: PageInput<"pinch"> = { x: 0, y: 0, scale: 1, source: "touch" };
 	#pinchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -288,18 +297,7 @@ export class BrowserViewer {
 			// The acks time the link, so the daemon sends as many frames as it carries and no more.
 			if (down._tag === "frame" || down._tag === "probe")
 				this.#send({ _tag: "ack", seq: down.seq });
-			if (down._tag === "frame") {
-				const { data: jpeg, ...header } = down;
-				// Blob takes only an unshared buffer, which a copy is.
-				const blob = new Blob([jpeg.slice()], { type: "image/jpeg" });
-				this.#forgetFrame();
-				this.slots.frame = {
-					...header,
-					blob,
-					src: URL.createObjectURL(blob),
-					arrivedAt: performance.now(),
-				};
-			}
+			if (down._tag === "frame") this.#show(down);
 			// Every copy gets its own reply, in the order they were sent.
 			else if (down._tag === "copied") this.#copies.shift()?.resolve(down.text);
 			else if (down._tag !== "probe")
@@ -321,9 +319,34 @@ export class BrowserViewer {
 		this.#socket = socket;
 	}
 
-	/** The shown frame's object URL holds its JPEG until revoked. */
+	// Frames show in the order they came, though a video frame takes a while to decode.
+	#show({ data, ...header }: BrowserFrame): void {
+		const arrivedAt = performance.now();
+		const picture: Promise<Blob | ImageBitmap | undefined> =
+			header.codec === "h264"
+				? (this.#video ??= videoPictures()).decode(header.seq, data, header.key)
+				: // Blob takes only an unshared buffer, which a copy is.
+					Promise.resolve(new Blob([data.slice()], { type: "image/jpeg" }));
+		this.#showing = this.#showing
+			.then(() => picture)
+			.then((shown) => {
+				if (this.#closed) return release(shown);
+				if (shown === undefined) return;
+				this.#forgetFrame();
+				this.slots.frame = {
+					...header,
+					picture: shown,
+					src: shown instanceof Blob ? URL.createObjectURL(shown) : undefined,
+					arrivedAt,
+				};
+			});
+	}
+
+	/** The shown frame holds its JPEG's object URL until revoked, and its bitmap until closed. */
 	#forgetFrame(): void {
-		if (this.slots.frame) URL.revokeObjectURL(this.slots.frame.src);
+		const shown = this.slots.frame;
+		if (shown?.src !== undefined) URL.revokeObjectURL(shown.src);
+		release(shown?.picture);
 	}
 
 	/** Redial at once instead of waiting out the pause; a dial already under way has no pause to skip. */
@@ -460,6 +483,7 @@ export class BrowserViewer {
 		clearTimeout(this.#pinchTimer);
 		this.#redial = undefined;
 		this.#socket?.close();
+		this.#video?.close();
 		this.#forgetFrame();
 	}
 }
