@@ -432,6 +432,8 @@ describe("Replace", () => {
 	] as const)("leaves the serving generation serving when the next one %s in Warm-up", async (_, env, logged, candidateExit) => {
 		const { dir, keeper, first, main, poller } = await replacing(env);
 		await keeper.logged(logged);
+		// The serving generation hears it, so its browsers stop waiting on the restart.
+		await keeper.mark("replaceFailed");
 		expect(await httpBody(main)).toBe(`${first.pid} ${main}`);
 		expectNoRefusal(poller.stop());
 		keeper.signals.emit("SIGTERM");
@@ -445,6 +447,7 @@ describe("Replace", () => {
 			"listening:1",
 			"warming:2",
 			...candidateExit,
+			"replaceFailed:1",
 			"stepDown:1",
 			"exit:1",
 		]);

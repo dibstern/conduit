@@ -72,6 +72,7 @@ test.describe("PWA background/resume", () => {
 			buildId: "dev",
 			restartAvailable: false,
 			sessionsRevision: 0,
+			restartFailures: 0,
 		});
 		const banner = page.locator('[data-banner-id="stale-page"]');
 		await expect(banner).toContainText(

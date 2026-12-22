@@ -4422,14 +4422,16 @@ export const SubscribeUsage = Rpc.make("SubscribeUsage", {
 /**
  * The daemon's own facts (conduit-test-ni8.16.2), daemon-global like the
  * lists above: its protocol and build, whether a newer build is ready to
- * restart into, and a revision that moves whenever the cross-project session
- * lists went stale. One value on subscribe, then one per change.
+ * restart into, a revision that moves whenever the cross-project session
+ * lists went stale, and a count that moves whenever a restart it asked for
+ * failed, so it kept serving. One value on subscribe, then one per change.
  */
 export const ServerStatusSchema = Schema.Struct({
 	protocolVersion: Schema.Number,
 	buildId: Schema.String,
 	restartAvailable: Schema.Boolean,
 	sessionsRevision: Schema.Number,
+	restartFailures: Schema.Number,
 });
 export type ServerStatus = typeof ServerStatusSchema.Type;
 

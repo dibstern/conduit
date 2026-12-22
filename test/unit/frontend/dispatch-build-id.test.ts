@@ -123,6 +123,7 @@ describe("build ID dispatch", () => {
 			buildId: "A",
 			restartAvailable: false,
 			sessionsRevision: 0,
+			restartFailures: 0,
 		};
 		await load();
 	});
@@ -210,6 +211,27 @@ describe("build ID dispatch", () => {
 		handshake("A");
 		await server.restartServer();
 		expect(mocks.restartWithConfig).toHaveBeenCalledTimes(2);
+	});
+
+	it("lets the tab that asked restart again once the server reports the restart failed", async () => {
+		serverUpdate(true);
+		await restartAction()();
+		mocks.showBanner.mockClear();
+		current = { ...current, restartFailures: 1 };
+		server.applyServerStatus(current);
+		expect(mocks.showToast).toHaveBeenCalledWith(
+			"Restart failed, so conduit kept running.",
+			{ variant: "error" },
+		);
+		await restartAction()();
+		expect(mocks.restartWithConfig).toHaveBeenCalledTimes(2);
+	});
+
+	it("leaves a tab that did not ask alone when another tab's restart fails", () => {
+		serverUpdate(true);
+		current = { ...current, restartFailures: 1 };
+		server.applyServerStatus(current);
+		expect(mocks.showToast).not.toHaveBeenCalled();
 	});
 
 	it("restores the restart action after an error so it can be retried", async () => {

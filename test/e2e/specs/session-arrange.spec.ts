@@ -67,6 +67,7 @@ test("browse paging keeps older priorities visible and promotes a live pin witho
 		protocolVersion: WS_PROTOCOL_VERSION,
 		buildId: "dev",
 		restartAvailable: false,
+		restartFailures: 0,
 	};
 	rpc.setDaemonList("SubscribeServerStatus", {
 		...serverStatus,

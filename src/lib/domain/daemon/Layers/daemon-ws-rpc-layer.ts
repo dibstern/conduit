@@ -320,6 +320,11 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			readonly list: "instances" | "projects" | "serverStatus";
 			readonly changed: Queue.Queue<void>;
 		}>();
+		const wake = (list: "instances" | "projects" | "serverStatus") => {
+			for (const subscriber of listSubscribers)
+				if (subscriber.list === list)
+					Queue.offerUnsafe(subscriber.changed, undefined);
+		};
 		// Moves when the cross-project session lists went stale; a tab refetches
 		// them when it sees a new value (conduit-test-ni8.16.2).
 		let sessionsRevision = 0;
@@ -351,9 +356,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 								: undefined;
 				if (list !== undefined)
 					return Effect.gen(function* () {
-						for (const subscriber of listSubscribers)
-							if (subscriber.list === list)
-								Queue.offerUnsafe(subscriber.changed, undefined);
+						wake(list);
 						if (event._tag === "InstancesChanged")
 							for (const project of yield* allProjects) {
 								const opened = yield* projects.opened(project.slug);
@@ -365,6 +368,18 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}).pipe(Effect.provide(context));
 				return Effect.void;
 			}),
+			Effect.forkScoped,
+		);
+		// Moves each time a restart this generation asked for failed in Warm-up,
+		// so the tab that asked stops waiting on it (conduit-test-sxfe9.14).
+		let restartFailures = 0;
+		yield* link.replaceFailed.pipe(
+			Stream.runForEach(() =>
+				Effect.sync(() => {
+					restartFailures++;
+					wake("serverStatus");
+				}),
+			),
 			Effect.forkScoped,
 		);
 		const run = <A, E>(
@@ -677,6 +692,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						buildId: SERVER_BUILD_ID,
 						restartAvailable: getRestartAvailable(),
 						sessionsRevision,
+						restartFailures,
 					})),
 				),
 			SubscribeDaemonSettings: () =>

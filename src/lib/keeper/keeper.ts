@@ -439,8 +439,9 @@ const takeOver = async (
 /**
  * Spawns the next Daemon Generation and hands the endpoints to it once it has
  * warmed up and the serving one has exited. A candidate that fails before
- * Takeover leaves the serving generation serving. A newer Keeper on disk steps
- * down instead, keeping the children, and exits 75 for its supervisor to start.
+ * Takeover leaves the serving generation serving, and tells it so. A newer
+ * Keeper on disk steps down instead, keeping the children, and exits 75 for
+ * its supervisor to start.
  */
 const replace = async (keeper: Keeper): Promise<void> => {
 	keeper.replaceQueued = false;
@@ -456,7 +457,8 @@ const replace = async (keeper: Keeper): Promise<void> => {
 		if (keeper.serving) await replaceServing(keeper, keeper.serving);
 		if (keeper.stepDown) await kill(candidate);
 		else await takeOver(keeper, candidate, warmed.buildId);
-	}
+	} else if (keeper.serving && !keeper.stepDown)
+		send(keeper.serving.child, { keeper: "replaceFailed" });
 	endReplace(keeper);
 };
 

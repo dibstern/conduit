@@ -13,7 +13,7 @@ import {
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import {
 	childrenOutlive,
@@ -95,6 +95,15 @@ describe("fromKeeper", () => {
 					// Anything off the link is not for the daemon.
 					channel.emit("message", { mark: "not the link's" });
 					yield* link.takeOver;
+
+					// A Replace that failed in Warm-up reaches whoever follows them.
+					const failed = yield* link.replaceFailed.pipe(
+						Stream.take(1),
+						Stream.runDrain,
+						Effect.forkScoped({ startImmediately: true }),
+					);
+					channel.emit("message", { keeper: "replaceFailed" });
+					yield* Fiber.join(failed);
 
 					const serving = yield* Scope.make();
 					const bindings = yield* link

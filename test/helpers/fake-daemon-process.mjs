@@ -106,6 +106,8 @@ process.on("message", (message, socket) => {
 		socket.on("error", () => socket.destroy());
 		if (message.endpoint === "cli") socket.end(`${process.pid}\n`);
 		else http.emit("connection", socket);
+	} else if (message?.keeper === "replaceFailed") {
+		mark("replaceFailed");
 	} else if (message?.keeper === "stepDown") {
 		mark("stepDown", { keepChildren: message.keepChildren });
 		void listened.then(() =>

@@ -38,6 +38,7 @@ export const duoUnfoldedPortraitHandlers: StepHandler[] = [
 				buildId: "dev",
 				restartAvailable: true,
 				sessionsRevision: 0,
+				restartFailures: 0,
 			});
 		},
 	},

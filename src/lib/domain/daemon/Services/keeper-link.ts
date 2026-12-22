@@ -16,8 +16,10 @@ import {
 	FiberSet,
 	Layer,
 	Option,
+	PubSub,
 	pipe,
 	type Scope,
+	Stream,
 } from "effect";
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
@@ -63,6 +65,8 @@ export class KeeperLink extends Context.Service<
 		 * steps this one down keeping the children once it has warmed up.
 		 */
 		readonly ask: (ask: "replace" | "stop") => Effect.Effect<void>;
+		/** Each time a Replace this generation asked for failed in Warm-up, so it serves on. */
+		readonly replaceFailed: Stream.Stream<void>;
 	}
 >()("KeeperLink") {}
 
@@ -199,6 +203,7 @@ interface LinkState {
 	>;
 	readonly routes: Map<KeeperEndpoint, (socket: NetSocket) => void>;
 	readonly request: Deferred.Deferred<StepDown>;
+	readonly replaceFailed: PubSub.PubSub<void>;
 }
 
 /** Gives a handed connection to its endpoint's server; one nothing serves is dropped. */
@@ -222,6 +227,8 @@ const receive = (link: LinkState) => (message: unknown, handle: unknown) => {
 		Deferred.doneUnsafe(link.listening, Exit.succeed(message.endpoints));
 	else if (message.keeper === "connection")
 		route(link.routes, message.endpoint, handle as NetSocket);
+	else if (message.keeper === "replaceFailed")
+		PubSub.publishUnsafe(link.replaceFailed, undefined);
 	else requestStepDown(link.request, message.keepChildren);
 };
 
@@ -291,6 +298,7 @@ export const fromKeeper = (
 					yield* Deferred.make<Partial<Record<PortEndpoint, PortBinding>>>(),
 				routes: new Map([["cli", cli.accept]]),
 				request: yield* ShutdownSignalTag,
+				replaceFailed: yield* PubSub.unbounded<void>(),
 			};
 			yield* listenTo(channel, link);
 			// SIGHUP too: a closed terminal kills the Keeper, and the daemon steps down on its channel closing.
@@ -299,6 +307,7 @@ export const fromKeeper = (
 				Effect.sync(() => channel.send?.(message));
 			return KeeperLink.of({
 				ask: (ask) => send({ keeper: "ask", ask }),
+				replaceFailed: Stream.fromPubSub(link.replaceFailed),
 				takeOver: send({ keeper: "warmed", buildId: SERVER_BUILD_ID }).pipe(
 					Effect.andThen(Deferred.await(link.takenOver)),
 				),
@@ -409,6 +418,8 @@ export const selfListen = (socketPath: string) =>
 					),
 				ask: (ask) =>
 					Effect.sync(() => requestStepDown(stepDown, ask === "replace")),
+				// With no Keeper, a replace is a step-down, so it never fails in Warm-up.
+				replaceFailed: Stream.empty,
 			});
 		}),
 	).pipe(Layer.provideMerge(stepDownRequest));

@@ -130,6 +130,19 @@ export function applyServerStatus(status: ServerStatus): void {
 		previous.sessionsRevision !== status.sessionsRevision
 	)
 		void refreshListedSessions();
+	if (previous !== null && previous.restartFailures !== status.restartFailures)
+		handleRestartFailed();
+}
+
+/**
+ * A restart failed in Warm-up, so the server kept serving and this connection
+ * never drops. Only the tab that asked was waiting on it.
+ */
+function handleRestartFailed(): void {
+	if (!serverStatus.restartAccepted) return;
+	serverStatus.restartAccepted = false;
+	showToast("Restart failed, so conduit kept running.", { variant: "error" });
+	if (serverUpdateAvailable) showServerUpdateBanner();
 }
 
 /**
