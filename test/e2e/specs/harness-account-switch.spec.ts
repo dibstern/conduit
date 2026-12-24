@@ -813,7 +813,11 @@ for (const decision of [
 				await app.goto(
 					`${harness.baseUrl}/s/${encodeURIComponent(sessionId)}?p=${encodeURIComponent(projectSlug)}`,
 				);
-				await expect.poll(() => usageProbes().length).toBe(1);
+				// That read waits until 10 s after the cut-off turn ended, which is
+				// also how long a poll waits by default.
+				await expect
+					.poll(() => usageProbes().length, { timeout: 20_000 })
+					.toBe(1);
 				viewed = 1;
 				await expect(page.getByTestId("usage-limit-detail")).toHaveText(
 					"Reset time unavailable",
@@ -1693,7 +1697,8 @@ for (const scenario of [
 					"data-state",
 					"can_resume_at_reset",
 				);
-				await expect.poll(() => probes().length).toBe(1);
+				// As above, the read waits until 10 s after the cut-off turn ended.
+				await expect.poll(() => probes().length, { timeout: 20_000 }).toBe(1);
 				viewed = 1;
 				await resumeAtReset.click();
 			} else
