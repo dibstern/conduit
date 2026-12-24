@@ -941,11 +941,18 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 					0.5,
 				),
 			);
-		// The codec and key flag of every moving or still frame.
+		// The codec and key flag of every moving or still frame, but for a lone JPEG amid video: the
+		// daemon tries one now and then to time the link (gyl9e.7). Two in a row mean it misread the link.
 		const pictures = (moving: boolean) => [
 			...new Set(
 				link.frames
 					.filter((frame) => frame.moving === moving)
+					.filter(
+						({ codec }, i, frames) =>
+							codec !== "jpeg" ||
+							frames[i - 1]?.codec !== "h264" ||
+							frames[i + 1]?.codec === "jpeg",
+					)
 					.map(({ codec, key }) => `${codec}${key ? " key" : ""}`),
 			),
 		];
