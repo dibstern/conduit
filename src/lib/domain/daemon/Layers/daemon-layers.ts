@@ -151,6 +151,10 @@ import {
 	DaemonWsRpcHandlersLive,
 	DaemonWsRpcHandlersTag,
 } from "./daemon-ws-rpc-layer.js";
+import {
+	EnvironmentAccessLive,
+	EnvironmentAccessTag,
+} from "./environment-access-layer.js";
 import { FolderTimelineEvictionLive } from "./folder-timeline-eviction-layer.js";
 import { makeHostedTerminalsLive } from "./hosted-terminals-layer.js";
 import {
@@ -374,6 +378,7 @@ const onboardingServer = (staticDir: string) =>
  * A port the link couldn't get fails the start, and one it couldn't move is
  * logged and kept; the served ones go to ctx and the config.
  */
+
 const recordBindings = (bindings: Partial<Record<PortEndpoint, PortBinding>>) =>
 	Effect.gen(function* () {
 		const ctx = yield* DaemonLifecycleContextTag;
@@ -422,6 +427,9 @@ export const HttpServersLive = (staticDir: string) =>
 				}),
 			});
 			yield* recordBindings(bindings);
+			const access = yield* Effect.serviceOption(EnvironmentAccessTag);
+			if (access._tag === "Some")
+				access.value.bound(verifiedPort(bindings.main));
 		}),
 	);
 
@@ -658,6 +666,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.suspend(() => makeOverridesStateLive(loadGlobalSettings(configDir))),
 		CategorySetLive(configDir),
 		AuthManagerFromConfigLive,
+		EnvironmentAccessLive(configDir),
 		tlsCertWithDeps,
 		EnsureCertsLive,
 		PushNotificationManagerLive(configDir),
@@ -1077,3 +1086,8 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 
 	return scopedFibers;
 };
+
+// A failed move retains the previous listener, whose bind address is unknown.
+function verifiedPort(binding: PortBinding | undefined) {
+	return binding && "port" in binding && !binding.bindError ? binding.port : 0;
+}

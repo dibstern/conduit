@@ -4,6 +4,7 @@ import type http from "node:http";
 import type net from "node:net";
 import { Context, Data, Effect, Exit, Layer, Ref } from "effect";
 import { BROWSER_STREAM_PATH } from "../../../contracts/browser.js";
+import { pairedProtocol } from "../../../contracts/environment.js";
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { makeBrowserStreamSocket } from "../../../server/browser-stream-socket.js";
@@ -23,6 +24,10 @@ import type {
 } from "../../../server/ws-rpc.js";
 import { makeRoutedWsRpcWebSocketHandler } from "../../../server/ws-rpc-handler.js";
 import { DaemonWsRpcHandlersTag } from "../../daemon/Layers/daemon-ws-rpc-layer.js";
+import {
+	EnvironmentAccessTag,
+	servedHost,
+} from "../../daemon/Layers/environment-access-layer.js";
 import { DaemonConfigFile } from "../../daemon/Services/daemon-config-file.js";
 import { DaemonOrchestration } from "../../daemon/Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../../daemon/Services/daemon-pubsub.js";
@@ -325,7 +330,7 @@ const handleFailure = (
 		yield* log("WS upgrade rejected", {
 			reason: error.reason,
 			slug: error.slug,
-			url: error.url,
+			url: pathOf(error.url),
 			// A client that never shows the PIN page redials forever; this names it.
 			remoteAddress: req.socket.remoteAddress,
 			userAgent: req.headers["user-agent"],
@@ -369,9 +374,19 @@ export const WebSocketRoutingLive: Layer.Layer<
 			);
 		}
 
+		const environments = yield* Effect.serviceOption(EnvironmentAccessTag);
 		const rpcHandler = yield* makeRoutedWsRpcWebSocketHandler(
 			resolveRpcContext,
 			daemonHandlers,
+			(req) => {
+				const host = servedHost(req.headers, req.socket.remoteAddress);
+				const cookie = parseCookies(req.headers.cookie ?? "")["relay_session"];
+				if (!host || host !== req.headers.origin || !cookie)
+					return Effect.succeed(undefined);
+				return auth
+					.validateCookie(cookie)
+					.pipe(Effect.map((valid) => (valid ? host : undefined)));
+			},
 		);
 
 		// The RPC socket, and each Browser Tab viewer's stream socket.
@@ -385,6 +400,34 @@ export const WebSocketRoutingLive: Layer.Layer<
 			],
 			[BROWSER_STREAM_PATH, yield* makeBrowserStreamSocket],
 		]);
+
+		const pairedUpgrade = (
+			req: http.IncomingMessage,
+			socket: net.Socket,
+			head: Buffer,
+		) =>
+			Effect.gen(function* () {
+				const origin = req.headers.origin;
+				const ticket = pairedTicket(req.headers["sec-websocket-protocol"]);
+				const denied = new WebSocketUpgradeError({
+					reason: "foreign_origin",
+					url: pathOf(req.url),
+				});
+				if (
+					req.url !== "/rpc" ||
+					!origin ||
+					!ticket ||
+					environments._tag === "None"
+				)
+					return yield* denied;
+				const target = servedHost(req.headers, req.socket.remoteAddress);
+				const grant = yield* environments.value.admit(target, (store) =>
+					store.consume(origin, ticket),
+				);
+				if (!grant || socket.destroyed) return yield* denied;
+				req.headers["sec-websocket-protocol"] = pairedProtocol;
+				rpcHandler.handleUpgrade(req, socket, head, grant);
+			});
 
 		const routeUpgrade = (
 			req: http.IncomingMessage,
@@ -400,13 +443,8 @@ export const WebSocketRoutingLive: Layer.Layer<
 					});
 				}
 
-				if (!isOwnOrigin(req.headers)) {
-					return yield* new WebSocketUpgradeError({
-						reason: "foreign_origin",
-						url: req.url ?? "",
-					});
-				}
-
+				if (needsPairedAccess(req))
+					return yield* pairedUpgrade(req, socket, head);
 				if (!(yield* authenticateUpgrade(auth, req))) {
 					return yield* new WebSocketUpgradeError({
 						reason: "auth_failed",
@@ -455,3 +493,16 @@ export const WebSocketRoutingLive: Layer.Layer<
 		Effect.withSpan("WebSocketRoutingLive"),
 	),
 );
+
+function needsPairedAccess(req: http.IncomingMessage) {
+	return (
+		req.headers["sec-websocket-protocol"] !== undefined ||
+		!isOwnOrigin(req.headers)
+	);
+}
+function pairedTicket(offer: string | undefined) {
+	const [protocol, ticket, ...extra] =
+		offer?.split(",").map((s) => s.trim()) ?? [];
+	if (protocol === pairedProtocol && extra.length === 0) return ticket;
+	return undefined;
+}

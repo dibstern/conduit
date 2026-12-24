@@ -311,7 +311,13 @@ export type DaemonRpcName =
 
 export class RpcCaller extends Context.Service<
 	RpcCaller,
-	| { readonly kind: "browser"; readonly ip: string; readonly secure?: boolean }
+	| {
+			readonly kind: "browser";
+			readonly ip: string;
+			readonly secure?: boolean;
+			readonly servedOrigin?: Effect.Effect<string | undefined> | undefined;
+			readonly paired?: boolean;
+	  }
 	| { readonly kind: "cli" }
 >()("RpcCaller") {}
 
@@ -342,6 +348,7 @@ export type DaemonRpcHandlers = {
 		Rpc.Error<Extract<RpcGroup.Rpcs<typeof WsRpcGroup>, { readonly _tag: K }>>,
 		K extends
 			| "SetPin"
+			| "ManageEnvironment"
 			| "UpdateMessageSurfacing"
 			| "MarkServer"
 			| "CreateMcpToken"
@@ -414,6 +421,7 @@ export const makeRoutedWsRpcServerLayer = <
 >(
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: D,
+	allowed?: (method: string) => boolean,
 ) =>
 	Layer.unwrap(
 		Effect.gen(function* () {
@@ -619,7 +627,7 @@ export const makeRoutedWsRpcServerLayer = <
 					),
 				);
 			return WsRpcGroup.toLayer({
-				...handlers,
+				...guardUnary(handlers, allowed),
 				// The same stream definitions serve direct and project-routed clients.
 				...(Object.fromEntries(
 					Object.entries(streamHandlers).map(([name, handler]) => {
@@ -637,25 +645,29 @@ export const makeRoutedWsRpcServerLayer = <
 							(
 								request: never,
 							): Rpc.Wrapper<Stream.Stream<unknown, WsRpcError>> => {
-								if (daemonHandler)
-									return Rpc.fork(
-										deliverEventStream<
-											keyof typeof subscriptionAudiences,
-											unknown,
-											WsRpcError,
-											never
-										>(
-											name as keyof typeof subscriptionAudiences,
-											request,
-											daemonHandler(request),
-											{ projectId: undefined },
-										).pipe(Stream.provideService(SessionDirectory, directory)),
+								return guardSubscription(allowed, name, () => {
+									if (daemonHandler)
+										return Rpc.fork(
+											deliverEventStream<
+												keyof typeof subscriptionAudiences,
+												unknown,
+												WsRpcError,
+												never
+											>(
+												name as keyof typeof subscriptionAudiences,
+												request,
+												daemonHandler(request),
+												{ projectId: undefined },
+											).pipe(
+												Stream.provideService(SessionDirectory, directory),
+											),
+										);
+									return routeStream<unknown, unknown, StreamHandlerContext>(
+										name as keyof typeof subscriptionAudiences,
+										request,
+										() => handler(request),
 									);
-								return routeStream<unknown, unknown, StreamHandlerContext>(
-									name as keyof typeof subscriptionAudiences,
-									request,
-									() => handler(request),
-								);
+								});
 							},
 						];
 					}),
@@ -672,3 +684,33 @@ export const makeRoutedWsRpcServerLayer = <
 			});
 		}),
 	);
+
+const denied = () => new WsRpcError({ message: "environment-forbidden" });
+type Allowed = ((name: string) => boolean) | undefined;
+
+// Wrap the final handlers (including CreateSession and daemon overrides).
+// Suspend until execution so queued calls recheck the device version.
+function guardUnary<
+	T extends Record<
+		string,
+		(payload: never) => Effect.Effect<unknown, unknown, unknown>
+	>,
+>(handlers: T, allowed: Allowed): T {
+	if (!allowed) return handlers;
+	return Object.fromEntries(
+		Object.entries(handlers).map(([name, handler]) => [
+			name,
+			(payload: never) =>
+				Effect.suspend(() =>
+					allowed(name) ? handler(payload) : Effect.fail(denied()),
+				),
+		]),
+	) as T;
+}
+function guardSubscription(
+	allowed: Allowed,
+	name: string,
+	open: () => Rpc.Wrapper<Stream.Stream<unknown, WsRpcError>>,
+) {
+	return allowed && !allowed(name) ? Rpc.fork(Stream.fail(denied())) : open();
+}

@@ -39,8 +39,19 @@ export default defineConfig({
 		// Svelte resolves to its client bundle (which provides mount()).
 		// All other tests run in the default node environment.
 		projects: [
-			// Explicit lifecycle invocations run the process harness; the default
-			// sweep remains limited to guards and the unit projects below.
+			// This integration uses the daemon from source and isolated ports. Run it
+			// on changes to admission and dispatch even when dist/ hasn't been built.
+			{
+				extends: true,
+				test: {
+					name: "environment-access",
+					include: ["test/integration/daemon/environment-access.test.ts"],
+					pool: "forks",
+					testTimeout: Math.max(timeout, 30_000),
+					hookTimeout: timeout,
+				},
+			},
+			// Only explicit lifecycle invocations run the process harness.
 			...(process.argv.some((arg) =>
 				arg.includes(
 					"test/integration/daemon/claude-process-runner-lifecycle.test.ts",

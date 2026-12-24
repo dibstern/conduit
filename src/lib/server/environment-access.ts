@@ -1,0 +1,530 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Schema } from "effect";
+import type { RpcGroup } from "effect/rpc";
+import {
+	type EnvironmentAction,
+	EnvironmentExchange,
+	EnvironmentGrant,
+	type EnvironmentManagement,
+	type EnvironmentRights,
+	TicketRequest,
+} from "../contracts/environment.js";
+import type { WsRpcGroup } from "../contracts/ws-rpc.js";
+import { WS_PROTOCOL_VERSION } from "../shared-types.js";
+
+// An added RPC cannot acquire a remote permission without an explicit decision.
+type Method = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
+type Permission = "host" | "read" | keyof EnvironmentRights;
+export const environmentPermissions: Readonly<Record<Method, Permission>> = {
+	AddDraftAttachment: "host",
+	AddDraftReview: "host",
+	AddInstance: "host",
+	AnswerQuestion: "host",
+	CancelCodexLogin: "host",
+	CancelContinuation: "host",
+	CancelCursorLogin: "host",
+	CancelSession: "host",
+	CleanUpWorktreesNow: "host",
+	ClearGoal: "host",
+	CloseBrowserTab: "host",
+	ClosePty: "host",
+	CommitHeadMove: "host",
+	ConfirmEscalation: "host",
+	ContinueSession: "host",
+	CountSessionCategories: "host",
+	CreateMcpToken: "host",
+	CreatePty: "host",
+	CreateSession: "host",
+	DeleteSession: "host",
+	DetectProxy: "host",
+	DismissCutOff: "host",
+	DismissEscalation: "host",
+	DismissWorkspaceHint: "host",
+	ExplainAsk: "host",
+	FindFolders: "host",
+	ForkSession: "host",
+	GenerateGoalSummary: "host",
+	GenerateRecap: "host",
+	GetAgents: "host",
+	GetAutoArchiveSetting: "host",
+	GetAutoDeleteArchivedSetting: "host",
+	GetAutoSettleSetting: "host",
+	GetAvatar: "host",
+	GetCategorySet: "host",
+	GetClaudeSettings: "host",
+	GetCodexAuth: "host",
+	GetCommands: "host",
+	GetContinuationHandoff: "host",
+	GetCursorAuth: "host",
+	GetFileContent: "host",
+	GetFileList: "host",
+	GetFileTree: "host",
+	GetGoalDetails: "host",
+	GetHeadBranches: "host",
+	GetHeadLog: "host",
+	GetInstanceStatus: "host",
+	GetInstances: "host",
+	GetMessageSurfacing: "host",
+	GetModels: "host",
+	GetProjects: "host",
+	GetResumePlan: "host",
+	GetServerTime: "read",
+	GetSessionAutoSettleOutlook: "host",
+	GetSessionSkills: "host",
+	GetSkillContent: "host",
+	GetSnapshotBudgetSetting: "host",
+	GetStatus: "host",
+	GetSurfacingFeedback: "host",
+	GetSurfacingLedger: "host",
+	GetTerminalKeys: "host",
+	GetTitleGeneration: "host",
+	GetToolDetails: "host",
+	GetUsageLimitsSetting: "host",
+	GetWorktreeCleanupSetting: "host",
+	InspectSessionWorktrees: "host",
+	ListArchivedSessions: "host",
+	ListBranches: "host",
+	ListDaemonSessions: "host",
+	ListMcpTokens: "host",
+	ListPtys: "host",
+	ListRecaps: "host",
+	ListWorktrees: "host",
+	LoadMoreHistory: "host",
+	LogoutCodex: "host",
+	LogoutCursor: "host",
+	ManageEnvironment: "host",
+	MarkServer: "host",
+	MarkSessionRead: "host",
+	MarkSessionSeen: "host",
+	MarkSessionUnread: "host",
+	MoveSessionWorkspace: "host",
+	NavigateBrowserTab: "host",
+	OpenBrowserTab: "host",
+	OpenCodePageTool: "host",
+	OpenCodeUseWorktree: "host",
+	PauseGoal: "host",
+	PreWarmDraft: "host",
+	PreWarmSession: "host",
+	PreviewContinuation: "host",
+	PreviewHeadMove: "host",
+	ProposeCategoryTuning: "host",
+	PtyInput: "host",
+	QuotaForAccounts: "host",
+	RejectQuestion: "host",
+	ReloadProviderSession: "host",
+	RemoveDraftAttachment: "host",
+	RemoveInstance: "host",
+	RemoveProject: "host",
+	RenameInstance: "host",
+	RenameSession: "host",
+	RenameSessionBranch: "host",
+	ReplaceCategorySet: "host",
+	RequestNewWorktree: "host",
+	ResizePty: "host",
+	ResolveClaudeSettings: "host",
+	ResolveSession: "host",
+	ResolveSessionMode: "host",
+	RespondPermission: "host",
+	RestartWithConfig: "host",
+	ResumeGoal: "host",
+	RetryPageBrowserInstall: "host",
+	RevokeMcpToken: "host",
+	SaveProject: "host",
+	ScanNow: "host",
+	ScoreCategorySet: "host",
+	SessionDiffDiscard: "host",
+	SessionDiffFile: "host",
+	SessionDiffList: "host",
+	SessionDiffStage: "host",
+	SetAgent: "host",
+	SetAutoArchiveSetting: "host",
+	SetAutoDeleteArchivedSetting: "host",
+	SetAutoSettleSetting: "host",
+	SetAvatar: "host",
+	SetBrowserDriver: "host",
+	SetBrowserTabAppearance: "host",
+	SetBrowserTools: "host",
+	SetBrowserViewport: "host",
+	SetClaudeSettings: "host",
+	SetCursorUsageKeychain: "host",
+	SetDefault: "host",
+	SetDefaultModel: "host",
+	SetDefaultPermissionMode: "host",
+	SetDefaultSessionMode: "host",
+	SetGoal: "host",
+	SetHarnessDefault: "host",
+	SetHiddenEntries: "host",
+	SetKeepAwake: "host",
+	SetKeepAwakeCommand: "host",
+	SetLogLevel: "host",
+	SetMessagesRead: "host",
+	SetPageBrowserPath: "host",
+	SetPageTools: "host",
+	SetPin: "host",
+	SetProjectOrder: "host",
+	SetSessionArchived: "host",
+	SetSessionAutoSettle: "host",
+	SetSessionDiffBase: "host",
+	SetSessionJev: "host",
+	SetSessionPinned: "host",
+	SetSessionSettled: "host",
+	SetSessionTools: "host",
+	SetSnapshotBudgetSetting: "host",
+	SetSurfacingMark: "host",
+	SetTailscaleServe: "host",
+	SetTerminalKeys: "host",
+	SetTitleGeneration: "host",
+	SetUsageLimitsSetting: "host",
+	SetWorktreeCleanupSetting: "host",
+	Shutdown: "host",
+	SnoozeSession: "host",
+	StartCodexLogin: "host",
+	StartCursorLogin: "host",
+	StartInstance: "host",
+	StartSideThread: "host",
+	StopInstance: "host",
+	StopServer: "host",
+	StopTasks: "host",
+	SubscribeAlerts: "host",
+	SubscribeApprovals: "host",
+	SubscribeBrowserTabs: "host",
+	SubscribeDaemonSettings: "host",
+	SubscribeDraftModels: "host",
+	SubscribeDrafts: "host",
+	SubscribeInputDraft: "host",
+	SubscribeInstances: "host",
+	SubscribePageTools: "host",
+	SubscribeProjectSettings: "host",
+	SubscribePtys: "host",
+	SubscribeRecaps: "host",
+	SubscribeServerStatus: "read",
+	SubscribeSessionDetail: "host",
+	SubscribeSessionDiff: "host",
+	SubscribeSessionFamily: "host",
+	SubscribeSessionPromptIndex: "host",
+	SubscribeSessionTodos: "host",
+	SubscribeShell: "read",
+	SubscribeUsage: "host",
+	SwitchAgent: "host",
+	SwitchContextWindow: "host",
+	SwitchModel: "host",
+	SwitchPermissionMode: "host",
+	SwitchVariant: "host",
+	SyncInputDraft: "host",
+	UnsnoozeSession: "host",
+	UpdateInstance: "host",
+	UpdateMessageSurfacing: "host",
+	ViewSession: "host",
+	"input.cancel": "host",
+	"input.sendNow": "host",
+	"input.submit": "host",
+};
+const Device = Schema.Struct({
+	...EnvironmentGrant.fields,
+	verifier: Schema.String,
+});
+type Device = typeof Device.Type;
+const Stored = Schema.Struct({
+	environmentId: Schema.String.pipe(Schema.check(Schema.isUUID())),
+	binding: Schema.String,
+	devices: Schema.Array(Device),
+	// Permit the browser to observe a denial after its last grant was revoked.
+	retired: Schema.optional(
+		Schema.Array(
+			Schema.Struct({ origin: Schema.String, until: Schema.Number }),
+		),
+	),
+});
+type Stored = typeof Stored.Type;
+type Invitation = {
+	origin: string;
+	rights: EnvironmentRights;
+	expiresAt: number;
+};
+type Pending = { device: Device; expiresAt: number };
+export interface PairedAccess {
+	readonly allows: (name: string) => boolean;
+	readonly register: (invalidate: () => void) => boolean;
+	readonly release: () => void;
+}
+const digest = (value: string) =>
+	createHash("sha256").update(value).digest("base64url");
+const secret = () => randomBytes(32).toString("base64url");
+const visible = ({ grantId, origin, rights, version, expiresAt }: Device) => ({
+	grantId,
+	origin,
+	rights,
+	version,
+	expiresAt,
+});
+const isServeOrigin = (value: string) =>
+	URL.canParse(value) &&
+	value === new URL(value).origin &&
+	value.startsWith("https://") &&
+	new URL(value).hostname.endsWith(".ts.net");
+function purgeExpired(map: Map<string, { expiresAt: number }>) {
+	for (const [key, item] of map)
+		if (item.expiresAt <= Date.now()) map.delete(key);
+}
+
+/** One writer under the daemon store lease. Redemption and registration have
+ * no async boundary between checking the grant and consuming the capability. */
+export class EnvironmentAccess {
+	private readonly file: string;
+	private state: Stored | undefined;
+	private readonly invitations = new Map<string, Invitation>();
+	private readonly pending = new Map<string, Pending>();
+	private readonly clients = new Map<() => void, Device>();
+	constructor(dir: string) {
+		this.file = join(dir, "environment-access.json");
+	}
+	private save(next: Stored) {
+		const tmp = `${this.file}.${randomUUID()}.new`;
+		writeFileSync(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+		renameSync(tmp, this.file);
+		this.state = next;
+	}
+	private read(binding: string) {
+		if (!this.state) {
+			if (!existsSync(this.file))
+				this.save({ environmentId: randomUUID(), binding, devices: [] });
+			this.state = Schema.decodeUnknownSync(Schema.fromJsonString(Stored))(
+				readFileSync(this.file, "utf8"),
+			);
+		}
+		return this.state;
+	}
+	bind(origin: string, pinHash: string) {
+		const binding = digest(JSON.stringify([origin, pinHash]));
+		const state = this.read(binding);
+		if (state.binding !== binding) {
+			this.disconnect();
+			this.save({ environmentId: state.environmentId, binding, devices: [] });
+		}
+	}
+	invalidate() {
+		this.disconnect();
+		if (!this.state && !existsSync(this.file)) return;
+		const state = this.read("");
+		if (state.binding)
+			this.save({
+				environmentId: state.environmentId,
+				binding: "",
+				devices: [],
+			});
+	}
+	disconnect() {
+		this.invitations.clear();
+		this.pending.clear();
+		for (const close of this.clients.keys()) close();
+		this.clients.clear();
+	}
+	get connected() {
+		return this.clients.size > 0;
+	}
+	private current(device: Device) {
+		return (
+			device.expiresAt > Date.now() &&
+			this.state?.devices.includes(device) === true
+		);
+	}
+	expire() {
+		purgeExpired(this.pending);
+		purgeExpired(this.invitations);
+		for (const [close, device] of this.clients)
+			if (!this.current(device)) {
+				this.clients.delete(close);
+				close();
+			}
+	}
+	private updateGrant(
+		state: Stored,
+		action: Extract<EnvironmentAction, { kind: "change" | "revoke" }>,
+	) {
+		const device = state.devices.find((x) => x.grantId === action.grantId);
+		if (!device || !this.current(device)) return;
+		const devices = state.devices.filter((x) => x !== device);
+		if (action.kind === "change")
+			devices.push({
+				...device,
+				rights: action.rights,
+				version: device.version + 1,
+			});
+		const retired = this.retiredOrigins().filter(
+			(x) => x.origin !== device.origin,
+		);
+		if (action.kind === "revoke")
+			retired.push({ origin: device.origin, until: device.expiresAt });
+		this.save({ ...state, devices, retired });
+		for (const [key, pending] of this.pending)
+			if (pending.device === device) this.pending.delete(key);
+		this.expire();
+		return true;
+	}
+	private invite(
+		action: Extract<EnvironmentAction, { kind: "invite" }>,
+		host: string,
+	) {
+		if (
+			!isServeOrigin(action.origin) ||
+			action.origin === host ||
+			this.invitations.size >= 64
+		)
+			return;
+		const invitation = secret();
+		this.invitations.set(digest(invitation), {
+			origin: action.origin,
+			rights: action.rights,
+			expiresAt: Date.now() + 300_000,
+		});
+		return invitation;
+	}
+	manage(
+		action: EnvironmentAction,
+		host: string,
+	): EnvironmentManagement | undefined {
+		if (!this.state) return;
+		this.expire();
+		let invitation: string | undefined;
+		switch (action.kind) {
+			case "invite": {
+				invitation = this.invite(action, host);
+				if (!invitation) return;
+				break;
+			}
+			case "change":
+			case "revoke": {
+				if (!this.updateGrant(this.state, action)) return;
+				break;
+			}
+			case "reset":
+				this.save({ ...this.state, environmentId: randomUUID(), devices: [] });
+				this.disconnect();
+				break;
+			case "list":
+				break;
+		}
+		return {
+			environmentId: this.state.environmentId,
+			origin: host,
+			grants: this.state.devices.filter((x) => this.current(x)).map(visible),
+			invitation,
+		};
+	}
+	private retiredOrigins() {
+		return this.state?.retired?.filter((x) => x.until > Date.now()) ?? [];
+	}
+	private approved(origin: string) {
+		return (
+			[...this.invitations.values()].some((x) => x.origin === origin) ||
+			this.state?.devices.some((x) => x.origin === origin && this.current(x))
+		);
+	}
+	private exchange(state: Stored, origin: string, data: unknown) {
+		if (
+			!Schema.is(EnvironmentExchange)(data) ||
+			data.environmentId !== state.environmentId
+		)
+			return;
+		const key = digest(data.invitation),
+			invite = this.invitations.get(key);
+		if (!invite || invite.origin !== origin) return;
+		this.invitations.delete(key);
+		const credential = secret();
+		const device = {
+			grantId: randomUUID(),
+			origin,
+			rights: invite.rights,
+			expiresAt: Date.now() + 90 * 86400000,
+			version: 1,
+			verifier: digest(credential),
+		};
+		this.save({
+			...state,
+			devices: [...state.devices.filter((x) => this.current(x)), device],
+		});
+		return { ...visible(device), credential };
+	}
+	private issueTicket(state: Stored, origin: string, data: unknown) {
+		if (
+			!Schema.is(TicketRequest)(data) ||
+			data.environmentId !== state.environmentId
+		)
+			return;
+		const verifier = digest(data.credential);
+		const device = state.devices.find(
+			(x) => x.origin === origin && x.verifier === verifier,
+		);
+		if (!device || !this.current(device)) return null;
+		if (this.pending.size >= 512) return;
+		const ticket = secret();
+		this.pending.set(digest(ticket), { device, expiresAt: Date.now() + 15000 });
+		return { ...visible(device), ticket };
+	}
+
+	request(origin: string, path: string, method: string, data: unknown) {
+		this.expire();
+		const state = this.state;
+		if (!state) return;
+		if (!this.approved(origin)) return this.denial(origin, method);
+		const descriptor = {
+			environmentId: state.environmentId,
+			protocolVersion: WS_PROTOCOL_VERSION,
+		};
+		if (method === "OPTIONS") return {};
+		if (method === "GET" && path === "/environment/descriptor")
+			return descriptor;
+		if (method !== "POST") return;
+
+		const response =
+			path === "/environment/exchange"
+				? this.exchange(state, origin, data)
+				: this.issueTicket(state, origin, data);
+		return response ? { ...descriptor, ...response } : response;
+	}
+	private denial(origin: string, method: string) {
+		if (!this.retiredOrigins().some((x) => x.origin === origin)) return;
+		return method === "OPTIONS" ? {} : null;
+	}
+	consume(origin: string, ticket: string): PairedAccess | undefined {
+		const key = digest(ticket);
+		const pending = this.pending.get(key);
+		if (!pending || pending.device.origin !== origin) return;
+		this.pending.delete(key);
+		const { device, expiresAt } = pending;
+		if (expiresAt <= Date.now() || !this.current(device)) return;
+		return this.connection(device, expiresAt);
+	}
+	private connection(device: Device, expiresAt: number): PairedAccess {
+		let invalidate: (() => void) | undefined;
+		return {
+			register: (close) => {
+				if (!this.current(device) || expiresAt <= Date.now() || invalidate)
+					return false;
+				invalidate = close;
+				this.clients.set(close, device);
+				return true;
+			},
+			release: () => {
+				if (invalidate) this.clients.delete(invalidate);
+			},
+			allows: (name) => {
+				if (
+					!invalidate ||
+					!this.clients.has(invalidate) ||
+					!this.current(device)
+				)
+					return false;
+				return permitted(device.rights, name);
+			},
+		};
+	}
+}
+
+function permitted(rights: EnvironmentRights, name: string) {
+	if (!Object.hasOwn(environmentPermissions, name)) return false;
+	const required = environmentPermissions[name as Method];
+	return required === "read" || (required !== "host" && rights[required]);
+}

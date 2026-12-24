@@ -152,6 +152,7 @@ import { SessionDirectory } from "../Services/session-directory.js";
 import { subscribeDaemonShell } from "../Services/shell-subscription.js";
 import { Usage } from "../Services/usage.js";
 import type { UserAvatar } from "../Services/user-avatar.js";
+import { EnvironmentAccessTag } from "./environment-access-layer.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
 import {
@@ -207,6 +208,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		);
 		// The daemon lends its one alert feed; handler-only fixtures get an idle one.
 		const timeline = yield* Effect.serviceOption(FolderTimeline);
+		const environments = yield* Effect.serviceOption(EnvironmentAccessTag);
 		const sharedAlerts = yield* Effect.serviceOption(AlertsTag);
 		const alerts = Option.isSome(sharedAlerts)
 			? sharedAlerts.value
@@ -723,6 +725,28 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				pageBrowser.changes.pipe(
 					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),
 				),
+			ManageEnvironment: ({ action }) =>
+				Effect.gen(function* () {
+					const caller = yield* RpcCaller;
+					const denied = new WsRpcError({
+						message:
+							"Environment administration requires the signed-in Tailscale host.",
+					});
+					if (
+						caller.kind !== "browser" ||
+						caller.paired ||
+						!caller.servedOrigin ||
+						Option.isNone(environments)
+					)
+						return yield* denied;
+					const host = yield* caller.servedOrigin;
+					if (!host) return yield* denied;
+					const result = yield* environments.value.admit(host, (store) =>
+						store.manage(action, host),
+					);
+					if (!result) return yield* denied;
+					return result;
+				}),
 			GetServerTime: () =>
 				Effect.map(Clock.currentTimeMillis, (now) => ({ now })),
 			GetStatus: () =>

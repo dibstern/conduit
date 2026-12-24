@@ -35,6 +35,7 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
+import { EnvironmentAction, EnvironmentManagement } from "./environment.js";
 import {
 	McpTokenAccessSchema,
 	McpTokenCeilingSchema,
@@ -1282,6 +1283,14 @@ export const GetStatus = Rpc.make("GetStatus", {
 export const GetServerTime = Rpc.make("GetServerTime", {
 	payload: Schema.TaggedStruct("GetServerTime", {}),
 	success: Schema.Struct({ now: Schema.Number }),
+	error: WsRpcError,
+});
+
+export const ManageEnvironment = Rpc.make("ManageEnvironment", {
+	payload: Schema.TaggedStruct("ManageEnvironment", {
+		action: EnvironmentAction,
+	}),
+	success: EnvironmentManagement,
 	error: WsRpcError,
 });
 
@@ -3775,6 +3784,7 @@ const wsRpcRequests = [
 	UpdateMessageSurfacing,
 	GetStatus,
 	GetServerTime,
+	ManageEnvironment,
 	SetPin,
 	SetKeepAwake,
 	SetKeepAwakeCommand,

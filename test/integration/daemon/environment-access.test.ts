@@ -1,0 +1,351 @@
+// T3 Code's concurrent redemption, scope coverage and redaction cases, exercised
+// through the real Conduit HTTP and RPC boundaries. See third-party-notices.txt.
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { hashPin } from "../../../src/lib/auth.js";
+import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
+import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import { WS_PROTOCOL_VERSION } from "../../../src/lib/shared-types.js";
+
+const dns = "b.example.ts.net";
+const origin = "https://a.example.ts.net:4242";
+const protocol = "conduit.paired.v1";
+const rights = { interactive: false, administrative: false };
+const fake = `#!/usr/bin/env node
+const fs=require("node:fs"), file=__dirname+"/serve.json";
+if(process.argv[2]==="status") console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"${dns}."},CertDomains:["${dns}"]}));
+else if(process.argv[3]==="status") process.stdout.write(fs.readFileSync(file));
+else {
+ const proxy = process.argv.at(-1), port = new URL(proxy).port;
+ fs.writeFileSync(file,JSON.stringify({TCP:{[port]:{HTTPS:true}},Web:{["${dns}:"+port]:{Handlers:{"/":{Proxy:proxy}}}}}));
+}`;
+
+let nextId = 0;
+async function rpc(
+	ws: WebSocket,
+	tag: string,
+	payload: object = { _tag: tag },
+) {
+	const id = String(++nextId);
+	const result = new Promise<string>((resolve, reject) => {
+		const receive = (data: WebSocket.RawData) => {
+			const frame = JSON.parse(data.toString());
+			if (String(frame.requestId) !== id) return;
+			ws.off("message", receive);
+			ws.off("close", closed);
+			resolve(data.toString());
+		};
+		const closed = () => reject(new Error("closed before RPC reply"));
+		ws.once("close", closed);
+		ws.on("message", receive);
+	});
+	ws.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
+	return JSON.parse(await result);
+}
+
+it("admits only the paired origin, consumes secrets once and invalidates the live grant", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "conduit-pair-"));
+	const file = join(dir, "serve.json");
+	const bin = join(dir, "tailscale.cjs");
+	writeFileSync(file, "{}");
+	writeFileSync(bin, fake, { mode: 0o755 });
+	vi.stubEnv("CONDUIT_TAILSCALE_BIN", bin);
+	const start = (port: number) =>
+		startForegroundDaemon({
+			configDir: join(dir, "config"),
+			staticDir: dir,
+			port,
+			smartDefault: false,
+			tlsEnabled: false,
+			tailscaleServe: true,
+			pinHash: hashPin("4321"),
+		});
+	const sockets: WebSocket[] = [];
+	let daemon = await start(0);
+	try {
+		const port = daemon.port;
+		const headers = { host: `${dns}:${port}`, "x-forwarded-proto": "https" };
+		const own = `https://${headers.host}`;
+		function http(
+			path: string,
+			body?: object,
+			from = origin,
+			method = body ? "POST" : "GET",
+		) {
+			return new Promise<{
+				status: number;
+				text: string;
+				allow?: string | undefined;
+				cookie?: string | undefined;
+			}>((resolve, reject) => {
+				const req = request(
+					{
+						host: "127.0.0.1",
+						port,
+						path,
+						method,
+						headers: {
+							...headers,
+							...(from ? { origin: from } : {}),
+							"content-type": "application/json",
+						},
+					},
+					(res) => {
+						let text = "";
+						res.on("data", (chunk) => {
+							text += chunk;
+						});
+						res.on("end", () =>
+							resolve({
+								status: res.statusCode ?? 0,
+								text,
+								allow: res.headers["access-control-allow-origin"],
+								cookie: res.headers["set-cookie"]?.[0]?.split(";")[0],
+							}),
+						);
+					},
+				);
+				req.on("error", reject);
+				req.end(body ? JSON.stringify(body) : undefined);
+			});
+		}
+		const connect = async (from: string, offers: string[], cookie?: string) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${port}/rpc`, offers, {
+				headers: { ...headers, origin: from, ...(cookie ? { cookie } : {}) },
+			});
+			sockets.push(ws);
+			await once(ws, "open");
+			return ws;
+		};
+		const login = await http("/auth", { pin: "4321" }, own);
+		expect(login.cookie).toBeTruthy();
+		const host = await connect(own, [], login.cookie);
+		const manage = async (action: object) => {
+			const reply = await rpc(host, "ManageEnvironment", {
+				_tag: "ManageEnvironment",
+				action,
+			});
+			expect(reply.exit?._tag).toBe("Success");
+			return reply.exit.value;
+		};
+		const descriptor = "/environment/descriptor",
+			exchange = "/environment/exchange",
+			tickets = "/environment/ticket";
+		expect((await http(descriptor)).status).toBe(403);
+		const invite = await manage({ kind: "invite", origin, rights });
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301000);
+		try {
+			expect(
+				(
+					await http(exchange, {
+						environmentId: invite.environmentId,
+						invitation: invite.invitation,
+					})
+				).status,
+			).toBe(403);
+		} finally {
+			clock.mockRestore();
+		}
+		const replacement = await manage({ kind: "invite", origin, rights });
+		const { environmentId, invitation } = replacement;
+		expect(invitation).toBeTruthy();
+		const info = await http(descriptor);
+		expect(info.allow).toBe(origin);
+		expect(JSON.parse(info.text)).toMatchObject({
+			environmentId,
+			protocolVersion: WS_PROTOCOL_VERSION,
+		});
+		for (const invalid of [
+			"",
+			"null",
+			`${origin}0`,
+			origin.replace("https", "http"),
+			"https://c.example.ts.net",
+		]) {
+			expect(
+				(await http(exchange, { environmentId, invitation }, invalid)).status,
+			).toBe(403);
+		}
+		expect(
+			(await http(exchange, { environmentId: "wrong", invitation })).status,
+		).toBe(403);
+		expect((await http(exchange, undefined, origin, "OPTIONS")).allow).toBe(
+			origin,
+		);
+		const replies = await Promise.all(
+			Array.from({ length: 8 }, () =>
+				http(exchange, { environmentId, invitation }),
+			),
+		);
+		expect(replies.filter((r) => r.status === 200)).toHaveLength(1);
+		const { credential, grantId } = JSON.parse(
+			replies.find((r) => r.status === 200)?.text ?? "{}",
+		);
+		expect(credential).toBeTruthy();
+		const list = JSON.stringify(await manage({ kind: "list" }));
+		expect(list).not.toContain(invitation);
+		expect(list).not.toContain(credential);
+		expect(list).toContain(grantId);
+		const issue = () =>
+			http(tickets, { environmentId, credential, purpose: "rpc" });
+		const dial = async () => {
+			const response = await issue();
+			expect(response.status).toBe(200);
+			const offers = [protocol, JSON.parse(response.text).ticket];
+			const socket = await connect(origin, offers);
+			expect(socket.protocol).toBe(protocol);
+			await expect(connect(origin, offers)).rejects.toThrow();
+			return socket;
+		};
+		await expect(connect(origin, [], login.cookie)).rejects.toThrow();
+		await expect(connect(own, [protocol], login.cookie)).rejects.toThrow();
+		const short = JSON.parse((await issue()).text).ticket;
+		const lapse = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16000);
+		try {
+			await expect(connect(origin, [protocol, short])).rejects.toThrow();
+		} finally {
+			lapse.mockRestore();
+		}
+		const peer = await dial();
+		expect((await rpc(peer, "SubscribeShell", {}))._tag).toBe("Chunk");
+		expect((await rpc(peer, "GetServerTime")).exit._tag).toBe("Success");
+		for (const name of [
+			"GetStatus",
+			"SubscribeDaemonSettings",
+			"ManageEnvironment",
+			"GetProjects",
+		]) {
+			const payload =
+				name === "ManageEnvironment"
+					? { _tag: name, action: { kind: "list" } }
+					: name.startsWith("Subscribe")
+						? {}
+						: { _tag: name };
+			expect(JSON.stringify(await rpc(peer, name, payload))).toContain(
+				"environment-forbidden",
+			);
+		}
+		for (const [name, payload] of [
+			[
+				"CreateSession",
+				{
+					_tag: "CreateSession",
+					projectSlug: "missing",
+					originId: "launch",
+					permissionMode: "ask",
+				},
+			],
+			["GetFileList", { _tag: "GetFileList", projectSlug: "missing" }],
+			["SubscribePtys", { projectSlug: "missing" }],
+		] as const)
+			expect(JSON.stringify(await rpc(peer, name, payload))).toContain(
+				"environment-forbidden",
+			);
+		const old = JSON.parse((await issue()).text).ticket;
+		const closed = once(peer, "close");
+		await manage({
+			kind: "change",
+			grantId,
+			rights: { ...rights, interactive: true },
+		});
+		await closed;
+		await expect(connect(origin, [protocol, old])).rejects.toThrow();
+		const elevated = await dial();
+		const demoted = once(elevated, "close");
+		await manage({ kind: "change", grantId, rights });
+		await demoted;
+		const mapping = readFileSync(file, "utf8");
+		for (const invalid of [
+			{ ...JSON.parse(mapping), AllowFunnel: { [headers.host]: true } },
+			{ Web: JSON.parse(mapping).Web },
+			{ ...JSON.parse(mapping), Web: {} },
+		]) {
+			writeFileSync(file, JSON.stringify(invalid));
+			expect((await issue()).status).toBe(403);
+			writeFileSync(file, mapping);
+		}
+		const current = await dial();
+		const revoked = once(current, "close");
+		await manage({ kind: "revoke", grantId });
+		await revoked;
+		expect(await issue()).toMatchObject({ status: 403, allow: origin });
+		expect(await http(descriptor)).toMatchObject({
+			status: 403,
+			allow: origin,
+		});
+		expect(
+			(await http(descriptor, undefined, "https://unknown.example.ts.net"))
+				.allow,
+		).toBeUndefined();
+		host.close();
+		await daemon.stop();
+		daemon = await start(port);
+		expect((await issue()).status).toBe(403);
+		const again = await connect(
+			own,
+			[],
+			(await http("/auth", { pin: "4321" }, own)).cookie,
+		);
+		expect(
+			(
+				await rpc(again, "ManageEnvironment", {
+					_tag: "ManageEnvironment",
+					action: { kind: "list" },
+				})
+			).exit.value.environmentId,
+		).toBe(environmentId);
+		const fresh = await rpc(again, "ManageEnvironment", {
+			_tag: "ManageEnvironment",
+			action: { kind: "invite", origin, rights },
+		});
+		const newDevice = JSON.parse(
+			(
+				await http(exchange, {
+					environmentId,
+					invitation: fresh.exit.value.invitation,
+				})
+			).text,
+		);
+		const reissue = () =>
+			http(tickets, {
+				environmentId,
+				credential: newDevice.credential,
+				purpose: "rpc",
+			});
+		const live = await connect(origin, [
+			protocol,
+			JSON.parse((await reissue()).text).ticket,
+		]);
+		const pinClosed = once(live, "close");
+		expect(
+			(
+				await rpc(again, "SetPin", {
+					_tag: "SetPin",
+					currentPin: "4321",
+					pin: "6543",
+				})
+			).exit._tag,
+		).toBe("Success");
+		await pinClosed;
+		expect((await reissue()).status).toBe(403);
+	} finally {
+		for (const ws of sockets) ws.terminate();
+		await daemon.stop();
+		vi.unstubAllEnvs();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+it("classifies every RPC, including streams, before project resolution", async () => {
+	const { environmentPermissions } = await import(
+		"../../../src/lib/server/environment-access.js"
+	);
+	expect(new Set(Object.keys(environmentPermissions))).toEqual(
+		new Set(WsRpcGroup.requests.keys()),
+	);
+});

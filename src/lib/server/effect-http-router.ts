@@ -17,10 +17,19 @@
 //   POST /mcp                     — MCP for outside agents, bearer token only (mcp-route.ts)
 
 import { readFile } from "node:fs/promises";
-import { Context, Effect, Layer, Option, Schema } from "effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { ByteSize, Context, Effect, Layer, Option, Schema } from "effect";
+import {
+	HttpIncomingMessage,
+	HttpRouter,
+	HttpServerRequest,
+	HttpServerResponse,
+} from "effect/http";
 import type { HttpBodyError } from "effect/http/HttpBody";
 import { PAGE_ROUTE_HEADERS } from "../contracts/page-constants.js";
+import {
+	EnvironmentAccessTag,
+	servedHost,
+} from "../domain/daemon/Layers/environment-access-layer.js";
 import {
 	AuthManagerTag,
 	authRoute,
@@ -490,17 +499,62 @@ export const effectRouter = Layer.mergeAll(
 	staticCatchAll,
 );
 
-/**
- * The router behind conduit's one origin check: a request carrying another origin's Origin is
- * refused before any route, preflights included, so no cross-origin page can act or read as the
- * logged-in user. Conduit's own page is same-origin and needs no CORS.
- */
+/** The three paired routes handle their own exact-origin check. All other requests retain the ordinary origin policy. */
+const environmentPaths = new Set([
+	"/environment/descriptor",
+	"/environment/exchange",
+	"/environment/ticket",
+]);
+const pairedRequest = (req: HttpServerRequest.HttpServerRequest) =>
+	Effect.gen(function* () {
+		const forbidden = HttpServerResponse.empty({ status: 403 });
+		const origin = req.headers["origin"];
+		const access = yield* Effect.serviceOption(EnvironmentAccessTag);
+		const host = servedHost(
+			req.headers,
+			Option.getOrUndefined(req.remoteAddress),
+		);
+		if (
+			!host ||
+			!origin ||
+			Option.isNone(access) ||
+			!environmentPaths.has(req.url)
+		)
+			return forbidden;
+		const data =
+			req.method === "POST"
+				? yield* req.json.pipe(
+						Effect.provideService(
+							HttpIncomingMessage.MaxBodySize,
+							ByteSize.kibibytes(4),
+						),
+						Effect.catch(() => Effect.succeed(undefined)),
+					)
+				: undefined;
+		const result = yield* access.value.admit(host, (store) =>
+			store.request(origin, req.url, req.method, data),
+		);
+		if (result === undefined) return forbidden;
+		return HttpServerResponse.jsonUnsafe(result, {
+			status: result === null ? 403 : 200,
+			headers: {
+				"access-control-allow-origin": origin,
+				vary: "Origin",
+				"access-control-allow-methods": "GET, POST, OPTIONS",
+				"access-control-allow-headers": "Content-Type",
+				"cache-control": "no-store",
+			},
+		});
+	});
+
 export const effectRouterWithOriginCheck = Layer.merge(
 	effectRouter,
 	HttpRouter.middleware(
 		(httpApp) =>
 			Effect.gen(function* () {
 				const req = yield* HttpServerRequest.HttpServerRequest;
+				if (req.url.startsWith("/environment/"))
+					return yield* pairedRequest(req);
 				if (isOwnOrigin(req.headers)) return yield* httpApp;
 				return HttpServerResponse.jsonUnsafe(
 					{
