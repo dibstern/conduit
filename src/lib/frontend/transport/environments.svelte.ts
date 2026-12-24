@@ -190,8 +190,10 @@ export class Machine {
 		signal.throwIfAborted();
 		return sockets;
 	}
-	async authorize(path: string) {
-		const signal = this.signal;
+	async authorize(path: string, lifetime?: AbortSignal) {
+		const signal = lifetime
+			? AbortSignal.any([this.signal, lifetime])
+			: this.signal;
 		const ticket = await this.ticket(
 			AbortSignal.any([signal, AbortSignal.timeout(10000)]),
 			"resource",

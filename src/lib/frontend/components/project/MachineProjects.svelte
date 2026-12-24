@@ -37,7 +37,7 @@
 		<div class="flex items-center gap-2 py-1">
 			<Button variant="settings" ariaLabel={`Edit ${name}`} onclick={() => editing = project}>{name}</Button>
 			<Button variant="settings" disabled={!i || ordering} ariaLabel={`Move ${name} up`} onclick={() => moveUp(i)}>Move up</Button>
-			<Button variant="settings" tone="error" ariaLabel={`Remove ${name}`} onclick={() => confirmRemoveProjects([project.slug], undefined, machine)}>Remove</Button>
+			<Button variant="settings" tone="error" ariaLabel={`Remove ${name}`} onclick={() => confirmRemoveProjects([project.slug], undefined, {machine,projects,name:machine.profile.name,signal:machine.signal})}>Remove</Button>
 		</div>
 	{/each}
 	<Button variant="settings" onclick={() => editing = "new"}>Add remote project</Button>

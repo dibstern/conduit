@@ -5,6 +5,11 @@ import {
 	type BrowserViewerKind,
 } from "../../contracts/browser.js";
 import { pairedProtocol } from "../../contracts/environment.js";
+import {
+	localId,
+	machineFor,
+	sessionRef,
+} from "../stores/environment-session.svelte.js";
 import type { Machine } from "./environments.svelte.js";
 
 export async function openViewer(
@@ -31,13 +36,120 @@ export async function openViewer(
 	return socket;
 }
 
+// A project key carries its grant, including when the session changes
+// between a thumbnail and opening its full-size viewer.
+export interface MediaResource {
+	readonly project: string;
+	readonly hash: string;
+}
+export function remoteResource(
+	project: string,
+	hash: string,
+): MediaResource | undefined {
+	return sessionRef(project) ? { project, hash } : undefined;
+}
+
+export function imageSource(project: string, hash: string) {
+	const resource = remoteResource(project, hash);
+	return resource
+		? { src: "", resource }
+		: { src: `/p/${encodeURIComponent(project)}/attachments/${hash}` };
+}
+
+function mediaOwner(project: string) {
+	const ref = sessionRef(project);
+	const machine = ref && machineFor(ref);
+	if (machine?.phase === "Online") return machine;
+	return undefined;
+}
+export function watchImage(
+	resource: MediaResource,
+	show: (url: string) => void,
+	fail: () => void,
+) {
+	const { project, hash } = resource;
+	const owner = mediaOwner(project);
+	if (!owner) {
+		fail();
+		return;
+	}
+	const request = new AbortController();
+	let release: (() => void) | undefined;
+	void attachmentUrl(owner, localId(project), hash, true, request.signal)
+		.then((image) => {
+			if (request.signal.aborted) {
+				image.release();
+				return;
+			}
+			release = image.release;
+			show(image.url);
+		})
+		.catch(() => {
+			if (!request.signal.aborted) fail();
+		});
+	return () => {
+		request.abort();
+		release?.();
+	};
+}
+
+function pagePath(machine: Machine, slug: string, hash: string) {
+	const build = machine.buildId;
+	if (!build) throw new DOMException("Build unavailable", "InvalidStateError");
+	return `/environment/page/${encodeURIComponent(slug)}/${encodeURIComponent(hash)}/${encodeURIComponent(build)}`;
+}
+
+export function watchPage(
+	frame: HTMLIFrameElement,
+	resource: MediaResource,
+	theme: string,
+	loaded: () => boolean,
+	fail: (reason: string) => void,
+) {
+	const machine = mediaOwner(resource.project);
+	if (!machine) {
+		fail("Machine unavailable.");
+		return;
+	}
+	const slug = localId(resource.project);
+	const request = new AbortController();
+	const signal = AbortSignal.any([machine.signal, request.signal]);
+	const failed = () => {
+		if (!signal.aborted && !loaded())
+			fail("The machine could not load this page.");
+	};
+	// Never inspect an opaque frame's DOM. A missing size report after a
+	// navigation may be an error document. Inspect with a separate ticket.
+	const inspect = () => {
+		if (loaded()) return;
+		void readResource(machine, pagePath(machine, slug, resource.hash), signal)
+			.then((response) => {
+				void response.body?.cancel();
+			})
+			.catch(failed);
+	};
+	void navigatePage(machine, frame, slug, resource.hash, theme, signal)
+		.then(() => frame.addEventListener("load", inspect, { signal }))
+		.catch(failed);
+	return () => request.abort();
+}
+
 export async function loadAttachment(
 	machine: Machine,
 	slug: string,
 	hash: string,
+	lifetime?: AbortSignal,
 ): Promise<Blob> {
 	const path = `/environment/attachment/${encodeURIComponent(slug)}/${encodeURIComponent(hash)}`;
-	const { ticket, signal } = await machine.authorize(path);
+	const response = await readResource(machine, path, lifetime);
+	return response.blob();
+}
+async function readResource(
+	machine: Machine,
+	path: string,
+	lifetime?: AbortSignal,
+) {
+	const { ticket, signal } = await machine.authorize(path, lifetime);
 	const response = await fetch(machine.profile.origin + path, {
 		method: "POST",
 		body: new URLSearchParams({ ticket }),
@@ -48,10 +160,8 @@ export async function loadAttachment(
 		signal,
 	});
 	if (!response.ok)
-		throw new DOMException("Attachment unavailable", "NetworkError");
-	const blob = await response.blob();
-	signal.throwIfAborted();
-	return blob;
+		throw new DOMException("Resource unavailable", "NetworkError");
+	return response;
 }
 
 // Only images may be displayed inline. A download is always an opaque binary
@@ -61,9 +171,13 @@ export async function attachmentUrl(
 	slug: string,
 	hash: string,
 	inline: boolean,
+	lifetime?: AbortSignal,
 ) {
-	const signal = machine.signal;
-	const content = await loadAttachment(machine, slug, hash);
+	const signal = lifetime
+		? AbortSignal.any([machine.signal, lifetime])
+		: machine.signal;
+	const content = await loadAttachment(machine, slug, hash, signal);
+	signal.throwIfAborted();
 	if (inline && !/^image\/(png|jpeg|webp|gif|avif)$/.test(content.type))
 		throw new DOMException("Invalid image", "NotSupportedError");
 	const url = URL.createObjectURL(
@@ -84,11 +198,12 @@ export async function navigatePage(
 	frame: HTMLIFrameElement,
 	slug: string,
 	hash: string,
+	theme?: string,
+	lifetime?: AbortSignal,
 ) {
 	const build = machine.buildId;
-	if (!build) throw new DOMException("Build unavailable", "InvalidStateError");
-	const path = `/environment/page/${encodeURIComponent(slug)}/${encodeURIComponent(hash)}/${encodeURIComponent(build)}`;
-	const { ticket, signal } = await machine.authorize(path);
+	const path = pagePath(machine, slug, hash);
+	const { ticket, signal } = await machine.authorize(path, lifetime);
 	if (!frame.isConnected || machine.buildId !== build)
 		throw new DOMException("Page replaced", "AbortError");
 	const form = document.createElement("form");
@@ -98,7 +213,10 @@ export async function navigatePage(
 	input.value = ticket;
 	form.append(input);
 	form.method = "post";
-	form.action = machine.profile.origin + path;
+	form.action =
+		machine.profile.origin +
+		path +
+		(theme ? "#theme=" + encodeURIComponent(theme) : "");
 	frame.setAttribute("sandbox", "allow-scripts allow-forms");
 	frame.referrerPolicy = "no-referrer";
 	// Set the browsing context's name before insertion. Renaming a live

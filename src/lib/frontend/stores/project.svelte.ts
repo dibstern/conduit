@@ -14,14 +14,9 @@ import { receiveBrowserTabs } from "./browser-tabs.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
-import { sessionRef } from "./environment-session.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
 import { pageTools } from "./page-tools.svelte.js";
-import {
-	getDraftProject,
-	projectState,
-	toProjectInfoList,
-} from "./project-state.svelte.js";
+import { projectState, toProjectInfoList } from "./project-state.svelte.js";
 import { replaceRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { applyServerStatus, serverStatusFeed } from "./server-status.svelte.js";
@@ -53,22 +48,30 @@ export function applyShellProjects(
 export async function confirmRemoveProjects(
 	slugs: readonly string[],
 	returnFocus?: () => HTMLElement | null,
-	machine?: Machine,
+	target: {
+		machine?: Machine;
+		name: string;
+		projects: readonly { slug: string; title?: string | undefined }[];
+		signal: AbortSignal;
+	} = {
+		name: "conduit",
+		projects: projectState.projects,
+		signal: new AbortController().signal,
+	},
 ): Promise<boolean> {
 	const [first] = slugs;
 	if (first === undefined) return false;
-	const epoch = machine?.signal;
-	const projects = machine?.projects ?? projectState.projects;
+	const { signal, projects, machine } = target;
 	const title =
 		projects.find((project) => project.slug === first)?.title || first;
 	const confirmed = await confirm(
 		slugs.length === 1
-			? `Remove project '${title}' from ${machine?.profile.name ?? "conduit"}?`
+			? `Remove project '${title}' from ${target.name}?`
 			: `Remove ${slugs.length} projects from conduit?`,
 		"Remove",
 		returnFocus,
 	);
-	if (!confirmed || epoch?.aborted) return false;
+	if (!confirmed || signal.aborted) return false;
 	// Each RPC routes through a project, so prefer one that survives;
 	// only when every project goes does a removal route through itself.
 	const router = [...projects.map((project) => project.slug)].find(
@@ -78,7 +81,7 @@ export async function confirmRemoveProjects(
 	// whose removal is still in flight.
 	void (async () => {
 		for (const slug of slugs) {
-			epoch?.throwIfAborted();
+			signal.throwIfAborted();
 			await rpc(
 				"RemoveProject",
 				{ projectSlug: router ?? slug, slug },
@@ -97,8 +100,8 @@ let lastFocusRead = -Infinity;
 function refreshUsageOnFocus(): void {
 	if (document.visibilityState !== "visible") return;
 	// The request is routed by project; the readings it refreshes are daemon-wide.
-	const projectSlug = selection.scope?.project ?? getDraftProject();
-	if (!projectSlug || sessionRef(projectSlug)) return;
+	const projectSlug = projectState.projects[0]?.slug;
+	if (!projectSlug) return;
 	const now = Date.now();
 	if (now - lastFocusRead < 30_000) return;
 	lastFocusRead = now;

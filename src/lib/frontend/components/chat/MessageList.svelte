@@ -638,7 +638,7 @@
 			<div class="msg-container"><AnswerMessage tool={answeredQuestion} followUp={turn.user} /></div>
 		{:else if turn.user}
 			<div class="msg-container">
-				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
+				<UserMessage project={transcript?.project} message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>
 			{#if editedTurn && turn.id === editedTurn.id}
 				<div data-testid="edit-cut" class="edit-cut mx-auto -mt-[6px] mb-[20px] flex max-w-[820px] items-center gap-[6px] px-[14px] text-[12.5px] text-text-muted md:pr-[32px] md:pl-[74px]">

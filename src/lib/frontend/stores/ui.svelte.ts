@@ -300,15 +300,22 @@ export function removeBanner(id: string): void {
 	uiState.banners = uiState.banners.filter((b) => b.id !== id);
 }
 
+import type { MediaResource } from "../transport/environment-resources.js";
 /** What the app-wide media viewer shows. */
 export type MediaItem =
-	| { kind: "image"; src: string }
+	| { kind: "image"; src: string; resource?: MediaResource | undefined }
 	| { kind: "diagram"; source: string }
 	/** src is the page route, without the theme fragment; sessionId owns the page's localhost servers. */
-	| { kind: "page"; src: string; title: string; sessionId: string | undefined };
+	| {
+			kind: "page";
+			resource?: MediaResource | undefined;
+			src: string;
+			title: string;
+			sessionId: string | undefined;
+	  };
 
 // Module-private so only openMediaViewer/closeMediaViewer can write it.
-let mediaViewer = $state<MediaItem | null>(null);
+let mediaViewer = $state.raw<MediaItem | null>(null);
 // The control that opened the viewer. Safari never focuses a clicked button, so it is passed in, not read from focus.
 // Kept after close: the dialog hands focus back once it has closed.
 let mediaViewerOpener: HTMLElement | null = null;

@@ -9,6 +9,8 @@
 	import Button from "../ui/Button.svelte";
 	import { formatFileSize } from "../../utils/format.js";
 	import type { DraftAttachmentItem } from "../../stores/composer-draft/state.js";
+	import AttachmentImage from "./AttachmentImage.svelte";
+	import { imageSource } from "../../transport/environment-resources.js";
 	import { openMediaViewer } from "../../stores/ui.svelte.js";
 
 	let {
@@ -33,14 +35,16 @@
 			style="-webkit-overflow-scrolling: touch"
 		>
 			{#each images as image (image.id)}
-				{@const src = image.hash ? `/p/${encodeURIComponent(projectSlug ?? selection.scope?.project ?? "")}/attachments/${image.hash}` : image.dataUrl ?? ""}
+				{@const source = image.hash ? imageSource(projectSlug ?? selection.scope?.project ?? "",image.hash) : {src:image.dataUrl??""}}
 				<div data-testid="draft-attachment" data-attachment-id={image.id} data-status={image.status} class="flex shrink-0 items-center gap-[14px]">
 				{#if image.mime.startsWith("image/")}
-				<ImageAttachmentThumb {src} name={image.name} imageId={image.id} onopen={(event) => openMediaViewer({ kind: "image", src }, event.currentTarget)} onremove={(event) => {
+				<AttachmentImage {...source}>{#snippet children(src)}
+				<ImageAttachmentThumb {src} name={image.name} imageId={image.id} onopen={(event) => openMediaViewer({ kind: "image", ...source }, event.currentTarget)} onremove={(event) => {
 						event.preventDefault();
 						event.stopPropagation();
 						onRemove(image.id);
 				}} />
+				{/snippet}</AttachmentImage>
 				{:else if image.review}
 					<FileAttachmentChip testid="review-attachment-chip" kind="comment" name={`${image.review.path}:${image.review.lines.start === image.review.lines.end ? image.review.lines.start : `${image.review.lines.start}–${image.review.lines.end}`}`} detail={image.review.text} onremove={() => onRemove(image.id)} />
 				{:else}

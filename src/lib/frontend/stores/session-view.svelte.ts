@@ -200,14 +200,16 @@ export function noteScrollGesture(direction: "up" | "down"): void {
 	sessionViewState.barOpen = direction === "up";
 }
 
+function recalledPane(id: string | null) {
+	if (!id || sessionViewState.compact) return;
+	return paneMemory(id)?.get(id);
+}
+
 /** Arrive at a new session with the full bar open, whatever the last one did. */
 export function noteSessionChanged(sessionId: string | null = null): void {
 	sessionViewState.barOpen = true;
 	activeSessionId = sessionId;
-	const memory =
-		activeSessionId && !sessionViewState.compact
-			? paneMemory(activeSessionId)?.get(activeSessionId)
-			: undefined;
+	const memory = recalledPane(sessionId);
 	const opening = arrival?.sessionId === sessionId ? arrival.view : undefined;
 	arrival = undefined;
 	// A reveal in the URL came from a link or a reload, so it opens the Diff
@@ -215,7 +217,7 @@ export function noteSessionChanged(sessionId: string | null = null): void {
 	sessionViewState.rightPaneView =
 		opening ??
 		(getCurrentSearchParams().has(DIFF_PATH_PARAM) &&
-		(!sessionId || paneMemory(sessionId))
+		paneMemory(sessionId ?? "")
 			? "diff"
 			: (memory?.view ?? "closed"));
 	sessionViewState.filePreview = null;

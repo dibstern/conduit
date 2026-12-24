@@ -13,6 +13,15 @@ import {
 	scopedId,
 } from "../../../src/lib/frontend/stores/environment-session.svelte.js";
 import {
+	applyDirectory,
+	fileTreeState,
+} from "../../../src/lib/frontend/stores/file-tree.svelte.js";
+import {
+	noteSessionChanged,
+	sessionViewState,
+	setRightPaneView,
+} from "../../../src/lib/frontend/stores/session-view.svelte.js";
+import {
 	getScrollback,
 	renameTab,
 	terminalState,
@@ -22,6 +31,9 @@ import {
 	attachmentUrl,
 	navigatePage,
 	openViewer,
+	remoteResource,
+	watchImage,
+	watchPage,
 } from "../../../src/lib/frontend/transport/environment-resources.js";
 import {
 	acceptInvitation,
@@ -36,6 +48,7 @@ import {
 } from "../../../src/lib/frontend/transport/pairing.js";
 import { disposeRuntime } from "../../../src/lib/frontend/transport/runtime.js";
 import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
+import { actOnReaderMessage } from "../../../src/lib/frontend/utils/page-frame.js";
 
 async function verifyTerminal(projectSlug: string) {
 	viewPtys(projectSlug);
@@ -182,6 +195,19 @@ export async function verifyShell(input: {
 			}),
 		).rejects.toBeDefined();
 		const html = "a".repeat(64);
+		const resource = remoteResource(projectSlug, html);
+		if (!resource) throw new Error("Remote project lost its grant");
+		noteSessionChanged(pairedRoot);
+		expect(sessionViewState.rightPaneView).toBe("closed");
+		let stopImage: (() => void) | undefined;
+		await new Promise<void>((resolve, reject) => {
+			stopImage = watchImage(
+				resource,
+				() => reject(new Error("HTML was displayed")),
+				resolve,
+			);
+		});
+		stopImage?.();
 		const text = "b".repeat(64);
 		await expect(
 			openViewer(first, BrowserTabId.make("tab-one"), "full"),
@@ -199,6 +225,45 @@ export async function verifyShell(input: {
 			.mockImplementation(() => {});
 		vi.stubGlobal("document", dom.window.document);
 		try {
+			const open = vi.fn();
+			Object.assign(browser, { open });
+			vi.stubGlobal("navigator", { userActivation: { isActive: true } });
+			frame.focus();
+			const link = (url: string, id: string) =>
+				actOnReaderMessage(
+					frame,
+					{ method: "ui/open-link", params: { url } },
+					{ sessionId: id, onEscape: vi.fn(), imageOpener: null },
+				);
+			link("http://localhost:8912", pairedRoot);
+			expect(open).not.toHaveBeenCalled();
+			link("https://example.org", "local");
+			expect(open).toHaveBeenCalledOnce();
+			const inspected = vi.fn();
+			const stopPage = watchPage(
+				frame,
+				{ project: projectSlug, hash: text },
+				"dark",
+				() => false,
+				inspected,
+			);
+			// test-waits-allow polling: A form POST is initiated only after the paired daemon issues its ticket.
+			await expect.poll(() => submit.mock.calls.length).toBe(1);
+			frame.dispatchEvent(new dom.window.Event("load"));
+			// test-waits-allow polling: The opaque frame has no error event. The separate diagnostic POST reports asynchronously.
+			await expect
+				.poll(() => inspected.mock.calls[0]?.[0])
+				.toMatch(/could not load/);
+			stopPage?.();
+			const late = vi.fn();
+			const cancel = watchPage(frame, resource, "light", () => false, late);
+			cancel?.();
+			const ready = watchPage(frame, resource, "light", () => true, late);
+			// test-waits-allow polling: A cancelled ticket must not submit alongside the replacement form.
+			await expect.poll(() => submit.mock.calls.length).toBe(2);
+			frame.dispatchEvent(new dom.window.Event("load"));
+			ready?.();
+			expect(late).not.toHaveBeenCalled();
 			for (const hash of [html, text]) {
 				const release = await navigatePage(first, frame, slug, hash);
 				const form = submit.mock.instances.at(-1);
@@ -260,6 +325,26 @@ export async function verifyShell(input: {
 				projectSlug: scopedId(second.profile, slug),
 			}),
 		).rejects.toBeDefined();
+		const next = scopedId(second.profile, "paired-root");
+		noteSessionChanged(next);
+		setRightPaneView("files");
+		noteSessionChanged(null);
+		noteSessionChanged(next);
+		expect(sessionViewState.rightPaneView).toBe("files");
+		applyDirectory(".", [
+			{ type: "file", name: "b" },
+			{ type: "directory", name: "a" },
+			{ type: "file", name: "a" },
+		]);
+		expect(fileTreeState.browserCache.get(".")?.map((x) => x.type)).toEqual([
+			"directory",
+			"file",
+			"file",
+		]);
+		const missing = vi.fn();
+		watchImage(resource, vi.fn(), missing);
+		watchPage(frame, resource, "dark", () => false, missing);
+		expect(missing).toHaveBeenCalledTimes(2);
 		await verifyTerminal(scopedId(second.profile, slug));
 		first.forget();
 		expect(machines.get(first.id)).toBe(second);

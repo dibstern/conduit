@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Schema } from "effect";
 	import { tick } from "svelte";
+	import { remoteResource, watchPage } from "../../transport/environment-resources.js";
 	import { BUILD_ID } from "../../../build-id.js";
 	import {
 		PAGE_HOST_CONTEXT_CHANGED_METHOD,
@@ -25,7 +26,8 @@
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
 	const isFocusChanged = Schema.is(PageFocusChangedSchema);
-	const src = $derived(`/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`);
+	const resource = $derived(remoteResource(project,page.page.attachmentHash));
+	const src = $derived(resource ? "" : `/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`);
 
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let card: HTMLElement;
@@ -59,6 +61,11 @@
 		frame?.contentWindow?.postMessage({ jsonrpc: "2.0", method: PAGE_HOST_CONTEXT_CHANGED_METHOD, params: { theme: themeState.resolved } }, "*");
 	}
 
+	$effect(() => {
+		if (!frame || !resource) return;
+		return watchPage(frame,resource,loadTheme,()=>loaded,reason=>failure=reason);
+	});
+
 	// Runs again whenever the theme changes or Retry makes a new frame.
 	$effect(postTheme);
 
@@ -86,14 +93,16 @@
 	// already reported its size; otherwise ask the route what it answered.
 	// A size report that lands while we ask settles it: the page loaded.
 	async function onload() {
-		if (loaded) return;
+		if (loaded || resource) return;
+		const target = frame;
 		try {
 			const response = await fetch(src);
 			void response.body?.cancel();
+			if(target!==frame)return;
 			if (response.ok) loaded = true;
 			else if (!loaded) failure = `Conduit answered ${response.status} for it.`;
 		} catch {
-			if (!loaded) failure = "Conduit didn’t answer.";
+			if (target===frame && !loaded) failure = "Conduit didn’t answer.";
 		}
 	}
 
@@ -127,8 +136,8 @@
 		<span class="min-w-0 flex-1 truncate text-base font-medium">{page.title}</span>
 		{#if phase !== "removed"}
 			<span class={["-mr-[6px] flex shrink-0 gap-[2px]", phase === "loading" && "opacity-45"]}>
-				<Button variant="ghost" size="content" tone="muted" iconOnly icon="maximize-2" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Full screen" title="Full screen" onclick={(event) => openMediaViewer({ kind: "page", src, title: page.title, sessionId }, event.currentTarget)} />
-				<Button variant="ghost" size="content" tone="muted" iconOnly icon="external-link" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />
+				<Button variant="ghost" size="content" tone="muted" iconOnly icon="maximize-2" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Full screen" title="Full screen" onclick={(event) => openMediaViewer({ kind: "page", src, resource, title: page.title, sessionId }, event.currentTarget)} />
+				{#if !resource}<Button variant="ghost" size="content" tone="muted" iconOnly icon="external-link" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />{/if}
 			</span>
 		{/if}
 	</div>
@@ -148,7 +157,7 @@
 			{#key attempt}
 				<iframe
 					bind:this={frame}
-					src="{src}#theme={loadTheme}"
+					src={resource ? undefined : `${src}#theme=${loadTheme}`}
 					title={page.title}
 					sandbox="allow-scripts allow-forms"
 					referrerpolicy="no-referrer"

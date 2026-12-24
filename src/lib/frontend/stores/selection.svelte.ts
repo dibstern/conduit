@@ -442,7 +442,7 @@ export function watchSelection(): () => void {
 		});
 
 		const fileScope = $derived.by(() => {
-			if (!scope || !canInteract) return null;
+			if (!scope) return null;
 			const session = scope.sessionId
 				? findSession(scope.sessionId)
 				: undefined;
@@ -459,7 +459,7 @@ export function watchSelection(): () => void {
 				]),
 			};
 		});
-		const fileKey = $derived(fileScope?.key ?? null);
+		const fileKey = $derived(canInteract && fileScope?.key);
 		const fileMachine = $derived(routeMachine());
 		$effect(() => {
 			const key = fileKey;
@@ -487,16 +487,11 @@ export function watchSelection(): () => void {
 						: { projectSlug: current.project },
 				)
 					.then((response) => {
-						if (alive && currentNavigation)
+						if (currentNavigation)
 							applyGetFileTreeResponse(response, current.key);
 					})
 					.catch((error: unknown) => {
-						if (
-							alive &&
-							currentNavigation &&
-							connected &&
-							fileTreeState.scope === current.key
-						) {
+						if (currentNavigation && fileTreeState.scope === current.key) {
 							fileTreeState.loading = false;
 							toastFailure("Failed to load file tree")(error);
 						}

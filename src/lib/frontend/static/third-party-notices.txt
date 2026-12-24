@@ -13,6 +13,7 @@ Terminal identity and replacement cases adapted from packages/client-runtime/src
 terminal.ts and terminalSession.test.ts.
 Viewer reconnect and Driver tests adapted from packages/client-runtime/src/preview/serverBrowserStream.test.ts.
 Navigation guards and their race cases adapted from packages/client-runtime/src/state/filesystem.ts and filesystem.test.ts.
+Cancellation cases adapted from packages/client-runtime/src/state/attachments.test.ts.
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
