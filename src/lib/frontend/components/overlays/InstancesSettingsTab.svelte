@@ -1,4 +1,7 @@
 <script lang="ts">
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+	const target=useSettings();
+	const {getCachedInstances,getDriverTraits,getInstanceTraits,scans:{getProxyDetection,getScanResult,isScanInFlight}}=target;
 	import { isKnownDriverKind, type KnownProviderDriverKind } from "../../../contracts/provider-instance.js";
 	import { onDestroy } from "svelte";
 	import type { ServerForm } from "./ServerSettingsTab.svelte";
@@ -16,7 +19,7 @@
 	import Disclosure from "../ui/Disclosure.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
-	import { getCachedInstances, getDriverTraits, getInstanceTraits, getProxyDetection, getScanResult, instanceStatusColor, isScanInFlight } from "../../stores/instance.svelte.js";
+	import { instanceStatusColor, projectInstances } from "../../stores/instance.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import { getProviderPresentation, PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
@@ -33,7 +36,7 @@
 		copyTimer: null as ReturnType<typeof setTimeout> | null,
 	});
 
-	const accountActions = createAccountActions();
+	const accountActions = createAccountActions(target);
 	const form = createAccountForm({
 		onclose: (target) => {
 			const key = target.mode === "edit" ? `instance-edit:${target.accountId}` as const : "instance-add";
@@ -41,7 +44,7 @@
 			if (target.mode === "edit") state.expandedInstanceId = null;
 			onToggleForm(key);
 		},
-	});
+	},target);
 	$effect(() => { void accountActions.detectProxy(); });
 	onDestroy(() => {
 		if (state.copyTimer) clearTimeout(state.copyTimer);
@@ -70,15 +73,41 @@
 	function handleToggleInstance(instanceId: string) {
 		state.expandedInstanceId = state.expandedInstanceId === instanceId ? null : instanceId;
 	}
-	function openAddInstance(driver: KnownProviderDriverKind = "claude") {
-		if (openForm === "instance-add") { form.close(); return; }
+	let prepare=0;
+onDestroy(()=>{++prepare;});
+$effect(()=>{
+const id=form.editingId;
+if(id&&!instances.some(item=>item.id===id)){
+form.close();
+showToast("The account was removed.",{variant:"warn"});
+}
+});
+function openAddInstance(driver: KnownProviderDriverKind = "claude") {
+		++prepare;
+if (openForm === "instance-add") { form.close(); return; }
 		form.close();
 		form.openAdd(driver);
 		onToggleForm("instance-add");
 	}
-	function openEditInstance(inst: OpenCodeInstance) {
+	async function openEditInstance(inst: OpenCodeInstance) {
+const request=++prepare;
 		if (openForm === `instance-edit:${inst.id}`) { form.close(); return; }
-		form.openEdit(inst);
+		// The messaging feed omits credentials. Prepare the edit only after explicit admin action.
+if(target.machine){
+try{
+const response=await target.rpc("GetInstances",{});
+if(request!==prepare)return;
+const account=projectInstances(response,[]).find(row=>row.id===inst.id);
+if(!account||!instances.some(item=>item.id===inst.id)){
+ showToast("The account was removed.",{variant:"warn"});
+ return;
+}
+form.openEdit(account);
+}catch{
+if(request===prepare)showToast("Could not load account settings.",{variant:"warn"});
+return;
+}
+}else form.openEdit(inst);
 		onToggleForm(`instance-edit:${inst.id}`);
 	}
 	async function handleCopy(text: string, key: string) {

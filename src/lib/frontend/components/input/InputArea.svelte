@@ -52,7 +52,8 @@
 	import { openSideThreads } from "../session/side-threads.svelte.js";
 	import { currentChat, getSessionPhase, isProcessing, launchErrors, registerInputDraft } from "../../stores/chat.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
+	import { usageClock } from "../../stores/usage.svelte.js";
+ const clock=$derived(usageClock());
 	import { approvals } from "../../stores/composer-settings.svelte.js";
 	import { getClaudeAccounts } from "../../stores/claude-accounts.svelte.js";
 	import { dismissGoalMet, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
@@ -91,7 +92,8 @@
 	import { hasInlineComposer, hasOneRowComposer } from "../../utils/duo-pose.js";
 	import { prepareHandoff } from "../../utils/composer-handoff.js";
 	import { showToast, uiState } from "../../stores/ui.svelte.js";
-	import { composerAccountId, usageState } from "../../stores/usage.svelte.js";
+	import { composerAccountId, viewedUsage } from "../../stores/usage.svelte.js";
+ const usageState=$derived(viewedUsage());
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { composerPreferences, isContextWarning } from "../../stores/composer-preferences.svelte.js";
 	import { composerPickerState } from "../../stores/composer-picker.svelte.js";

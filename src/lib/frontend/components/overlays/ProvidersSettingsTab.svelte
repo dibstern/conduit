@@ -1,9 +1,10 @@
 <script lang="ts">
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+	const target=useSettings();
+	const {getCachedInstances,usageState}=target;
 	import { tick } from "svelte";
 	import type { OpenCodeInstance } from "../../types.js";
-	import { getCachedInstances } from "../../stores/instance.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { usageState } from "../../stores/usage.svelte.js";
 	import { PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
 	import { scrollFade } from "../../utils/scroll-fade.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
@@ -21,7 +22,8 @@
 	})));
 	const accounts = $derived(groups.flatMap((group) => group.accounts));
 	let selectedId = $state<string>();
-	const selected = $derived(accounts.find((account) => account.id === selectedId) ?? accounts[0]);
+$effect(()=>{if(selectedId===undefined&&accounts[0])selectedId=accounts[0].id;});
+	const selected = $derived(selectedId===undefined?accounts[0]:accounts.find((account) => account.id === selectedId));
 	let focusedId = $state<string>();
 	const tabStopId = $derived(accounts.find((account) => account.id === focusedId)?.id ?? selected?.id);
 	let pushedAccountId = $state<string>();
@@ -164,7 +166,7 @@
 						</div>
 					</SettingsGroup>
 				{:else}
-					<p class="p-[14px] text-text-dimmer">Pick or add an account to see its details.</p>
+					<p class="p-[14px] text-text-dimmer">{selectedId?"This account was removed. Select another account.":"Pick or add an account to see its details."}</p>
 				{/if}
 			</div>
 		</section>

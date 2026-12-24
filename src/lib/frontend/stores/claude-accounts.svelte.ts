@@ -16,14 +16,14 @@ import {
 	usageDisplay,
 } from "../utils/continuation.js";
 import { getBrowserClientId } from "./client-identity.js";
-import { clock } from "./clock.svelte.js";
+
 import {
+	composerAccounts,
 	getDriverTraits,
 	getInstanceById,
-	instanceState,
 } from "./instance.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
-import { composerAccountId, usageState } from "./usage.svelte.js";
+import { composerAccountId, usageClock, viewedUsage } from "./usage.svelte.js";
 
 export type AccountAvailability =
 	| { kind: "current" }
@@ -58,7 +58,7 @@ class ClaudeAccounts {
 	) {}
 
 	get configuredAccounts() {
-		return instanceState.instances.filter(
+		return composerAccounts().instances.filter(
 			(instance) =>
 				getDriverTraits(instance.driver)?.usageHarness === this.harness,
 		);
@@ -72,7 +72,7 @@ class ClaudeAccounts {
 	get switchTargets() {
 		return this.harness === "codex"
 			? this.configuredAccounts
-			: instanceState.instances.filter(
+			: composerAccounts().instances.filter(
 					({ driver }) => driver === "claude" || driver === "cursor",
 				);
 	}
@@ -89,7 +89,7 @@ class ClaudeAccounts {
 	}
 
 	readingOf(instanceId: string | undefined): UsageReading | undefined {
-		return usageState.readings.find(
+		return viewedUsage().readings.find(
 			(reading) =>
 				reading.accountId === instanceId &&
 				reading.harness ===
@@ -115,7 +115,7 @@ class ClaudeAccounts {
 	}
 
 	private accountLimitFor(reading: UsageReading | undefined) {
-		const input = { ...(reading ? { reading } : {}), now: clock.now };
+		const input = { ...(reading ? { reading } : {}), now: usageClock().now };
 		return {
 			limit: accountLimit({ ...input, asker: "user" }),
 			usageUnknown:
@@ -139,7 +139,7 @@ class ClaudeAccounts {
 						? new Date(limit.until).toISOString()
 						: undefined,
 			};
-		const { used } = quotaReading(reading, clock.now);
+		const { used } = quotaReading(reading, usageClock().now);
 		return {
 			kind: "selectable",
 			usagePct: !usageUnknown && typeof used === "number" ? used : null,
@@ -148,7 +148,7 @@ class ClaudeAccounts {
 	}
 
 	sendOptions(currentId: string | undefined) {
-		const order = usageState.limits.order;
+		const order = viewedUsage().limits.order;
 		const rank = (id: string) => {
 			const index = order.indexOf(id);
 			return index === -1 ? order.length : index;
@@ -196,10 +196,10 @@ class ClaudeAccounts {
 			.reduce<(typeof this.configuredAccounts)[number] | undefined>(
 				(best, account) =>
 					best === undefined ||
-					(usageDisplay(this.readingOf(account.id), "off", clock.now).binding
-						?.utilization ?? 100) <
-						(usageDisplay(this.readingOf(best.id), "off", clock.now).binding
-							?.utilization ?? 100)
+					(usageDisplay(this.readingOf(account.id), "off", usageClock().now)
+						.binding?.utilization ?? 100) <
+						(usageDisplay(this.readingOf(best.id), "off", usageClock().now)
+							.binding?.utilization ?? 100)
 						? account
 						: best,
 				undefined,

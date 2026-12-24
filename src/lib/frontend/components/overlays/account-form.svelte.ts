@@ -164,7 +164,21 @@ function addFields(fields: Submission) {
 	};
 }
 
+import type { SettingsTarget } from "../../stores/settings-target.svelte.js";
+
+const local = {
+	rpc,
+	getDriverTraits,
+	getCachedInstances,
+	applyInstanceListResponse,
+	server: { refreshServerStatus },
+};
+type FormAPI = Pick<
+	SettingsTarget,
+	"rpc" | "getDriverTraits" | "getCachedInstances" | "applyInstanceListResponse"
+> & { server: typeof local.server };
 function sendSave(
+	rpc: typeof local.rpc,
 	submitted: AccountFormTarget,
 	fields: Submission,
 ): Promise<InstanceListResponse> {
@@ -204,7 +218,9 @@ class AccountFormStore {
 	private target = $state.raw<AccountFormTarget | null>(null);
 	private initialValues = $state("");
 	private readonly hooks: AccountFormHooks;
-	readonly traits = $derived(getDriverTraits(this.state.formDriver));
+	readonly traits = $derived.by(() =>
+		this.api.getDriverTraits(this.state.formDriver),
+	);
 	readonly presentation = $derived(
 		PROVIDER_PRESENTATION[this.state.formDriver],
 	);
@@ -215,7 +231,10 @@ class AccountFormStore {
 		this.target !== null && this.fieldValues() !== this.initialValues,
 	);
 
-	constructor(hooks: AccountFormHooks) {
+	constructor(
+		hooks: AccountFormHooks,
+		private readonly api: FormAPI,
+	) {
 		this.hooks = hooks;
 		// AccountForm.svelte hands close to its Cancel button as a bare callback.
 		this.close = this.close.bind(this);
@@ -275,13 +294,13 @@ class AccountFormStore {
 			return;
 		}
 		const previousIds = new Set(
-			getCachedInstances().map((account) => account.id),
+			this.api.getCachedInstances().map((account) => account.id),
 		);
 		this.state.formSaving = true;
 		try {
-			const response = await sendSave(submitted, fields);
-			applyInstanceListResponse(response);
-			await refreshServerStatus();
+			const response = await sendSave(this.api.rpc, submitted, fields);
+			this.api.applyInstanceListResponse(response);
+			await this.api.server.refreshServerStatus();
 			this.saved(
 				submitted,
 				savedAccountId(submitted, response, previousIds, fields),
@@ -303,8 +322,11 @@ class AccountFormStore {
 }
 
 /** Each host owns a controller, and mounts AccountForm wherever it needs it. */
-export function createAccountForm(hooks: AccountFormHooks = {}) {
-	return new AccountFormStore(hooks);
+export function createAccountForm(
+	hooks: AccountFormHooks = {},
+	api: FormAPI = local,
+) {
+	return new AccountFormStore(hooks, api);
 }
 
 export type AccountFormController = ReturnType<typeof createAccountForm>;

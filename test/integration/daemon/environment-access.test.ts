@@ -337,7 +337,47 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		}
 		const oldViewer = await authorization(viewer);
 		const elevated = await dial();
-		const demoted = once(elevated, "close");
+		expect(
+			JSON.stringify(await rpc(elevated, "GetStatus", { _tag: "GetStatus" })),
+		).toContain("environment-forbidden");
+		const disconnected = once(elevated, "close");
+		await manage({
+			kind: "change",
+			grantId,
+			rights: { ...rights, administrative: true },
+		});
+		await disconnected;
+		const admin = await dial();
+		expect(
+			(await rpc(admin, "GetStatus", { _tag: "GetStatus" })).exit._tag,
+		).toBe("Success");
+		expect((await rpc(admin, "SubscribeInstances", {}))._tag).toBe("Chunk");
+		expect((await rpc(admin, "SubscribeDaemonSettings", {}))._tag).toBe(
+			"Chunk",
+		);
+		expect(
+			JSON.stringify(
+				await rpc(admin, "SetPin", {
+					_tag: "SetPin",
+					pin: "6543",
+					currentPin: "1234",
+				}),
+			),
+		).toContain("wrong_pin");
+		expect(
+			JSON.stringify(
+				await rpc(admin, "ManageEnvironment", {
+					_tag: "ManageEnvironment",
+					action: { kind: "list" },
+				}),
+			),
+		).toContain("environment-forbidden");
+		expect(
+			JSON.stringify(
+				await rpc(admin, "ListMcpTokens", { _tag: "ListMcpTokens" }),
+			),
+		).toContain("environment-forbidden");
+		const demoted = once(admin, "close");
 		await manage({ kind: "change", grantId, rights });
 		await demoted;
 		await expect(
@@ -458,13 +498,13 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			origin,
 			port,
 			http,
-			invite: async (interactive = false) => {
+			invite: async (interactive = false, administrative = false) => {
 				const reply = await rpc(signedIn, "ManageEnvironment", {
 					_tag: "ManageEnvironment",
 					action: {
 						kind: "invite",
 						origin,
-						rights: { ...rights, interactive },
+						rights: { interactive, administrative },
 					},
 				});
 				const { invitation, environmentId } = reply.exit.value;

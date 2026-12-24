@@ -81,7 +81,10 @@ export async function verifyShell(input: {
 	origin: string;
 	slug: string;
 	port: number;
-	invite: (interactive?: boolean) => Promise<Invitation>;
+	invite: (
+		interactive?: boolean,
+		administrative?: boolean,
+	) => Promise<Invitation>;
 	http: (
 		path: string,
 		body?: object,
@@ -358,7 +361,7 @@ export async function verifyShell(input: {
 		expect(restored?.profile.name).toBe("B");
 		await online(restored);
 		for (const ws of sockets) ws.close();
-		const second = await pair(await input.invite(true));
+		const second = await pair(await input.invite(true, true));
 		expect(restored?.lifetime.signal.aborted).toBe(true);
 		await online(second);
 		// test-waits-allow polling: Account snapshots arrive independently of shell synchronization.
@@ -401,9 +404,78 @@ export async function verifyShell(input: {
 		watchPage(frame, resource, "dark", () => false, missing);
 		expect(missing).toHaveBeenCalledTimes(2);
 		await verifyTerminal(scopedId(second.profile, slug));
+		const { settingsTarget } = await import(
+			"../../../src/lib/frontend/stores/settings-target.svelte.js"
+		);
+		const local = settingsTarget();
+		const pane = settingsTarget(second);
+		const releaseSettings = second.settings.acquire(second);
+		const close = pane.observe();
+		try {
+			// test-waits-allow polling: settings and page feeds are independent of RPC completion.
+			await expect.poll(() => pane.daemonSettings.settings).not.toBeNull();
+			// test-waits-allow polling: browser installer status arrives on its own subscription.
+			await expect.poll(() => pane.pageTools.settings).not.toBeNull();
+			expect(local.daemonSettings).not.toBe(pane.daemonSettings);
+			expect(local.usageState).not.toBe(pane.usageState);
+			expect(pane.getCachedInstances().length).toEqual(
+				second.accounts?.instances.length,
+			);
+			for (const item of pane.getCachedInstances())
+				pane.getInstanceTraits(item.id);
+			pane.orderedSettingsUsageAccounts();
+			expect(pane.getInstanceTraits("missing")).toBeUndefined();
+			expect(local.getDriverTraits("claude")).toBeDefined();
+			const { applyProjectSetting } = await import(
+				"../../../src/lib/frontend/stores/project-settings.js"
+			);
+			const terminal = await pane.rpc("GetTerminalKeys", {});
+			const originalRevision = local.terminal.terminalKeysRevision;
+			applyProjectSetting(
+				{ _tag: "terminalKeys", ...terminal },
+				scopedId(second.profile, slug),
+			);
+			expect(pane.terminal.terminalKeysRevision).toBe(1);
+			expect(local.terminal.terminalKeysRevision).toBe(originalRevision);
+			pane.scans.beginProxyDetection();
+			pane.scans.applyDetectProxyResponse(await pane.rpc("DetectProxy", {}));
+			expect(pane.scans.getProxyDetection()).not.toBeNull();
+			pane.scans.beginScan();
+			expect(pane.scans.isScanInFlight()).toBe(true);
+			pane.scans.clearScanInFlight();
+			await pane.server.loadServerStatus();
+			await pane.server.loadServerStatus();
+			await Promise.all([
+				pane.server.refreshServerStatus(),
+				pane.server.refreshServerStatus(),
+			]);
+			expect(pane.server.serverStatus.status?.port).toBe(port);
+			expect(local.server.serverStatus.status).toBeNull();
+			const { auth } = pane;
+			const account = auth.cursorAuthFor("missing");
+			await Promise.all([
+				auth.refreshCursorAuth("missing"),
+				auth.refreshCursorAuth("missing"),
+			]);
+			const cancel = auth.changeCursorAuth("CancelCursorLogin", "missing");
+			expect(account.busy).toBe(true);
+			await auth.refreshCursorAuth("missing");
+			await cancel;
+			expect(account.busy).toBe(false);
+			await auth.refreshCursorAuth(undefined);
+			expect(auth.cursorAuth.accountId).toBeUndefined();
+			expect(local.auth.cursorAuthFor("missing")).not.toBe(account);
+		} finally {
+			close?.();
+			releaseSettings();
+		}
+		expect(second.settings.settings).toBeNull();
 		first.forget();
 		expect(machines.get(first.id)).toBe(second);
 		second.forget();
+		await pane.server.refreshServerStatus();
+		expect(pane.server.serverStatus.error).toBeTruthy();
+		expect(local.server.serverStatus.error).toBeNull();
 		expect(machines.size).toBe(0);
 		browser.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
 		expect(Object.keys(storage)).toHaveLength(0);

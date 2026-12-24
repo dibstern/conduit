@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+	const target=useSettings();
+	const {daemonSettings,rpc}=target;
 	import { selection } from "../../stores/selection.svelte.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
@@ -8,11 +10,13 @@
 	import { DefaultSessionModeSchema } from "../../../contracts/project-file.js";
 	import { getCurrentRoute } from "../../stores/router.svelte.js";
 	import { getIsConnected } from "../../transport/connection-status.svelte.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { applyDefaultSessionMode, discoveryState } from "../../stores/discovery.svelte.js";
 	import { getDraftProject } from "../../stores/project.svelte.js";
-	import { projectState } from "../../stores/project-state.svelte.js";
+	import {projectState} from "../../stores/project-state.svelte.js";
+import {localId,scopedId} from "../../stores/environment-session.svelte.js";
+import {routeMachine,unavailableEnvironment} from "../../stores/router.svelte.js";
+const sharedProject=$derived(!unavailableEnvironment()&&target.machine===routeMachine());
 	import { findSession } from "../../stores/session.svelte.js";
 	import { PROJECT_TREE_ROWS, projectTreeState, setProjectTreeRows } from "../../stores/project-tree.svelte.js";
 	import { DEFAULT_WORKTREE_CLEANUP, type ProjectWorktreeCleanup, type WorktreeCleanup, type WorktreeCleanupReport } from "../../../contracts/worktree.js";
@@ -20,10 +24,11 @@
 	import Disclosure from "../ui/Disclosure.svelte";
 	let state = $state({ autoSettleDays: 3 as number | null, autoSettleSaving: false, autoArchiveDays: 30 as number | null, autoArchiveSaving: false, autoDeleteDays: 30 as number | null, autoDeleteSaving: false, sessionModeSaving: false, cleanupGlobal: DEFAULT_WORKTREE_CLEANUP as WorktreeCleanup, cleanupOverride: null as ProjectWorktreeCleanup | null, cleanupScope: "global" as "global" | "project", cleanupLoaded: true, cleanupSaving: false, cleanupOpen: false, cleanupDetailsOpen: false, cleanupRun: { status: "idle" } as { status: "idle" | "running" | "failed" } | { status: "done"; report: WorktreeCleanupReport } });
 	const cleanupProjectSlug = $derived.by(() => {
-		const route = getCurrentRoute();
+		if(!sharedProject)return;
+ const route = getCurrentRoute();
 		return route.page === "chat" && route.draft ? getDraftProject() : selection.scope?.project;
 	});
-	const cleanupProject = $derived(projectState.projects.find((project) => project.slug === cleanupProjectSlug));
+	const cleanupProject = $derived((target.machine?.projects??projectState.projects).find(project=>!!cleanupProjectSlug&&project.slug===localId(cleanupProjectSlug)));
 	const cleanupScope = $derived(cleanupProject ? state.cleanupScope : "global");
 	const cleanupOff = $derived(cleanupScope === "project" && state.cleanupOverride === "off");
 	const cleanup = $derived(cleanupScope === "project" && state.cleanupOverride !== null && state.cleanupOverride !== "off" ? state.cleanupOverride : state.cleanupGlobal);
@@ -111,7 +116,7 @@
 
 	$effect(() => {
 		// Only the project override belongs to this request; global rules follow the feed.
-		if (!getIsConnected()) return;
+		if (!target.machine&&!getIsConnected()) return;
 		const projectSlug = cleanupProject?.slug;
 		if (!projectSlug) {
 			state.cleanupOverride = null;
@@ -132,6 +137,7 @@
 </script>
 
 <SettingsGroup id="settings-sessions" title="Sessions">
+{#if sharedProject}
 	<SettingsRow
 		label="Default session mode"
 		labelFor="settings-default-session-mode"
@@ -148,8 +154,8 @@
 					const projectSlug = getDraftProject() ?? selection.scope?.project;
 					if (!projectSlug || !Schema.is(DefaultSessionModeSchema)(mode)) return;
 					state.sessionModeSaving = true;
-					void rpc("SetDefaultSessionMode", { projectSlug, mode })
-						.then((response) => applyDefaultSessionMode(response.mode))
+					void rpc("SetDefaultSessionMode", { projectSlug:localId(projectSlug), mode })
+						.then((response) => {if(sharedProject&&projectSlug===(getDraftProject()??selection.scope?.project))applyDefaultSessionMode(response.mode)})
 						.catch(toastFailure("Couldn't save default session mode"))
 						.finally(() => { state.sessionModeSaving = false; });
 				}}
@@ -157,6 +163,7 @@
 			/>
 		{/snippet}
 	</SettingsRow>
+{/if}
 	<SettingsRow
 		label="Sessions per project"
 		labelFor="settings-project-tree-rows"
@@ -325,7 +332,7 @@
 										<ul class="mt-0.5 flex flex-col gap-1">
 											{#each report[outcome.key] as entry (`${entry.projectSlug}:${entry.sessionId}:${entry.path}`)}
 												<li data-testid="settings-cleanup-entry">
-													<span class="block truncate text-text" title={entry.path}>{findSession(entry.sessionId)?.title || entry.path}</span>
+													<span class="block truncate text-text" title={entry.path}>{findSession(target.machine?scopedId(target.machine.profile,entry.sessionId):entry.sessionId)?.title || entry.path}</span>
 													<span class="block text-text-muted">{entry.reason}</span>
 												</li>
 											{/each}

@@ -187,8 +187,17 @@ test("Power runs its command, shares the inline editor, persists edits and stops
 	page,
 	harness,
 }, testInfo) => {
-	const daemonPid = harness.generations.at(-1)?.pid;
-	if (!daemonPid) throw new Error("No daemon generation");
+	// The foreground Keeper owns one Daemon Generation. That process owns keep-awake.
+	const keeperPid = harness.generations.at(-1)?.pid;
+	if (!keeperPid) throw new Error("No Keeper");
+	const daemonPid = Number(
+		execFileSync("pgrep", ["-P", String(keeperPid)], {
+			encoding: "utf8",
+			timeout: 2000,
+			maxBuffer: 4096,
+		}).trim(),
+	);
+	expect(daemonPid).toBeGreaterThan(0);
 	await new AppPage(page).mountWithoutProjects(harness);
 	await openServer(page);
 	const power = page.getByTestId("server-power-settings");

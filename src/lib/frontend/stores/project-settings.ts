@@ -18,10 +18,19 @@ import {
 	handleModelList,
 	handleVisibilityInfo,
 } from "./discovery.svelte.js";
+import { ownerOf, projectSockets } from "./environment-session.svelte.js";
 import { projectState } from "./project-state.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { setClientCount, uiState } from "./ui.svelte.js";
 
+function applyTerminalKeys(
+	project: string,
+	setting: Extract<ProjectSetting, { _tag: "terminalKeys" }>,
+) {
+	const terminal = ownerOf(project)?.settings ?? projectState;
+	terminal.terminalKeys = setting.terminalKeys;
+	terminal.terminalKeysRevision++;
+}
 export const applyProjectSetting = (
 	setting: ProjectSetting,
 	project = selection.scope?.project ?? "",
@@ -46,8 +55,7 @@ export const applyProjectSetting = (
 			applyDefaultSessionMode(setting.mode);
 			break;
 		case "terminalKeys":
-			projectState.terminalKeys = setting.terminalKeys;
-			projectState.terminalKeysRevision++;
+			applyTerminalKeys(project, setting);
 			break;
 		case "claudeSettings":
 			handleClaudeSettingsInfo(setting);
@@ -83,23 +91,25 @@ export function viewProjectSettings(project: string | null): void {
 			if (currentGeneration !== generation) return;
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
-						Stream.runForEach(
-							supervise(
-								Stream.suspend(() => subscriptions.projectSettings()),
-								() => undefined,
+					Effect.flatMap(
+						projectSockets(clients, project),
+						({ subscriptions }) =>
+							Stream.runForEach(
+								supervise(
+									Stream.suspend(() => subscriptions.projectSettings()),
+									() => undefined,
+								),
+								(envelope) =>
+									Effect.sync(() => {
+										if (currentGeneration !== generation) return;
+										if (envelope._tag === "snapshot")
+											envelope.rows.forEach((setting) => {
+												applyProjectSetting(setting, project);
+											});
+										if (envelope._tag === "upsert")
+											applyProjectSetting(envelope.item, project);
+									}),
 							),
-							(envelope) =>
-								Effect.sync(() => {
-									if (currentGeneration !== generation) return;
-									if (envelope._tag === "snapshot")
-										envelope.rows.forEach((setting) => {
-											applyProjectSetting(setting, project);
-										});
-									if (envelope._tag === "upsert")
-										applyProjectSetting(envelope.item, project);
-								}),
-						),
 					),
 				),
 			);

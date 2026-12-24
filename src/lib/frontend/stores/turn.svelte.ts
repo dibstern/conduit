@@ -161,17 +161,24 @@ function predictsHandoff(sessionId: string): boolean {
 		) &&
 		!inbox?.pending.length &&
 		!inbox?.paused &&
-		!waitsForReset(row.accountId, row.model?.model, row.limitRecovery)
+		!waitsForReset(
+			sessionId,
+			row.accountId,
+			row.model?.model,
+			row.limitRecovery,
+		)
 	);
 }
 
 /** The account's limit holds a user's turn until it resets. */
 function waitsForReset(
+	address: string,
 	accountId: string | null | undefined,
 	modelId: string | undefined,
 	recovery?: SessionInfo["limitRecovery"],
 ): boolean {
-	const reading = usageState.readings.find(
+	const machine = ownerOf(address);
+	const reading = (machine?.settings.usage ?? usageState).readings.find(
 		(reading) => reading.accountId === accountId,
 	);
 	return (
@@ -180,7 +187,7 @@ function waitsForReset(
 			modelId,
 			...(reading ? { reading } : {}),
 			...(recovery && !recovery.switched ? { recovery } : {}),
-			now: clock.now,
+			now: (machine?.clock ?? clock).now,
 		}).kind === "wait-until"
 	);
 }
@@ -295,7 +302,11 @@ function submitInput(
 /** A launch's first message is already admitted: its turn starts unless the account waits for a reset. */
 function launched(launch: CreateSessionRequest): SendOutcome {
 	return {
-		kind: waitsForReset(launch.instanceId, launch.model?.modelId)
+		kind: waitsForReset(
+			launch.projectSlug,
+			launch.instanceId,
+			launch.model?.modelId,
+		)
 			? "waiting"
 			: "started",
 	};

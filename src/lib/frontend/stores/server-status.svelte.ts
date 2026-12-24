@@ -37,75 +37,95 @@ let last: ServerStatus | null = null;
 let buildReload: Promise<void> | null = null;
 let buildMismatchWarning = false;
 let serverUpdateAvailable = false;
-export const serverStatus = $state<{
+export interface StatusState {
 	status: GetStatusResponse | null;
 	loading: boolean;
 	error: string | null;
 	restartInFlight: boolean;
 	restartAccepted: boolean;
 	shutdownInFlight: boolean;
-}>({
-	status: null,
-	loading: false,
-	error: null,
-	restartInFlight: false,
-	restartAccepted: false,
-	shutdownInFlight: false,
-});
-
-let statusRequest = 0;
-
-export async function loadServerStatus(): Promise<void> {
-	const { status, loading } = serverStatus;
-	if (status === null && !loading) await refreshServerStatus();
 }
-
-/** Only the latest read can replace the snapshot after a mutation or reconnect. */
-export async function refreshServerStatus(): Promise<void> {
-	const request = ++statusRequest;
-	serverStatus.loading = true;
-	serverStatus.error = null;
-	try {
-		const status = await rpc("GetStatus", {});
-		if (request !== statusRequest) return;
-		serverStatus.status = status;
-		serverStatus.loading = false;
-	} catch (error: unknown) {
-		if (request !== statusRequest) return;
-		serverStatus.loading = false;
-		serverStatus.error = failureLine(error, "Could not load server status.");
-	}
-}
-
-export async function restartServer(): Promise<void> {
+async function restart(call: typeof rpc, status: StatusState) {
 	if (
-		serverStatus.restartInFlight ||
-		serverStatus.restartAccepted ||
-		serverStatus.shutdownInFlight
+		status.restartInFlight ||
+		status.restartAccepted ||
+		status.shutdownInFlight
 	)
 		return;
-	serverStatus.restartInFlight = true;
+	status.restartInFlight = true;
 	try {
-		await rpc("RestartWithConfig", {});
-		serverStatus.restartAccepted = true;
-		removeBanner(SERVER_UPDATE_BANNER_ID);
+		await call("RestartWithConfig", {});
+		status.restartAccepted = true;
+		if (call === rpc) removeBanner(SERVER_UPDATE_BANNER_ID);
 		showToast("Restarting conduit…");
 	} catch (error: unknown) {
 		toastFailure("Failed to restart conduit")(error);
-		if (serverUpdateAvailable) showServerUpdateBanner();
+		if (call === rpc && serverUpdateAvailable) showServerUpdateBanner();
 	} finally {
-		serverStatus.restartInFlight = false;
+		status.restartInFlight = false;
 	}
 }
 
-export async function shutdownServer(): Promise<void> {
-	serverStatus.shutdownInFlight = true;
-	try {
-		await rpc("Shutdown", {});
-	} finally {
-		serverStatus.shutdownInFlight = false;
+export function serverControls(call: typeof rpc) {
+	const serverStatus = $state<StatusState>({
+		status: null,
+		loading: false,
+		error: null,
+		restartInFlight: false,
+		restartAccepted: false,
+		shutdownInFlight: false,
+	});
+
+	let statusRequest = 0;
+
+	async function loadServerStatus(): Promise<void> {
+		const { status, loading } = serverStatus;
+		if (status === null && !loading) await refreshServerStatus();
 	}
+
+	/** Only the latest read can replace the snapshot after a mutation or reconnect. */
+	async function refreshServerStatus(): Promise<void> {
+		const request = ++statusRequest;
+		serverStatus.loading = true;
+		serverStatus.error = null;
+		try {
+			const status = await call("GetStatus", {});
+			if (request !== statusRequest) return;
+			serverStatus.status = status;
+			serverStatus.loading = false;
+		} catch (error: unknown) {
+			if (request !== statusRequest) return;
+			serverStatus.loading = false;
+			serverStatus.error = failureLine(error, "Could not load server status.");
+		}
+	}
+
+	const restartServer = () => restart(call, serverStatus);
+
+	async function shutdownServer(): Promise<void> {
+		serverStatus.shutdownInFlight = true;
+		try {
+			await call("Shutdown", {});
+		} finally {
+			serverStatus.shutdownInFlight = false;
+		}
+	}
+
+	return {
+		serverStatus,
+		loadServerStatus,
+		refreshServerStatus,
+		restartServer,
+		shutdownServer,
+	};
 }
+export const {
+	serverStatus,
+	loadServerStatus,
+	refreshServerStatus,
+	restartServer,
+	shutdownServer,
+} = serverControls(rpc);
 
 export function applyServerStatus(status: ServerStatus): void {
 	const previous = last;

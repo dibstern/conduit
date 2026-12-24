@@ -46,71 +46,99 @@ export const instanceState = $state({
 let cachedInstances: OpenCodeInstance[] = $state([]);
 let instancesListed = false;
 
-let proxyDetection: { found: boolean; port: number } | null = $state(null);
-
-/**
- * Initiate proxy detection with a timeout. If no response arrives within
- * the timeout, set proxyDetection to { found: false, port: 8317 }.
- */
-let proxyDetectTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function beginProxyDetection(): void {
-	if (proxyDetectTimer) clearTimeout(proxyDetectTimer);
-	proxyDetection = null;
-	proxyDetectTimer = setTimeout(() => {
-		if (proxyDetection === null) {
-			proxyDetection = { found: false, port: 8317 };
-		}
-		proxyDetectTimer = null;
-	}, 5_000);
-}
-
-export function getProxyDetection(): { found: boolean; port: number } | null {
-	return proxyDetection;
-}
-
-export function applyDetectProxyResponse(response: DetectProxyResponse): void {
-	if (proxyDetectTimer) {
-		clearTimeout(proxyDetectTimer);
-		proxyDetectTimer = null;
-	}
-	proxyDetection = { found: response.found, port: response.port };
-}
-
-interface ScanResult {
+export interface ScanResult {
 	discovered: number[];
 	lost: number[];
 	active: number[];
 }
+export function scanControls() {
+	let proxyDetection: { found: boolean; port: number } | null = $state(null);
 
-let lastScanResult: ScanResult | null = $state(null);
-let scanInFlight = $state(false);
+	/**
+	 * Initiate proxy detection with a timeout. If no response arrives within
+	 * the timeout, set proxyDetection to { found: false, port: 8317 }.
+	 */
+	let proxyDetectTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function getScanResult(): ScanResult | null {
-	return lastScanResult;
-}
+	function beginProxyDetection(): void {
+		clearTimeout(proxyDetectTimer);
+		proxyDetection = null;
+		proxyDetectTimer = setTimeout(() => {
+			if (proxyDetection === null) {
+				proxyDetection = { found: false, port: 8317 };
+			}
+			proxyDetectTimer = undefined;
+		}, 5_000);
+	}
 
-export function isScanInFlight(): boolean {
-	return scanInFlight;
-}
+	function getProxyDetection(): { found: boolean; port: number } | null {
+		return proxyDetection;
+	}
 
-export function beginScan(): void {
-	scanInFlight = true;
-}
+	function applyDetectProxyResponse(response: DetectProxyResponse): void {
+		clearTimeout(proxyDetectTimer);
+		proxyDetectTimer = undefined;
+		proxyDetection = { found: response.found, port: response.port };
+	}
 
-/** Clear the scan-in-flight flag (e.g. when the server returns an error). */
-export function clearScanInFlight(): void {
-	scanInFlight = false;
-}
+	let lastScanResult: ScanResult | null = $state(null);
+	let scanInFlight = $state(false);
 
-export function applyScanNowResponse(response: ScanNowResponse): void {
-	lastScanResult = {
-		discovered: [...response.discovered],
-		lost: [...response.lost],
-		active: [...response.active],
+	function getScanResult(): ScanResult | null {
+		return lastScanResult;
+	}
+
+	function isScanInFlight(): boolean {
+		return scanInFlight;
+	}
+
+	function beginScan(): void {
+		scanInFlight = true;
+	}
+
+	/** Clear the scan-in-flight flag (e.g. when the server returns an error). */
+	function clearScanInFlight(): void {
+		scanInFlight = false;
+	}
+
+	function applyScanNowResponse(response: ScanNowResponse): void {
+		lastScanResult = {
+			discovered: [...response.discovered],
+			lost: [...response.lost],
+			active: [...response.active],
+		};
+		scanInFlight = false;
+	}
+
+	function resetScan() {
+		proxyDetection = null;
+		scanInFlight = false;
+		clearTimeout(proxyDetectTimer);
+		proxyDetectTimer = undefined;
+	}
+	return {
+		resetScan,
+		beginProxyDetection,
+		getProxyDetection,
+		applyDetectProxyResponse,
+		getScanResult,
+		isScanInFlight,
+		beginScan,
+		clearScanInFlight,
+		applyScanNowResponse,
 	};
-	scanInFlight = false;
 }
+export const {
+	resetScan,
+	beginProxyDetection,
+	getProxyDetection,
+	applyDetectProxyResponse,
+	getScanResult,
+	isScanInFlight,
+	beginScan,
+	clearScanInFlight,
+	applyScanNowResponse,
+} = scanControls();
 
 /** Apply a full instance list: the subscription's, or a mutation's reply. */
 export function projectInstances(
@@ -248,12 +276,7 @@ export function clearInstanceState(): void {
 	instanceState.instances = [];
 	instanceState.loaded = false;
 	instanceState.providerCapabilities = {};
-	proxyDetection = null;
-	scanInFlight = false;
-	if (proxyDetectTimer) {
-		clearTimeout(proxyDetectTimer);
-		proxyDetectTimer = null;
-	}
+	resetScan();
 	// NOTE: cachedInstances is intentionally NOT cleared here.
 	// It preserves the last-known instance data so disconnected UI
 	// (SettingsPanel, ConnectOverlay) can still show instance info.

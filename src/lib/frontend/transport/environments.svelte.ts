@@ -10,6 +10,7 @@ import type {
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
 import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
 import { HostClock } from "../stores/clock.svelte.js";
+import { MachineSettings } from "../stores/daemon-settings.svelte.js";
 import { machines, scopedRow } from "../stores/environment-session.svelte.js";
 import type { SessionInfo } from "../types.js";
 import {
@@ -170,6 +171,7 @@ export class Machine {
 	private lastMessage = 0;
 	private version = 0;
 	private client: WsRpcSockets | undefined;
+	settings = $state.raw(new MachineSettings());
 	accounts = $state.raw<InstanceListResponse>();
 	drafts = $state.raw<readonly DraftListItem[]>([]);
 	approvals = $state.raw(emptySubscription<Approval>());
@@ -244,6 +246,7 @@ export class Machine {
 		if (this.connection) receiveBrowserTabs([], this.profile);
 		this.connection?.abort();
 		this.connection = undefined;
+		this.settings = new MachineSettings();
 		this.accounts = undefined;
 		this.drafts = [];
 		this.approvals = emptySubscription();
@@ -348,17 +351,40 @@ export class Machine {
 			if (this.connection) return;
 			this.connection = new AbortController();
 			this.phase = "Online";
-			if (this.client && this.rights.interactive)
-				void this.followInteractive(
-					this.client.subscriptions,
-					this.connection.signal,
-				);
+			const { interactive, administrative } = this.rights;
+			if (interactive || administrative)
+				void this.observe(this.connection.signal, (subscriptions, follow) => {
+					const accounts = follow(subscriptions.instances(), (frame) => {
+						this.accounts = frame;
+					});
+					if (!interactive) return [accounts];
+					return [
+						accounts,
+						follow(subscriptions.drafts(), (rows) => {
+							this.drafts = rows;
+						}),
+						follow(subscriptions.browserTabs(), ({ tabs }) =>
+							receiveBrowserTabs(tabs, this.profile),
+						),
+						follow(subscriptions.approvals(), (change) => {
+							this.approvals = reduce(this.approvals, change, approvalId);
+						}),
+					];
+				});
 		}
 	}
-	private async followInteractive(
-		subscriptions: WsRpcSockets["subscriptions"],
+	async observe(
 		signal: AbortSignal,
+		feeds: (
+			subscriptions: WsRpcSockets["subscriptions"],
+			follow: <A extends object>(
+				stream: Stream.Stream<A, WsRpcError>,
+				apply: (frame: A) => void,
+			) => Effect.Effect<void>,
+		) => Effect.Effect<void>[],
 	) {
+		const client = this.client;
+		if (!client || signal.aborted) return;
 		const runtime = await getRuntime();
 		const follow = <A extends object>(
 			stream: Stream.Stream<A, WsRpcError>,
@@ -373,23 +399,10 @@ export class Machine {
 			);
 		await runtime
 			.runPromise(
-				Effect.all(
-					[
-						follow(subscriptions.instances(), (frame) => {
-							this.accounts = frame;
-						}),
-						follow(subscriptions.drafts(), (rows) => {
-							this.drafts = rows;
-						}),
-						follow(subscriptions.browserTabs(), ({ tabs }) =>
-							receiveBrowserTabs(tabs, this.profile),
-						),
-						follow(subscriptions.approvals(), (change) => {
-							this.approvals = reduce(this.approvals, change, approvalId);
-						}),
-					],
-					{ concurrency: "unbounded", discard: true },
-				),
+				Effect.all(feeds(client.subscriptions, follow), {
+					concurrency: "unbounded",
+					discard: true,
+				}),
 				{ signal },
 			)
 			.catch(() => {

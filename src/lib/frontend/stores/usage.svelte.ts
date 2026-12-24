@@ -12,10 +12,12 @@ import {
 import { clock } from "./clock.svelte.js";
 import { getEffectiveInstanceId } from "./discovery.svelte.js";
 import {
+	composerAccounts,
 	getDriverTraits,
 	getInstanceById,
 	instanceState,
 } from "./instance.svelte.js";
+import { routeMachine } from "./router.svelte.js";
 import { sessionState } from "./session.svelte.js";
 
 export const usageState = $state<{
@@ -23,6 +25,12 @@ export const usageState = $state<{
 	limits: UsageLimitsSetting;
 }>({ readings: [], limits: DEFAULT_USAGE_LIMITS });
 
+export function viewedUsage() {
+	return routeMachine()?.settings.usage ?? usageState;
+}
+export function usageClock() {
+	return routeMachine()?.clock ?? clock;
+}
 export function applyUsageReadings(readings: readonly UsageReading[]): void {
 	usageState.readings = readings;
 }
@@ -43,22 +51,24 @@ export function composerAccountId(
 }
 
 /** Include eligible accounts even before their first usage reading. */
-export function orderedSettingsUsageAccounts(): UsageReading[] {
-	const order = usageState.limits.order;
+export function orderedSettingsUsageAccounts(
+	state = usageState,
+	instances = instanceState.instances,
+	traits = getDriverTraits,
+): UsageReading[] {
+	const order = state.limits.order;
 	const rank = (id: string) => {
 		const index = order.indexOf(id);
 		return index === -1 ? order.length : index;
 	};
-	return instanceState.instances
+	return instances
 		.filter((instance) => instance.usageEligible)
 		.sort((a, b) => rank(a.id) - rank(b.id))
 		.flatMap((instance): UsageReading[] => {
-			const harness = getDriverTraits(instance.driver)?.usageHarness;
+			const harness = traits(instance.driver)?.usageHarness;
 			if (!harness) return [];
 			return [
-				usageState.readings.find(
-					(reading) => reading.accountId === instance.id,
-				) ?? {
+				state.readings.find((reading) => reading.accountId === instance.id) ?? {
 					accountId: instance.id,
 					harness,
 					status: "unknown",
@@ -96,13 +106,13 @@ export function usageAlert(
 
 /** The footer and Usage settings show the same accounts in switch order. */
 export function orderedUsageAccounts(): UsageReading[] {
-	const order = usageState.limits.order;
+	const order = viewedUsage().limits.order;
 	const rank = (id: string) => {
 		const index = order.indexOf(id);
 		return index === -1 ? order.length : index;
 	};
-	return usageState.readings
-		.filter((reading) => {
+	return viewedUsage()
+		.readings.filter((reading) => {
 			const instance = getInstanceById(reading.accountId);
 			if (!instance) return false;
 			return (
@@ -113,10 +123,10 @@ export function orderedUsageAccounts(): UsageReading[] {
 		.sort(
 			(a, b) =>
 				rank(a.accountId) - rank(b.accountId) ||
-				instanceState.instances.findIndex(
+				composerAccounts().instances.findIndex(
 					(instance) => instance.id === a.accountId,
 				) -
-					instanceState.instances.findIndex(
+					composerAccounts().instances.findIndex(
 						(instance) => instance.id === b.accountId,
 					),
 		);

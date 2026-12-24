@@ -1170,7 +1170,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						if (
 							caller.kind === "browser" &&
 							!caller.secure &&
-							!isSurfacingLoopback(caller.ip)
+							(caller.paired || !isSurfacingLoopback(caller.ip))
 						) {
 							return yield* new WsRpcError({
 								message: "Saving a TypeSafe key requires TLS or loopback",

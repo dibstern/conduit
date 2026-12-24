@@ -27,7 +27,8 @@
 		getAvailableInstances,
 		getEffectiveInstanceId,
 	} from "../../stores/discovery.svelte.js";
-	import { getCachedInstanceById } from "../../stores/instance.svelte.js";
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+const {getInstanceById:getCachedInstanceById}=useSettings();
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { findSession, reloadProviderSession, sessionState } from "../../stores/session.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";

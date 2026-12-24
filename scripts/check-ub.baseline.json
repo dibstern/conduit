@@ -563,9 +563,7 @@
 			"lib.frontend.stores.composer-settings.svelte.approvalOptions": 9
 		},
 		"src/lib/frontend/stores/cursor-auth.svelte.ts": {
-			"lib.frontend.stores.cursor-auth.svelte.changeCursorAuth": 9,
-			"lib.frontend.stores.cursor-auth.svelte.openCursorLogin": 4,
-			"lib.frontend.stores.cursor-auth.svelte.refreshCursorAuth": 7
+			"lib.frontend.stores.cursor-auth.svelte.openCursorLogin": 4
 		},
 		"src/lib/frontend/stores/discovery.svelte.ts": {
 			"lib.frontend.stores.discovery.svelte.accountRefForSelection": 9,
@@ -611,9 +609,6 @@
 			"lib.frontend.stores.input-draft.refreshInputDraftAttachments": 3,
 			"lib.frontend.stores.input-draft.viewInputDraft": 12
 		},
-		"src/lib/frontend/stores/instance.svelte.ts": {
-			"lib.frontend.stores.instance.svelte.beginProxyDetection": 3
-		},
 		"src/lib/frontend/stores/message-move.svelte.ts": {
 			"lib.frontend.stores.message-move.svelte.answerFilesQuestion": 13,
 			"lib.frontend.stores.message-move.svelte.go": 8,
@@ -641,9 +636,9 @@
 			"lib.frontend.stores.project-tree.svelte.sortProjects": 11
 		},
 		"src/lib/frontend/stores/project.svelte.ts": {
-			"lib.frontend.stores.project.svelte.confirmRemoveProjects": 10,
+			"lib.frontend.stores.project.svelte.confirmRemoveProjects": 9,
 			"lib.frontend.stores.project.svelte.followDaemonLists": 9,
-			"lib.frontend.stores.project.svelte.refreshUsageOnFocus": 6
+			"lib.frontend.stores.project.svelte.refreshUsageOnFocus": 5
 		},
 		"src/lib/frontend/stores/reveal.svelte.ts": {
 			"lib.frontend.stores.reveal.svelte.reveal": 51
@@ -666,12 +661,10 @@
 			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
-			"lib.frontend.stores.selection.svelte.watchSelection": 67
+			"lib.frontend.stores.selection.svelte.watchSelection": 66
 		},
 		"src/lib/frontend/stores/server-status.svelte.ts": {
-			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10,
-			"lib.frontend.stores.server-status.svelte.loadServerStatus": 3,
-			"lib.frontend.stores.server-status.svelte.refreshServerStatus": 4
+			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10
 		},
 		"src/lib/frontend/stores/session-family-feed.ts": {
 			"lib.frontend.stores.session-family-feed.viewFamily": 19
@@ -693,8 +686,6 @@
 			"lib.frontend.stores.session.svelte.applyFamilyChange": 21,
 			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
-			"lib.frontend.stores.session.svelte.runSearchPage": 11,
-			"lib.frontend.stores.session.svelte.setSearchIncludeArchived": 4,
 			"lib.frontend.stores.session.svelte.settleReadMarks": 5
 		},
 		"src/lib/frontend/stores/surfacing-feedback.svelte.ts": {
@@ -893,7 +884,7 @@
 			"lib.frontend.utils.links.localLinkTarget": 6
 		},
 		"src/lib/frontend/utils/page-frame.ts": {
-			"lib.frontend.utils.page-frame.actOnReaderMessage": 13
+			"lib.frontend.utils.page-frame.actOnReaderMessage": 10
 		},
 		"src/lib/frontend/utils/review-excerpt.ts": {
 			"lib.frontend.utils.review-excerpt.patchRows": 7,
@@ -1974,7 +1965,6 @@
 		"src/lib/frontend/stores/discovery.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 6,
 		"src/lib/frontend/stores/project-tree.svelte.ts <-> src/lib/frontend/stores/ui.svelte.ts": 1,
 		"src/lib/frontend/stores/session-list.svelte.ts <-> src/lib/frontend/stories/sockets.ts": 1,
-		"src/lib/frontend/stores/session-scope.ts <-> src/lib/frontend/stores/session-scope.ts": 1,
 		"src/lib/frontend/stores/ui.svelte.ts <-> src/lib/frontend/stores/ui.svelte.ts": 7,
 		"src/lib/frontend/stories/turn-fixtures.ts <-> src/lib/frontend/stories/turn-fixtures.ts": 1,
 		"src/lib/frontend/transport/resume.ts <-> src/lib/frontend/transport/resume.ts": 1,

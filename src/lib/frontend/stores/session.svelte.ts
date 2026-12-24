@@ -154,6 +154,9 @@ export const sessionState = {
 	get familySessions(): readonly Immutable<SessionInfo>[] {
 		return familySessions;
 	},
+	get searchSettledCounts() {
+		return sidebarSearch.local?.settledCounts;
+	},
 	get searchResults(): readonly SessionInfo[] | null {
 		return sidebarSearch.local?.rows ?? null;
 	},
@@ -694,7 +697,7 @@ export function getSettledSessionCount(): { count: number; exact: boolean } {
 	const scope = getSessionScope();
 	const searching = sessionState.searchResults !== null;
 	const status = getSessionStatusFilter();
-	const totals = sidebarSearch.local?.settledCounts;
+	const totals = sessionState.searchSettledCounts;
 	const queryReady = searching || sessionState.searchQuery.trim().length === 0;
 	if (searching && status === null && totals !== undefined) {
 		return {

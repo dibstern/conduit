@@ -348,18 +348,28 @@
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
 	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
-	const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
+	const adminMachine=$derived(routeMachine()?.rights?.administrative?routeMachine():undefined);
+const settingsProject=$derived(adminMachine?shownProject:localProject);
+$effect(()=>{
+const machine=adminMachine;
+if (!machine||machine.phase!=="Online")return;
+return untrack(()=>machine.settings.acquire(machine));
+});
+$effect(()=>{
+const project=settingsProject;
+untrack(()=>viewProjectSettings(project));
+return ()=>viewProjectSettings(null);
+});
+const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
 		const project = localProject;
 		const terminalProject = ptyProject;
 		untrack(() => {
 			viewPtys(terminalProject);
-			viewProjectSettings(project);
 			viewProjectStatus(project);
 		});
 		return () => {
 			viewPtys(null);
-			viewProjectSettings(null);
 			viewProjectStatus(null);
 		};
 	});

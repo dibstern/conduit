@@ -1,12 +1,15 @@
 <script lang="ts">
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+	const target=useSettings();
+	const {rpc}=target;
+const replaceCategorySet:typeof replaceLocal=target.machine?(input)=>rpc("ReplaceCategorySet",input):replaceLocal;
 	import { untrack } from "svelte";
 	import { Schema } from "effect";
 	import { CategorySetRejected, surfacingLevel, type CategorySet, type SurfacingFeedbackEntry } from "../../../contracts/category-set.js";
 	import type { CategoryTuningHunk, CategoryTuningScore, CategoryTuningProposal } from "../../../contracts/category-tuning.js";
-	import { replaceCategorySet } from "../../stores/message-surfacing.svelte.js";
+	import { replaceCategorySet as replaceLocal } from "../../stores/message-surfacing.svelte.js";
 	import { feedbackLedger, MARK_GLYPHS } from "../../stores/surfacing-feedback.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { changedAgreement, hunkDependencies, hunkDiff, movedMessages, withTuningHunks } from "../../utils/category-tuning.js";
 	import { STOPS, stopForLevel } from "../../utils/turn-stops.js";
 	import Button from "../ui/Button.svelte";
@@ -89,7 +92,7 @@
 		error = "";
 		try {
 			await rpc("SetSurfacingMark", { sessionId: entry.sessionId, partId: entry.partId, mark: null });
-			feedbackLedger.entries = feedbackLedger.entries.filter((item) => item.sessionId !== entry.sessionId || item.partId !== entry.partId);
+			if(!target.machine) feedbackLedger.entries = feedbackLedger.entries.filter((item) => item.sessionId !== entry.sessionId || item.partId !== entry.partId);
 			proposal = null;
 			notice = "";
 			await load();

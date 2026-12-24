@@ -60,14 +60,17 @@ export function getSessionScope(): string | null {
 	return machine && slug ? scopedId(machine.profile, slug) : scope;
 }
 
+function projectLabel(slug: string) {
+	return (
+		projectState.projects.find((project) => project.slug === slug)?.title ||
+		slug
+	);
+}
 export function getSessionScopeLabel(scope: string | null): string {
 	if (scope === null) return "All projects";
 	const ref = sessionRef(scope);
-	if (ref) return `${machineFor(ref)?.profile.name} · ${ref.id}`;
-	return (
-		projectState.projects.find((project) => project.slug === scope)?.title ||
-		scope
-	);
+	if (!ref) return projectLabel(scope);
+	return `${machineFor(ref)?.profile.name ?? "Unavailable"} · ${ref.id}`;
 }
 
 /** Pushes a history entry, so browser back undoes a scope change. */

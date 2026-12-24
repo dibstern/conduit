@@ -1,18 +1,21 @@
-import {
-	applyDetectProxyResponse,
-	applyInstanceListResponse,
-	applyScanNowResponse,
-	beginProxyDetection,
-	beginScan,
-	clearScanInFlight,
-} from "../stores/instance.svelte.js";
-import { refreshServerStatus } from "../stores/server-status.svelte.js";
+import type { SettingsTarget } from "../stores/settings-target.svelte.js";
 import { confirm } from "../stores/ui.svelte.js";
 import { toastFailure } from "../transport/rpc-errors.js";
-import { rpc } from "../transport/ws-rpc-client.js";
 
 /** Account commands shared by settings hosts; confirmation and errors stay here. */
-export function createAccountActions() {
+export function createAccountActions(target: SettingsTarget) {
+	const {
+		rpc,
+		applyInstanceListResponse,
+		server: { refreshServerStatus },
+		scans: {
+			applyDetectProxyResponse,
+			applyScanNowResponse,
+			beginProxyDetection,
+			beginScan,
+			clearScanInFlight,
+		},
+	} = target;
 	let defaultSaving = $state(false);
 
 	function start(instanceId: string) {

@@ -26,7 +26,9 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import type { GetFileTreeResponse } from "../../transport/ws-rpc.js";
 	import type { Terminal } from "@xterm/xterm";
-	import { projectState } from "../../stores/project-state.svelte.js";
+	import {projectState as localProject} from "../../stores/project-state.svelte.js";
+import {routeMachine} from "../../stores/router.svelte.js";
+const projectState=$derived(routeMachine()?.settings??localProject);
 	import { TERMINAL_MODIFIERS } from "../../../contracts/terminal-keys.js";
 	import {
 		createTerminalKeys,
