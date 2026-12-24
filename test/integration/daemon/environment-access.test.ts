@@ -137,6 +137,17 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			exchange = "/environment/exchange",
 			tickets = "/environment/ticket";
 		expect((await http(descriptor)).status).toBe(403);
+		for (const action of [
+			{ kind: "invite", origin: own, rights },
+			{ kind: "invite", origin: "http://bad.example.ts.net", rights },
+			{ kind: "revoke", grantId: "missing" },
+		]) {
+			const rejected = await rpc(host, "ManageEnvironment", {
+				_tag: "ManageEnvironment",
+				action,
+			});
+			expect(rejected.exit._tag).toBe("Failure");
+		}
 		const invite = await manage({ kind: "invite", origin, rights });
 		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301000);
 		try {
@@ -333,6 +344,18 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		).toBe("Success");
 		await pinClosed;
 		expect((await reissue()).status).toBe(403);
+		const signedIn = await connect(
+			own,
+			[],
+			(await http("/auth", { pin: "6543" }, own)).cookie,
+		);
+		const reset = await rpc(signedIn, "ManageEnvironment", {
+			_tag: "ManageEnvironment",
+			action: { kind: "reset" },
+		});
+		expect(reset.exit._tag).toBe("Success");
+		expect(reset.exit.value.environmentId).not.toBe(environmentId);
+		expect(reset.exit.value.grants).toEqual([]);
 	} finally {
 		for (const ws of sockets) ws.terminate();
 		await daemon.stop();

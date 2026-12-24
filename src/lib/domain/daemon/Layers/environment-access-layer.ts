@@ -159,15 +159,20 @@ function monitor(
 	store: EnvironmentAccess,
 	verify: Effect.Effect<boolean | undefined>,
 ) {
-	return Effect.gen(function* () {
-		let checks = 0;
-		while (true) {
-			yield* Effect.sleep("1 second");
-			store.expire();
-			if (store.connected && ++checks >= 15) {
-				checks = 0;
-				if (!(yield* verify)) store.disconnect();
-			}
-		}
+	// A slow status subprocess must never stall expiry of live grants.
+	const expiry = Effect.forever(
+		Effect.andThen(Effect.sleep("1 second"), () =>
+			Effect.sync(() => store.expire()),
+		),
+	);
+	const mapping = Effect.forever(
+		Effect.gen(function* () {
+			yield* Effect.sleep("15 seconds");
+			if (store.connected && !(yield* verify)) store.disconnect();
+		}),
+	);
+	return Effect.all([expiry, mapping], {
+		concurrency: "unbounded",
+		discard: true,
 	});
 }
