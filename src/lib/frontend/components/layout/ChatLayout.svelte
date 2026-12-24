@@ -31,6 +31,7 @@
 	import Button from "../ui/Button.svelte";
 	import Dialog from "../ui/Dialog.svelte";
 	import {
+		machines,
 		watchMachines,
 		pairing,
 		acceptInvitation,
@@ -362,7 +363,7 @@
 	const shownProject = $derived(selection.scope?.project ?? null);
 	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
 	const adminMachine = $derived(routeMachine()?.rights?.administrative ? routeMachine() : undefined);
-	const settingsProject = $derived(adminMachine ? shownProject : localProject);
+	const settingsProject = $derived(adminMachine || routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
 		const machine = adminMachine;
 		if (!machine || machine.phase !== "Online") return;
@@ -552,7 +553,11 @@
 
 	<!-- Fixed and full-viewport, so it lives outside #app: the phone list screen
 	     hides #app but still needs to show the connection state. -->
-	<ConnectOverlay />
+	{#if connected || ![...machines.values()].some((machine) => machine.phase === "Online")}
+		<ConnectOverlay />
+	{:else}
+		<div role="status" class="fixed top-1 left-1/2 z-50 -translate-x-1/2 rounded bg-bg px-2 py-1 text-xs text-text pointer-events-none">Reconnecting to this machine…</div>
+	{/if}
 
 	<!-- Sidebar stays mounted so list state survives route changes. -->
 	<Sidebar listScreen={phoneListScreen} />

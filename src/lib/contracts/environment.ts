@@ -53,6 +53,7 @@ export const EnvironmentTicket = Schema.Struct({
 export const EnvironmentExchange = Schema.Struct({
 	environmentId: Schema.String,
 	invitation: Schema.String,
+	previousCredential: Schema.optional(Schema.String),
 });
 export const TicketRequest = Schema.Struct({
 	environmentId: Schema.String,

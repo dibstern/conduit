@@ -440,6 +440,11 @@ test("one app tab owns the whole journey across two machines", async ({
 		await expect(page.locator("body")).toHaveAttribute("data-held", "yes");
 		await host.getByRole("button", { name: "Revoke device" }).click();
 		await expect(other).toHaveCount(0);
+		// A permission from the follow-up cannot leave a clickable title behind.
+		// Allow the 160ms outro, well below the ordinary seven-second dismissal.
+		await expect(page.locator("#toasts")).not.toContainText("needs approval", {
+			timeout: 1000,
+		});
 		await expect(photo).toHaveCount(0);
 		await expect(frame).toHaveCount(0);
 		await expect

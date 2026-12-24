@@ -11,6 +11,7 @@ import { getBrowserClientId } from "./client-identity.js";
 import {
 	clearOwned,
 	localId,
+	machineFor,
 	machines,
 	scopedId,
 	sessionRef,
@@ -147,6 +148,8 @@ const scope = $derived<{
 
 export const selection = {
 	open(sessionId: string): void {
+		const ref = sessionRef(sessionId);
+		if (ref && machineFor(ref)?.phase !== "Online") return;
 		if (getCurrentSessionId() !== sessionId)
 			navigate(getSessionHref(sessionId));
 	},
@@ -360,7 +363,7 @@ export function watchSelection(): () => void {
 
 		$effect(() => {
 			const current = shown;
-			const connected = getIsConnected();
+			const connected = getIsConnected(routeMachine());
 			untrack(() => {
 				if (!connected) return;
 				const sessionId =
@@ -465,7 +468,7 @@ export function watchSelection(): () => void {
 			const key = fileKey;
 			void fileTreeState.revision;
 			const machine = fileMachine;
-			const connected = machine ? machine.phase === "Online" : getIsConnected();
+			const connected = getIsConnected(machine);
 			let currentNavigation = true;
 			untrack(() => {
 				const current = fileScope;

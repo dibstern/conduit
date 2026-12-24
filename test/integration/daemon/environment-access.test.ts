@@ -306,6 +306,7 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			],
 			["GetFileList", { _tag: "GetFileList", projectSlug: "missing" }],
 			["SubscribePtys", { projectSlug: "missing" }],
+			["SubscribeProjectSettings", { projectSlug: "missing" }],
 		] as const)
 			expect(JSON.stringify(await rpc(peer, name, payload))).toContain(
 				"environment-forbidden",
@@ -376,6 +377,17 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		const oldViewer = await authorization(viewer);
 		const elevated = await dial();
 		const { slug } = await daemon.addProject(dir);
+		const settings = await rpc(elevated, "SubscribeProjectSettings", {
+			projectSlug: slug,
+		});
+		expect(settings._tag).toBe("Chunk");
+		const defaults = settings.values[0].rows.map(
+			(row: { _tag: string }) => row._tag,
+		);
+		expect(defaults).toContain("defaultPermissionMode");
+		expect(defaults).toContain("defaultModel");
+		expect(defaults).not.toContain("claudeSettings");
+		expect(defaults).not.toContain("terminalKeys");
 		for (const payload of [review, remove]) {
 			expect(
 				(await rpc(elevated, payload._tag, { ...payload, projectSlug: slug }))

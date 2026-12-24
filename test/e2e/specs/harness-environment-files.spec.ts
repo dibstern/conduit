@@ -107,12 +107,23 @@ test("late file replies and mentions stay with their checkout", async ({
 			.filter({ hasText: "same.txt" });
 		await file.getByRole("button", { name: "Discard", exact: true }).click();
 		await file.getByRole("button", { name: "Confirm discard" }).click();
+		// Git can briefly unlink the working file while restoring the index.
 		await expect
 			.poll(() =>
-				readFileSync(info.outputPath("B", "project", "same.txt"), "utf8"),
+				log
+					.since()
+					.some(
+						(entry) =>
+							entry.recipient === "B" &&
+							entry.operation === "SessionDiffDiscard" &&
+							entry.event === "accepted",
+					),
 			)
-			.toBe("base\n");
+			.toBe(true);
 		await expect(file).toHaveCount(0);
+		expect(
+			readFileSync(info.outputPath("B", "project", "same.txt"), "utf8"),
+		).toBe("base\n");
 		expect(log.count("A", "SessionDiffDiscard")).toBe(0);
 		expect(log.count("B", "SessionDiffDiscard")).toBe(1);
 		expect(

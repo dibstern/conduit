@@ -26,6 +26,90 @@ function admissions(path: string) {
 	}
 }
 
+test("interactive B follows host picks, defaults and drafts through an A outage", async ({
+	page,
+	hosts: { a, local, remote, host, invite },
+}) => {
+	const log = recordEnvironment(page, local.origin, remote.origin);
+	await host.goto(remote.origin);
+	await signIn(host);
+	await settings(host);
+	await host
+		.getByRole("checkbox", { name: "Allow interactive access" })
+		.check();
+	await page.goto(await invite());
+	await signIn(page);
+	await page.getByRole("button", { name: "Pair machine" }).click();
+	await page.getByTestId("paired-session").click();
+	const app = new AppPage(page);
+	await expect(app.input).toBeEditable();
+	await expect.poll(() => log.count("B", "GetModels")).toBeGreaterThan(0);
+	const before = log.count("B", "GetModels");
+	await host.evaluate(
+		async (sessionId) => {
+			const socket = new WebSocket("/rpc");
+			await new Promise<void>((resolve) => {
+				socket.onopen = () => resolve();
+			});
+			const write = (tag: string, payload: object, id: string) =>
+				new Promise<void>((resolve, reject) => {
+					socket.onmessage = (event) => {
+						const reply = JSON.parse(event.data);
+						if (reply.requestId !== id) return;
+						if (reply.exit._tag === "Success") resolve();
+						else reject(new Error(tag + JSON.stringify(reply.exit)));
+					};
+					socket.send(
+						JSON.stringify({
+							_tag: "Request",
+							id,
+							tag,
+							payload: { _tag: tag, ...payload },
+							headers: [],
+						}),
+					);
+				});
+			await write(
+				"SetDefaultPermissionMode",
+				{ projectSlug: "e2e-replay", mode: "acceptEdits" },
+				"1",
+			);
+			await write(
+				"SwitchModel",
+				{ sessionId, modelId: "nemotron-3-super-free", providerId: "opencode" },
+				"2",
+			);
+			socket.close();
+		},
+		decodeURIComponent(a.projectUrl.slice(3)),
+	);
+	await expect
+		.configure({ soft: true })
+		.poll(() => log.count("B", "GetModels"), { timeout: 4000 })
+		.toBeGreaterThan(before);
+	await page.getByRole("button", { name: "New session on e2e-replay" }).click();
+	const mode = page.locator(
+		'[data-testid="permission-mode-badge"]:visible, [data-testid="composer-word-approvals"]:visible',
+	);
+	await expect
+		.soft(mode)
+		.toHaveAttribute("data-hot", "true", { timeout: 4000 });
+	local.stop();
+	await expect
+		.poll(
+			() =>
+				log.since().filter((e) => e.recipient === "A" && e.event === "close")
+					.length,
+		)
+		.toBeGreaterThan(0);
+	await expect(page.locator("#connect-overlay")).toBeHidden({ timeout: 4000 });
+	await app.input.fill("draft on B");
+	await expect.poll(() => log.count("B", "SyncInputDraft")).toBeGreaterThan(0);
+	await app.sendMessage("launch on B");
+	await expect(page).toHaveURL(/\/s\/[^?]+\?env=/);
+	expect(log.count("B", "CreateSession")).toBe(1);
+});
+
 test("queued input stays on its original machine across same-ID selection", async ({
 	page,
 	hosts: { a, b, local, remote, host, invite },

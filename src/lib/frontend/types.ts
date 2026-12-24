@@ -348,6 +348,8 @@ export type ToastAction =
 /** What `showToast` takes: a titled card. */
 export interface ToastCard {
 	title: string;
+	/** Connection-bound content expires with its source. */
+	signal?: AbortSignal | undefined;
 	/** One line of secondary text under the title. */
 	body?: string;
 	/** A term inside `body` to emphasise; its first occurrence is highlighted. */

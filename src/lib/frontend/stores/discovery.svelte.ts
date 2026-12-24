@@ -59,6 +59,7 @@ import {
 	getInstanceTraits,
 } from "./instance.svelte.js";
 import { getDraftProject } from "./project-state.svelte.js";
+import { routeMachine } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
 import { onShellSynchronized } from "./session-list.svelte.js";
@@ -401,18 +402,20 @@ function readCatalogs(
 /** Mounted once by the shell; reads follow selection's scope. */
 export function watchCatalogs(): () => void {
 	return $effect.root(() => {
+		const machine = $derived(routeMachine());
+		$effect.pre(() => {
+			void machine?.phase;
+			return () => untrack(clearMachineDefaults);
+		});
 		const modelKey = $derived(catalogScope().key);
 		const commandKey = $derived(catalogScope().commandKey);
 		$effect(() => {
 			const key = modelKey;
-			const connected = getIsConnected();
+			const connected = getIsConnected(machine);
 			untrack(() => {
-				for (const held of Object.keys(modelCatalogs))
-					if (held !== key) delete modelCatalogs[held];
-				for (const held of Object.keys(agentCatalogs))
-					if (held !== key) delete agentCatalogs[held];
-				for (const held of Object.keys(draftModels))
-					if (held !== key) delete draftModels[held];
+				for (const catalog of [modelCatalogs, agentCatalogs, draftModels])
+					for (const held of Object.keys(catalog))
+						if (held !== key) delete catalog[held];
 				const scope = catalogScope();
 				draftModelKey = key;
 				if (connected && scope.project && selection.scope !== null)
@@ -421,7 +424,7 @@ export function watchCatalogs(): () => void {
 		});
 		$effect(() => {
 			const key = commandKey;
-			const connected = getIsConnected();
+			const connected = getIsConnected(machine);
 			untrack(() => {
 				for (const held of Object.keys(commandCatalogs))
 					if (held !== key) delete commandCatalogs[held];
@@ -431,7 +434,7 @@ export function watchCatalogs(): () => void {
 			});
 		});
 		const unsubscribe = onShellSynchronized(() => {
-			void refreshCatalogs();
+			if (!machine) void refreshCatalogs();
 		});
 		$effect(() => () => unsubscribe());
 		$effect(() => {
@@ -2054,6 +2057,11 @@ export function clearDiscoveryState(): void {
 	serverDiscovery.currentModelId = "";
 	serverDiscovery.currentProviderId = "";
 	serverDiscovery.sessionProviderIds = {};
+	clearMachineDefaults();
+}
+
+export function clearMachineDefaults(): void {
+	serverDiscovery.defaultSessionMode = "local";
 	serverDiscovery.defaultModelId = "";
 	serverDiscovery.defaultProviderId = "";
 	serverDiscovery.defaultVariant = "";

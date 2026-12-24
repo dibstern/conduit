@@ -189,6 +189,22 @@ export async function verifyShell(input: {
 		expect(viewedCursor()).toBe(localCursor);
 		routerState.search = `?env=${first.id}`;
 		expect(viewedCursor()).toBeUndefined();
+		const { openTask, taskDrawer } = await import(
+			"../../../src/lib/frontend/components/session/background-tasks.svelte.js"
+		);
+		routerState.path = "/s/paired-root";
+		const child = { id: "task", sessionId: "child", description: "Child" };
+		const compact = sessionViewState.compact;
+		sessionViewState.compact = false;
+		openTask(child);
+		expect(taskDrawer.task?.sessionId).toBe(scopedId(first.profile, "child"));
+		taskDrawer.task = null;
+		sessionViewState.compact = true;
+		openTask(child);
+		expect(routerState.path).toBe("/s/child");
+		expect(routerState.search).toBe("?env=" + first.id);
+		sessionViewState.compact = compact;
+		routerState.path = "/";
 		openCursorLogin("missing");
 		expect(localCursor.cursorAuth.current).toBeUndefined();
 		routerState.search = "";
@@ -411,10 +427,31 @@ export async function verifyShell(input: {
 		const restored = machines.get(first.id);
 		expect(restored?.profile.name).toBe("B");
 		await online(restored);
-		for (const ws of sockets) ws.close();
+		// Replacing this profile must retire only its credential, even with
+		// another browser on the same app origin.
+		const other = JSON.parse(
+			(await input.http("/environment/exchange", await input.invite())).text,
+		);
+		const issue = async (credential: string | undefined) =>
+			(
+				await input.http("/environment/ticket", {
+					environmentId: first.id,
+					credential,
+					purpose: "rpc",
+				})
+			).status;
+		const previous = storage["conduit.grant." + first.profile.grantId];
+		expect(await issue(previous)).toBe(200);
 		const second = await pair(await input.invite(true, true));
+		expect(await issue(previous)).toBe(403);
+		expect(await issue(other.credential)).toBe(200);
 		expect(restored?.lifetime.signal.aborted).toBe(true);
 		await online(second);
+		const { selection } = await import(
+			"../../../src/lib/frontend/stores/selection.svelte.js"
+		);
+		selection.open(pairedRoot);
+		expect(routerState.search).not.toContain(first.id);
 		// test-waits-allow polling: Account snapshots arrive independently of shell synchronization.
 		await expect.poll(() => second.accounts).toBeDefined();
 		await expect(

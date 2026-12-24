@@ -507,20 +507,22 @@ export function sessionMatchesStatus(
 	}
 }
 
+// Only live local roots have the app shell's pick and turn observers.
+// All other open sessions follow their own family subscription.
+const followsFamily = (row: SessionInfo) =>
+	row.parentID !== undefined ||
+	row.archivedAt != null ||
+	sessionRef(row.id) !== undefined;
+
 /** Apply one family feed change. Versioned, so a late row cannot regress. */
 export function applyFamilyChange(change: Change<SessionInfo>): void {
 	const next = reduce(familyApplied, change, (row) => row.id);
 	if (next === familyApplied) return;
 	const previousRows = familyApplied.rows;
-	// Children and archived roots have no shell row; their family owns settings.
 	const currentId = sessionState.currentId;
 	const viewed = currentId === null ? undefined : next.rows.get(currentId);
 	const previous = viewed && previousRows.get(viewed.id);
-	if (
-		viewed &&
-		(viewed.parentID !== undefined || viewed.archivedAt != null) &&
-		viewed !== previous
-	) {
+	if (viewed && followsFamily(viewed) && viewed !== previous) {
 		followSessionModelSettings(viewed, previous);
 	}
 	familyApplied = next;
@@ -529,26 +531,18 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 		clearSessionChatState(change.id);
 		deleteTurn(change.id);
 	}
-	// Children and archived roots follow status here while live roots use shell.
 	if (change._tag === "snapshot") {
 		// A bounded rebase can omit a child that finished while disconnected.
 		for (const row of previousRows.values()) {
-			if (
-				(row.parentID === undefined && row.archivedAt == null) ||
-				next.rows.has(row.id)
-			)
-				continue;
+			if (!followsFamily(row) || next.rows.has(row.id)) continue;
 			followSessionTurn(row.id, undefined, row);
 		}
 		for (const row of next.rows.values()) {
-			if (row.parentID === undefined && row.archivedAt == null) continue;
+			if (!followsFamily(row)) continue;
 			followSessionTurn(row.id, row, previousRows.get(row.id));
 		}
 	}
-	if (
-		change._tag === "upsert" &&
-		(change.item.parentID !== undefined || change.item.archivedAt != null)
-	)
+	if (change._tag === "upsert" && followsFamily(change.item))
 		followSessionTurn(
 			change.item.id,
 			change.item,

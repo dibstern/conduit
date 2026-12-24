@@ -32,6 +32,10 @@ const browseFolders: FindFoldersResponse["entries"] = [
 
 const tapFolderControl = async (page: Page, control: Locator) => {
 	await expect(control).toBeVisible();
+	// A new-folder row is visible before the lookup inserts its siblings.
+	await expect(
+		dialog(page).getByRole("combobox", { name: "Add folder" }),
+	).toHaveAttribute("aria-busy", "false");
 	await control.scrollIntoViewIfNeeded();
 	const bounds = await control.boundingBox();
 	if (!bounds) throw new Error("Folder control has no tap target");

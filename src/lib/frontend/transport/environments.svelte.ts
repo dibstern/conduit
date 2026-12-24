@@ -73,9 +73,14 @@ export async function acceptInvitation() {
 	pending = request;
 	pairing.busy = true;
 	try {
-		const device = await redeem(invite, location.origin, request.signal);
-		if (request.signal.aborted) return;
 		const { origin, environmentId } = invite;
+		const device = await redeem(
+			invite,
+			location.origin,
+			request.signal,
+			machines.get(environmentId)?.credentialFor(origin),
+		);
+		if (request.signal.aborted) return;
 		const profile = {
 			origin,
 			environmentId,
@@ -262,14 +267,17 @@ export class Machine {
 		if (reason === "Revoked")
 			localStorage.removeItem(credentialKey(this.profile.grantId));
 	}
+	credentialFor(origin: string) {
+		return this.profile.origin === origin
+			? localStorage.getItem(credentialKey(this.profile.grantId))
+			: null;
+	}
 	private async ticket(
 		signal: AbortSignal,
 		traffic: TrafficClass | "resource",
 		purpose = "rpc",
 	) {
-		const credential = localStorage.getItem(
-			credentialKey(this.profile.grantId),
-		);
+		const credential = this.credentialFor(this.profile.origin);
 		if (!credential) throw new DOMException("Missing grant", "Revoked");
 		const reply = await requestTicket(
 			this.profile,

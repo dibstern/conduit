@@ -417,11 +417,9 @@ export const makeRoutedWsRpcWebSocketHandler = (
 		const scope = yield* Effect.scope;
 		const directory = yield* SessionDirectory;
 		const serverLayer = (paired?: PairedAccess) =>
-			makeRoutedWsRpcServerLayer(
-				resolveContext,
-				daemonHandlers,
-				paired?.allows,
-			).pipe(Layer.provide(Layer.succeed(SessionDirectory, directory)));
+			makeRoutedWsRpcServerLayer(resolveContext, daemonHandlers, paired).pipe(
+				Layer.provide(Layer.succeed(SessionDirectory, directory)),
+			);
 		const handler = new WsRpcWebSocketHandler({
 			verifyHost,
 			transport: Context.get(transportContext, WsTransportTag),

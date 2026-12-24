@@ -5,11 +5,15 @@ import {
 	DraftAttachmentRejected,
 	type InputDraftKey,
 } from "../../../contracts/ws-rpc.js";
-import { connectionState } from "../../transport/connection-status.svelte.js";
+import { getIsConnected } from "../../transport/connection-status.svelte.js";
 import { failureLine, toastFailure } from "../../transport/rpc-errors.js";
 import { rpc } from "../../transport/ws-rpc-client.js";
 import { getBrowserClientId } from "../client-identity.js";
-import { localId, sessionRef } from "../environment-session.svelte.js";
+import {
+	localId,
+	machineFor,
+	sessionRef,
+} from "../environment-session.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentRoute,
@@ -131,8 +135,15 @@ export function handleDraftDiscarded(key: InputDraftKey): void {
 	inputSyncEvents.push(inputSyncState.received);
 }
 
+function draftOwner(key: InputDraftKey) {
+	return sessionRef("draft" in key ? key.draft : key.session);
+}
 function localEntry({ key }: { key: InputDraftKey }) {
-	return !sessionRef("draft" in key ? key.draft : key.session);
+	return !draftOwner(key);
+}
+function draftConnected(key: InputDraftKey | null | undefined) {
+	const ref = key && draftOwner(key);
+	return ref ? machineFor(ref)?.phase === "Online" : getIsConnected();
 }
 export function createComposerDraft(options: {
 	key: () => InputDraftKey | null;
@@ -156,7 +167,7 @@ export function createComposerDraft(options: {
 			switch (command._tag) {
 				case "AddAttachment": {
 					const { key, attachment } = command;
-					if (connectionState.status !== "connected") {
+					if (!draftConnected(key)) {
 						dispatch({
 							_tag: "AttachmentAddFailed",
 							key,
@@ -234,7 +245,7 @@ export function createComposerDraft(options: {
 					break;
 				case "SyncDraft": {
 					if (
-						connectionState.status !== "connected" ||
+						!draftConnected(command.key) ||
 						("draft" in command.key && !command.projectSlug)
 					) {
 						dispatch({ _tag: "SyncFailed" });
@@ -417,7 +428,7 @@ export function createComposerDraft(options: {
 		});
 	});
 	$effect(() => {
-		const connected = connectionState.status === "connected";
+		const connected = draftConnected(options.key());
 		untrack(() => {
 			dispatch({ _tag: connected ? "Reconnected" : "ConnectionLost" });
 			if (!connected) {
@@ -457,7 +468,7 @@ export function createComposerDraft(options: {
 				savedText = state.text;
 				savedKey = state.key ? draftKeyId(state.key) : null;
 				savedProject = state.projectSlug;
-				if (connectionState.status === "connected")
+				if (draftConnected(state.key))
 					await Promise.all(dispatch({ _tag: "Flush" }).pending);
 			} while (
 				state.text !== savedText ||

@@ -67,10 +67,19 @@ test("same-id alerts and clicks retain their machine across reconnect and remova
 				(key) => key.startsWith("conduit-alert:") && key.includes("same"),
 			),
 		);
+	// The old socket can send a resubscribe during shutdown. Only the first
+	// synchronized Chunk proves the daemon has registered the live subscriber.
+	const subscribed = (from = 0) =>
+		log
+			.since(from)
+			.some(
+				(entry) =>
+					entry.recipient === "B" &&
+					entry.operation === "SubscribeAlerts" &&
+					entry.event === "accepted",
+			);
 	try {
-		await expect
-			.poll(() => log.count("B", "SubscribeAlerts"))
-			.toBeGreaterThan(0);
+		await expect.poll(() => subscribed()).toBe(true);
 		await Promise.all([send(a), send(b), send(b)]);
 		await expect(open).toHaveCount(1);
 		await expect.poll(receipts).toHaveLength(1);
@@ -84,11 +93,9 @@ test("same-id alerts and clicks retain their machine across reconnect and remova
 		await expect
 			.poll(() => new URL(page.url()).searchParams.get("env"))
 			.toBeNull();
-		const before = log.count("B", "SubscribeAlerts");
+		const before = log.since().length;
 		await b.restart();
-		await expect
-			.poll(() => log.count("B", "SubscribeAlerts"))
-			.toBeGreaterThan(before);
+		await expect.poll(() => subscribed(before)).toBe(true);
 		await host.context().clearCookies();
 		await host.goto(remote.origin);
 		await signIn(host);

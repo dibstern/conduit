@@ -1,6 +1,7 @@
 import { replaceRoute } from "../stores/router.svelte.js";
 import { wsDebugLog } from "../stores/ws-debug.svelte.js";
 import type { ConnectionStatus } from "../types.js";
+import type { Machine } from "./environments.svelte.js";
 
 export const connectionState = $state({
 	status: "" as ConnectionStatus,
@@ -19,7 +20,8 @@ let statusProject: string | null = null;
 // cannot send the user back to the PIN page.
 let authGeneration = 0;
 
-export function getIsConnected(): boolean {
+export function getIsConnected(machine?: Machine): boolean {
+	if (machine) return machine.phase === "Online";
 	return connectionState.status === "connected";
 }
 

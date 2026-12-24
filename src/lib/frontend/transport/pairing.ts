@@ -104,11 +104,16 @@ export async function redeem(
 	invite: Invitation,
 	app: string,
 	signal: AbortSignal,
+	previousCredential?: string | null,
 ) {
 	await request(invite, "descriptor", signal);
 	const { environmentId, invitation } = invite;
 	const device = Schema.decodeUnknownSync(PairedDevice)(
-		await request(invite, "exchange", signal, { environmentId, invitation }),
+		await request(invite, "exchange", signal, {
+			environmentId,
+			invitation,
+			previousCredential: previousCredential ?? undefined,
+		}),
 	);
 	if (device.origin !== app)
 		throw new DOMException("Incorrect app", "Incompatible");

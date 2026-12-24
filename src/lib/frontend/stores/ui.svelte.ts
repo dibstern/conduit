@@ -206,8 +206,9 @@ export function showToast(
 					...(action ? { actions: [{ ...action, kind: "primary" }] } : {}),
 				}
 			: input;
+	const { signal, ...content } = card;
 	const toast: Toast = {
-		...card,
+		...content,
 		id: generateUuid(),
 		actions: card.actions ?? [],
 		variant: card.variant ?? "default",
@@ -228,11 +229,17 @@ export function showToast(
 		toast,
 	].slice(-2);
 
-	// Auto-dismiss
-	setTimeout(() => {
-		dismissToast(toast.id);
-	}, toast.duration);
+	expireToast(toast, signal);
 	return toast.id;
+}
+
+function expireToast(toast: Toast, signal?: AbortSignal) {
+	const dismiss = () => dismissToast(toast.id);
+	signal?.addEventListener("abort", dismiss, { once: true });
+	setTimeout(() => {
+		signal?.removeEventListener("abort", dismiss);
+		dismiss();
+	}, toast.duration);
 }
 
 export function dismissToast(id: string): void {

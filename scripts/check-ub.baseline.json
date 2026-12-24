@@ -581,7 +581,7 @@
 			"lib.frontend.stores.discovery.svelte.selectInstance": 15,
 			"lib.frontend.stores.discovery.svelte.setDraftModel": 23,
 			"lib.frontend.stores.discovery.svelte.viewDraftModels": 25,
-			"lib.frontend.stores.discovery.svelte.watchCatalogs": 20
+			"lib.frontend.stores.discovery.svelte.watchCatalogs": 19
 		},
 		"src/lib/frontend/stores/feature-flags.svelte.ts": {
 			"lib.frontend.stores.feature-flags.svelte.initFeatureFlags": 3
@@ -658,7 +658,7 @@
 			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
-			"lib.frontend.stores.selection.svelte.watchSelection": 66
+			"lib.frontend.stores.selection.svelte.watchSelection": 65
 		},
 		"src/lib/frontend/stores/server-status.svelte.ts": {
 			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10
@@ -677,7 +677,7 @@
 			"lib.frontend.stores.session-view.svelte.noteSessionChanged": 13
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
-			"lib.frontend.stores.session.svelte.applyFamilyChange": 21,
+			"lib.frontend.stores.session.svelte.applyFamilyChange": 17,
 			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.settleReadMarks": 5

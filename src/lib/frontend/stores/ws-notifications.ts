@@ -18,7 +18,7 @@ import {
 	sessionRef,
 } from "./environment-session.svelte.js";
 import { selection } from "./selection.svelte.js";
-import { dismissToast, showToast } from "./ui.svelte.js";
+import { showToast } from "./ui.svelte.js";
 
 // When push notifications are active, browser alerts and the in-page ding are
 // suppressed: the alert travels through the service worker instead, which
@@ -251,16 +251,14 @@ async function pairedAlert(
 	)
 		return true;
 	if (signal.aborted) return false;
-	const toast = showToast({
+	showToast({
+		signal,
 		title,
 		body,
 		actions: [
 			{ kind: "primary", label: "Open session", run: () => openAlert(data) },
 		],
 	});
-	const dismiss = () => dismissToast(toast);
-	signal.addEventListener("abort", dismiss, { once: true });
-	setTimeout(() => signal.removeEventListener("abort", dismiss), 7000);
 	return true;
 }
 export async function triggerNotifications(

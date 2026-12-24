@@ -201,7 +201,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SubscribeInputDraft: "interactive",
 	SubscribeInstances: "interactive",
 	SubscribePageTools: "administrative",
-	SubscribeProjectSettings: "administrative",
+	SubscribeProjectSettings: "interactive",
 	SubscribePtys: "interactive",
 	SubscribeRecaps: "read",
 	SubscribeServerStatus: "read",
@@ -278,6 +278,7 @@ function canIssue(purpose: string, rights: EnvironmentRights) {
 export interface PairedAccess {
 	readonly current: () => boolean;
 	readonly allows: (name: string) => boolean;
+	readonly administrative: boolean;
 	readonly register: (invalidate: () => void) => boolean;
 	readonly release: () => void;
 }
@@ -317,6 +318,9 @@ export class EnvironmentAccess {
 		writeFileSync(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
 		renameSync(tmp, this.file);
 		this.state = next;
+		for (const [key, pending] of this.pending)
+			if (!this.current(pending.device)) this.pending.delete(key);
+		this.expire();
 	}
 	private read(binding: string) {
 		if (!this.state) {
@@ -390,9 +394,6 @@ export class EnvironmentAccess {
 		if (action.kind === "revoke")
 			retired.push({ origin: device.origin, until: device.expiresAt });
 		this.save({ ...state, devices, retired });
-		for (const [key, pending] of this.pending)
-			if (pending.device === device) this.pending.delete(key);
-		this.expire();
 		return true;
 	}
 	private invite(
@@ -473,10 +474,12 @@ export class EnvironmentAccess {
 			version: 1,
 			verifier: digest(credential),
 		};
-		this.save({
-			...state,
-			devices: [...state.devices.filter((x) => this.current(x)), device],
-		});
+		const previous = data.previousCredential && digest(data.previousCredential);
+		const devices = state.devices.filter(
+			(x) =>
+				this.current(x) && !(x.origin === origin && x.verifier === previous),
+		);
+		this.save({ ...state, devices: [...devices, device] });
 		return { ...visible(device), credential };
 	}
 	private issueTicket(state: Stored, origin: string, data: unknown) {
@@ -548,6 +551,7 @@ export class EnvironmentAccess {
 		const current = () => this.current(device) && expiresAt > Date.now();
 		return {
 			current,
+			administrative: device.rights.administrative,
 			register: (close) => {
 				if (!current() || invalidate) return false;
 				invalidate = close;
@@ -573,6 +577,10 @@ export class EnvironmentAccess {
 function permitted(rights: EnvironmentRights, name: string) {
 	if (!Object.hasOwn(environmentPermissions, name)) return false;
 	const required = environmentPermissions[name as Method];
-	if (name === "SubscribeInstances" && rights.administrative) return true;
+	if (
+		(name === "SubscribeInstances" || name === "SubscribeProjectSettings") &&
+		rights.administrative
+	)
+		return true;
 	return required === "read" || (required !== "host" && rights[required]);
 }

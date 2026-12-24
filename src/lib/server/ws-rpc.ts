@@ -18,6 +18,7 @@ import {
 	type InputDraftEnvelope,
 	type OpenCodeInstance,
 	type PageToolsSettings,
+	type ProjectSetting,
 	type PublicDaemonSettings,
 	type ServerStatus,
 	type ShellEnvelope,
@@ -39,6 +40,7 @@ import { subscribeSessionPromptIndex } from "../domain/project-services/Services
 import { subscribeShell } from "../domain/project-services/Services/shell-subscription.js";
 import { subscribeSessionTodos } from "../domain/project-services/Services/todo-subscription.js";
 import * as Failure from "../effect/failure-classification.js";
+import type { PairedAccess } from "./environment-access.js";
 import {
 	CurrentEventDelivery,
 	currentEventDelivery,
@@ -117,6 +119,28 @@ const daemonOnlyStreamHandlers = {
 			new WsRpcError({ message: "SubscribeBrowserTabs requires daemon mode" }),
 		),
 };
+
+// Paired interactive clients need composer defaults, never provider configuration.
+const composerSetting = (row: ProjectSetting) =>
+	[
+		"defaultModel",
+		"defaultPermissionMode",
+		"defaultSessionMode",
+		"visibility",
+		"harnessDefaults",
+		"providerModels",
+	].includes(row._tag);
+const composerSettings = () =>
+	subscribeProjectSettings().pipe(
+		Stream.filter(
+			(frame) => frame._tag !== "upsert" || composerSetting(frame.item),
+		),
+		Stream.map((frame) =>
+			frame._tag === "snapshot"
+				? { ...frame, rows: frame.rows.filter(composerSetting) }
+				: frame,
+		),
+	);
 
 const streamHandlers = {
 	SubscribeRecaps: (request) =>
@@ -416,15 +440,26 @@ const sessionOfPayload = (payload: object) =>
 			? { id: payload.key.session, byDraftKey: true }
 			: undefined;
 
+function connectionHandlers(paired?: PairedAccess) {
+	return {
+		allowed: paired?.allows,
+		streams:
+			paired && !paired.administrative
+				? { ...streamHandlers, SubscribeProjectSettings: composerSettings }
+				: streamHandlers,
+	};
+}
+
 export const makeRoutedWsRpcServerLayer = <
 	D extends DaemonRpcHandlers | undefined = undefined,
 >(
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: D,
-	allowed?: (method: string) => boolean,
+	paired?: PairedAccess,
 ) =>
 	Layer.unwrap(
 		Effect.gen(function* () {
+			const { allowed, streams } = connectionHandlers(paired);
 			const directory = yield* SessionDirectory;
 			const projectSlugFor = (payload: object) =>
 				Effect.gen(function* () {
@@ -630,7 +665,7 @@ export const makeRoutedWsRpcServerLayer = <
 				...guardUnary(handlers, allowed),
 				// The same stream definitions serve direct and project-routed clients.
 				...(Object.fromEntries(
-					Object.entries(streamHandlers).map(([name, handler]) => {
+					Object.entries(streams).map(([name, handler]) => {
 						const daemonHandler =
 							daemonStreamHandlers?.[
 								name as keyof typeof daemonStreamHandlers

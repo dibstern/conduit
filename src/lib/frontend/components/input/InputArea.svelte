@@ -81,7 +81,7 @@
 	import { messageMove } from "../../stores/message-move.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { answerKey } from "../../stores/permissions.svelte.js";
-	import { getCurrentRoute, getCurrentSessionId } from "../../stores/router.svelte.js";
+	import { getCurrentRoute, getCurrentSessionId, routeMachine } from "../../stores/router.svelte.js";
 	import { connectionState } from "../../transport/connection-status.svelte.js";
 	import { createComposerDraft, draftReturns } from "../../stores/composer-draft/runner.svelte.js";
 	import { draftKeyId } from "../../stores/composer-draft/state.js";
@@ -288,7 +288,7 @@
 	const composerInstance = $derived(getAvailableInstances().find((instance) => instance.id === accountId));
 	// Wait for accounts and session placement before showing settings. Catalog
 	// loading belongs to the picker, which must stay available to switch accounts.
-	const offline = $derived(["connecting", "disconnected", "error"].includes(connectionState.status));
+	const offline = $derived(routeMachine() ? routeMachine()?.phase !== "Online" : ["connecting", "disconnected", "error"].includes(connectionState.status));
 	const routeSessionId = $derived(getCurrentSessionId());
 	const settingsPending = $derived(
 		offline || (!sessionState.currentId && !composerAccounts().loaded) || (routeSessionId !== null && sessionState.currentId !== routeSessionId),
