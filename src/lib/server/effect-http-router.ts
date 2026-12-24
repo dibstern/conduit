@@ -52,6 +52,7 @@ import type {
 } from "../shared-types.js";
 import { getVersion } from "../version.js";
 import { SERVER_BUILD_ID } from "./build-update.js";
+import { type PairedAccess, parseResource } from "./environment-access.js";
 import { isOwnOrigin } from "./http-utils.js";
 import { mcpHandler } from "./mcp-route.js";
 
@@ -499,53 +500,141 @@ export const effectRouter = Layer.mergeAll(
 	staticCatchAll,
 );
 
-/** The three paired routes handle their own exact-origin check. All other requests retain the ordinary origin policy. */
+const rejected = HttpServerResponse.empty({ status: 403 });
+const missing = HttpServerResponse.empty({ status: 404 });
+type Resource = NonNullable<ReturnType<typeof parseResource>>;
+function contentResponse(
+	resource: Resource,
+	origin: string,
+	bytes: Uint8Array,
+	mime: string,
+) {
+	const headers = {
+		"cache-control": "no-store",
+		"access-control-allow-origin": origin,
+		vary: "Origin",
+	};
+	if (resource.kind === "page") {
+		if (mime !== "text/html") return missing;
+		return HttpServerResponse.text(wrapPage(new TextDecoder().decode(bytes)), {
+			contentType: "text/html; charset=utf-8",
+			headers: {
+				...PAGE_ROUTE_HEADERS,
+				"Cache-Control": "no-store",
+				"Content-Security-Policy": PAGE_ROUTE_HEADERS[
+					"Content-Security-Policy"
+				].replace("frame-ancestors 'self'", `frame-ancestors ${origin}`),
+			},
+		});
+	}
+	return HttpServerResponse.uint8Array(bytes, {
+		contentType: mime,
+		headers: {
+			...headers,
+			"x-content-type-options": "nosniff",
+			"content-disposition": "attachment",
+			"content-security-policy": "sandbox",
+		},
+	});
+}
+
+function protectedContent(
+	resource: Resource,
+	origin: string,
+	grant: PairedAccess,
+) {
+	return Effect.gen(function* () {
+		if (resource.kind === "page" && resource.build !== SERVER_BUILD_ID)
+			return missing;
+		const attachments = yield* Effect.serviceOption(AttachmentsProvider);
+		const projects = yield* Effect.serviceOption(ProjectsProvider);
+		if (Option.isNone(attachments) || Option.isNone(projects)) return missing;
+		// The daemon blob store is shared across projects. Resolve the slug on
+		// this daemon before a read, even if another project has the same hash.
+		const listed = yield* projects.value.getProjects();
+		if (!listed.some((p) => p.slug === resource.slug)) return missing;
+		return yield* attachments.value.read(resource.slug, resource.hash).pipe(
+			Effect.map(({ bytes, mime }) =>
+				grant.current()
+					? contentResponse(resource, origin, bytes, mime)
+					: rejected,
+			),
+			Effect.catchTag("AttachmentMissing", () => Effect.succeed(missing)),
+		);
+	});
+}
+
+const readTicket = (req: HttpServerRequest.HttpServerRequest) =>
+	Effect.gen(function* () {
+		if (req.method !== "POST") return;
+		const type = req.headers["content-type"]?.split(";")[0];
+		if (type !== "application/x-www-form-urlencoded") return;
+		const fields = new URLSearchParams(yield* req.text);
+		return fields.size === 1 ? fields.get("ticket") : undefined;
+	}).pipe(
+		Effect.provideService(
+			HttpIncomingMessage.MaxBodySize,
+			ByteSize.kibibytes(4),
+		),
+		Effect.catch(() => Effect.succeed(undefined)),
+	);
+
+/** Paired routes handle their own exact-origin check. All other requests retain the ordinary origin policy. */
 const environmentPaths = new Set([
 	"/environment/descriptor",
 	"/environment/exchange",
 	"/environment/ticket",
 ]);
+const pairingBody = (req: HttpServerRequest.HttpServerRequest) =>
+	req.method === "POST"
+		? req.json.pipe(
+				Effect.provideService(
+					HttpIncomingMessage.MaxBodySize,
+					ByteSize.kibibytes(4),
+				),
+				Effect.catch(() => Effect.succeed(undefined)),
+			)
+		: Effect.succeed(undefined);
 const pairedRequest = (req: HttpServerRequest.HttpServerRequest) =>
 	Effect.gen(function* () {
-		const forbidden = HttpServerResponse.empty({ status: 403 });
 		const origin = req.headers["origin"];
 		const access = yield* Effect.serviceOption(EnvironmentAccessTag);
 		const host = servedHost(
 			req.headers,
 			Option.getOrUndefined(req.remoteAddress),
 		);
-		if (
-			!host ||
-			!origin ||
-			Option.isNone(access) ||
-			!environmentPaths.has(req.url)
-		)
-			return forbidden;
-		const data =
-			req.method === "POST"
-				? yield* req.json.pipe(
-						Effect.provideService(
-							HttpIncomingMessage.MaxBodySize,
-							ByteSize.kibibytes(4),
-						),
-						Effect.catch(() => Effect.succeed(undefined)),
-					)
-				: undefined;
+		if (!host || !origin || Option.isNone(access)) return rejected;
+		const resource = parseResource(req.url);
+		if (resource) {
+			const ticket = yield* readTicket(req);
+			if (!ticket) return rejected;
+			const grant = yield* access.value.admit(host, (store) =>
+				store.consume(origin, ticket, req.url),
+			);
+			if (!grant) return rejected;
+			return yield* protectedContent(resource, origin, grant);
+		}
+		if (!environmentPaths.has(req.url)) return rejected;
+		const data = yield* pairingBody(req);
 		const result = yield* access.value.admit(host, (store) =>
 			store.request(origin, req.url, req.method, data),
 		);
-		if (result === undefined) return forbidden;
-		return HttpServerResponse.jsonUnsafe(result, {
-			status: result === null ? 403 : 200,
-			headers: {
-				"access-control-allow-origin": origin,
-				vary: "Origin",
-				"access-control-allow-methods": "GET, POST, OPTIONS",
-				"access-control-allow-headers": "Content-Type",
-				"cache-control": "no-store",
-			},
-		});
+		return pairingResponse(origin, result);
 	});
+
+function pairingResponse(origin: string, result: unknown) {
+	if (result === undefined) return rejected;
+	return HttpServerResponse.jsonUnsafe(result, {
+		status: result === null ? 403 : 200,
+		headers: {
+			"access-control-allow-origin": origin,
+			vary: "Origin",
+			"access-control-allow-methods": "GET, POST, OPTIONS",
+			"access-control-allow-headers": "Content-Type",
+			"cache-control": "no-store",
+		},
+	});
+}
 
 export const effectRouterWithOriginCheck = Layer.merge(
 	effectRouter,

@@ -1,10 +1,16 @@
 import { once } from "node:events";
 import { renameSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:https";
 import { connect, type Socket } from "node:net";
 import { backup, DatabaseSync } from "node:sqlite";
-import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import {
+	expect,
+	type Page,
+	type TestInfo,
+	test,
+	webkit,
+} from "@playwright/test";
 import { Effect } from "effect";
 import { hashPin } from "../../../src/lib/auth.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
@@ -57,6 +63,12 @@ async function serve(harness: ReplayHarness, tls: ReturnType<typeof tailnet>) {
 	const sockets = new Set<Socket>();
 	const paired = new Set<Socket>();
 	const server = createServer(tls, (req, res) => {
+		// Serve the test entry over TLS so the browser knows the origin's address space.
+		if (req.url === "/proof") {
+			res.writeHead(200, { "content-type": "text/html" });
+			res.end("<!doctype html><body></body>");
+			return;
+		}
 		const proxy = request(
 			{
 				host: "127.0.0.1",
@@ -121,6 +133,43 @@ export async function settings(page: Page) {
 	await page.getByTestId("settings-tab-server").click();
 }
 
+// WebKit has no Chromium-style resolver rules. Limit CONNECT to these
+// two exact test origins, as in the mobile preview gate fixture.
+async function webkitPage(
+	local: string,
+	remote: string,
+	dispose: Array<() => Promise<void> | void>,
+) {
+	const route = createHttpServer((_, res) => res.writeHead(405).end());
+	const destinations = [new URL(local), new URL(remote)];
+	route.on("connect", (req, socket, head) => {
+		const to = destinations.find((url) => url.host === req.url);
+		if (!to) {
+			socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+			return;
+		}
+		const upstream = connect(Number(to.port), "::1", () => {
+			socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+			upstream.write(head);
+			upstream.pipe(socket).pipe(upstream);
+		});
+		upstream.on("error", () => socket.destroy());
+		socket.on("error", () => upstream.destroy());
+		socket.on("close", () => upstream.destroy());
+	});
+	route.listen(0, "127.0.0.1");
+	dispose.push(() => {
+		route.close();
+	});
+	await once(route, "listening");
+	const addr = route.address();
+	if (!addr || typeof addr === "string") throw new Error("No test proxy");
+	const browser = await webkit.launch({
+		proxy: { server: `http://127.0.0.1:${addr.port}` },
+	});
+	dispose.push(() => browser.close());
+	return browser.newPage({ ignoreHTTPSErrors: true });
+}
 type TestMachine = Awaited<ReturnType<typeof serve>>;
 type TwoHosts = {
 	a: ReplayHarness;
@@ -129,6 +178,7 @@ type TwoHosts = {
 	remote: TestMachine;
 	host: Page;
 	invite: () => Promise<string>;
+	webkitPage: () => Promise<Page>;
 };
 export const environmentTest = test.extend<{ hosts: TwoHosts }>({
 	hosts: async ({ browser, isMobile }, use, info) => {
@@ -172,7 +222,15 @@ export const environmentTest = test.extend<{ hosts: TwoHosts }>({
 				return url.href;
 			};
 
-			await use({ a, b, local, remote, host, invite });
+			await use({
+				a,
+				b,
+				local,
+				remote,
+				host,
+				invite,
+				webkitPage: () => webkitPage(local.origin, remote.origin, disposers),
+			});
 		} finally {
 			if (previous === undefined) delete process.env["CONDUIT_TAILSCALE_BIN"];
 			else process.env["CONDUIT_TAILSCALE_BIN"] = previous;

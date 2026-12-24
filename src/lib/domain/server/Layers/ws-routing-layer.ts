@@ -390,18 +390,14 @@ export const WebSocketRoutingLive: Layer.Layer<
 		);
 
 		// The RPC socket, and each Browser Tab viewer's stream socket.
-		const sockets = new Map<
-			string,
-			(req: http.IncomingMessage, socket: net.Socket, head: Buffer) => void
-		>([
-			[
-				"/rpc",
-				(req, socket, head) => rpcHandler.handleUpgrade(req, socket, head),
-			],
-			[BROWSER_STREAM_PATH, yield* makeBrowserStreamSocket],
+		const browserStream = yield* makeBrowserStreamSocket;
+		const sockets = new Map<string, typeof browserStream>([
+			["/rpc", rpcHandler.handleUpgrade.bind(rpcHandler)],
+			[BROWSER_STREAM_PATH, browserStream],
 		]);
 
 		const pairedUpgrade = (
+			upgrade: typeof browserStream,
 			req: http.IncomingMessage,
 			socket: net.Socket,
 			head: Buffer,
@@ -413,20 +409,19 @@ export const WebSocketRoutingLive: Layer.Layer<
 					reason: "foreign_origin",
 					url: pathOf(req.url),
 				});
-				if (
-					req.url !== "/rpc" ||
-					!origin ||
-					!ticket ||
-					environments._tag === "None"
-				)
+				if (!req.url || !origin || !ticket || environments._tag === "None")
 					return yield* denied;
+				const path = req.url;
+				const purpose = path === "/rpc" ? "rpc" : path;
+				// The router has already matched the handler. Consumption checks
+				// the full URL including the viewer kind and tab from issuance.
 				const target = servedHost(req.headers, req.socket.remoteAddress);
 				const grant = yield* environments.value.admit(target, (store) =>
-					store.consume(origin, ticket),
+					store.consume(origin, ticket, purpose),
 				);
 				if (!grant || socket.destroyed) return yield* denied;
 				req.headers["sec-websocket-protocol"] = pairedProtocol;
-				rpcHandler.handleUpgrade(req, socket, head, grant);
+				upgrade(req, socket, head, grant);
 			});
 
 		const routeUpgrade = (
@@ -444,7 +439,7 @@ export const WebSocketRoutingLive: Layer.Layer<
 				}
 
 				if (needsPairedAccess(req))
-					return yield* pairedUpgrade(req, socket, head);
+					return yield* pairedUpgrade(upgrade, req, socket, head);
 				if (!(yield* authenticateUpgrade(auth, req))) {
 					return yield* new WebSocketUpgradeError({
 						reason: "auth_failed",

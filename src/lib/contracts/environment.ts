@@ -57,5 +57,7 @@ export const EnvironmentExchange = Schema.Struct({
 export const TicketRequest = Schema.Struct({
 	environmentId: Schema.String,
 	credential: Schema.String,
-	purpose: Schema.Literal("rpc"),
+	// "rpc" or the exact canonical resource path. The daemon validates
+	// and authorizes this path before issuing a capability.
+	purpose: Schema.NonEmptyString,
 });

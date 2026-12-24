@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import type { RpcGroup } from "effect/rpc";
 import {
+	BROWSER_STREAM_FORMAT,
+	BROWSER_STREAM_PATH,
+	BrowserStreamAttach,
+} from "../contracts/browser.js";
+import {
 	type EnvironmentAction,
 	EnvironmentExchange,
 	EnvironmentGrant,
@@ -29,13 +34,13 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	CleanUpWorktreesNow: "host",
 	ClearGoal: "host",
 	CloseBrowserTab: "host",
-	ClosePty: "host",
+	ClosePty: "interactive",
 	CommitHeadMove: "host",
 	ConfirmEscalation: "host",
 	ContinueSession: "host",
 	CountSessionCategories: "host",
 	CreateMcpToken: "host",
-	CreatePty: "host",
+	CreatePty: "interactive",
 	CreateSession: "host",
 	DeleteSession: "host",
 	DetectProxy: "host",
@@ -88,7 +93,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	ListBranches: "host",
 	ListDaemonSessions: "host",
 	ListMcpTokens: "host",
-	ListPtys: "host",
+	ListPtys: "interactive",
 	ListRecaps: "host",
 	ListWorktrees: "host",
 	LoadMoreHistory: "host",
@@ -110,7 +115,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	PreviewContinuation: "host",
 	PreviewHeadMove: "host",
 	ProposeCategoryTuning: "host",
-	PtyInput: "host",
+	PtyInput: "interactive",
 	QuotaForAccounts: "host",
 	RejectQuestion: "host",
 	ReloadProviderSession: "host",
@@ -122,7 +127,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	RenameSessionBranch: "host",
 	ReplaceCategorySet: "host",
 	RequestNewWorktree: "host",
-	ResizePty: "host",
+	ResizePty: "interactive",
 	ResolveClaudeSettings: "host",
 	ResolveSession: "host",
 	ResolveSessionMode: "host",
@@ -197,7 +202,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SubscribeInstances: "host",
 	SubscribePageTools: "host",
 	SubscribeProjectSettings: "host",
-	SubscribePtys: "host",
+	SubscribePtys: "interactive",
 	SubscribeRecaps: "host",
 	SubscribeServerStatus: "read",
 	SubscribeSessionDetail: "host",
@@ -243,8 +248,35 @@ type Invitation = {
 	rights: EnvironmentRights;
 	expiresAt: number;
 };
-type Pending = { device: Device; expiresAt: number };
+type Pending = { device: Device; expiresAt: number; purpose: string };
+
+const resourcePattern =
+	/^\/environment\/(attachment|page)\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)\/([a-f0-9]{64})(?:\/([A-Za-z0-9_.-]+))?$/;
+export function parseResource(path: string) {
+	const match = resourcePattern.exec(path);
+	if (!match) return;
+	const [, kind, slug, hash, build] = match;
+	if (!slug || !hash) return;
+	if (kind === "attachment" && !build) return { kind, slug, hash } as const;
+	if (kind === "page" && build) return { kind, slug, hash, build } as const;
+	return undefined;
+}
+function viewerPath(path: string) {
+	if (!path.startsWith(`${BROWSER_STREAM_PATH}?`)) return false;
+	const params = new URL(path, "https://localhost").searchParams;
+	const attach = Object.fromEntries(params);
+	return (
+		params.size === 3 &&
+		Schema.is(BrowserStreamAttach)(attach) &&
+		attach.format === BROWSER_STREAM_FORMAT
+	);
+}
+function canIssue(purpose: string, rights: EnvironmentRights) {
+	if (purpose === "rpc" || parseResource(purpose)) return true;
+	return rights.interactive && viewerPath(purpose);
+}
 export interface PairedAccess {
+	readonly current: () => boolean;
 	readonly allows: (name: string) => boolean;
 	readonly register: (invalidate: () => void) => boolean;
 	readonly release: () => void;
@@ -458,9 +490,14 @@ export class EnvironmentAccess {
 			(x) => x.origin === origin && x.verifier === verifier,
 		);
 		if (!device || !this.current(device)) return null;
+		if (!canIssue(data.purpose, device.rights)) return;
 		if (this.pending.size >= 512) return;
 		const ticket = secret();
-		this.pending.set(digest(ticket), { device, expiresAt: Date.now() + 15000 });
+		this.pending.set(digest(ticket), {
+			device,
+			purpose: data.purpose,
+			expiresAt: Date.now() + 15000,
+		});
 		return { ...visible(device), ticket };
 	}
 
@@ -488,10 +525,19 @@ export class EnvironmentAccess {
 		if (!this.retiredOrigins().some((x) => x.origin === origin)) return;
 		return method === "OPTIONS" ? {} : null;
 	}
-	consume(origin: string, ticket: string): PairedAccess | undefined {
+	consume(
+		origin: string,
+		ticket: string,
+		purpose: string,
+	): PairedAccess | undefined {
 		const key = digest(ticket);
 		const pending = this.pending.get(key);
-		if (!pending || pending.device.origin !== origin) return;
+		if (
+			!pending ||
+			pending.device.origin !== origin ||
+			pending.purpose !== purpose
+		)
+			return;
 		this.pending.delete(key);
 		const { device, expiresAt } = pending;
 		if (expiresAt <= Date.now() || !this.current(device)) return;
@@ -499,10 +545,11 @@ export class EnvironmentAccess {
 	}
 	private connection(device: Device, expiresAt: number): PairedAccess {
 		let invalidate: (() => void) | undefined;
+		const current = () => this.current(device) && expiresAt > Date.now();
 		return {
+			current,
 			register: (close) => {
-				if (!this.current(device) || expiresAt <= Date.now() || invalidate)
-					return false;
+				if (!current() || invalidate) return false;
 				invalidate = close;
 				this.clients.set(close, device);
 				return true;

@@ -30,6 +30,7 @@ import {
 	type BrowserTabsShape,
 	type BrowserTabViewer,
 } from "../domain/daemon/Services/browser-tabs.js";
+import type { PairedAccess } from "./environment-access.js";
 
 // Pasted text is the largest thing a viewer sends.
 const MAX_UP_BYTES = 1024 * 1024;
@@ -233,8 +234,20 @@ export const makeBrowserStreamSocket = Effect.gen(function* () {
 			wss.close();
 		}),
 	);
-	return (req: IncomingMessage, socket: Duplex, head: Buffer) =>
+	return (
+		req: IncomingMessage,
+		socket: Duplex,
+		head: Buffer,
+		grant?: PairedAccess,
+	) =>
 		wss.handleUpgrade(req, socket, head, (ws) => {
+			if (grant) {
+				if (!grant.register(() => ws.terminate())) {
+					ws.terminate();
+					return;
+				}
+				ws.once("close", grant.release);
+			}
 			// Held until serve listens, so nothing the viewer sends is lost.
 			ws.pause();
 			run(serve(tabs, ws, req.url ?? ""));

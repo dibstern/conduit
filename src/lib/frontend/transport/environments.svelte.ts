@@ -21,6 +21,7 @@ import {
 	makeWsRpcUrl,
 	pairedClients,
 	type TrafficClass,
+	type WsRpcClients,
 	type WsRpcSockets,
 } from "./shared-client.js";
 import { emptySubscription, reduce } from "./subscription-state.js";
@@ -161,7 +162,32 @@ export class Machine {
 	private version = 0;
 	private client: WsRpcSockets | undefined;
 	private synchronized = false;
-	private healthy = false;
+	private clients: WsRpcClients["Service"] | undefined;
+	private connection: AbortController | undefined;
+	buildId = $state<string>();
+	get signal() {
+		if (this.phase !== "Online" || !this.connection)
+			throw new DOMException("Machine unavailable", "InvalidStateError");
+		return this.connection.signal;
+	}
+	async forProject(slug: string): Promise<WsRpcSockets> {
+		const signal = this.signal;
+		if (!this.clients)
+			throw new DOMException("No connection", "InvalidStateError");
+		const sockets = await runTransportEffect(this.clients.forProject(slug));
+		signal.throwIfAborted();
+		return sockets;
+	}
+	async authorize(path: string) {
+		const signal = this.signal;
+		const ticket = await this.ticket(
+			AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+			"resource",
+			path,
+		);
+		signal.throwIfAborted();
+		return { ticket, signal };
+	}
 	constructor(profile: Profile) {
 		this.profile = $state.raw(profile);
 	}
@@ -190,11 +216,14 @@ export class Machine {
 		this.applied = emptySubscription();
 		this.projects = [];
 		this.client = undefined;
+		this.clients = undefined;
 	}
 	private down() {
 		this.socket = undefined;
 		this.synchronized = false;
-		this.healthy = false;
+		this.connection?.abort();
+		this.connection = undefined;
+		this.buildId = undefined;
 		this.clock.invalidate();
 		this.rights = undefined;
 		this.phase = "Offline";
@@ -205,7 +234,11 @@ export class Machine {
 		if (reason === "Revoked")
 			localStorage.removeItem(credentialKey(this.profile.grantId));
 	}
-	private async ticket(signal: AbortSignal, traffic: TrafficClass) {
+	private async ticket(
+		signal: AbortSignal,
+		traffic: TrafficClass | "resource",
+		purpose = "rpc",
+	) {
 		const credential = localStorage.getItem(
 			credentialKey(this.profile.grantId),
 		);
@@ -215,6 +248,7 @@ export class Machine {
 			credential,
 			location.origin,
 			signal,
+			purpose,
 		);
 		this.lifetime.signal.throwIfAborted();
 		signal.throwIfAborted();
@@ -284,7 +318,10 @@ export class Machine {
 		this.ready();
 	}
 	private ready() {
-		if (this.healthy && this.synchronized && this.rights) this.phase = "Online";
+		if (this.buildId !== undefined && this.synchronized && this.rights) {
+			this.connection ??= new AbortController();
+			this.phase = "Online";
+		}
 	}
 	private follow(signal: AbortSignal): Effect.Effect<void> {
 		const machine = this;
@@ -299,6 +336,7 @@ export class Machine {
 				const sockets = yield* clients.forProject("");
 				if (signal.aborted) return;
 				machine.client = sockets;
+				machine.clients = clients;
 				const { subscriptions } = sockets;
 				yield* Effect.all(
 					[
@@ -318,7 +356,7 @@ export class Machine {
 										machine.blocked("Incompatible");
 										return;
 									}
-									machine.healthy = true;
+									machine.buildId = status.buildId;
 									machine.ready();
 								}),
 						),

@@ -119,13 +119,14 @@ export async function requestTicket(
 	credential: string,
 	app: string,
 	signal: AbortSignal,
+	purpose = "rpc",
 ) {
 	await request(target, "descriptor", signal);
 	const ticket = Schema.decodeUnknownSync(EnvironmentTicket)(
 		await request(target, "ticket", signal, {
 			environmentId: target.environmentId,
 			credential,
-			purpose: "rpc",
+			purpose,
 		}),
 	);
 	if (ticket.origin !== app)

@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { hashPin } from "../../../src/lib/auth.js";
@@ -84,6 +85,10 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 				allow?: string | undefined;
 				cookie?: string | undefined;
 			}>((resolve, reject) => {
+				const encoded =
+					body && "ticket" in body
+						? new URLSearchParams({ ticket: String(body.ticket) })
+						: undefined;
 				const req = request(
 					{
 						host: "127.0.0.1",
@@ -93,7 +98,9 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 						headers: {
 							...headers,
 							...(from ? { origin: from } : {}),
-							"content-type": "application/json",
+							"content-type": encoded
+								? "application/x-www-form-urlencoded"
+								: "application/json",
 						},
 					},
 					(res) => {
@@ -112,11 +119,18 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 					},
 				);
 				req.on("error", reject);
-				req.end(body ? JSON.stringify(body) : undefined);
+				req.end(
+					encoded?.toString() ?? (body ? JSON.stringify(body) : undefined),
+				);
 			});
 		}
-		const connect = async (from: string, offers: string[], cookie?: string) => {
-			const ws = new WebSocket(`ws://127.0.0.1:${port}/rpc`, offers, {
+		const connect = async (
+			from: string,
+			offers: string[],
+			cookie?: string,
+			path = "/rpc",
+		) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, offers, {
 				headers: { ...headers, origin: from, ...(cookie ? { cookie } : {}) },
 			});
 			sockets.push(ws);
@@ -258,6 +272,46 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			expect(JSON.stringify(await rpc(peer, name, payload))).toContain(
 				"environment-forbidden",
 			);
+		const viewer = "/browser-stream?tabId=tab-one&viewer=full&format=5";
+		const resource = (purpose: string) =>
+			http(tickets, { environmentId, credential, purpose });
+		expect((await resource(viewer)).status).toBe(403);
+		const hash = "a".repeat(64);
+		const attachment = `/environment/attachment/project/${hash}`;
+		const page = `/environment/page/project/${hash}/another-build`;
+		const authorization = async (path: string) => {
+			const issued = await resource(path);
+			expect(issued.status).toBe(200);
+			return JSON.parse(issued.text).ticket as string;
+		};
+		expect((await http(attachment)).status).toBe(403);
+		expect((await http(attachment, {})).status).toBe(403);
+		const onceOnly = await authorization(attachment);
+		expect((await http(attachment, { ticket: onceOnly })).status).toBe(404);
+		expect((await http(attachment, { ticket: onceOnly })).status).toBe(403);
+		expect(
+			(
+				await http(`${attachment}b`, {
+					ticket: await authorization(attachment),
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await http(attachment.replace("project", "other"), {
+					ticket: await authorization(attachment),
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(await http(page, { ticket: await authorization(attachment) })).status,
+		).toBe(403);
+		expect(
+			(await http(page, { ticket: await authorization(page) })).status,
+		).toBe(404);
+		await expect(
+			connect(origin, [protocol, await authorization(attachment)]),
+		).rejects.toThrow();
 		const old = JSON.parse((await issue()).text).ticket;
 		const closed = once(peer, "close");
 		await manage({
@@ -267,10 +321,28 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		});
 		await closed;
 		await expect(connect(origin, [protocol, old])).rejects.toThrow();
+		for (const wrong of [
+			viewer.replace("one", "two"),
+			viewer.replace("full", "mini"),
+			"/rpc",
+		]) {
+			await expect(
+				connect(
+					origin,
+					[protocol, await authorization(viewer)],
+					undefined,
+					wrong,
+				),
+			).rejects.toThrow();
+		}
+		const oldViewer = await authorization(viewer);
 		const elevated = await dial();
 		const demoted = once(elevated, "close");
 		await manage({ kind: "change", grantId, rights });
 		await demoted;
+		await expect(
+			connect(origin, [protocol, oldViewer], undefined, viewer),
+		).rejects.toThrow();
 		const mapping = readFileSync(file, "utf8");
 		for (const invalid of [
 			{ ...JSON.parse(mapping), AllowFunnel: { [headers.host]: true } },
@@ -357,7 +429,22 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		expect(reset.exit._tag).toBe("Success");
 		expect(reset.exit.value.environmentId).not.toBe(environmentId);
 		expect(reset.exit.value.grants).toEqual([]);
+		const { slug } = await daemon.addProject(dir);
+		const db = new DatabaseSync(join(dir, "config", "events.db"));
+		try {
+			const insert = db.prepare(
+				"INSERT INTO attachment_blobs (hash,mime,size,bytes,created_at) VALUES (?,?,?,?,?)",
+			);
+			for (const [id, mime] of [
+				["a", "text/html"],
+				["b", "text/plain"],
+			] as const)
+				insert.run(id.repeat(64), mime, 4, Buffer.from("test"), Date.now());
+		} finally {
+			db.close();
+		}
 		await verifyShell({
+			slug,
 			origin,
 			port,
 			http,

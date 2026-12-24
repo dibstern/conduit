@@ -2,9 +2,16 @@
 // browser harness separately proves real origin, cookie and TLS behavior.
 // Exercise two consumers, replacement during reconnect, stale callbacks,
 // profile persistence and transient failure before a successful retry.
+import { JSDOM } from "jsdom";
 import { expect, vi } from "vitest";
 import WebSocket from "ws";
+import { BrowserTabId } from "../../../src/lib/contracts/browser.js";
 import { HostClock } from "../../../src/lib/frontend/stores/clock.svelte.js";
+import {
+	attachmentUrl,
+	navigatePage,
+	openViewer,
+} from "../../../src/lib/frontend/transport/environment-resources.js";
 import {
 	acceptInvitation,
 	machines,
@@ -20,6 +27,7 @@ import { disposeRuntime } from "../../../src/lib/frontend/transport/runtime.js";
 
 export async function verifyShell(input: {
 	origin: string;
+	slug: string;
 	port: number;
 	invite: () => Promise<Invitation>;
 	http: (
@@ -60,7 +68,11 @@ export async function verifyShell(input: {
 		}
 		const reply = await input.http(
 			new URL(url).pathname,
-			typeof options.body === "string" ? JSON.parse(options.body) : undefined,
+			options.body instanceof URLSearchParams
+				? Object.fromEntries(options.body)
+				: typeof options.body === "string"
+					? JSON.parse(options.body)
+					: undefined,
 		);
 		return new Response(reply.text, { status: reply.status });
 	});
@@ -96,6 +108,42 @@ export async function verifyShell(input: {
 	try {
 		const first = await pair(token);
 		await online(first);
+		const { slug } = input;
+		const html = "a".repeat(64);
+		const text = "b".repeat(64);
+		await expect(
+			openViewer(first, BrowserTabId.make("tab-one"), "full"),
+		).rejects.toMatchObject({ name: "NotAllowedError" });
+		await expect(attachmentUrl(first, slug, html, true)).rejects.toMatchObject({
+			name: "NotSupportedError",
+		});
+		const download = await attachmentUrl(first, slug, text, false);
+		expect(await (await fetch(download.url)).text()).toBe("test");
+		const dom = new JSDOM("<body><iframe></iframe></body>");
+		const frame = dom.window.document.querySelector("iframe");
+		if (!frame) throw new Error("Missing proof frame");
+		const submit = vi
+			.spyOn(dom.window.HTMLFormElement.prototype, "submit")
+			.mockImplementation(() => {});
+		vi.stubGlobal("document", dom.window.document);
+		try {
+			for (const hash of [html, text]) {
+				const release = await navigatePage(first, frame, slug, hash);
+				const form = submit.mock.instances.at(-1);
+				if (!(form instanceof dom.window.HTMLFormElement))
+					throw new Error("Missing Page form");
+				const ticket = form.querySelector("input")?.value;
+				expect(form.target).toBe(frame.name);
+				const page = await input.http(new URL(form.action).pathname, {
+					ticket,
+				});
+				expect(page.status).toBe(hash === html ? 200 : 404);
+				release();
+			}
+		} finally {
+			vi.stubGlobal("document", document);
+			dom.window.close();
+		}
 		// A replayed invitation must not displace the current lifetime.
 		proposeInvitation(invitationLink(origin, token));
 		await acceptInvitation();
@@ -111,6 +159,8 @@ export async function verifyShell(input: {
 		expect(machines.get(first.id)).toBe(first);
 		stop?.();
 		expect(first.lifetime.signal.aborted).toBe(true);
+		await expect(fetch(download.url)).rejects.toThrow();
+		expect(() => first.signal).toThrow("Machine unavailable");
 		stop = watchMachines();
 		const restored = machines.get(first.id);
 		expect(restored?.profile.name).toBe("B");
