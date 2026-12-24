@@ -60,7 +60,7 @@ test("queued input stays on its original machine across same-ID selection", asyn
 		await expect(page).toHaveURL(local.origin + a.projectUrl + "?env=" + id);
 		await expect.poll(() => log.count("B", "SubscribeSessionDetail")).toBe(1);
 		await expect(app.input).toBeEditable();
-		expect(log.count("B", "GetFileTree")).toBe(0);
+		await expect.poll(() => log.count("B", "GetFileTree")).toBeGreaterThan(0);
 		expect(log.count("B", "SubscribeInstances")).toBe(1);
 		expect(log.count("B", "SubscribeDrafts")).toBe(1);
 		expect(log.count("B", "SubscribeApprovals")).toBe(1);

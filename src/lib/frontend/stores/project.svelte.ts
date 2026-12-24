@@ -2,6 +2,7 @@
 
 import { Effect, Fiber, Schedule, Stream } from "effect";
 import type { ShellEnvelope } from "../../contracts/ws-rpc.js";
+import type { Machine } from "../transport/environments.svelte.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
@@ -13,6 +14,7 @@ import { receiveBrowserTabs } from "./browser-tabs.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
+import { sessionRef } from "./environment-session.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
 import { pageTools } from "./page-tools.svelte.js";
 import {
@@ -51,31 +53,37 @@ export function applyShellProjects(
 export async function confirmRemoveProjects(
 	slugs: readonly string[],
 	returnFocus?: () => HTMLElement | null,
+	machine?: Machine,
 ): Promise<boolean> {
 	const [first] = slugs;
 	if (first === undefined) return false;
+	const epoch = machine?.signal;
+	const projects = machine?.projects ?? projectState.projects;
 	const title =
-		projectState.projects.find((project) => project.slug === first)?.title ||
-		first;
+		projects.find((project) => project.slug === first)?.title || first;
 	const confirmed = await confirm(
 		slugs.length === 1
-			? `Remove project '${title}' from conduit?`
+			? `Remove project '${title}' from ${machine?.profile.name ?? "conduit"}?`
 			: `Remove ${slugs.length} projects from conduit?`,
 		"Remove",
 		returnFocus,
 	);
-	if (!confirmed) return false;
+	if (!confirmed || epoch?.aborted) return false;
 	// Each RPC routes through a project, so prefer one that survives;
 	// only when every project goes does a removal route through itself.
-	const router = [
-		selection.scope?.project,
-		...projectState.projects.map((project) => project.slug),
-	].find((slug) => slug != null && !slugs.includes(slug));
+	const router = [...projects.map((project) => project.slug)].find(
+		(slug) => !slugs.includes(slug),
+	);
 	// Remove one at a time so a later request cannot route through a project
 	// whose removal is still in flight.
 	void (async () => {
 		for (const slug of slugs) {
-			await rpc("RemoveProject", { projectSlug: router ?? slug, slug });
+			epoch?.throwIfAborted();
+			await rpc(
+				"RemoveProject",
+				{ projectSlug: router ?? slug, slug },
+				machine,
+			);
 		}
 	})().catch(() => undefined);
 	return true;
@@ -90,7 +98,7 @@ function refreshUsageOnFocus(): void {
 	if (document.visibilityState !== "visible") return;
 	// The request is routed by project; the readings it refreshes are daemon-wide.
 	const projectSlug = selection.scope?.project ?? getDraftProject();
-	if (!projectSlug) return;
+	if (!projectSlug || sessionRef(projectSlug)) return;
 	const now = Date.now();
 	if (now - lastFocusRead < 30_000) return;
 	lastFocusRead = now;

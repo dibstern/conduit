@@ -9,6 +9,7 @@ import {
 	scopeFields,
 	wireDraft,
 } from "../stores/environment-session.svelte.js";
+import type { Machine } from "./environments.svelte.js";
 import { runTransportEffect } from "./runtime.js";
 import { WsRpcClients } from "./shared-client.js";
 import type { WsRpcGroup } from "./ws-rpc.js";
@@ -97,17 +98,24 @@ function scopeReply<T>(
 export function rpcEffect<T extends UnaryTag>(
 	tag: T,
 	payload: Payload<T>,
+	target?: Machine,
 ): Effect.Effect<Success<T>, Declared<T> | RpcClientError, WsRpcClients>;
-export function rpcEffect(tag: UnaryTag, payload: Payload<UnaryTag>) {
+export function rpcEffect(
+	tag: UnaryTag,
+	payload: Payload<UnaryTag>,
+	target?: Machine,
+) {
+	const epoch = target?.signal;
 	return Effect.gen(function* () {
 		const clients = yield* WsRpcClients;
-		const remote = addressed(payload);
+		const remote = target ? { machine: target, payload } : addressed(payload);
 		if (!remote) {
 			const { control } = yield* clients.forProject("");
 			return yield* control(tag, payload);
 		}
 		const { machine } = remote;
-		const signal = machine.signal;
+		const signal = epoch ?? machine.signal;
+		signal.throwIfAborted();
 		const sockets = yield* Effect.promise(() => machine.forProject(""));
 		signal.throwIfAborted();
 		const result = yield* sockets.control(tag, remote.payload);
@@ -135,9 +143,10 @@ export function rpcEffect(tag: UnaryTag, payload: Payload<UnaryTag>) {
 export async function rpc<T extends UnaryTag>(
 	tag: T,
 	payload: Payload<T>,
+	target?: Machine,
 ): Promise<Success<T>> {
 	const result = await runTransportEffect(
-		Effect.result(rpcEffect(tag, payload)),
+		Effect.result(rpcEffect(tag, payload, target)),
 	);
 	if (Result.isFailure(result)) throw result.failure;
 	return result.success;

@@ -113,7 +113,7 @@ export function applyScanNowResponse(response: ScanNowResponse): void {
 }
 
 /** Apply a full instance list: the subscription's, or a mutation's reply. */
-function projectInstances(
+export function projectInstances(
 	response: Pick<InstanceListResponse, "instances">,
 	previous: readonly OpenCodeInstance[],
 ): OpenCodeInstance[] {

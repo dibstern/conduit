@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Machine } from "../../transport/environments.svelte.js";
+	import { projectInstances } from "../../stores/instance.svelte.js";
 	import type { Rpc } from "effect/rpc";
 	import { onMount, tick, untrack } from "svelte";
 	import { leastUsedColor, PROJECT_PALETTE, type ProjectColor } from "../../../contracts/project-color.js";
@@ -49,13 +51,15 @@
 		open,
 		project,
 		projects = [],
-		instances,
+		machine,
+		instances = machine ? (machine.accounts ? projectInstances(machine.accounts, []) : []) : undefined,
 		onclose,
 		onsaved,
 		returnFocus,
-		findFolders = (input) => rpc("FindFolders", input),
-		saveProject = (input) => rpc("SaveProject", input),
+		findFolders = (input) => rpc("FindFolders", input, machine),
+		saveProject = (input) => rpc("SaveProject", input, machine),
 	}: {
+		machine?: Machine | undefined;
 		open: boolean;
 		/** Opens the dialog in Edit mode for this project. */
 		project?: ProjectInfo | undefined;

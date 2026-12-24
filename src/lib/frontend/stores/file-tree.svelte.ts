@@ -19,18 +19,36 @@ export type FilteredFiles = { entries: string[]; dividerAt: number };
 export const fileTreeState = $state({
 	/** Project, session and effective folder that own these caches. */
 	scope: null as string | null,
+	revision: 0,
 	entries: [] as string[],
 	roots: [] as NonNullable<GetFileTreeResponse["roots"]>,
 	loading: false,
 	loaded: false,
 	/** File browser position shared by the sidebar and phone session view. */
 	browserPath: ".",
-	browserEntries: [] as FileEntry[],
-	browserChildren: new Map<string, FileEntry[]>(),
 	browserCache: new Map<string, FileEntry[]>(),
 	browserExpandedPaths: new Set<string>(),
 	browserScrollTop: 0,
 });
+
+export function applyDirectory(
+	path: string,
+	entries: readonly FileEntry[],
+	root?: string,
+): void {
+	const key = fileBrowserKey(path, root);
+	const sorted = [...entries].sort((a, b) =>
+		a.type === b.type
+			? a.name.localeCompare(b.name)
+			: a.type === "directory"
+				? -1
+				: 1,
+	);
+	fileTreeState.browserCache = new Map([
+		...fileTreeState.browserCache,
+		[key, sorted],
+	]);
+}
 
 /** Relative paths belong to a folder; legacy single-folder keys stay unchanged. */
 export function fileBrowserKey(path: string, root?: string): string {
@@ -176,8 +194,6 @@ export function clearFileTreeState(): void {
 	fileTreeState.loading = false;
 	fileTreeState.loaded = false;
 	fileTreeState.browserPath = ".";
-	fileTreeState.browserEntries = [];
-	fileTreeState.browserChildren = new Map();
 	fileTreeState.browserCache = new Map();
 	fileTreeState.browserExpandedPaths = new Set();
 	fileTreeState.browserScrollTop = 0;

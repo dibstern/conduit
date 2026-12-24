@@ -4,7 +4,6 @@
 	import { selection } from "../../stores/selection.svelte.js";
 	import type { Snippet } from "svelte";
 	import { COPY_FEEDBACK_MS } from "../../ui-constants.js";
-	import { onFileBrowser, applyGetFileContentResponse } from "../../stores/ws-listeners.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -102,10 +101,19 @@
 		loading = true;
 		void rpc("GetFileContent", { ...(sessionId ? { sessionId } : { projectSlug: slug }), path, ...(root !== null ? { root } : {}) })
 			.then((response) => {
-				if (requestId === fileContentRequestId && fileTreeState.scope === scope) applyGetFileContentResponse(response);
+				if (requestId !== fileContentRequestId || fileTreeState.scope !== scope) return;
+				if (path !== response.path || root !== (response.root ?? null)) {
+					loading = false;
+					loadError = "The preview did not match the requested file.";
+					return;
+				}
+				binary = response.binary ?? false;
+				truncated = response.content.length > 50_000;
+				content = response.content.slice(0, 50_000);
+				loading = false;
 			})
 			.catch((error: unknown) => {
-				if (requestId !== fileContentRequestId) return;
+				if (requestId !== fileContentRequestId || fileTreeState.scope !== scope) return;
 				loading = false;
 				loadError = failureLine(error, "Failed to load file preview. Return to the file tree and try again.");
 			});
@@ -165,25 +173,6 @@
 		if (!regionEl || preview === focusedPreview) return;
 		focusedPreview = preview;
 		regionEl.focus({ preventScroll: true });
-	});
-
-	$effect(() => {
-		if (!visible) return;
-		const unsub = onFileBrowser((reply) => {
-			if (reply.kind !== "content") return;
-			const msg = reply.response;
-			if ((!sessionViewState.filePreview?.path || msg.path === sessionViewState.filePreview?.path) && (msg.root ?? null) === (sessionViewState.filePreview?.root ?? null)) {
-				const rawContent = msg.content;
-				filePath = msg.path;
-				binary = msg.binary ?? false;
-				const isTruncated = rawContent.length > 50_000;
-				truncated = isTruncated;
-				content = isTruncated ? rawContent.slice(0, 50_000) : rawContent;
-				loading = false;
-				loadError = null;
-			}
-		});
-		return unsub;
 	});
 
 	$effect(() => {

@@ -329,7 +329,9 @@ export const sessionPresentationHandlers: StepHandler[] = [
 				y: box.y + box.height / 2,
 				yDistance: (match[1] === "older" ? 1 : -1) * Number(match[2]),
 				gestureSourceType: "touch",
-				speed: 600,
+				// Chromium samples the first and last touch on frame boundaries.
+				// Keep 16.7 ms of travel below the 3px position tolerance.
+				speed: 150,
 			});
 			await cdp.detach();
 		},

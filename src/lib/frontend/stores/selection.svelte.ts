@@ -23,7 +23,7 @@ import {
 } from "./file-tree.svelte.js";
 import { viewInputDraft } from "./input-draft.js";
 import { clearMachineAnswers } from "./permissions.svelte.js";
-import { getDraftProject, projectState } from "./project-state.svelte.js";
+import { composerProjects, getDraftProject } from "./project-state.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentRoute,
@@ -442,12 +442,12 @@ export function watchSelection(): () => void {
 		});
 
 		const fileScope = $derived.by(() => {
-			if (!scope || sessionRef(scope.project)) return null;
+			if (!scope || !canInteract) return null;
 			const session = scope.sessionId
 				? findSession(scope.sessionId)
 				: undefined;
 			const folders =
-				projectState.projects.find((project) => project.slug === scope.project)
+				composerProjects().find((project) => project.slug === scope.project)
 					?.folders ?? [];
 			return {
 				...scope,
@@ -460,9 +460,13 @@ export function watchSelection(): () => void {
 			};
 		});
 		const fileKey = $derived(fileScope?.key ?? null);
+		const fileMachine = $derived(routeMachine());
 		$effect(() => {
 			const key = fileKey;
-			const connected = getIsConnected();
+			void fileTreeState.revision;
+			const machine = fileMachine;
+			const connected = machine ? machine.phase === "Online" : getIsConnected();
+			let currentNavigation = true;
 			untrack(() => {
 				const current = fileScope;
 				if (!key || !current) {
@@ -483,12 +487,14 @@ export function watchSelection(): () => void {
 						: { projectSlug: current.project },
 				)
 					.then((response) => {
-						if (alive) applyGetFileTreeResponse(response, current.key);
+						if (alive && currentNavigation)
+							applyGetFileTreeResponse(response, current.key);
 					})
 					.catch((error: unknown) => {
 						if (
 							alive &&
-							getIsConnected() &&
+							currentNavigation &&
+							connected &&
 							fileTreeState.scope === current.key
 						) {
 							fileTreeState.loading = false;
@@ -496,6 +502,9 @@ export function watchSelection(): () => void {
 						}
 					});
 			});
+			return () => {
+				currentNavigation = false;
+			};
 		});
 	});
 }

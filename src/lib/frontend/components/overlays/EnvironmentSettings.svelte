@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MachineProjects from "../project/MachineProjects.svelte";
 	import { onMount } from "svelte";
 	import type {
 		EnvironmentAction,
@@ -66,6 +67,9 @@
 					<Button variant="settings" onclick={()=>machine.rename(names[machine.id]??machine.profile.name)}>Rename machine</Button>
 					<Button variant="settings" tone="error" onclick={()=>{forgotten=machine.profile.origin;machine.forget();}}>Forget machine</Button>
 				</div>
+				{#if machine.phase === "Online" && machine.rights?.administrative}
+					<MachineProjects {machine} />
+				{/if}
 			</div>
 		{/each}
 		{#if forgotten}<p role="status">Removed from this browser. Revoke access on {forgotten} to retire its device grant.</p>{/if}

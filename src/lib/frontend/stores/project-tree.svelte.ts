@@ -198,7 +198,7 @@ export function buildProjectTree({
  * added) or by when it was added; ties by title. Manual follows the saved
  * order, and projects it has never seen keep registry order after it.
  */
-function sortProjects<
+export function sortProjects<
 	P extends Pick<ProjectInfo, "slug" | "title" | "addedAt">,
 >(
 	projects: readonly P[],

@@ -2,6 +2,8 @@
      Both are chips on the composer, as in t3code's branch toolbar. -->
 
 <script lang="ts">
+	import { routeMachine } from "../../stores/router.svelte.js";
+	import { scopedId } from "../../stores/environment-session.svelte.js";
 	import type { WorktreeInfo } from "../../../shared-types.js";
 	import { getAvailableInstances, getEffectiveInstanceId } from "../../stores/discovery.svelte.js";
 	import { getInstanceById } from "../../stores/instance.svelte.js";
@@ -43,8 +45,10 @@
 	const slug = $derived(getDraftProject());
 	const project = $derived(composerProjects().find((p) => p.slug === slug));
 	// A No-project session runs in its own daemon-made folder, so it has no workspace to pick.
-	const scratch = $derived(slug === SCRATCH_PROJECT_SLUG);
-	const title = $derived(slug ? projectDisplayName(slug) : "Choose a project");
+	const machine = $derived(routeMachine());
+	const scratchSlug = $derived(machine ? scopedId(machine.profile, SCRATCH_PROJECT_SLUG) : SCRATCH_PROJECT_SLUG);
+	const scratch = $derived(slug === scratchSlug);
+	const title = $derived(scratch ? SCRATCH_PROJECT_TITLE : slug ? project?.title || projectDisplayName(slug) : "Choose a project");
 	const branch = $derived(project?.git?.branch);
 	const currentBranch = $derived(branchList === undefined ? branch : branchList.current);
 	const baseBranch = $derived(worktreeBase ?? currentBranch);
@@ -115,13 +119,14 @@
 		selection.moveDraft(next);
 	}
 
-	let addProjectOpen = $state(false);
+	let adding = $state.raw<{ owner: typeof machine }>();
 
 	// The draft lands in the saved project, including one that already held the
 	// folder. The sidebar scope stays put: this only answers where the draft starts.
 	async function projectAdded(response: SaveProjectResponse) {
-		startIn(response.savedSlug);
-		addProjectOpen = false;
+		if (!adding || adding.owner !== machine) return;
+		startIn(machine ? scopedId(machine.profile,response.savedSlug) : response.savedSlug);
+		adding = undefined;
 		// Closing hands focus back to the chip; the prompt is what comes next.
 		await tick();
 		focusComposer?.();
@@ -179,7 +184,7 @@
 						</span>
 					</MenuRadioItem>
 				{/each}
-				<MenuRadioItem value={SCRATCH_PROJECT_SLUG} class={rowClass} data-testid="draft-no-project">
+				<MenuRadioItem value={scratchSlug} class={rowClass} data-testid="draft-no-project">
 					<span class="flex min-w-0 items-center gap-2"><Icon name="folder" size={12} /><span class="truncate">{SCRATCH_PROJECT_TITLE}</span></span>
 				</MenuRadioItem>
 			</MenuRadioGroup>
@@ -201,7 +206,9 @@
 			</MenuGroup>
 		{/if}
 		<MenuSeparator />
-		<MenuItem class={rowClass} data-testid="draft-new-project" onselect={() => { addProjectOpen = true; }}>Add a project…</MenuItem>
+		{#if !machine || machine.rights?.administrative}
+			<MenuItem class={rowClass} data-testid="draft-new-project" onselect={() => { adding = {owner:machine}; }}>Add a project…</MenuItem>
+		{/if}
 	</Menu>
 
 	{#if scratch}
@@ -292,12 +299,13 @@
 	<p id={explanationId} role="status" data-testid="draft-provider-explanation" class="px-1 pt-1 text-[11px] text-text-secondary">{providerName} works in the main folder only. Pick another provider to use every folder.</p>
 {/if}
 
-{#if addProjectOpen}
+{#if adding && adding.owner === machine && (!machine || machine.rights?.administrative)}
 	{#await import("../project/ProjectDialog.svelte") then { default: ProjectDialog }}
 		<ProjectDialog
 			open
+			{machine}
 			projects={composerProjects()}
-			onclose={() => { addProjectOpen = false; }}
+			onclose={() => { adding = undefined; }}
 			onsaved={(response) => void projectAdded(response)}
 			returnFocus={() => document.querySelector('[data-testid="draft-project-chip"]')}
 		/>

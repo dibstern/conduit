@@ -180,8 +180,12 @@ type TwoHosts = {
 	invite: () => Promise<string>;
 	webkitPage: () => Promise<Page>;
 };
-export const environmentTest = test.extend<{ hosts: TwoHosts }>({
-	hosts: async ({ browser, isMobile }, use, info) => {
+export const environmentTest = test.extend<{
+	hosts: TwoHosts;
+	projectFolders: boolean;
+}>({
+	projectFolders: [false, { option: true }],
+	hosts: async ({ browser, isMobile, projectFolders }, use, info) => {
 		test.skip(
 			isMobile,
 			"The desktop run exercises the transport with both machines.",
@@ -190,9 +194,16 @@ export const environmentTest = test.extend<{ hosts: TwoHosts }>({
 		const tls = tailnet(info);
 		const disposers: Array<() => Promise<void> | void> = [];
 		try {
-			const a = await createReplayHarness("chat-simple");
+			const harness = (name: string) =>
+				createReplayHarness(
+					"chat-simple",
+					projectFolders
+						? { projectDir: info.outputPath(name, "project") }
+						: {},
+				);
+			const a = await harness("A");
 			disposers.push(() => a.stop());
-			const b = await createReplayHarness("chat-simple");
+			const b = await harness("B");
 			disposers.push(() => b.stop());
 			const host = await browser.newPage({ ignoreHTTPSErrors: true });
 			disposers.push(() => host.close());

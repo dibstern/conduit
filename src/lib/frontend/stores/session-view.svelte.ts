@@ -3,7 +3,7 @@
 
 import { tick, untrack } from "svelte";
 import { classifyDuoPose, type DuoPose, isDuo } from "../utils/duo-pose.js";
-import { sessionRef } from "./environment-session.svelte.js";
+import { machineFor, sessionRef } from "./environment-session.svelte.js";
 import { DIFF_PATH_PARAM, getCurrentSearchParams } from "./router.svelte.js";
 
 /**
@@ -94,15 +94,28 @@ function loadRightPaneMemory(): Map<string, RightPaneMemory> {
 	return rightPaneMemory;
 }
 
+const remotePanes = new WeakMap<object, Map<string, RightPaneMemory>>();
+function paneMemory(id: string) {
+	const ref = sessionRef(id);
+	if (!ref) return loadRightPaneMemory();
+	const machine = machineFor(ref);
+	if (!machine?.rights?.interactive) return;
+	let panes = remotePanes.get(machine);
+	if (!panes) remotePanes.set(machine, (panes = new Map()));
+	return panes;
+}
+
 function rememberRightPane(): void {
 	if (!activeSessionId || sessionViewState.compact) return;
-	const memory = loadRightPaneMemory();
+	const memory = paneMemory(activeSessionId);
+	if (!memory) return;
 	memory.delete(activeSessionId);
 	memory.set(activeSessionId, {
 		view: sessionViewState.rightPaneView,
 		width: sessionViewState.rightPaneWidth,
 	});
 	trimPaneMemory(memory);
+	if (sessionRef(activeSessionId)) return;
 	try {
 		localStorage.setItem(
 			RIGHT_PANE_STORAGE_KEY,
@@ -187,20 +200,13 @@ export function noteScrollGesture(direction: "up" | "down"): void {
 	sessionViewState.barOpen = direction === "up";
 }
 
-function localPaneId(id: string | null) {
-	return id && sessionRef(id) ? null : id;
-}
-function linkedDiff(remote: boolean) {
-	return !remote && getCurrentSearchParams().has(DIFF_PATH_PARAM);
-}
 /** Arrive at a new session with the full bar open, whatever the last one did. */
 export function noteSessionChanged(sessionId: string | null = null): void {
 	sessionViewState.barOpen = true;
-	// Remote pane restoration is enabled with the owning tool.
-	activeSessionId = localPaneId(sessionId);
+	activeSessionId = sessionId;
 	const memory =
 		activeSessionId && !sessionViewState.compact
-			? loadRightPaneMemory().get(activeSessionId)
+			? paneMemory(activeSessionId)?.get(activeSessionId)
 			: undefined;
 	const opening = arrival?.sessionId === sessionId ? arrival.view : undefined;
 	arrival = undefined;
@@ -208,7 +214,8 @@ export function noteSessionChanged(sessionId: string | null = null): void {
 	// pane on any device, ahead of this one's memory.
 	sessionViewState.rightPaneView =
 		opening ??
-		(linkedDiff(activeSessionId !== sessionId)
+		(getCurrentSearchParams().has(DIFF_PATH_PARAM) &&
+		(!sessionId || paneMemory(sessionId))
 			? "diff"
 			: (memory?.view ?? "closed"));
 	sessionViewState.filePreview = null;

@@ -164,6 +164,7 @@ export class Machine {
 	phase = $state<Phase>("Connecting");
 	rights = $state.raw<EnvironmentRights>();
 	projects = $state.raw<Projects>([]);
+	projectOrder = $state.raw<readonly string[]>([]);
 	private applied = $state.raw(emptySubscription<SessionInfo>());
 	private socket: WebSocket | undefined;
 	private lastMessage = 0;
@@ -231,6 +232,7 @@ export class Machine {
 		this.down();
 		this.applied = emptySubscription();
 		this.projects = [];
+		this.projectOrder = [];
 		this.client = undefined;
 		this.clients = undefined;
 	}
@@ -332,8 +334,10 @@ export class Machine {
 	};
 	private apply(change: ShellEnvelope) {
 		if (!this.socket) return;
-		if (change._tag === "projects") this.projects = change.projects;
-		else this.applied = reduce(this.applied, change, (row) => row.id);
+		if (change._tag === "projects") {
+			this.projects = change.projects;
+			this.projectOrder = change.projectOrder ?? [];
+		} else this.applied = reduce(this.applied, change, (row) => row.id);
 		if (change._tag === "synchronized") this.synchronized = true;
 		this.ready();
 	}

@@ -112,7 +112,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "diff",
-		hidden: remoteRoute,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Diff",
 		icon: "code",
 		shortcut: 3,
@@ -125,7 +125,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "files",
-		hidden: remoteRoute,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Files",
 		icon: "folder-tree",
 		shortcut: 4,

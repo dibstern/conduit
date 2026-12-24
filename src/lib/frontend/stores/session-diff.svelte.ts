@@ -14,6 +14,9 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { localId, ownerOf } from "./environment-session.svelte.js";
+import { fileTreeState } from "./file-tree.svelte.js";
+import { getCurrentSessionId } from "./router.svelte.js";
 
 /** `gone` holds the answer its fetch was made under; it renders like `loading`. */
 export type DiffPatch =
@@ -124,25 +127,31 @@ export class SessionDiffView {
 		void getRuntime()
 			.then((runtime) => {
 				if (stopped) return;
+				const owner = ownerOf(this.sessionId);
 				feed = runtime.runFork(
 					Effect.flatMap(WsRpcClients, (clients) =>
-						Effect.flatMap(clients.forProject(""), ({ subscriptions }) =>
-							Stream.runForEach(
-								supervise(
-									Stream.suspend(() =>
-										subscriptions.sessionDiff({
-											sessionId: this.sessionId,
-											scope: this.scope,
-										}),
+						Effect.flatMap(
+							owner
+								? Effect.promise(() => owner.forProject(""))
+								: clients.forProject(""),
+							({ subscriptions }) =>
+								Stream.runForEach(
+									supervise(
+										Stream.suspend(() =>
+											subscriptions.sessionDiff({
+												sessionId: localId(this.sessionId),
+												scope: this.scope,
+											}),
+										),
+										() => undefined,
 									),
-									() => undefined,
+									({ revision }) =>
+										Effect.sync(() => {
+											this.#wanted = revision;
+											if (revision !== this.#revision)
+												void this.#list(revision);
+										}),
 								),
-								({ revision }) =>
-									Effect.sync(() => {
-										this.#wanted = revision;
-										if (revision !== this.#revision) void this.#list(revision);
-									}),
-							),
 						),
 					),
 				);
@@ -255,6 +264,10 @@ export class SessionDiffView {
 			await (action === "discard"
 				? rpc("SessionDiffDiscard", request)
 				: rpc("SessionDiffStage", request));
+			if (action === "discard" && getCurrentSessionId() === this.sessionId) {
+				fileTreeState.browserCache = new Map();
+				fileTreeState.revision++;
+			}
 		} catch (error) {
 			toastFailure(`Could not ${action} ${file.path}`)(error);
 			if (error instanceof SessionDiffEditError && error.reason === "stale")

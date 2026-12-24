@@ -1,12 +1,10 @@
 <!-- File browser shared by the desktop pane and phone session view. -->
-<!-- Owns the GetFileList/GetFileContent reply subscriptions. -->
 
 <script lang="ts">
 	import { selection } from "../../stores/selection.svelte.js";
 	import type { Snippet } from "svelte";
 	import { untrack } from "svelte";
 	import type { BreadcrumbSegment, FileEntry } from "../../types.js";
-	import { onFileBrowser, applyGetFileListResponse } from "../../stores/ws-listeners.js";
 	import { openFileViewer, sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -14,7 +12,7 @@
 	import ConduitMark from "../ui/ConduitMark.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 	import Button from "../ui/Button.svelte";
-	import { fileBrowserKey, fileTreeState } from "../../stores/file-tree.svelte.js";
+	import { applyDirectory, fileBrowserKey, fileTreeState } from "../../stores/file-tree.svelte.js";
 
 	let { onClose, pane = false, paneTitle, paneActions }: { onClose?: () => void; pane?: boolean; paneTitle?: Snippet | undefined; paneActions?: Snippet | undefined } = $props();
 
@@ -39,55 +37,32 @@
 		return segments;
 	});
 
-	function loadDirectory(path: string) {
+	const entries = $derived(fileTreeState.browserCache.get(fileTreeState.browserPath) ?? []);
+	// Each navigation cancels just this panel's in-flight work. Expanding
+	// sibling folders can still complete independently within that navigation.
+	let navigation = 0;
+
+	async function readDirectory(path: string, root?: string) {
 		const scope = fileTreeState.scope;
-		if (scope === null) return;
-		const cachedEntries = fileTreeState.browserCache.get(path);
-		if (cachedEntries !== undefined) {
-			fileTreeState.browserEntries = cachedEntries;
-			fileTreeState.browserPath = path;
-			return;
-		}
 		const slug = selection.scope?.project;
 		const sessionId = getCurrentSessionId();
-		if (!slug) return;
-		loading = true;
-		fileTreeState.browserPath = path;
-		void rpc("GetFileList", { ...(sessionId ? { sessionId } : { projectSlug: slug }), path })
-			.then((response) => {
-				if (fileTreeState.scope === scope) applyGetFileListResponse(response);
-			})
-			.catch(() => {
-				if (fileTreeState.scope === scope && fileTreeState.browserPath === path) loading = false;
-			});
-	}
-
-	function sortEntries(fileEntries: readonly FileEntry[]): FileEntry[] {
-		return [...fileEntries].sort((a, b) => {
-			if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
-			return a.name.localeCompare(b.name);
+		if (!slug || scope === null) return;
+		const generation = navigation;
+		const response = await rpc("GetFileList", {
+			...(sessionId ? { sessionId } : { projectSlug: slug }), path,
+			...(root !== undefined ? { root } : {}),
 		});
-	}
-
-	function handleFileList(path: string, fileEntries: readonly FileEntry[], root?: string) {
-		const key = fileBrowserKey(path, root);
-		const sorted = sortEntries(fileEntries);
-		fileTreeState.browserCache = new Map([...fileTreeState.browserCache, [key, sorted]]);
-
-		if (root === undefined && fileTreeState.browserPath === path) {
-			fileTreeState.browserEntries = sorted;
-			loading = false;
+		if (generation === navigation && scope === fileTreeState.scope) {
+			applyDirectory(path, response.entries, root);
 		}
-
-		fileTreeState.browserChildren = new Map([...fileTreeState.browserChildren, [key, sorted]]);
 	}
 
 	function getChildrenForPath(path: string, root?: string): FileEntry[] | undefined {
-		return fileTreeState.browserChildren.get(fileBrowserKey(path, root));
+		return fileTreeState.browserCache.get(fileBrowserKey(path, root));
 	}
 
 	function navigateTo(path: string) {
-		loadDirectory(path);
+		fileTreeState.browserPath = path;
 	}
 
 	// The tree is inert while a preview covers it, so closing the preview hands
@@ -112,22 +87,13 @@
 	}
 
 	function handleDirClick(fullPath: string, root?: string) {
-		const scope = fileTreeState.scope;
-		if (scope === null) return;
-		const slug = selection.scope?.project;
-		const sessionId = getCurrentSessionId();
-		if (slug && !fileTreeState.browserChildren.has(fileBrowserKey(fullPath, root))) {
-			void rpc("GetFileList", { ...(sessionId ? { sessionId } : { projectSlug: slug }), path: fullPath, ...(root !== undefined ? { root } : {}) }).then(
-				(response) => { if (fileTreeState.scope === scope) applyGetFileListResponse(response); },
-			).catch(() => undefined);
-		}
+		if (!getChildrenForPath(fullPath, root)) void readDirectory(fullPath, root).catch(() => undefined);
 	}
 
 	function refresh() {
 		fileTreeState.browserCache = new Map();
-		fileTreeState.browserChildren = new Map();
 		fileTreeState.browserExpandedPaths = new Set();
-		if (!showRoots) loadDirectory(fileTreeState.browserPath);
+		fileTreeState.revision++;
 	}
 
 	function closePanel() {
@@ -136,19 +102,18 @@
 	}
 
 	$effect(() => {
-		const unsub = onFileBrowser((reply) => {
-			if (reply.kind === "list") {
-				handleFileList(reply.response.path, reply.response.entries, reply.response.root);
-			}
-		});
-		return unsub;
-	});
-
-	// Load root directory on mount
-	$effect(() => {
-		if (!showRoots && !fileTreeState.browserCache.has(fileTreeState.browserPath)) {
-			loadDirectory(fileTreeState.browserPath);
+		void fileTreeState.revision;
+		const scope = fileTreeState.scope;
+		const path = fileTreeState.browserPath;
+		const generation = ++navigation;
+		const needsListing = !!scope && !showRoots && !untrack(() => fileTreeState.browserCache.has(path));
+		loading = needsListing;
+		if (needsListing) {
+			void readDirectory(path).catch(() => undefined).finally(() => {
+				if (generation === navigation) loading = false;
+			});
 		}
+		return () => { navigation++; };
 	});
 </script>
 
@@ -240,12 +205,12 @@
 				<ConduitMark size={16} variant="running" />
 				<span class="ml-2">Loading...</span>
 			</div>
-		{:else if fileTreeState.browserEntries.length === 0}
+		{:else if entries.length === 0}
 			<div class="text-center py-8 text-text-dimmer text-sm">
 				Empty directory
 			</div>
 		{:else}
-			{#each fileTreeState.browserEntries as entry (entry.name)}
+			{#each entries as entry (entry.name)}
 				<FileTreeNode
 					{entry}
 					parentPath={fileTreeState.browserPath}
