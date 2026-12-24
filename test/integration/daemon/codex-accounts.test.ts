@@ -2,6 +2,7 @@
 // stale authentication after login/logout or external auth-file changes, callbacks
 // after cancellation, and account switches silently retaining the original home.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
 	existsSync,
 	lstatSync,
@@ -11,6 +12,7 @@ import {
 	symlinkSync,
 	unlinkSync,
 	utimesSync,
+	watch,
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -286,6 +288,24 @@ describe("Codex accounts through the built daemon and detached runners", () => {
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		const states = sessionIds.map((id) => ({ id, ...snapshot(fixture, id) }));
 		try {
+			// A background model read can outlive the test. Stopping the daemon kills
+			// it part-way through its trace, so let each one write its report first.
+			const watcher = watch(reportPath, {
+				signal: AbortSignal.timeout(10_000),
+			});
+			const closed = once(watcher, "close");
+			const closeWhenReported = () => {
+				const reads = rows<TransportRecord>(transportPath).filter(
+					({ scenario }) => /^codex-(discovery|auth)/.test(scenario),
+				);
+				const reported = rows<AppServerTraceReport>(reportPath).filter(
+					({ scenario }) => scenario === "model-list",
+				);
+				if (reported.length === reads.length) watcher.close();
+			};
+			watcher.on("change", closeWhenReported);
+			closeWhenReported();
+			await closed;
 			await fixture.dispose();
 			const reports = rows<AppServerTraceReport>(reportPath);
 			expect(reports.length).toBeGreaterThan(0);

@@ -230,6 +230,21 @@ const reportDetachedGroups = (reaperInput: Writable) => {
 // Allow delayed source ACKs under load without approaching the daemon's send deadline.
 const SOURCE_DELIVERY_ADMISSION_WAIT_MS = 2_000;
 
+const suspendsAtIdleExit =
+	process.env["NODE_ENV"] === "test" &&
+	process.env["CONDUIT_TEST_RUNNER_SUSPEND_IDLE_EXIT"] === "1";
+
+/**
+ * The server answers "idle-exit" with SIGTERM within milliseconds, so only the runner itself can
+ * suspend in time for a test to find it exiting but alive.
+ */
+const sendIdleExit = (send: () => void) => {
+	if (!suspendsAtIdleExit) return send();
+	process.once("SIGTERM", () => {});
+	send();
+	process.kill(process.pid, "SIGSTOP");
+};
+
 export const runSessionRunner = (
 	driverKind: string,
 	makeLaunch: (
@@ -350,8 +365,10 @@ export const runSessionRunner = (
 				process.exit(0);
 			}, 2000);
 			exitDeadline.unref();
-			if (connection) connection.write({ type: "idle-exit" });
-			else finishExit();
+			sendIdleExit(() => {
+				if (connection) connection.write({ type: "idle-exit" });
+				else finishExit();
+			});
 		};
 		function finishExit() {
 			const delay =

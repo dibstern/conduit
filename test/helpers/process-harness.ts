@@ -251,6 +251,8 @@ export class ProcessHarness {
 		private readonly runnerLifecycle?: {
 			helloDelayMs?: number;
 			idleExitDelayMs?: number;
+			/** The runner suspends itself as it announces an idle exit; wake it with SIGCONT. */
+			suspendIdleExit?: boolean;
 			idleDayMs?: number;
 			nonDefaultConfigDir?: boolean;
 			idleTimeoutMs?: number | null;
@@ -1344,6 +1346,9 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 							.filter(([, value]) => value !== undefined)
 							.map(([key, value]) => [key, String(value)]),
 					),
+					...(this.runnerLifecycle?.suspendIdleExit
+						? { CONDUIT_TEST_RUNNER_SUSPEND_IDLE_EXIT: "1" }
+						: {}),
 					...(this.runnerLifecycle?.nonDefaultConfigDir
 						? {
 								CONDUIT_TEST_DAEMON_CONFIG_DIR: this.configDir,

@@ -999,13 +999,17 @@ it("after a restart, one watcher serves a project no tab has opened: its session
 	const settledId = await coldTab.createSession("Settled");
 	await coldTab.setSettled(settledId, true);
 	await harness.shutdown();
-	// No tab opens the cold project after this restart.
+	// No tab opens the cold project after this restart; the sidebar lists its server regardless.
 	await harness.restart({ serviceEnvironment: ENVIRONMENT });
+	const home = await harness.connect();
+	await home.followSessions();
 
 	const live = await startAgent(liveId);
 	const doomed = await startAgent(settledId);
-	// The settled session's server exiting shows the watcher has scanned; the mark shares a scan.
 	const doomedExit = await doomed.exited;
+	// A mark skips the hold, so one sent before the scan's record would take its place.
+	const listed = listedOn(liveId, live.port);
+	await home.waitFor((frame) => listed(frame) !== undefined);
 	const mark = await cliMark(configDir, liveId, String(live.port), "--serving");
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	// The scan's records only: the mark adds its own declared one.

@@ -15,6 +15,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Effect, Schema } from "effect";
 import type {
 	CanonicalEvent,
@@ -65,6 +66,21 @@ const startedTurn = (sessionId: string) => {
 		}),
 		own("run.started", { inputId, requestedRunId: runId }),
 	];
+};
+
+/** The sessions whose pre-warmed runner is recorded in the store. */
+const warmedSessions = (filename: string) => {
+	const db = new DatabaseSync(filename, { readOnly: true });
+	try {
+		return db
+			.prepare(
+				"SELECT session_id FROM events WHERE type = 'evidence.process_started' ORDER BY session_id",
+			)
+			.all()
+			.map((row) => row["session_id"]);
+	} finally {
+		db.close();
+	}
 };
 
 const seed = (filename: string, events: readonly CanonicalEvent[]) =>
@@ -200,6 +216,11 @@ test("a recreated message resumes without its old parts or a checksum repair", a
 	await expect
 		.poll(() => envelopes(OTHER).some((e) => e._tag === "synchronized"))
 		.toBe(true);
+	// Opening a session pre-warms its runner, whose start is an event of its own.
+	// Let both land now, or the return reads one as a live change.
+	await expect
+		.poll(() => warmedSessions(store), { timeout: 30_000 })
+		.toEqual([SESSION, OTHER]);
 
 	// Publish nothing to the daemon's bus while the page is away. Separate
 	// commits give the removal and the re-created rows distinct versions.

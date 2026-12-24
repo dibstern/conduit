@@ -285,20 +285,20 @@ describe("Claude background tools retain their launching run through the isolate
 			expect
 				.soft(completed.messages.find((row) => row.id === secondMessage)?.cost)
 				.toBe(bravo?.cost);
-			const lateStart = tools.find(
+			const shellEnd = tools.find(
 				(event) =>
-					event.type === "tool.started" &&
+					event.type === "tool.completed" &&
 					event.sequence > (ends[0]?.sequence ?? Infinity),
 			);
-			expect.soft(lateStart).toBeDefined();
+			expect.soft(shellEnd).toBeDefined();
 			const secondStart = completed.events.find(
 				(event) =>
 					event.type === "run.started" && event.runId === bravo?.run_id,
 			);
 			expect
-				.soft(lateStart?.sequence)
+				.soft(shellEnd?.sequence)
 				.toBeGreaterThan(secondStart?.sequence ?? Infinity);
-			expect.soft(lateStart?.sequence).toBeLessThan(secondEnd?.sequence ?? 0);
+			expect.soft(shellEnd?.sequence).toBeLessThan(secondEnd?.sequence ?? 0);
 		}, 60_000);
 	}
 });

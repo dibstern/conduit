@@ -652,7 +652,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 
 	it("keeps an idle-exiting runner after stop is requested until its OS process exits", async () => {
 		const { fixture, create, send, settle, enable, sweep } = await start({
-			runnerLifecycle: { idleTimeoutMs: 1500, idleExitDelayMs: 1500 },
+			runnerLifecycle: { idleTimeoutMs: 1500, suspendIdleExit: true },
 		});
 		const session = await create("idle-exiting live agent");
 		const runner = await send(session.sessionId);
@@ -667,7 +667,6 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 				).toBe(true),
 			{ timeout: 10_000, interval: 10 },
 		);
-		process.kill(runner.pid, "SIGSTOP");
 		try {
 			writeFileSync(
 				join(fixture.root, `fail-end-session-${session.sessionId}`),
