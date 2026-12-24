@@ -14,7 +14,7 @@
 //
 // Each runs on a slow link and on a LAN, with the phone's Stream stats on (gyl9e.1): how many frames
 // a second the phone draws and how far behind Chromium's paint, during the drag and on a page that
-// moves on its own, against the stream's 30fps and 100ms target, which isn't met yet.
+// moves on its own, against the stream's 30fps and the link's lag target, met on the LAN so far.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,9 +56,9 @@ const ARTIFACTS = resolve("test-results/browser-scroll");
  * measured on the user's Tailscale, and a LAN, 100 Mbit/s. `misses` is where the stream may
  * still fall short of its target on the link, and any other miss fails. Some sit on the line
  * (the slow drag's lag p90 runs 94-127ms), so a miss is allowed, not required: a fix takes
- * its miss off the list to hold the gain. On a LAN the drag's H.264 runs 105-140ms behind, nearly
- * all of it the phone page's main thread held in Commit by this headless Chromium's software
- * compositing of video frames; the same drag as JPEG runs 16-19ms behind (gyl9e.6).
+ * its miss off the list to hold the gain. Each link's moving frames go as `moving`: JPEG on a
+ * LAN, which carries one at once and which the phone draws sooner, and H.264 where a JPEG would
+ * hold up the next (gyl9e.7).
  */
 const LINKS = [
 	{
@@ -66,6 +66,8 @@ const LINKS = [
 		title: "a slow link",
 		bytesPerMs: 250,
 		roundTripMs: 43,
+		moving: ["h264 key", "h264"],
+		lagMs: 100,
 		misses: ["drag fps", "drag lag", "glide fps", "glide lag"],
 	},
 	{
@@ -73,14 +75,17 @@ const LINKS = [
 		title: "a LAN",
 		bytesPerMs: 12_500,
 		roundTripMs: 4,
-		misses: ["drag fps", "drag lag"],
+		moving: ["jpeg key"],
+		lagMs: 30,
+		misses: [],
 	},
 ];
 /**
  * The stream's target (gyl9e): about 30 frames a second the phone draws, 28 leaving the window's
- * edges and the pacer's drift some slack, at most 100ms behind Chromium's paint (90th percentile).
+ * edges and the pacer's drift some slack, at most the link's `lagMs` behind Chromium's paint (90th
+ * percentile). The slow link's round trip and transit alone take most of 30ms.
  */
-const STREAM_TARGET = { fps: 28, lagMs: 100 };
+const TARGET_FPS = 28;
 /** One ruler row, in page pixels, and how many rows the ruler has (11 Gray-code bits). */
 const ROW = 8;
 const ROWS = 2_048;
@@ -946,15 +951,16 @@ for (const { variant, net } of VARIANTS.flatMap((variant) =>
 		];
 		const stream = {
 			bead: "conduit-test-gyl9e.4",
-			// H.264 while it moves and JPEG once still (gyl9e.4), for a phone that said it decodes both (gyl9e.3).
+			// The link's codec while it moves and JPEG once still, for a phone that said it decodes both (gyl9e.3).
 			pictures: { moving: pictures(true), still: pictures(false) },
 			// Moving keyframes: the first, then any from an ack timeout, a keyframe ask or a cap that halved (gyl9e.5).
-			keyframes: link.frames.filter((frame) => frame.moving && frame.key)
-				.length,
+			keyframes: link.frames.filter(
+				(frame) => frame.moving && frame.codec === "h264" && frame.key,
+			).length,
 			videoKbps: link.stats.at(-1)?.videoKbps,
 			decodes: link.stats.at(-1)?.decodes,
 			videoOff: link.stats.at(-1)?.videoOff,
-			target: STREAM_TARGET,
+			target: { fps: TARGET_FPS, lagMs: net.lagMs },
 			roundTripMs: measured("roundTripMs"),
 			kBps: measured("bytesPerMs"),
 			budgetKB: round(measured("budgetBytes") / 1000),
@@ -1148,14 +1154,12 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 		expect(stream.videoOff, "the daemon could encode video").toBeUndefined();
 		expect(
 			stream.pictures,
-			"moving frames go as H.264 from a keyframe, stills as JPEG",
-		).toEqual({ moving: ["h264 key", "h264"], still: ["jpeg key"] });
+			"moving frames go as the link's codec, stills as JPEG",
+		).toEqual({ moving: net.moving, still: ["jpeg key"] });
 
 		const streamMissed = (["drag", "glide"] as const).flatMap((window) => [
-			...(stream[window].fps < STREAM_TARGET.fps ? [`${window} fps`] : []),
-			...(stream[window].lagMs.p90 > STREAM_TARGET.lagMs
-				? [`${window} lag`]
-				: []),
+			...(stream[window].fps < TARGET_FPS ? [`${window} fps`] : []),
+			...(stream[window].lagMs.p90 > net.lagMs ? [`${window} lag`] : []),
 		]);
 		expect(
 			streamMissed.filter((miss) => !net.misses.includes(miss)),

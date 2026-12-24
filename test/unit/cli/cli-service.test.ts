@@ -204,6 +204,10 @@ describe("service unit generation", () => {
 		);
 		expect(unit).toContain("<string>dev.conduit.server</string>");
 		expect(unit).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+		// Without it launchd throttles the server and its browser to a quarter of the frames (gyl9e.7).
+		expect(unit).toContain(
+			"<key>ProcessType</key><string>Interactive</string>",
+		);
 		expect(unit).toMatch(
 			/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>/,
 		);

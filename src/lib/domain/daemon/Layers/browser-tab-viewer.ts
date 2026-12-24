@@ -34,7 +34,7 @@ export interface ViewerSlots {
 	readonly kind: BrowserViewerKind;
 	/** Replaces the viewer's untaken message of the same tag. A frame's `paintedAt` times it for stream stats. */
 	readonly deliver: (message: BrowserStreamDown, paintedAt?: number) => void;
-	/** The untaken messages in tag order, frames no faster than the kind and the link allow, and stream stats once a second while asked for. */
+	/** The untaken messages in tag order, frames no faster than the kind and the link allow (a moving page's every paint where the link carries it at once), and stream stats once a second while asked for. */
 	readonly down: Stream.Stream<BrowserStreamDown>;
 	/** Reads and resets the viewer's tally. */
 	readonly tally: () => ViewerTally;
@@ -57,6 +57,10 @@ const CROSSINGS_TO_TRUST = 2;
 const ROUND_TRIP_KEEP_MS = 10_000;
 // An ack this late means the link lost what is on the way.
 const ACK_TIMEOUT_MS = 1000;
+// Timers and a busy phone make acks this late, so a frame that seems to cross sooner tells no more than this.
+const ACK_JITTER_MS = 5;
+// A moving JPEG that crosses this soon goes as it is: a phone draws it sooner than video, which only saves bytes.
+const JPEG_CROSS_MS = 10;
 // Video takes this share of a link that holds frames back, so a moving picture keeps its frame rate.
 const VIDEO_SHARE = 0.8;
 // Below this a moving picture is mush, however slow the link.
@@ -65,6 +69,12 @@ const MIN_VIDEO_KBPS = 300;
 const CAP_KEEP_MS = 10_000;
 // A viewer's keyframe asks closer together than this are one.
 const KEYFRAME_EVERY_MS = 500;
+
+// How often a page paints.
+const PAINT_MS = 1000 / 60;
+// Half a paint: a frame that lands this close to its turn goes at once, and an older one
+// gives a fresher this long past the turn to replace it.
+const TURN_SLACK_MS = PAINT_MS / 2;
 
 const framesPerSecond = (kind: BrowserViewerKind) =>
 	kind === "thumbnail" ? BROWSER_THUMBNAIL_FPS : BROWSER_STREAM_MAX_FPS;
@@ -77,6 +87,7 @@ interface Link {
 		readonly probe: boolean;
 		readonly sentAt: number;
 		readonly bytes: number;
+		readonly jpeg: boolean;
 	}>;
 	// The last crossings' rates in bytes per ms, newest first.
 	readonly rates: readonly number[];
@@ -87,9 +98,17 @@ interface Link {
 	readonly fastest:
 		| { readonly bytesPerMs: number; readonly at: number }
 		| undefined;
-	// The frame being timed, and when its probe's ack came.
+	// When a JPEG was last timed, and whether one may be tried now: video is often too small to
+	// time a fast link, which would then look too slow for JPEG for as long as video goes.
+	readonly jpegTimedAt: number;
+	readonly tryJpeg: boolean;
+	// The frame being timed, when its probe's ack came, and whether an earlier probe took as short a round trip.
 	readonly timing:
-		| { readonly seq: number; readonly probeAckedAt: number | undefined }
+		| {
+				readonly seq: number;
+				readonly probeAckedAt: number | undefined;
+				readonly confirmed: boolean;
+		  }
 		| undefined;
 }
 
@@ -98,6 +117,8 @@ const UNTRIED: Link = {
 	rates: [],
 	roundTrip: undefined,
 	fastest: undefined,
+	jpegTimedAt: Number.NEGATIVE_INFINITY,
+	tryJpeg: false,
 	timing: undefined,
 };
 
@@ -112,6 +133,7 @@ const expire = (link: Link, now: number, lost: () => void): Link => {
 	const bytes = link.unacked.reduce((sum, sent) => sum + sent.bytes, 0);
 	return {
 		...UNTRIED,
+		jpegTimedAt: now,
 		fastest:
 			bytes > 0
 				? { bytesPerMs: bytes / (now - oldest.sentAt), at: now }
@@ -138,10 +160,16 @@ const hasRoom = (link: Link, interval: number) => {
 	return bytes === 0 || bytes < (measure(link, interval).budgetBytes ?? 0);
 };
 
-/** When a waiting frame may go: after `nextFrameAt`, once there is room or the oldest on the way is given up on. */
-const wakeAt = (link: Link, nextFrameAt: number, interval: number) =>
+/** When a frame that landed at `landedAt` has its turn, the kind's next being `nextFrameAt`. */
+const turnAt = (landedAt: number, nextFrameAt: number) =>
+	landedAt >= nextFrameAt - TURN_SLACK_MS
+		? landedAt
+		: nextFrameAt + TURN_SLACK_MS;
+
+/** When a waiting frame may go: at its `turn`, once there is room or the oldest on the way is given up on. */
+const wakeAt = (link: Link, turn: number, interval: number) =>
 	Math.max(
-		nextFrameAt,
+		turn,
 		hasRoom(link, interval)
 			? 0
 			: (link.unacked[0]?.sentAt ?? 0) + ACK_TIMEOUT_MS,
@@ -154,6 +182,7 @@ const send = (link: Link, frame: BrowserFrame, now: number) => {
 		probe: false,
 		sentAt: now,
 		bytes: frame.data.length,
+		jpeg: frame.codec !== "h264",
 	};
 	if (link.timing !== undefined)
 		return {
@@ -164,7 +193,7 @@ const send = (link: Link, frame: BrowserFrame, now: number) => {
 		link: {
 			...link,
 			unacked: [...link.unacked, { ...sent, probe: true, bytes: 0 }, sent],
-			timing: { seq: frame.seq, probeAckedAt: undefined },
+			timing: { seq: frame.seq, probeAckedAt: undefined, confirmed: false },
 		},
 		messages: [{ _tag: "probe", seq: frame.seq } as const, frame],
 	};
@@ -176,35 +205,76 @@ const shortest = (kept: Link["roundTrip"], ms: number, now: number) =>
 		? kept
 		: { ms, at: now };
 
+/**
+ * The link once the probe leading frame `seq` came back in `ms`. A viewer that stalls acks a probe
+ * with its frame, so a round trip can hold a crossing too. One well under the shortest so far shows
+ * that one did, so the speed it gave is dropped.
+ */
+const probed = (link: Link, seq: number, ms: number, now: number): Link => {
+	const confirmed =
+		link.roundTrip !== undefined && ms >= link.roundTrip.ms - ACK_JITTER_MS;
+	return {
+		...link,
+		roundTrip: shortest(link.roundTrip, ms, now),
+		fastest: confirmed ? link.fastest : undefined,
+		jpegTimedAt: confirmed ? link.jpegTimedAt : Number.NEGATIVE_INFINITY,
+		timing: { seq, probeAckedAt: now, confirmed },
+	};
+};
+
+/** The fastest crossing lately, once `bytes` took `crossedMs`: at most that, so the link carries at least this. */
+const fastestOf = (
+	fastest: Link["fastest"],
+	bytes: number,
+	crossedMs: number,
+	now: number,
+): Link["fastest"] => {
+	const bytesPerMs = bytes / Math.max(ACK_JITTER_MS, crossedMs);
+	if (fastest === undefined || fastest.bytesPerMs <= bytesPerMs)
+		return { bytesPerMs, at: now };
+	// Too quick to time, as a small frame is, says nothing against a faster one.
+	if (crossedMs <= ACK_JITTER_MS) return { ...fastest, at: now };
+	return now - fastest.at < ROUND_TRIP_KEEP_MS
+		? fastest
+		: { bytesPerMs, at: now };
+};
+
+/** The link once the timed frame `sent` was acked, its probe having come back at `probeAckedAt`. */
+const crossed = (
+	link: Link,
+	sent: Link["unacked"][number],
+	{ probeAckedAt = sent.sentAt, confirmed }: NonNullable<Link["timing"]>,
+	now: number,
+): Link => {
+	// The frame's bytes crossed between its probe's ack and its own; a gap under a ms reads as one.
+	const gapMs = now - probeAckedAt;
+	const rate = sent.bytes / Math.max(1, gapMs);
+	// Acks that came together leave a round trip only this probe took unproven, so none is taken off.
+	const roundTripMs =
+		confirmed || gapMs > ACK_JITTER_MS ? (link.roundTrip?.ms ?? 0) : 0;
+	const crossedMs = now - sent.sentAt - roundTripMs;
+	const jpegTimedAt = sent.jpeg ? now : link.jpegTimedAt;
+	return {
+		...link,
+		rates: [rate, ...link.rates].slice(0, CROSSINGS_TO_TRUST),
+		fastest: fastestOf(link.fastest, sent.bytes, crossedMs, now),
+		jpegTimedAt,
+		tryJpeg:
+			crossedMs <= ACK_JITTER_MS && now - jpegTimedAt >= ROUND_TRIP_KEEP_MS,
+		timing: undefined,
+	};
+};
+
 /** The viewer got `seq` at `now`, and everything sent before it. */
 const acked = (link: Link, seq: number, now: number): Link => {
 	const index = link.unacked.findIndex((sent) => sent.seq === seq);
 	const sent = link.unacked[index];
 	if (sent === undefined) return link;
-	const unacked = link.unacked.slice(index + 1);
-	if (link.timing?.seq !== seq) return { ...link, unacked };
-	if (sent.probe)
-		return {
-			...link,
-			unacked,
-			roundTrip: shortest(link.roundTrip, now - sent.sentAt, now),
-			timing: { seq, probeAckedAt: now },
-		};
-	// The frame's bytes crossed between its probe's ack and its own; a gap under a ms reads as one.
-	const rate =
-		sent.bytes / Math.max(1, now - (link.timing.probeAckedAt ?? now));
-	return {
-		...link,
-		unacked,
-		rates: [rate, ...link.rates].slice(0, CROSSINGS_TO_TRUST),
-		fastest:
-			link.fastest !== undefined &&
-			link.fastest.bytesPerMs > rate &&
-			now - link.fastest.at < ROUND_TRIP_KEEP_MS
-				? link.fastest
-				: { bytesPerMs: rate, at: now },
-		timing: undefined,
-	};
+	const rest = { ...link, unacked: link.unacked.slice(index + 1) };
+	if (link.timing?.seq !== seq) return rest;
+	return sent.probe
+		? probed(rest, seq, now - sent.sentAt, now)
+		: crossed(rest, sent, link.timing, now);
 };
 
 /** The frames a viewer could have taken: one per beat of its interval. */
@@ -258,6 +328,17 @@ const videoStats = (video: FrameEncoder | undefined, keyframes: number) => {
 	};
 };
 
+/** Whether `frame` goes as the JPEG it is: it crosses the `link` within JPEG_CROSS_MS, or is tried to time it. An untimed link carries nothing yet. */
+const crossesSoon = (frame: BrowserFrame, link: Link) =>
+	frame.data.length <= (link.fastest?.bytesPerMs ?? 0) * JPEG_CROSS_MS ||
+	(link.tryJpeg && link.timing === undefined);
+
+/** How long after `frame` the next may go: every paint of a moving page in a full view on a link that carries it at once, since holding one back only makes it late, else the kind's rate. */
+const spacing = (kind: BrowserViewerKind, frame: BrowserFrame, link: Link) =>
+	kind === "full" && frame.tier === "moving" && crossesSoon(frame, link)
+		? PAINT_MS
+		: 1000 / framesPerSecond(kind);
+
 const isKeyframe = (frame: BrowserFrame) => frame.codec === "h264" && frame.key;
 
 /** Hands `on` the encoder once a full view that decodes H.264 can have video, or tells its stats why not. Thumbnails and mini players stay JPEG. */
@@ -277,7 +358,7 @@ const offerVideo = (
 		);
 };
 
-/** A viewer's video: none until a full view that decodes H.264 may have it, then its moving frames capped to what a link that holds frames back carries. */
+/** A viewer's video: none until a full view that decodes H.264 may have it, then for the moving frames a JPEG would hold up, capped to what a link that holds frames back carries. */
 const viewerVideo = (
 	kind: BrowserViewerKind,
 	encoder: FrameEncoder | undefined,
@@ -297,8 +378,8 @@ const viewerVideo = (
 			cap = capFor(cap, link, interval, now);
 		},
 		// The pacer picks the frame before it is encoded, so every unit encoded goes.
-		picture: (frame: BrowserFrame, now: number) =>
-			video === undefined || frame.tier !== "moving"
+		picture: (frame: BrowserFrame, link: Link, now: number) =>
+			video === undefined || frame.tier !== "moving" || crossesSoon(frame, link)
 				? Effect.succeed(frame)
 				: video.encode(frame, liveKbps(cap, now)).pipe(
 						Effect.tap((sent) =>
@@ -319,7 +400,7 @@ const viewerVideo = (
 	};
 };
 
-/** A viewer's slots; with an `encoder`, a full view that decodes H.264 gets its moving frames as video. */
+/** A viewer's slots; with an `encoder`, a full view that decodes H.264 gets the moving frames a JPEG would hold up as video. */
 export const makeViewerSlots = (
 	kind: BrowserViewerKind,
 	encoder?: FrameEncoder,
@@ -330,18 +411,20 @@ export const makeViewerSlots = (
 		const clock = yield* Clock.Clock;
 		const interval = 1000 / framesPerSecond(kind);
 		let nextFrameAt = 0;
+		let landedAt = 0;
 		let offers: Offers = { nextAt: 0, count: 0 };
 		let taken = 0;
 		let link = UNTRIED;
 		const stats = new StreamStats();
 		const video = viewerVideo(kind, encoder, stats);
-		// A frame waits out the viewer's interval and for room on the link, and
+		// A frame waits for its turn and for room on the link, and
 		// the newest one then goes; every other tag goes at once.
 		const take = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
 			link = expire(link, now, video.restart);
 			video.pace(link, interval, now);
-			const due = now >= nextFrameAt && hasRoom(link, interval);
+			const turn = turnAt(landedAt, nextFrameAt);
+			const due = now >= turn && hasRoom(link, interval);
 			const batch: BrowserStreamDown[] = [];
 			// Taken before the frame encodes, so whatever lands meanwhile waits for the next take.
 			const picked = [...slots.values()].filter(
@@ -353,19 +436,22 @@ export const makeViewerSlots = (
 					batch.push(message);
 					continue;
 				}
-				const encoded = yield* video.picture(message, now);
+				const encoded = yield* video.picture(message, link, now);
 				const sentAt = yield* Clock.currentTimeMillis;
 				const sent = send(link, encoded, sentAt);
 				link = sent.link;
 				batch.push(...sent.messages);
 				stats.sent(sent.messages, sentAt);
-				nextFrameAt = sentAt + interval;
+				// One that went early keeps the beat, so the rate holds.
+				nextFrameAt =
+					Math.max(sentAt, nextFrameAt) + spacing(kind, message, link);
 				taken += 1;
 			}
 			if (slots.has("frame")) {
 				if (batch.length === 0)
 					yield* Effect.race(
-						Effect.sleep(wakeAt(link, nextFrameAt, interval) - now),
+						// Whole ms, as the clock reads: a part of one would wake before the turn.
+						Effect.sleep(Math.ceil(wakeAt(link, turn, interval) - now)),
 						Queue.take(kicks),
 					);
 				Queue.offerUnsafe(kicks, undefined);
@@ -379,6 +465,7 @@ export const makeViewerSlots = (
 				if (message._tag === "frame") {
 					offers = offer(offers, now, interval);
 					stats.painted(message.seq, paintedAt, now);
+					landedAt = now;
 				}
 				slots.set(message._tag, message);
 				Queue.offerUnsafe(kicks, undefined);

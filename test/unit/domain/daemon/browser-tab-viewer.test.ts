@@ -36,6 +36,7 @@ import type {
 	BrowserStreamStats,
 	BrowserViewerKind,
 } from "../../../../src/lib/contracts/browser.js";
+import { BROWSER_THUMBNAIL_FPS } from "../../../../src/lib/contracts/page-constants.js";
 import type { FrameEncoder } from "../../../../src/lib/domain/daemon/Layers/browser-tab-video.js";
 import {
 	makeViewerSlots,
@@ -71,11 +72,12 @@ const navigation = (url: string): BrowserStreamDown => ({
 	canGoForward: false,
 });
 
-/** The test's link: it carries `bytesPerMs` one message after another and takes `roundTripMs` there and back, and the viewer acks each probe and frame as it lands, `overheadMs` after the one before when busy; a stalled link acks nothing. */
+/** The test's link: it carries `bytesPerMs` one message after another and takes `roundTripMs` there and back, and the viewer acks each probe and frame as it lands, `overheadMs` after the one before when busy, and only every `ackEveryMs`; a stalled link acks nothing. */
 interface Link {
 	bytesPerMs: number;
 	roundTripMs: number;
 	overheadMs: number;
+	ackEveryMs: number;
 	stalled: boolean;
 	freeAt: number;
 }
@@ -84,6 +86,7 @@ const linkOf = (bytesPerMs: number, roundTripMs: number): Link => ({
 	bytesPerMs,
 	roundTripMs,
 	overheadMs: 0,
+	ackEveryMs: 1,
 	stalled: false,
 	freeAt: 0,
 });
@@ -109,7 +112,10 @@ const reading = (
 						Math.max(link.freeAt, now) +
 						bytes / link.bytesPerMs +
 						link.overheadMs;
-					const ms = link.freeAt - now + link.roundTripMs;
+					const ackAt =
+						Math.ceil((link.freeAt + link.roundTripMs) / link.ackEveryMs) *
+						link.ackEveryMs;
+					const ms = ackAt - now;
 					const ack = Effect.sync(() => viewer.ack(message.seq));
 					yield* ms === 0
 						? ack
@@ -369,6 +375,70 @@ describe("viewer slots", () => {
 			}),
 	);
 
+	it.effect(
+		"sends a 60Hz page's every other frame as it lands, at 30 a second, and always its last",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* reading("full");
+				const start = yield* Clock.currentTimeMillis;
+				// Each paint lands up to 5ms late.
+				const landsAt = (n: number) =>
+					start + Math.round((n * 1000) / 60) + ((n * 7) % 6);
+				for (const n of range(1, 121)) {
+					yield* TestClock.setTime(landsAt(n));
+					viewer.deliver(frame(n));
+				}
+				yield* TestClock.adjust("60 millis");
+				const sent = framesIn(seen);
+				expect(sent.length).toBeGreaterThanOrEqual(59);
+				expect(sent.length).toBeLessThanOrEqual(62);
+				expect(sent.at(-1)?.seq).toBe(121);
+				const heldMs = sent
+					.slice(0, -1)
+					.map(({ seq, at }) => at - landsAt(seq));
+				expect(Math.max(...heldMs)).toBeLessThanOrEqual(1);
+			}),
+	);
+
+	/** How long each of 60 moving 6 kB frames a 60Hz page paints, some up to 5ms late and every fifth skipped, was held for a `kind` viewer on `link`, once stills have timed it. */
+	const movingHeldMs = (kind: BrowserViewerKind, link: Link) =>
+		Effect.gen(function* () {
+			const { viewer, seen } = yield* reading(kind, link);
+			yield* crossings(viewer, range(1, 7), 50_000);
+			const start = yield* Clock.currentTimeMillis;
+			const landsAt = (n: number) =>
+				start + Math.round((n * 1000) / 60) + ((n * 7) % 6);
+			for (const n of range(8, 67).filter((n) => n % 5 !== 0)) {
+				yield* TestClock.setTime(landsAt(n));
+				viewer.deliver(moving(n, 6000));
+			}
+			yield* TestClock.adjust("60 millis");
+			return framesIn(seen)
+				.filter(({ tier }) => tier === "moving")
+				.map(({ seq, at }) => at - landsAt(seq));
+		});
+
+	it.effect(
+		"sends every frame of a moving page as it lands on a link that carries it at once",
+		() =>
+			Effect.gen(function* () {
+				const heldMs = yield* movingHeldMs("full", linkOf(12_500, 4));
+				expect(heldMs).toHaveLength(48);
+				expect(Math.max(...heldMs)).toBeLessThanOrEqual(1);
+			}),
+	);
+
+	it.effect(
+		"keeps a moving page to 30 a second on a slower link, and to a thumbnail's rate in a thumbnail",
+		() =>
+			Effect.gen(function* () {
+				const slower = yield* movingHeldMs("full", linkOf(500, 10));
+				expect(slower.length).toBeLessThanOrEqual(31);
+				const thumbnail = yield* movingHeldMs("thumbnail", linkOf(12_500, 4));
+				expect(thumbnail.length).toBeLessThanOrEqual(BROWSER_THUMBNAIL_FPS + 1);
+			}),
+	);
+
 	it.effect("lets a full viewer's frames through at its higher rate", () =>
 		Effect.gen(function* () {
 			const { viewer, seen } = yield* reading("full");
@@ -620,10 +690,10 @@ describe("video", () => {
 					recorder,
 				);
 				for (const n of range(1, 30)) {
-					viewer.deliver(moving(n, n === 1 ? 26_000 : 2000));
+					viewer.deliver(moving(n, n === 1 ? 26_000 : 5000));
 					yield* TestClock.adjust("40 millis");
 				}
-				// 26 kB crossed in about 62ms, about 420 bytes a ms; a 2 kB frame's 60ms reads as 33.
+				// 26 kB crossed in about 62ms, about 420 bytes a ms; a 5 kB frame's 60ms reads as 83.
 				expect(record.caps.at(-1)).toBeGreaterThan(2000);
 			}),
 	);
@@ -643,19 +713,142 @@ describe("video", () => {
 			}),
 	);
 
-	it.effect("leaves the video uncapped on a link with room", () =>
+	/** A full view on `link` whose video takes `unitBytes` a frame. */
+	const watchingVideo = (link: Link, unitBytes = 2000) => {
+		const { recorder } = recording();
+		return watching(link, {
+			...recorder,
+			encode: (sent, kbps) =>
+				recorder.encode(sent, kbps).pipe(
+					Effect.map((unit) => ({
+						...unit,
+						data: unit.data.subarray(0, unitBytes),
+					})),
+				),
+		});
+	};
+
+	/** The codecs of ten moving 5 kB frames after stills have timed `link`, whose viewer takes `overheadMs` over each message from then on. */
+	const movingCodecs = (link: Link, overheadMs = 0) =>
 		Effect.gen(function* () {
-			const { record, recorder } = recording();
-			const { viewer } = yield* watching(
-				linkOf(Number.POSITIVE_INFINITY, 0),
-				recorder,
-			);
-			for (const n of range(1, 10)) {
-				viewer.deliver(moving(n, 10_000));
+			const { viewer, seen } = yield* watchingVideo(link);
+			yield* crossings(viewer, range(1, 7), 50_000);
+			link.overheadMs = overheadMs;
+			for (const n of range(8, 17)) {
+				viewer.deliver(moving(n, 5000));
 				yield* TestClock.adjust("40 millis");
 			}
-			expect(record.caps).toEqual(Array(10).fill(undefined));
+			return new Set(
+				framesIn(seen)
+					.filter((sent) => sent.tier === "moving")
+					.map((sent) => sent.codec),
+			);
+		});
+
+	it.effect("keeps JPEG on a link that carries it at once", () =>
+		Effect.gen(function* () {
+			expect(yield* movingCodecs(linkOf(12_500, 4))).toEqual(new Set(["jpeg"]));
 		}),
+	);
+
+	it.effect("sends video on a link a JPEG would hold up", () =>
+		Effect.gen(function* () {
+			expect(yield* movingCodecs(linkOf(250, 43))).toEqual(new Set(["h264"]));
+		}),
+	);
+
+	// A probe's and its frame's acks may come together, or come once later bytes are across.
+	it.effect.each([9, 18, 26, 40, 64, 89])(
+		"sends video on a slow link whose viewer acks only every %dms",
+		(ackEveryMs) =>
+			Effect.gen(function* () {
+				expect(yield* movingCodecs({ ...linkOf(250, 43), ackEveryMs })).toEqual(
+					new Set(["h264"]),
+				);
+			}),
+	);
+
+	it.effect("keeps JPEG on a fast link while its viewer is slow to ack", () =>
+		Effect.gen(function* () {
+			expect(yield* movingCodecs(linkOf(12_500, 4), 60)).toEqual(
+				new Set(["jpeg"]),
+			);
+		}),
+	);
+
+	it.effect(
+		"keeps JPEG on a fast link after a long run of frames too small to time it",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* watchingVideo(linkOf(12_500, 4));
+				yield* crossings(viewer, range(1, 3), 50_000);
+				for (const n of range(4, 700)) {
+					viewer.deliver(moving(n, n < 640 ? 1000 : 6000));
+					yield* TestClock.adjust("17 millis");
+				}
+				const after = framesIn(seen).filter(({ seq }) => seq >= 640);
+				expect(after).toHaveLength(61);
+				expect(new Set(after.map(({ codec }) => codec))).toEqual(
+					new Set(["jpeg"]),
+				);
+			}),
+	);
+
+	// A viewer busy as it opens acks its first probe with the frame, so that round trip holds the crossing too.
+	it.effect.each([1, 89])(
+		"sends video on a slow link whose viewer stalled over its first frame, then acks every %dms",
+		(ackEveryMs) =>
+			Effect.gen(function* () {
+				const link = { ...linkOf(250, 43), ackEveryMs: 89 };
+				const { viewer, seen } = yield* watchingVideo(link);
+				yield* crossings(viewer, [1], 11_000);
+				link.ackEveryMs = ackEveryMs;
+				for (const n of range(2, 90)) {
+					viewer.deliver(moving(n, 11_000));
+					yield* TestClock.adjust("33 millis");
+				}
+				const drag = framesIn(seen).filter(({ tier }) => tier === "moving");
+				expect(drag.length).toBeGreaterThan(20);
+				// One JPEG may be tried, to time a link its video is too small to time.
+				expect(
+					drag.filter(({ codec }) => codec === "jpeg").length,
+				).toBeLessThanOrEqual(1);
+			}),
+	);
+
+	it.effect(
+		"goes back to JPEG on a fast link whose viewer stalled over its first frame",
+		() =>
+			Effect.gen(function* () {
+				const link = { ...linkOf(12_500, 4), ackEveryMs: 89 };
+				const { viewer, seen } = yield* watchingVideo(link);
+				yield* crossings(viewer, [1], 50_000);
+				link.ackEveryMs = 1;
+				for (const n of range(2, 60)) {
+					viewer.deliver(moving(n, 6000));
+					// Ms by ms, since a longer step acks only at its end.
+					for (const _ of range(1, 17)) yield* settle;
+				}
+				const video = framesIn(seen).filter(({ codec }) => codec === "h264");
+				expect(video.length).toBeLessThanOrEqual(2);
+			}),
+	);
+
+	it.effect(
+		"tries a JPEG at most every ten seconds on a slow link whose video is too small to time it",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen } = yield* watchingVideo(linkOf(250, 43), 1000);
+				yield* crossings(viewer, range(1, 3), 11_000);
+				for (const n of range(4, 700)) {
+					viewer.deliver(moving(n, 11_000));
+					yield* TestClock.adjust("33 millis");
+				}
+				const jpegs = framesIn(seen).filter(
+					({ tier, codec }) => tier === "moving" && codec === "jpeg",
+				);
+				expect(jpegs.length).toBeLessThanOrEqual(2);
+			}),
 	);
 
 	/** The codecs of `frames` sent to a `kind` viewer that decodes `codecs`. */
@@ -697,7 +890,7 @@ describe("video", () => {
 		});
 
 	it.effect(
-		"sends a full view that decodes H.264 its moving frames as video",
+		"sends a full view that decodes H.264 its moving frames as video until the link shows it carries JPEG at once",
 		() =>
 			Effect.gen(function* () {
 				expect(
@@ -706,7 +899,7 @@ describe("video", () => {
 						["jpeg", "h264"],
 						[moving(1), frame(2), moving(3)],
 					),
-				).toEqual({ codecs: ["h264", "jpeg", "h264"], videoOff: undefined });
+				).toEqual({ codecs: ["h264", "jpeg", "jpeg"], videoOff: undefined });
 			}),
 	);
 

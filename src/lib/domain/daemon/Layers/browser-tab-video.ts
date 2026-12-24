@@ -90,6 +90,8 @@ const MATROSKA_HEADER = Buffer.concat([
 			element("D7", 1),
 			element("73C5", 1),
 			element("83", 1),
+			// 30fps in ns. Without it a cap leaves each frame a few bytes, and a fast scroll freezes.
+			element("23E383", 33_333_333),
 			element("86", "V_MJPEG"),
 		),
 	),

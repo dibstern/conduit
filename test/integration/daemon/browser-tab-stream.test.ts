@@ -313,25 +313,34 @@ interface Received {
 	readonly at: number;
 }
 
-/** A viewer of one tab over the stream socket. */
+/** A viewer of one tab over the stream socket, on a link that carries `bytesPerMs`. */
 const watch = async (
 	port: number,
 	tabId: BrowserTabId,
 	viewer: BrowserViewerKind,
+	bytesPerMs = Number.POSITIVE_INFINITY,
 ) => {
 	const ws = new WebSocket(
 		`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=${viewer}&format=${BROWSER_STREAM_FORMAT}`,
 	);
 	const received: Received[] = [];
 	const waiters = new Set<() => void>();
+	let crossedAt = 0;
 	ws.on("message", (data: Buffer, isBinary: boolean) => {
 		const message = isBinary
 			? Option.getOrThrow(decodeBrowserPicture(new Uint8Array(data)))
 			: decodeDown(data.toString());
 		received.push({ message, bytes: data.length, at: Date.now() });
 		// Like the app, it acks each frame and probe as it arrives, which times the link.
-		if (message._tag === "frame" || message._tag === "probe")
-			ws.send(JSON.stringify({ _tag: "ack", seq: message.seq }));
+		if (message._tag === "frame" || message._tag === "probe") {
+			const ack = JSON.stringify({ _tag: "ack", seq: message.seq });
+			crossedAt =
+				Math.max(crossedAt, Date.now()) +
+				(message._tag === "frame" ? data.length / bytesPerMs : 0);
+			if (crossedAt <= Date.now()) ws.send(ack);
+			// test-waits-allow real-wait: a slow link's ack comes once the frame's bytes have crossed.
+			else setTimeout(() => ws.send(ack), crossedAt - Date.now());
+		}
 		for (const wake of waiters) wake();
 	});
 	await new Promise((resolve, reject) => {
@@ -1618,7 +1627,11 @@ describe("Browser tab stream", () => {
 						epoch: entry?.driverEpoch ?? 0,
 					}),
 				);
-				const phone = await watch(project.port, tabId, "full");
+				// The rows page's moving JPEGs (11kB) would hold this link up, so they go as video. The
+				// first page's noise (1MB a frame) would only clog it.
+				await page.waitForURL(`http://localhost:${serverPort}/`);
+				await page.goto(`http://localhost:${serverPort}/rows`);
+				const phone = await watch(project.port, tabId, "full", 500);
 				phone.send({ _tag: "decodes", codecs: ["jpeg", "h264"] });
 				await phone.settled();
 
@@ -1661,7 +1674,7 @@ describe("Browser tab stream", () => {
 					const { moving } = await fingerScroll(
 						phone,
 						{ x: (shown?.width ?? 0) / 2, y: (shown?.height ?? 0) / 2 },
-						6,
+						12,
 						80,
 					);
 					return phone
