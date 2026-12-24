@@ -33,7 +33,10 @@ export function recordEnvironment(page: Page, a: string, b: string) {
 		const record = (payload: string | Buffer) => {
 			if (typeof payload !== "string" || !payload.startsWith("{")) return;
 			const frame = JSON.parse(payload);
-			if (frame._tag === "Request" && /^[A-Z][a-zA-Z0-9]*$/.test(frame.tag)) {
+			if (
+				frame._tag === "Request" &&
+				/^(?:[A-Z][a-zA-Z0-9]*|input\.[a-zA-Z]+)$/.test(frame.tag)
+			) {
 				const entry: Entry = {
 					recipient,
 					correlation: `${correlation}-${frame.id}`,

@@ -26,7 +26,7 @@ export type Target = typeof Target.Type;
 export const Profile = Schema.Struct({
 	...Target.fields,
 	name: Schema.String,
-	grantId: Schema.String,
+	grantId: Schema.String.check(Schema.isUUID()),
 });
 export type Profile = typeof Profile.Type;
 const Invitation = Schema.Struct({

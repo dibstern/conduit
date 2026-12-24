@@ -52,10 +52,11 @@ import type {
 	SessionInfo,
 	SessionPermissionMode,
 } from "../types.js";
+import { projectSockets } from "./environment-session.svelte.js";
 import {
+	composerAccounts,
 	getDriverTraits,
 	getInstanceTraits,
-	instanceState,
 } from "./instance.svelte.js";
 import { getDraftProject } from "./project-state.svelte.js";
 import { selection } from "./selection.svelte.js";
@@ -323,7 +324,7 @@ export function getModelCatalogForInstance(
 	instanceId: string,
 	project = selection.scope?.project ?? "",
 ) {
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(account) => account.id === instanceId,
 	)?.driver;
 	return providersFor(catalogScope(null, instanceId, project)).filter(
@@ -441,7 +442,7 @@ export function watchCatalogs(): () => void {
 					: null;
 			const instanceId = getEffectiveInstanceId();
 			untrack(() =>
-				viewDraftModels(instanceState.loaded ? project : null, instanceId),
+				viewDraftModels(composerAccounts().loaded ? project : null, instanceId),
 			);
 		});
 		$effect(() => () => viewDraftModels(null));
@@ -549,7 +550,7 @@ export function viewDraftModels(
 	const target =
 		projectSlug &&
 		instanceId &&
-		instanceState.loaded &&
+		composerAccounts().loaded &&
 		getInstanceTraits(instanceId)?.catalogSource === "server"
 			? { projectSlug, instanceId }
 			: null;
@@ -588,7 +589,7 @@ export function viewDraftModels(
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
 					Effect.flatMap(
-						clients.forProject(target.projectSlug),
+						projectSockets(clients, target.projectSlug),
 						({ subscriptions }) =>
 							Stream.runForEach(
 								subscriptions.draftModels(target.instanceId),
@@ -695,7 +696,7 @@ export function getSessionDriver(
 	sessionId: string,
 ): ProviderDriverKind | undefined {
 	const instanceId = getSessionInstanceId(sessionId);
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	if (driver) return driver;
@@ -715,9 +716,9 @@ function driverForProvider(
 		.flatMap((catalog) => catalog.providers)
 		.find((entry) => entry.id === provider)?.instanceId;
 	return (
-		instanceState.instances.find((instance) => instance.id === instanceId)
+		composerAccounts().instances.find((instance) => instance.id === instanceId)
 			?.driver ??
-		instanceState.instances.find(
+		composerAccounts().instances.find(
 			(instance) => getDriverTraits(instance.driver)?.runsOpenCodeServer,
 		)?.driver ??
 		"opencode"
@@ -1066,7 +1067,7 @@ export function getVisibleProviderGroups(): readonly Immutable<ProviderGroup>[] 
 /** Configured accounts are authoritative, including before models arrive.
  *  Driver defaults sort first (Claude, then OpenCode), ordinary accounts after. */
 export function getAvailableInstances(): InstanceOption[] {
-	const available = instanceState.instances.map((inst): InstanceOption => {
+	const available = composerAccounts().instances.map((inst): InstanceOption => {
 		const driver = inst.driver ?? "opencode";
 		return {
 			id: inst.id,
@@ -1080,7 +1081,7 @@ export function getAvailableInstances(): InstanceOption[] {
 			unavailableCode: inst.unavailableCode,
 			capabilities:
 				inst.capabilities ??
-				instanceState.providerCapabilities[driver] ??
+				composerAccounts().providerCapabilities[driver] ??
 				getDriverTraits(driver)?.sessionCapabilities,
 		};
 	});
@@ -1104,7 +1105,7 @@ export function getProviderGroupsForInstance(
 	projectSlug?: string,
 ): readonly Immutable<ProviderGroup>[] {
 	if (!instanceId) return [];
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	if (!driver) return [];
@@ -1144,8 +1145,10 @@ export function defaultInstanceFor(
 	const available = getAvailableInstances();
 	if (driver === "opencode") {
 		const { account } = openCodeStartSelection(
-			instanceState.instances,
-			new Map(instanceState.instances.map(({ id, status }) => [id, status])),
+			composerAccounts().instances,
+			new Map(
+				composerAccounts().instances.map(({ id, status }) => [id, status]),
+			),
 		);
 		return available.find((instance) => instance.id === account.id);
 	}
@@ -1197,7 +1200,7 @@ export function getSessionInstanceId(sessionId: string): string {
 }
 
 function draftDriver(instanceId: string | undefined): KnownProviderDriverKind {
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	return isKnownDriverKind(driver) ? driver : "opencode";
@@ -1224,7 +1227,7 @@ function draftModelFits(
 function fillDraftDefault(): void {
 	if (
 		!serverDiscovery.defaultsLoaded ||
-		(!instanceState.loaded && draft.instanceId === null) ||
+		(!composerAccounts().loaded && draft.instanceId === null) ||
 		sessionState.currentId ||
 		draftModel
 	)

@@ -31,6 +31,13 @@ import {
 	getEffectiveInstanceId,
 } from "./discovery.svelte.js";
 import {
+	clearOwned,
+	localId,
+	ownerOf,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
+import {
 	getDriverTraits,
 	getInstanceById,
 	instanceState,
@@ -237,12 +244,13 @@ function userMessage(
 	uuid: string,
 	text: string,
 	attachments: UserMessage["attachments"],
+	now: number,
 ) {
 	return {
 		type: "user",
 		uuid,
 		text,
-		createdAt: serverNow(),
+		createdAt: now,
 		...(attachments?.length ? { attachments } : {}),
 	} as const;
 }
@@ -264,16 +272,22 @@ function submitInput(
 	inputId: string,
 	input: SendInput,
 ): Promise<SubmitReply> {
+	const signal = ownerOf(sessionId)?.signal;
+	const payload = {
+		sessionId,
+		text: input.text,
+		inputId,
+		delivery: input.delivery,
+		...(input.draftKey ? { draftKey: input.draftKey } : {}),
+		...composerFields(input),
+	};
 	return new Promise((resolve, reject) =>
 		rateLimitChatSend(() => {
-			rpc("input.submit", {
-				sessionId,
-				text: input.text,
-				inputId,
-				delivery: input.delivery,
-				...(input.draftKey ? { draftKey: input.draftKey } : {}),
-				...composerFields(input),
-			}).then(resolve, reject);
+			if (signal?.aborted) {
+				reject(signal.reason);
+				return;
+			}
+			rpc("input.submit", payload).then(resolve, reject);
 		}),
 	);
 }
@@ -294,7 +308,7 @@ async function submitted(
 	sessionId: string,
 	from: typeof selection.scope,
 ): Promise<SendOutcome> {
-	const reply = await submitInput(sessionId, inputId, input);
+	const reply = await submitInput(sessionId, localId(inputId), input);
 	if (!reply.ok) {
 		localSends.delete(inputId);
 		refusals.set(sessionId, { reason: reply.reason });
@@ -324,6 +338,11 @@ type LocalSend = {
 		| undefined;
 };
 
+export function clearMachineTurns(prefix: string) {
+	clearOwned(localSends, prefix);
+	clearOwned(refusals, prefix);
+}
+
 /** Sends shown from the click until the server places them, by input id.
  *  A user message otherwise appears only once the server places it. `send`
  *  writes it, and `retirePlacedSends` once the server places one. */
@@ -345,7 +364,7 @@ export function retirePlacedSends(
 	placed: (inputId: string) => boolean,
 ): void {
 	for (const [inputId, send] of localSends)
-		if (send.sessionId === sessionId && placed(inputId))
+		if (send.sessionId === sessionId && placed(localId(inputId)))
 			localSends.delete(inputId);
 }
 
@@ -358,22 +377,34 @@ export function moveDraftSends(key: InputDraftKey, sessionId: string): void {
 			localSends.set(inputId, { ...send, sessionId, draftId: undefined });
 }
 
+function sendIdentity(input: SendInput) {
+	const rawId = input.inputId ?? crypto.randomUUID();
+	const address =
+		"draft" in input
+			? input.draft.projectSlug
+			: "sideThread" in input
+				? input.sideThread.sessionId
+				: input.sessionId;
+	const owner = sessionRef(address);
+	const inputId = owner ? scopedId(owner, rawId) : rawId;
+	return { rawId, inputId, now: ownerOf(address)?.clock.now ?? serverNow() };
+}
 export async function send(input: SendInput): Promise<SendOutcome> {
 	const from = input.from === undefined ? selection.scope : input.from;
-	const inputId = input.inputId ?? crypto.randomUUID();
+	const { rawId, inputId, now } = sendIdentity(input);
 	let sessionId: string | undefined;
 	let creating = false;
 	const worktreeLaunch =
 		"draft" in input && input.draft.newWorktree === true
 			? { accountId: input.draft.instanceId }
 			: undefined;
-	const message = userMessage(inputId, input.text, input.attachments);
 	try {
+		const message = userMessage(rawId, input.text, input.attachments, now);
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {
 				sessionId: input.sideThread.sessionId,
 				title: input.sideThread.title,
-				inputId,
+				inputId: rawId,
 				text: input.text,
 				...(input.draftKey ? { draftKey: input.draftKey } : {}),
 				...composerFields(input),
@@ -399,7 +430,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				const created = await rpc("CreateSession", {
 					...input.draft,
 					firstMessage: {
-						inputId,
+						inputId: rawId,
 						text: input.text,
 						...(input.draftText !== undefined && {
 							draftText: input.draftText,

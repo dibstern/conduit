@@ -1,12 +1,16 @@
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import {
+	answerKey,
 	applyApprovalEnvelope,
 	clearAll,
 	clearAllPermissions,
 	getDescendantSessionIds,
 	getLocalPermissions,
 	getRemotePermissions,
+	isApprovalPending,
+	pendingQuestionFor,
 	permissionsState,
+	sendAnswer,
 } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { routerState } from "../../../src/lib/frontend/stores/router.svelte.js";
 import { clearSessionState } from "../../../src/lib/frontend/stores/session.svelte.js";
@@ -34,6 +38,75 @@ beforeEach(() => {
 	clearSessionState();
 });
 
+import { scopedId } from "../../../src/lib/frontend/stores/environment-session.svelte.js";
+import {
+	Machine,
+	machines,
+} from "../../../src/lib/frontend/transport/environments.svelte.js";
+import { reduce } from "../../../src/lib/frontend/transport/subscription-state.js";
+
+// T3 threadDetail: identical tool IDs and a rebase on another installation
+// cannot settle or displace an unanswered question on this one.
+it("isolates approval snapshots, tool correlations and in-flight replies", async () => {
+	const host = new Machine({
+		environmentId: crypto.randomUUID(),
+		grantId: crypto.randomUUID(),
+		name: "B",
+		origin: "https://b.example.ts.net",
+	});
+	const key = (id: string) => scopedId(host.profile, id);
+	const question = {
+		_tag: "question",
+		toolId: "ask",
+		toolUseId: "tool",
+		sessionId: "same",
+		questions: [],
+	} as const;
+	const permission = {
+		_tag: "permission",
+		requestId: pid("allow"),
+		toolName: "Bash",
+		toolInput: {},
+		sessionId: "same",
+	} as const;
+	upsert(question);
+	upsert(permission);
+	machines.set(host.id, host);
+	try {
+		const reset = (rows: Approval[], sequence: number) => {
+			host.approvals = reduce(
+				host.approvals,
+				{ _tag: "snapshot", rows, sequence },
+				(row) => (row._tag === "permission" ? row.requestId : row.toolId),
+			);
+		};
+		reset([permission, question], 1);
+		expect(getLocalPermissions("same")).toHaveLength(1);
+		expect(getLocalPermissions(key("same"))).toHaveLength(1);
+		const a = pendingQuestionFor("tool", "same"),
+			b = pendingQuestionFor("tool", key("same"));
+		assert(a && b);
+		expect(answerKey(a)).not.toBe(answerKey(b));
+		let replies = 0;
+		const send = async () => {
+			replies++;
+		};
+		await Promise.all([
+			sendAnswer(answerKey(a), "submitted", send),
+			sendAnswer(answerKey(b), "submitted", send),
+			sendAnswer(answerKey(b), "submitted", send),
+		]);
+		expect(replies).toBe(2);
+		reset([], 2);
+		expect(isApprovalPending("allow")).toBe(true);
+		expect(isApprovalPending(key("allow"))).toBe(false);
+		expect(pendingQuestionFor("tool", "same")).toBeDefined();
+		expect(pendingQuestionFor("tool", key("same"))).toBeUndefined();
+	} finally {
+		machines.delete(host.id);
+		host.dispose();
+	}
+});
 describe("applyApprovalEnvelope", () => {
 	const question = {
 		_tag: "question",

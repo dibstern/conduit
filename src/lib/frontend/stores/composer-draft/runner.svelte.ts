@@ -9,10 +9,12 @@ import { connectionState } from "../../transport/connection-status.svelte.js";
 import { failureLine, toastFailure } from "../../transport/rpc-errors.js";
 import { rpc } from "../../transport/ws-rpc-client.js";
 import { getBrowserClientId } from "../client-identity.js";
+import { localId, sessionRef } from "../environment-session.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentRoute,
 	getCurrentSearchParams,
+	getSessionHref,
 	replaceRoute,
 } from "../router.svelte.js";
 import {
@@ -129,6 +131,9 @@ export function handleDraftDiscarded(key: InputDraftKey): void {
 	inputSyncEvents.push(inputSyncState.received);
 }
 
+function localEntry({ key }: { key: InputDraftKey }) {
+	return !sessionRef("draft" in key ? key.draft : key.session);
+}
 export function createComposerDraft(options: {
 	key: () => InputDraftKey | null;
 	projectSlug: () => string | null;
@@ -264,9 +269,9 @@ export function createComposerDraft(options: {
 					if (!("draft" in command.key)) break;
 					const params = getCurrentSearchParams();
 					const project = command.projectSlug ?? options.projectSlug();
-					if (project) params.set(DRAFT_PROJECT_PARAM, project);
+					if (project) params.set(DRAFT_PROJECT_PARAM, localId(project));
 					replaceRoute(
-						`/draft/${command.key.draft}${params.size ? `?${params}` : ""}`,
+						`/draft/${localId(command.key.draft)}${params.size ? `?${params}` : ""}`,
 					);
 					break;
 				}
@@ -275,13 +280,13 @@ export function createComposerDraft(options: {
 					// would drop the scope params.
 					const route = getCurrentRoute();
 					if (route.page !== "chat" || route.sessionId !== command.sessionId)
-						replaceRoute(`/s/${command.sessionId}`);
+						replaceRoute(getSessionHref(command.sessionId));
 					break;
 				}
 				case "StartDraft": {
 					const params = getCurrentSearchParams();
 					const project = options.projectSlug();
-					if (project) params.set(DRAFT_PROJECT_PARAM, project);
+					if (project) params.set(DRAFT_PROJECT_PARAM, localId(project));
 					replaceRoute(`/new${params.size ? `?${params}` : "?"}`);
 					break;
 				}
@@ -295,9 +300,10 @@ export function createComposerDraft(options: {
 					)
 						break;
 					const params = getCurrentSearchParams();
-					if (params.get(DRAFT_PROJECT_PARAM) === command.projectSlug) break;
-					params.set(DRAFT_PROJECT_PARAM, command.projectSlug);
-					replaceRoute(`/draft/${state.key.draft}?${params}`);
+					if (params.get(DRAFT_PROJECT_PARAM) === localId(command.projectSlug))
+						break;
+					params.set(DRAFT_PROJECT_PARAM, localId(command.projectSlug));
+					replaceRoute(`/draft/${localId(state.key.draft)}?${params}`);
 					break;
 				}
 				case "RemoveLegacyDraft":
@@ -311,7 +317,7 @@ export function createComposerDraft(options: {
 				case "SaveReloadBackup":
 					sessionStorage.setItem(
 						RELOAD_DRAFT_KEY,
-						JSON.stringify(command.entries),
+						JSON.stringify(command.entries.filter(localEntry)),
 					);
 					break;
 				default:

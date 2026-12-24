@@ -601,21 +601,31 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						return drafts.subscribe(request.key);
 					}),
 				),
-			SubscribeInstances: () => {
-				const toWire = (
-					instances: Effect.Success<typeof discoverInstances>,
-				) => ({
-					instances: Array.from(instances),
-					providerCapabilities: PROVIDER_SESSION_CAPABILITIES,
-					providerTraits: PROVIDER_DRIVERS,
-				});
-				// Accounts show at once; Codex/Cursor availability probes can take seconds.
-				return followList(
-					"instances",
-					Effect.map(discoverInstances, toWire),
-					Effect.map(getInstances, toWire),
-				);
-			},
+			SubscribeInstances: () =>
+				Stream.unwrap(
+					Effect.map(Effect.serviceOption(RpcCaller), (source) => {
+						const caller = Option.getOrUndefined(source);
+						const paired =
+							!caller || (caller.kind === "browser" && caller.paired);
+						const toWire = (
+							instances: Effect.Success<typeof discoverInstances>,
+						) => ({
+							instances: paired
+								? instances.map(
+										({ env: _env, url: _url, configDir: _dir, ...row }) => row,
+									)
+								: Array.from(instances),
+							providerCapabilities: PROVIDER_SESSION_CAPABILITIES,
+							providerTraits: PROVIDER_DRIVERS,
+						});
+						// Accounts show at once; Codex/Cursor availability probes can take seconds.
+						return followList(
+							"instances",
+							Effect.map(discoverInstances, toWire),
+							Effect.map(getInstances, toWire),
+						);
+					}),
+				),
 			SubscribeUsage: () =>
 				usage.readings.pipe(Stream.map((readings) => ({ readings }))),
 			// Asks have no resume: a re-issue rebases on the pending set (82tn.13).

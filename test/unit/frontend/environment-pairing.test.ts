@@ -2,6 +2,16 @@
 // credential leakage to another origin, duplicate local IDs and stale grants.
 import { expect, it, vi } from "vitest";
 import {
+	localId,
+	scopedId,
+	sessionRef,
+} from "../../../src/lib/frontend/stores/environment-session.svelte.js";
+import {
+	getCurrentRoute,
+	getSessionHref,
+	routerState,
+} from "../../../src/lib/frontend/stores/router.svelte.js";
+import {
 	captureInvitation,
 	invitationLink,
 	parseInvitation,
@@ -16,6 +26,30 @@ const profile = {
 	environmentId: "dca3c174-ed32-4758-bffa-1c6b0be6c246",
 	origin: "https://b.test.ts.net:7443",
 };
+// Adapted from T3 threadRoutes.test.ts. No unpaired remote route can
+// open a same-ID local session, even on reload or with a copied URL.
+it("keeps the grant off links and scopes the same ID on each installation", () => {
+	const address = { ...profile, grantId: crypto.randomUUID() };
+	const key = scopedId(address, "ses_same");
+	expect(localId(key)).toBe("ses_same");
+	expect(localId("ses_same")).toBe("ses_same");
+	expect(sessionRef(key)?.environmentId).toBe(address.environmentId);
+	expect(
+		scopedId({ ...address, grantId: crypto.randomUUID() }, "ses_same"),
+	).not.toEqual(key);
+	expect(getSessionHref(key)).toBe("/s/ses_same?env=" + address.environmentId);
+	expect(getSessionHref("ses_same")).toBe("/s/ses_same");
+	const previous = { ...routerState };
+	try {
+		routerState.path = "/s/ses_same/";
+		routerState.search = "?env=" + address.environmentId;
+		expect(getCurrentRoute()).not.toMatchObject({ sessionId: "ses_same" });
+		routerState.search = "";
+		expect(getCurrentRoute()).toMatchObject({ sessionId: "ses_same" });
+	} finally {
+		Object.assign(routerState, previous);
+	}
+});
 const invitation = "a".repeat(43);
 const link = () => invitationLink(app, { ...profile, invitation });
 it("scrubs a single fragment before consent, retaining both explicit ports", () => {

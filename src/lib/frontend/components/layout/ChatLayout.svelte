@@ -46,7 +46,7 @@
 	import { getIsConnected, viewProjectStatus } from "../../transport/connection-status.svelte.js";
 	import { avatarState, loadAvatar } from "../../stores/avatar.svelte.js";
 	import AvatarFirstRun from "../overlays/AvatarFirstRun.svelte";
-	import { getCurrentRoute, getCurrentSearchParams, routerState } from "../../stores/router.svelte.js";
+	import { getCurrentRoute, getCurrentSearchParams, routerState, unavailableEnvironment,routeMachine } from "../../stores/router.svelte.js";
 	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { terminalState, viewPtys } from "../../stores/terminal.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
@@ -347,8 +347,9 @@
 	});
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
+	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
 	$effect(() => {
-		const project = shownProject;
+		const project = localProject;
 		untrack(() => {
 			viewPtys(project);
 			viewProjectSettings(project);
@@ -576,6 +577,9 @@
 		<!-- Keep the transcript mounted and sized beneath phone views so its scrollTop survives. -->
 		<div class="relative flex flex-1 min-h-0 min-w-0" style={`--phone-chrome-clearance: ${topClearance}px; --phone-chrome-visible-height: ${visibleChromeHeight}px`}>
 			<RightPane>
+				{#if unavailableEnvironment()}
+					<p role="status" class="m-auto p-6 text-text-muted">{unavailableEnvironment()}</p>
+				{:else}
 					<!-- Touches here clear the unread dot (conduit-test-hk9m.4). -->
 					<div class="flex flex-col flex-1 min-h-0" class:invisible={mobileMaximized} inert={mobileMaximized} {@attach trackSeen(sessionState.currentId)}>
 						<!-- The Browser player floats over the transcript, clear of the composer. -->
@@ -590,7 +594,11 @@
 								<span class="text-[13px] text-text-dimmer">Nothing is created until you send.</span>
 							</div>
 						{/if}
-						<InputArea />
+						{#if routeMachine() && !routeMachine()?.rights?.interactive}
+							<p class="p-3 text-sm text-text-muted">Read only · Ask the host for interactive access.</p>
+						{:else}
+							<InputArea />
+						{/if}
 					</div>
 
 					<!-- Terminal Panel (resizable bottom panel) -->
@@ -612,6 +620,7 @@
 							{/await}
 						</div>
 					{/if}
+				{/if}
 			</RightPane>
 				{#if !sessionViewState.compact && taskDrawer.task}
 					{#await import("../session/TaskDrawer.svelte") then { default: TaskDrawer }}

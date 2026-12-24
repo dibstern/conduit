@@ -1,10 +1,15 @@
 // A paired installation owns its connections and projections until removed.
 // The map is shared by settings and every sidebar. Views never acquire feeds.
 import { Effect, Schema, Stream } from "effect";
-import { SvelteMap } from "svelte/reactivity";
 import type { EnvironmentRights } from "../../contracts/environment.js";
-import { WS_PROTOCOL_VERSION } from "../../shared-types.js";
+import type {
+	DraftListItem,
+	InstanceListResponse,
+	WsRpcError,
+} from "../../contracts/ws-rpc.js";
+import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
 import { HostClock } from "../stores/clock.svelte.js";
+import { machines, scopedRow } from "../stores/environment-session.svelte.js";
 import type { SessionInfo } from "../types.js";
 import {
 	captureInvitation,
@@ -15,7 +20,7 @@ import {
 	requestTicket,
 	serveOrigin,
 } from "./pairing.js";
-import { runTransportEffect } from "./runtime.js";
+import { getRuntime, runTransportEffect } from "./runtime.js";
 import type { ShellEnvelope } from "./session-subscription.svelte.js";
 import {
 	makeWsRpcUrl,
@@ -29,7 +34,7 @@ import { supervise } from "./supervise.js";
 
 const prefix = "conduit.machine.";
 const credentialKey = (id: string) => `conduit.grant.${id}`;
-export const machines = new SvelteMap<string, Machine>();
+export { machines };
 export const pairing = $state<{
 	pending: Invitation | null;
 	error: string;
@@ -149,6 +154,8 @@ function disposeMachines() {
 
 type Projects = Extract<ShellEnvelope, { _tag: "projects" }>["projects"];
 type Phase = "Connecting" | "Online" | "Offline" | "Incompatible" | "Revoked";
+const approvalId = (row: Approval) =>
+	row._tag === "permission" ? row.requestId : row.toolId;
 export class Machine {
 	profile: Profile;
 	readonly clock = new HostClock();
@@ -161,6 +168,9 @@ export class Machine {
 	private lastMessage = 0;
 	private version = 0;
 	private client: WsRpcSockets | undefined;
+	accounts = $state.raw<InstanceListResponse>();
+	drafts = $state.raw<readonly DraftListItem[]>([]);
+	approvals = $state.raw(emptySubscription<Approval>());
 	private synchronized = false;
 	private clients: WsRpcClients["Service"] | undefined;
 	private connection: AbortController | undefined;
@@ -190,6 +200,11 @@ export class Machine {
 	}
 	constructor(profile: Profile) {
 		this.profile = $state.raw(profile);
+	}
+	onlineRow(id: string) {
+		if (this.phase !== "Online") return;
+		const row = this.rows.get(id);
+		return row && scopedRow(this.profile, row);
 	}
 	get rows() {
 		return this.applied.rows;
@@ -223,6 +238,9 @@ export class Machine {
 		this.synchronized = false;
 		this.connection?.abort();
 		this.connection = undefined;
+		this.accounts = undefined;
+		this.drafts = [];
+		this.approvals = emptySubscription();
 		this.buildId = undefined;
 		this.clock.invalidate();
 		this.rights = undefined;
@@ -319,9 +337,53 @@ export class Machine {
 	}
 	private ready() {
 		if (this.buildId !== undefined && this.synchronized && this.rights) {
-			this.connection ??= new AbortController();
+			if (this.connection) return;
+			this.connection = new AbortController();
 			this.phase = "Online";
+			if (this.client && this.rights.interactive)
+				void this.followInteractive(
+					this.client.subscriptions,
+					this.connection.signal,
+				);
 		}
+	}
+	private async followInteractive(
+		subscriptions: WsRpcSockets["subscriptions"],
+		signal: AbortSignal,
+	) {
+		const runtime = await getRuntime();
+		const follow = <A extends object>(
+			stream: Stream.Stream<A, WsRpcError>,
+			apply: (frame: A) => void,
+		) =>
+			Stream.runForEach(
+				supervise(stream, () => {}),
+				(frame) =>
+					Effect.sync(() => {
+						if (!signal.aborted) apply(frame);
+					}),
+			);
+		await runtime
+			.runPromise(
+				Effect.all(
+					[
+						follow(subscriptions.instances(), (frame) => {
+							this.accounts = frame;
+						}),
+						follow(subscriptions.drafts(), (rows) => {
+							this.drafts = rows;
+						}),
+						follow(subscriptions.approvals(), (change) => {
+							this.approvals = reduce(this.approvals, change, approvalId);
+						}),
+					],
+					{ concurrency: "unbounded", discard: true },
+				),
+				{ signal },
+			)
+			.catch(() => {
+				if (!signal.aborted) this.socket?.close();
+			});
 	}
 	private follow(signal: AbortSignal): Effect.Effect<void> {
 		const machine = this;

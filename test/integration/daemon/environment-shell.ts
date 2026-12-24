@@ -2,11 +2,16 @@
 // browser harness separately proves real origin, cookie and TLS behavior.
 // Exercise two consumers, replacement during reconnect, stale callbacks,
 // profile persistence and transient failure before a successful retry.
+import { Effect, Stream } from "effect";
 import { JSDOM } from "jsdom";
 import { expect, vi } from "vitest";
 import WebSocket from "ws";
 import { BrowserTabId } from "../../../src/lib/contracts/browser.js";
 import { HostClock } from "../../../src/lib/frontend/stores/clock.svelte.js";
+import {
+	familyChange,
+	scopedId,
+} from "../../../src/lib/frontend/stores/environment-session.svelte.js";
 import {
 	attachmentUrl,
 	navigatePage,
@@ -24,12 +29,13 @@ import {
 	invitationLink,
 } from "../../../src/lib/frontend/transport/pairing.js";
 import { disposeRuntime } from "../../../src/lib/frontend/transport/runtime.js";
+import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
 
 export async function verifyShell(input: {
 	origin: string;
 	slug: string;
 	port: number;
-	invite: () => Promise<Invitation>;
+	invite: (interactive?: boolean) => Promise<Invitation>;
 	http: (
 		path: string,
 		body?: object,
@@ -109,6 +115,39 @@ export async function verifyShell(input: {
 		const first = await pair(token);
 		await online(first);
 		const { slug } = input;
+		const sessionId = scopedId(first.profile, "missing");
+		const projectSlug = scopedId(first.profile, slug);
+		const pairedRoot = scopedId(first.profile, "paired-root");
+		// The family is queryable even without a row in the cached root list.
+		expect(first.onlineRow("missing")).toBeUndefined();
+		await expect(
+			rpc("ResolveSession", { sessionId: pairedRoot }),
+		).resolves.toEqual({ projectSlug });
+		const { subscriptions } = await first.forProject(slug);
+		const family = await subscriptions
+			.family({ sessionId: "paired-root" })
+			.pipe(
+				Stream.map((change) => familyChange(projectSlug, change)),
+				Stream.take(2),
+				Stream.runCollect,
+				Effect.timeout("10 seconds"),
+				Effect.runPromise,
+			);
+		expect(family).toMatchObject([
+			{ _tag: "snapshot", rows: [{ id: pairedRoot }] },
+			{ _tag: "synchronized" },
+		]);
+		await expect(rpc("ResolveSession", { sessionId })).rejects.toMatchObject({
+			code: "unknown-session",
+		});
+		await expect(
+			rpc("SyncInputDraft", {
+				projectSlug,
+				key: { draft: scopedId(first.profile, "draft") },
+				text: "denied",
+				originId: "test",
+			}),
+		).rejects.toBeDefined();
 		const html = "a".repeat(64);
 		const text = "b".repeat(64);
 		await expect(
@@ -166,9 +205,28 @@ export async function verifyShell(input: {
 		expect(restored?.profile.name).toBe("B");
 		await online(restored);
 		for (const ws of sockets) ws.close();
-		const second = await pair(await input.invite());
+		const second = await pair(await input.invite(true));
 		expect(restored?.lifetime.signal.aborted).toBe(true);
 		await online(second);
+		// test-waits-allow polling: Account snapshots arrive independently of shell synchronization.
+		await expect.poll(() => second.accounts).toBeDefined();
+		await expect(
+			rpc("SyncInputDraft", {
+				key: { draft: scopedId(second.profile, "paired") },
+				text: "owned",
+				originId: "test",
+				projectSlug: scopedId(second.profile, slug),
+			}),
+		).resolves.toBeDefined();
+		await expect(rpc("ResolveSession", { sessionId })).rejects.toBeDefined();
+		await expect(
+			rpc("SyncInputDraft", {
+				key: { session: sessionId },
+				text: "stale",
+				originId: "test",
+				projectSlug: scopedId(second.profile, slug),
+			}),
+		).rejects.toBeDefined();
 		first.forget();
 		expect(machines.get(first.id)).toBe(second);
 		second.forget();

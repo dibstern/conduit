@@ -512,7 +512,7 @@
 	/** An answered question's Answer message holds its answer, the Question dock
 	 *  holds an open question, and Q&A holds plans. */
 	function openHandBack(part: ToolMessage): (() => void) | undefined {
-		const pending = pendingQuestionFor(part.id);
+		const pending = pendingQuestionFor(part.id,sessionId);
 		if (isAnsweredQuestion(part)) return () => void openAnswer(part);
 		if (!answersInDock(part, pending)) return () => void openQa(part.uuid);
 		return pending && isOpenHandBack(part, pending) ? () => void focusDock(pending) : undefined;
@@ -789,7 +789,7 @@
 					{/snippet}
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
-		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks.filter((tool) => !answersInDock(tool, pendingQuestionFor(tool.id)))} {sessionId} /></div>{/if}
+		{#if qa || qaMounted}<div hidden={!qa}><TurnQa handBacks={turnLog(turn).handBacks.filter((tool) => !answersInDock(tool, pendingQuestionFor(tool.id,sessionId)))} {sessionId} /></div>{/if}
 		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} pending={panel.pending} onland={panel.ack} onreveal={repositionTarget} /></div>{/if}
 		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.foldPhase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {row} {onreposition} />
 		{#if !minimised}

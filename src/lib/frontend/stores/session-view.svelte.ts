@@ -3,6 +3,7 @@
 
 import { tick, untrack } from "svelte";
 import { classifyDuoPose, type DuoPose, isDuo } from "../utils/duo-pose.js";
+import { sessionRef } from "./environment-session.svelte.js";
 import { DIFF_PATH_PARAM, getCurrentSearchParams } from "./router.svelte.js";
 
 /**
@@ -186,13 +187,20 @@ export function noteScrollGesture(direction: "up" | "down"): void {
 	sessionViewState.barOpen = direction === "up";
 }
 
+function localPaneId(id: string | null) {
+	return id && sessionRef(id) ? null : id;
+}
+function linkedDiff(remote: boolean) {
+	return !remote && getCurrentSearchParams().has(DIFF_PATH_PARAM);
+}
 /** Arrive at a new session with the full bar open, whatever the last one did. */
 export function noteSessionChanged(sessionId: string | null = null): void {
 	sessionViewState.barOpen = true;
-	activeSessionId = sessionId;
+	// Remote pane restoration is enabled with the owning tool.
+	activeSessionId = localPaneId(sessionId);
 	const memory =
-		sessionId && !sessionViewState.compact
-			? loadRightPaneMemory().get(sessionId)
+		activeSessionId && !sessionViewState.compact
+			? loadRightPaneMemory().get(activeSessionId)
 			: undefined;
 	const opening = arrival?.sessionId === sessionId ? arrival.view : undefined;
 	arrival = undefined;
@@ -200,7 +208,7 @@ export function noteSessionChanged(sessionId: string | null = null): void {
 	// pane on any device, ahead of this one's memory.
 	sessionViewState.rightPaneView =
 		opening ??
-		(getCurrentSearchParams().has(DIFF_PATH_PARAM)
+		(linkedDiff(activeSessionId !== sessionId)
 			? "diff"
 			: (memory?.view ?? "closed"));
 	sessionViewState.filePreview = null;

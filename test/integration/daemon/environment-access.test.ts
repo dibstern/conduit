@@ -432,6 +432,16 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		const { slug } = await daemon.addProject(dir);
 		const db = new DatabaseSync(join(dir, "config", "events.db"));
 		try {
+			db.prepare(
+				"INSERT INTO sessions (id,provider,title,created_at,updated_at,project_id,root_id) VALUES (?, 'claude', ?, ?, ?, ?, ?)",
+			).run(
+				"paired-root",
+				"owned",
+				Date.now(),
+				Date.now(),
+				slug,
+				"paired-root",
+			);
 			const insert = db.prepare(
 				"INSERT INTO attachment_blobs (hash,mime,size,bytes,created_at) VALUES (?,?,?,?,?)",
 			);
@@ -448,10 +458,14 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			origin,
 			port,
 			http,
-			invite: async () => {
+			invite: async (interactive = false) => {
 				const reply = await rpc(signedIn, "ManageEnvironment", {
 					_tag: "ManageEnvironment",
-					action: { kind: "invite", origin, rights },
+					action: {
+						kind: "invite",
+						origin,
+						rights: { ...rights, interactive },
+					},
 				});
 				const { invitation, environmentId } = reply.exit.value;
 				return { origin: own, invitation, environmentId };

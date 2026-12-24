@@ -85,8 +85,8 @@
 	import { createComposerDraft, draftReturns } from "../../stores/composer-draft/runner.svelte.js";
 	import { draftKeyId } from "../../stores/composer-draft/state.js";
 	import { fade } from "svelte/transition";
-	import { getDraftProject, projectState } from "../../stores/project.svelte.js";
-	import { getDriverTraits, getInstanceById, instanceState } from "../../stores/instance.svelte.js";
+	import { getDraftProject, composerProjects } from "../../stores/project-state.svelte.js";
+	import { getDriverTraits, getInstanceById, composerAccounts } from "../../stores/instance.svelte.js";
 	import { requestTranscriptFollow, sessionViewState, setKeyboardHandoff } from "../../stores/session-view.svelte.js";
 	import { hasInlineComposer, hasOneRowComposer } from "../../utils/duo-pose.js";
 	import { prepareHandoff } from "../../utils/composer-handoff.js";
@@ -280,7 +280,7 @@
 		return () => requestDraftPreWarm();
 	});
 	const composerProjectSlug = $derived(currentSession ? currentSession.projectSlug : getDraftProject() ?? "");
-	const composerProject = $derived(projectState.projects.find((project) => project.slug === composerProjectSlug));
+	const composerProject = $derived(composerProjects().find((project) => project.slug === composerProjectSlug));
 	const composerDirectory = $derived(composerProject ? effectiveWorkingDirectory(composerProject.folders[0], workspacePlacement(currentSession)) : undefined);
 	const accountId = $derived(composerAccountId(currentSession));
 	const composerInstance = $derived(getAvailableInstances().find((instance) => instance.id === accountId));
@@ -289,7 +289,7 @@
 	const offline = $derived(["connecting", "disconnected", "error"].includes(connectionState.status));
 	const routeSessionId = $derived(getCurrentSessionId());
 	const settingsPending = $derived(
-		offline || (!sessionState.currentId && !instanceState.loaded) || (routeSessionId !== null && sessionState.currentId !== routeSessionId),
+		offline || (!sessionState.currentId && !composerAccounts().loaded) || (routeSessionId !== null && sessionState.currentId !== routeSessionId),
 	);
 	const composerDriver = $derived(composerInstance?.driver);
 	const composerTraits = $derived(getDriverTraits(composerDriver));
@@ -319,7 +319,7 @@
 	}
 	const composerNotices: Partial<Record<SessionPermissionMode, string>> | undefined = $derived(composerPresentation?.composerNotice);
 	const composerNotice = $derived(composerNotices?.[approvals.current?.mode ?? "ask"]);
-	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? instanceState.providerCapabilities[composerDriver ?? ""]?.supportsWorktree);
+	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? composerAccounts().providerCapabilities[composerDriver ?? ""]?.supportsWorktree);
 	const usageReading = $derived(claudeAccounts.readingOf(accountId));
 	const usageWindows = $derived(usageReading?.harness === "codex" ? usageReading.windows : usageReading ? planUsageWindows(usageReading) : []);
 	let sendMenuOpen = $state(false);

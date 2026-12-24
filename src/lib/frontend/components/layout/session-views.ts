@@ -6,6 +6,10 @@ import {
 	sessionBrowserTabs,
 } from "../../stores/browser-tabs.svelte.js";
 import {
+	routeMachine,
+	unavailableEnvironment,
+} from "../../stores/router.svelte.js";
+import {
 	findSession,
 	isSessionPreparing,
 	sessionState,
@@ -42,6 +46,7 @@ export type SessionView = {
 	select: () => void;
 };
 
+const remoteRoute = () => Boolean(routeMachine() || unavailableEnvironment());
 const currentPreparing = () =>
 	isSessionPreparing(findSession(sessionState.currentId ?? ""));
 
@@ -50,7 +55,8 @@ const browserView: SessionView = {
 	label: "Browser",
 	icon: "compass",
 	shortcut: 6,
-	hidden: () => sessionBrowserTabs(sessionState.currentId).length === 0,
+	hidden: () =>
+		remoteRoute() || sessionBrowserTabs(sessionState.currentId).length === 0,
 	loadPane: () => import("../browser/BrowserView.svelte"),
 	isOn: () =>
 		sessionViewState.rightPaneView === "browser" &&
@@ -86,6 +92,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "terminal",
+		hidden: remoteRoute,
 		label: "Terminal",
 		icon: "terminal",
 		shortcut: 2,
@@ -106,6 +113,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "diff",
+		hidden: remoteRoute,
 		label: "Diff",
 		icon: "code",
 		shortcut: 3,
@@ -118,6 +126,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "files",
+		hidden: remoteRoute,
 		label: "Files",
 		icon: "folder-tree",
 		shortcut: 4,
@@ -134,7 +143,7 @@ export const sessionViews: readonly SessionView[] = [
 		icon: "globe",
 		shortcut: 5,
 		badge: () => currentServers().length || undefined,
-		hidden: () => currentServers().length === 0,
+		hidden: () => remoteRoute() || currentServers().length === 0,
 		loadPane: () => import("../session/SessionServers.svelte"),
 		isOn: () =>
 			sessionViewState.rightPaneView === "servers" &&

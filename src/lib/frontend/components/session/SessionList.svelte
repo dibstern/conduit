@@ -20,7 +20,9 @@
 		getSessionStatusFilter,
 		setSessionScope,
 	} from "../../stores/session-scope.js";
-	import { routerState } from "../../stores/router.svelte.js";
+	import {selection} from "../../stores/selection.svelte.js";
+	import {scopedId} from "../../stores/environment-session.svelte.js";
+	import {getDraftHref,getSessionHref,navigate, routerState } from "../../stores/router.svelte.js";
 	import { serverNow } from "../../stores/clock.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import { draftList } from "../../stores/draft-list.svelte.js";
@@ -536,15 +538,23 @@
 					{machine.profile.name} · {machine.phase}
 				</Button>
 				{#if open}
+					{#if machine.phase==="Online" && machine.rights?.interactive}
+                        {#each machine.projects as project (project.slug)}
+                            <Button variant="settings" ariaLabel={`New session on ${project.slug}`} onclick={()=>selection.openDraft(scopedId(machine.profile,project.slug))}>+ New session · {project.title}</Button>
+                        {/each}
+                        {#each machine.drafts as draft (draft.draftId)}
+                            <Button variant="settings" onclick={()=>navigate(getDraftHref(scopedId(machine.profile,draft.draftId),scopedId(machine.profile,draft.projectSlug)))}>Draft · {draft.firstLine}</Button>
+                        {/each}
+                    {/if}
 					{#each machine.rows.values() as row (scopedKey(machine.id,row.id))}
 						{@const stamp=row.updatedAt===undefined?null:new Date(row.updatedAt).getTime()}
 						{#if !searching || row.title.toLowerCase().includes(sessionState.searchQuery.trim().toLowerCase())}
-							<div data-testid="paired-session" data-session-id={row.id} data-environment={machine.id} class="min-w-0 px-2 py-2 text-sm">
+							<Button variant="settings" disabled={machine.phase!=="Online"} onclick={()=>navigate(getSessionHref(scopedId(machine.profile,row.id)))} data-testid="paired-session" data-session-id={row.id} data-environment={machine.id} class="min-w-0 px-2 py-2 text-sm">
 								<div class="truncate text-text">{row.title || "New Session"}</div>
-								<div class="truncate text-xs text-text-muted">{machine.profile.name} · {row.projectSlug} · {machine.phase==="Online"?"Read only":machine.phase}
+								<div class="truncate text-xs text-text-muted">{machine.profile.name} · {row.projectSlug} · {machine.phase==="Online"?(machine.rights?.interactive?"Interactive":"Read only"):machine.phase}
 									{#if stamp!==null} · {Math.max(0,Math.floor((machine.clock.now-stamp)/60000))}m{/if}
 								</div>
-							</div>
+							</Button>
 						{/if}
 					{/each}
 				{/if}

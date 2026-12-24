@@ -5,10 +5,7 @@ import type { ShellEnvelope } from "../../contracts/ws-rpc.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
-import type {
-	ProjectMutationResponse,
-	WsRpcError,
-} from "../transport/ws-rpc.js";
+import type { WsRpcError } from "../transport/ws-rpc.js";
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
 import { applyAvatarChoice } from "./avatar.svelte.js";
@@ -18,7 +15,11 @@ import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
 import { pageTools } from "./page-tools.svelte.js";
-import { getDraftProject, projectState } from "./project-state.svelte.js";
+import {
+	getDraftProject,
+	projectState,
+	toProjectInfoList,
+} from "./project-state.svelte.js";
 import { replaceRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { applyServerStatus, serverStatusFeed } from "./server-status.svelte.js";
@@ -79,31 +80,6 @@ export async function confirmRemoveProjects(
 	})().catch(() => undefined);
 	return true;
 }
-
-const toProjectInfoList = (
-	projects: ProjectMutationResponse["projects"],
-): ProjectInfo[] =>
-	projects.map((project) => ({
-		slug: project.slug,
-		title: project.title,
-		folders: project.folders,
-		...(project.addedAt !== undefined ? { addedAt: project.addedAt } : {}),
-		...(project.setupScript !== undefined
-			? { setupScript: project.setupScript }
-			: {}),
-		...(project.sessionMode !== undefined
-			? { sessionMode: project.sessionMode }
-			: {}),
-		...(project.color !== undefined ? { color: project.color } : {}),
-		...(project.repositoryIdentities != null
-			? { repositoryIdentities: project.repositoryIdentities }
-			: {}),
-		...(project.git != null ? { git: project.git } : {}),
-		...(project.missing !== undefined ? { missing: project.missing } : {}),
-		...(project.unavailableReason !== undefined
-			? { unavailableReason: project.unavailableReason }
-			: {}),
-	}));
 
 let following = false;
 let generation = 0;

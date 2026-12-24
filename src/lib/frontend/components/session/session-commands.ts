@@ -1,5 +1,6 @@
 import { getBrowserClientId } from "../../stores/client-identity.js";
 import { serverNow } from "../../stores/clock.svelte.js";
+import { sessionRef } from "../../stores/environment-session.svelte.js";
 import {
 	messageSurfacing,
 	sessionJevEnabled,
@@ -532,23 +533,27 @@ export function getPrimaryCommand(
 		: getSettleCommand(session, now);
 }
 
+function currentSnoozePreset(session: SessionInfo, now: number) {
+	return getSnoozePresets(session.snoozedAt ?? now).find(
+		(preset) =>
+			preset.until === (session.snoozedUntil ?? null) ||
+			(preset.until != null &&
+				session.snoozedUntil != null &&
+				Math.abs(preset.until - session.snoozedUntil) < 60_000),
+	)?.id;
+}
 export function getSessionCommands(
 	session: SessionInfo,
 	now: number,
 	host: SessionCommandHost,
 	snoozePlacement: "center" | "sheet",
 ): SessionCommand[] {
+	if (sessionRef(session.id)) return [];
 	const actions = getSessionActionState(session, now);
 	const items: SessionCommand[] = [];
 	// The server records snoozedAt after the client chooses the preset's time.
 	const snoozePreset = actions.snoozed
-		? getSnoozePresets(session.snoozedAt ?? now).find(
-				(preset) =>
-					preset.until === (session.snoozedUntil ?? null) ||
-					(preset.until != null &&
-						session.snoozedUntil != null &&
-						Math.abs(preset.until - session.snoozedUntil) < 60_000),
-			)?.id
+		? currentSnoozePreset(session, now)
 		: undefined;
 	items.push(getSettleCommand(session, now), {
 		testId: "session-ctx-auto-settle",

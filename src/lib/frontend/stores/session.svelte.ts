@@ -38,6 +38,12 @@ import {
 	followSessionModelSettings,
 	refreshCatalogs,
 } from "./discovery.svelte.js";
+import {
+	localId,
+	machineFor,
+	ownedKeys,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import { goalDetails } from "./goal.svelte.js";
 import { markSessionDeleted, selection } from "./selection.svelte.js";
 import type { SessionGrouping, SessionStatusFilter } from "./session-scope.js";
@@ -85,7 +91,7 @@ export function runtimeRoot(id: string): {
 	let root = id;
 	for (
 		let up = parentOf(root);
-		root.startsWith("claude-subagent-") && up && !seen.has(up);
+		localId(root).startsWith("claude-subagent-") && up && !seen.has(up);
 		up = parentOf(root)
 	) {
 		seen.add(up);
@@ -94,8 +100,13 @@ export function runtimeRoot(id: string): {
 	return { id: root, row: knownRow(root) };
 }
 
-const knownRow = (id: string): SessionInfo | undefined =>
-	serverSessions.get(id) ?? familyApplied.rows.get(id);
+function knownRow(id: string): SessionInfo | undefined {
+	const ref = sessionRef(id);
+	return (
+		(ref ? machineFor(ref)?.onlineRow(ref.id) : serverSessions.get(id)) ??
+		familyApplied.rows.get(id)
+	);
+}
 
 /** The live background tasks of id's Claude runtime. */
 export function rootBackgroundTasks(id: string): readonly BackgroundTask[] {
@@ -893,6 +904,20 @@ export async function reloadProviderSession(sessionId: string): Promise<void> {
 		commandId: crypto.randomUUID(),
 	});
 	await refreshCatalogs();
+}
+
+export function clearMachineSessions(prefix: string) {
+	for (const id of ownedKeys(
+		new Set([
+			...sessionMessages.keys(),
+			...sessionActivity.keys(),
+			...readMarks.keys(),
+		]),
+		prefix,
+	)) {
+		clearSessionChatState(id);
+		readMarks.delete(id);
+	}
 }
 
 /** Clear all session state (test and story reset). */

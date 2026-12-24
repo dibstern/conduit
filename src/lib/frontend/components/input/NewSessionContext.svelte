@@ -6,7 +6,7 @@
 	import { getAvailableInstances, getEffectiveInstanceId } from "../../stores/discovery.svelte.js";
 	import { getInstanceById } from "../../stores/instance.svelte.js";
 	import { tick } from "svelte";
-	import { getDraftProject, projectState } from "../../stores/project.svelte.js";
+	import { getDraftProject, composerProjects } from "../../stores/project-state.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { SaveProjectResponse } from "../../transport/ws-rpc.js";
@@ -41,7 +41,7 @@
 	let branchList = $state<Awaited<ReturnType<typeof rpc<"ListBranches">>> | undefined>();
 
 	const slug = $derived(getDraftProject());
-	const project = $derived(projectState.projects.find((p) => p.slug === slug));
+	const project = $derived(composerProjects().find((p) => p.slug === slug));
 	// A No-project session runs in its own daemon-made folder, so it has no workspace to pick.
 	const scratch = $derived(slug === SCRATCH_PROJECT_SLUG);
 	const title = $derived(slug ? projectDisplayName(slug) : "Choose a project");
@@ -85,9 +85,9 @@
 		multiFolder && instance?.capabilities?.supportsMultiFolder === false ? explanationId : "",
 		sessionModeDefault?.warning ? warningId : "",
 	].filter(Boolean).join(" ") || undefined);
-	const available = $derived(projectState.projects.filter((p) => !p.missing && !p.unavailableReason));
-	const missing = $derived(projectState.projects.filter((p) => p.missing));
-	const unavailable = $derived(projectState.projects.filter((p) => !p.missing && p.unavailableReason));
+	const available = $derived(composerProjects().filter((p) => !p.missing && !p.unavailableReason));
+	const missing = $derived(composerProjects().filter((p) => p.missing));
+	const unavailable = $derived(composerProjects().filter((p) => !p.missing && p.unavailableReason));
 	const presentation = $derived(sessionViewState.compact ? "sheet" : "popover");
 
 	const chipClass =
@@ -296,7 +296,7 @@
 	{#await import("../project/ProjectDialog.svelte") then { default: ProjectDialog }}
 		<ProjectDialog
 			open
-			projects={projectState.projects}
+			projects={composerProjects()}
 			onclose={() => { addProjectOpen = false; }}
 			onsaved={(response) => void projectAdded(response)}
 			returnFocus={() => document.querySelector('[data-testid="draft-project-chip"]')}

@@ -25,7 +25,7 @@
 	import { discoveryState } from "../../stores/discovery.svelte.js";
 	import { dismissGoalMet, GOAL_LIMITED, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
 	import { getDescendantSessionIds } from "../../stores/permissions.svelte.js";
-	import { projectState } from "../../stores/project.svelte.js";
+	import { composerProjects } from "../../stores/project-state.svelte.js";
 	import {
 		forceBarOpen,
 		isBarCollapsed,
@@ -302,7 +302,7 @@
 		}
 	});
 
-	const project = $derived(projectState.projects.find((p) => p.slug === selection.scope?.project));
+	const project = $derived(composerProjects().find((p) => p.slug === selection.scope?.project));
 	const supportsTaskStop = $derived(canStopTasks(sessionState.currentId));
 
 	const attentionCount = $derived(

@@ -35,6 +35,10 @@ import {
 	sessionMessages,
 } from "./chat.svelte.js";
 import {
+	localId,
+	projectSockets as sockets,
+} from "./environment-session.svelte.js";
+import {
 	forgetTranscript,
 	openSavedTranscript,
 	type SavedSnapshot,
@@ -894,10 +898,12 @@ function transcriptView(primary: boolean): TranscriptView {
 			if (epoch !== generation) return;
 			const fiber = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
+					Effect.flatMap(sockets(clients, project), ({ subscriptions }) =>
 						Stream.runForEach(
 							supervise(
-								subscriptions.sessionPromptIndex({ sessionId }),
+								subscriptions.sessionPromptIndex({
+									sessionId: localId(sessionId),
+								}),
 								(status) => {
 									if (
 										epoch === generation &&
@@ -1014,7 +1020,7 @@ function transcriptView(primary: boolean): TranscriptView {
 			let unsaved: SavedSnapshot | undefined;
 			const fiber = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
+					Effect.flatMap(sockets(clients, project), ({ subscriptions }) =>
 						Stream.runForEach(
 							supervise(
 								Stream.suspend(() => {
@@ -1022,7 +1028,7 @@ function transcriptView(primary: boolean): TranscriptView {
 									firstSubscription = false;
 									subscribed = true;
 									return subscriptions.sessionDetail({
-										sessionId,
+										sessionId: localId(sessionId),
 										ledger: body.ledger,
 										saved: first,
 										...(request ? { window: request } : {}),

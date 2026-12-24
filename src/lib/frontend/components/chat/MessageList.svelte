@@ -28,7 +28,7 @@
 	import { turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
-	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
+	import {approvalKey, permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
 	import { dockedRequests } from "../../stores/answering.svelte.js";
 	import { docks } from "../../utils/question-outcome.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
@@ -417,7 +417,7 @@
 	const transcriptToolIds = $derived.by(() => {
 		const ids = new Set<string>();
 		for (const message of chat.messages) {
-			if (message.type === "tool") ids.add(message.id);
+			if (message.type === "tool") ids.add(approvalKey(message.id,viewedSessionId));
 		}
 		return ids;
 	});

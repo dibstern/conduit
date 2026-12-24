@@ -3,7 +3,7 @@
 
 <script lang="ts">
 	import type { ToolMessage, QuestionRequest } from "../../types.js";
-	import { answerFor, pendingQuestionFor, permissionsState } from "../../stores/permissions.svelte.js";
+	import { approvalKey,answerFor, pendingQuestionFor, permissionsState } from "../../stores/permissions.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { fmtDuration, isOpenHandBack } from "../../utils/turns.js";
@@ -33,6 +33,7 @@
 	 * Returns the QuestionRequest if the question is genuinely pending (has a
 	 * server-side que_ ID), or null if no match.
 	 */
+	const toolKey=$derived(approvalKey(message.id,sessionState.currentId));
 	const pendingQuestionRequest = $derived.by((): QuestionRequest | null => {
 		const byId = pendingQuestionFor(message.id);
 		if (byId) return byId;
@@ -53,7 +54,7 @@
 				});
 			});
 			// Bound to this tool call, so its answer outlives the row (answerKey).
-			if (contentMatch) return { ...contentMatch, toolUseId: message.id };
+			if (contentMatch) return { ...contentMatch, toolUseId: toolKey };
 		}
 
 		return null;
@@ -84,9 +85,9 @@
 		if (pendingQuestionRequest) return pendingQuestionRequest;
 		if (!questionDataFromInput) return null;
 		return {
-			toolId: message.id,
+			toolId: toolKey,
 			sessionId: "",
-			toolUseId: message.id,
+			toolUseId: toolKey,
 			...(isAsync && { delivery: "async" }),
 			questions: questionDataFromInput,
 		};
@@ -108,7 +109,7 @@
 	);
 	/** A dock answer leaves with its approval row, often before the tool's result. */
 	const sentAnswer = $derived.by(() => {
-		const sent = answerFor(message.id)?.answer;
+		const sent = answerFor(toolKey)?.answer;
 		return sent === "submitted" ? "Answered" : sent === "skipped" ? "Skipped" : null;
 	});
 	const running = $derived(!isAsync && message.status === "running");
