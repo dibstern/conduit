@@ -1,7 +1,7 @@
 <!-- One Page Visit in the expanded log: the page, its steps, and a live thumbnail
      while it is still its tab's current visit (V20, V21). -->
 <script lang="ts">
-	import { localId,sessionRef } from "../../stores/environment-session.svelte.js";
+	import { localId, sessionRef } from "../../stores/environment-session.svelte.js";
 	import { agentColor, BrowserViewer, selectBrowserTab, sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
@@ -115,7 +115,8 @@
 		if (!tab) return;
 		const local = localLinkTarget(tab.url, findSession(sessionId ?? "")?.servers ?? []);
 		if (!local) return tab.url;
-		return local.href === tab.url && sessionRef(tab.tabId) ? undefined : local.href;
+		if (!sessionRef(tab.tabId)) return local.href ?? tab.url;
+		return local.href === tab.url ? undefined : local.href;
 	});
 </script>
 

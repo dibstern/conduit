@@ -142,10 +142,11 @@ export async function touch(page: Page, at: { x: number; y: number }, dy = 0) {
 
 const toggle = (page: Page) => page.getByTestId("browser-driver-toggle");
 
-/** The input the page has received besides the view's theme and size reports. */
+/** The input the page has received apart from viewer reports. */
 export const sentInput = (page: Page) =>
 	sentUp(page).filter(
-		({ _tag }) => _tag !== "viewerTheme" && _tag !== "viewerSize",
+		({ _tag }) =>
+			!["viewerTheme", "viewerSize", "decodes", "wantStats"].includes(_tag),
 	);
 
 const thisDevice = (page: Page) =>
