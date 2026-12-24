@@ -2718,6 +2718,9 @@ export const stopRegisteredRunners = (
 								connectRunner({
 									...registration,
 									driverKind: registration.driverKind ?? "claude",
+									// A suspended runner never answers. This one is stopping either
+									// way, so skip the longer wait that spares a live session.
+									helloTimeoutMs: 2_000,
 									deps: { workspaceRoot, daemonConfigDir: configDir },
 									runFork: (effect) =>
 										runFork(effect.pipe(Effect.interruptible)),

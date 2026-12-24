@@ -23,7 +23,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
 	generateServiceUnit,
 	getServicePaths,
@@ -144,6 +144,8 @@ function startDev(
 			...process.env,
 			HOME: join(root, "home"),
 			CONDUIT_CONFIG_DIR: configDir,
+			// Claude keeps its files under HOME, never in the host's config.
+			CLAUDE_CONFIG_DIR: undefined,
 			// The service lookup finds its unit here, never the host's.
 			XDG_CONFIG_HOME: join(root, "home", ".config"),
 			CONDUIT_SERVICE_LABEL: undefined,
@@ -346,6 +348,16 @@ const isGone = (pid: number) => {
 	}
 };
 
+/** Live processes that inherited the root's HOME. Never their environment: it holds secrets. */
+const processesUnder = (root: string) =>
+	spawnSync("ps", ["axeww", "-o", "pid=,command="], {
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	})
+		.stdout.split("\n")
+		.filter((line) => line.includes(`HOME=${join(root, "home")}`))
+		.map((line) => line.trim().split(/\s+/, 2).join(" "));
+
 /**
  * One dev:all on its own port and config, whose runs and logs are written to
  * test-results/dev-startup/<name>.json. `freeze` SIGSTOPs a server, which then
@@ -393,6 +405,14 @@ async function devFixture(
 				2,
 			),
 		);
+		// A SIGKILLed server cannot stop its Claude capabilities probe, which leads
+		// its own process group. The probe exits once the server's pipe closes, and
+		// writes under HOME until then.
+		// test-waits-allow polling: nothing announces the exit of a process the test did not spawn.
+		await vi.waitFor(() => expect(processesUnder(root)).toEqual([]), {
+			timeout: 10_000,
+			interval: 100,
+		});
 		rmSync(root, { recursive: true, force: true });
 	});
 	return {
