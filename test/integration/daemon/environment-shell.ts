@@ -164,6 +164,61 @@ export async function verifyShell(input: {
 		const sessionId = scopedId(first.profile, "missing");
 		const projectSlug = scopedId(first.profile, slug);
 		const pairedRoot = scopedId(first.profile, "paired-root");
+		const { EnvironmentSearch } = await import(
+			"../../../src/lib/frontend/stores/environment-search.svelte.js"
+		);
+		const { getSessionScopeLabel, getSessionScope, setSessionScope } =
+			await import("../../../src/lib/frontend/stores/session-scope.js");
+		const { routerState } = await import(
+			"../../../src/lib/frontend/stores/router.svelte.js"
+		);
+		Object.assign(browser, { history: { pushState: vi.fn() } });
+		setSessionScope(projectSlug);
+		expect(routerState.search).not.toContain(first.profile.grantId);
+		expect(getSessionScope()).toBe(projectSlug);
+		expect(getSessionScopeLabel(projectSlug)).toContain(first.profile.name);
+		setSessionScope(null);
+		expect(getSessionScopeLabel(null)).toBe("All projects");
+		expect(getSessionScopeLabel(slug)).toBe(slug);
+		const deep = new EnvironmentSearch();
+		const archive = new EnvironmentSearch();
+		const list = new EnvironmentSearch();
+		const remote = {
+			kind: "search",
+			roots: true,
+			limit: 1,
+			query: "",
+			scope: projectSlug,
+			includeArchived: false,
+		} as const;
+		const both = { ...remote, scope: null, query: "paired" };
+		const pending = deep.start({ ...remote, query: "stale" });
+		await Promise.all([
+			pending,
+			deep.start(remote),
+			archive.start({ kind: "archive" }),
+			list.start(both),
+		]);
+		expect(deep.groups).toHaveLength(1);
+		expect(deep.failures).toHaveLength(0);
+		expect(deep.hits.map((r) => r.id)).toContain(pairedRoot);
+		expect(archive.group(first)?.failure).toBeUndefined();
+		expect(list.group(first)?.failure).toBeUndefined();
+		expect(list.local?.failure).toBeDefined();
+		await list.local?.fetch();
+		await list.next();
+		expect(list.group(first)?.label).toBeTruthy();
+		expect(list.loading).toBe(false);
+		expect(list.hasMore).toBe(false);
+		list.remove(pairedRoot);
+		expect(list.hits).toHaveLength(0);
+		deep.clear();
+		await deep.start({ ...remote, scope: "~unknown" });
+		expect(deep.groups).toHaveLength(0);
+		await deep.start({ ...remote, scope: slug, includeArchived: true });
+		expect(deep.groups).toHaveLength(1);
+		expect(deep.group(first)).toBeUndefined();
+		deep.clear();
 		// The family is queryable even without a row in the cached root list.
 		expect(first.onlineRow("missing")).toBeUndefined();
 		await expect(

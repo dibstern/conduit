@@ -21,7 +21,9 @@
 		setSessionScope,
 	} from "../../stores/session-scope.js";
 	import {selection} from "../../stores/selection.svelte.js";
-	import {scopedId} from "../../stores/environment-session.svelte.js";
+	import {sidebarSearch} from "../../stores/environment-search.svelte.js";
+	import SearchStatus from "./SearchStatus.svelte";
+	import {scopedId,scopedRow,localId,sessionRef} from "../../stores/environment-session.svelte.js";
 	import {getDraftHref,getSessionHref,navigate, routerState } from "../../stores/router.svelte.js";
 	import { serverNow } from "../../stores/clock.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
@@ -45,7 +47,7 @@
 	import SessionListRows from "./SessionListRows.svelte";
 	import Button from "../ui/Button.svelte";
 	import {machines} from "../../transport/environments.svelte.js";
-	import {scopedKey} from "../../transport/pairing.js";
+	import {sessionCommandActions} from "./session-commands.js";
 	let expanded=$state<Record<string,boolean>>({});
 	import SessionListBulkBar from "./SessionListBulkBar.svelte";
 	import { runBulkChange, runBulkSnooze } from "./session-list-bulk-actions.js";
@@ -152,7 +154,18 @@
 		narrowed: searching || statusFilter !== null,
 		currentId: sessionState.currentId,
 	}) : null);
+	const pairedGroups = $derived.by(() => {
+		const target = scope && sessionRef(scope);
+		return Array.from(machines.values()).filter(machine=>scope===null || target && target.grantId===machine.profile.grantId).map(machine=>{
+			const page = sidebarSearch.group(machine);
+			const source = searching ? page?.hits ?? [] : Array.from(machine.rows.values(),row=>scopedRow(machine.profile,row));
+			const rows=source.filter(row=>(scope===null||row.projectSlug===scope)&&(statusFilter===null||sessionMatchesStatus(row,statusFilter)));
+			return {machine,page,rows,open:expanded[machine.id]??true};
+		});
+	});
+	const pairedCandidates = $derived(pairedGroups.flatMap(({machine,rows,open})=>open && machine.phase==="Online" && machine.rights?.interactive ? rows : []));
 	const visibleRowIds = $derived([
+		...pairedCandidates.map(row=>row.id),
 		...(groupsOpen.pinned ? arrangement.pinned.map((session) => session.id) : []),
 		...(tree ? tree.flatMap((node) => node.shown) : arrangement.sections.flatMap((section) =>
 			(section.key === "running" || section.key === "idle") && !groupsOpen[section.key] ? [] : section.sessions,
@@ -162,7 +175,7 @@
 	]);
 	const selectCandidates = $derived.by(() => {
 		const shown = new Set(visibleRowIds);
-		return matching.filter((session) => shown.has(session.id));
+		return [...matching.filter((session) => shown.has(session.id)), ...pairedCandidates];
 	});
 
 	const drafts = $derived(draftList.rows.filter((draft) => scope === null || draft.projectSlug === scope));
@@ -530,15 +543,15 @@
 	{/if}
 	<SessionListHeader {selectMode} {selectionCount} {allSelected} onselectall={handleToggleSelectAll} ondone={resetSelectMode} />
 	<SessionListFilters {localSearchValue} {live} {searchSummary} onsearchinput={handleSearchInput} onclearsearch={clearSearch} {onaddproject} />
-	{#if machines.size>0 && !selectMode}
+	{#if searching}<SearchStatus search={sidebarSearch}/>{/if}
+	{#if pairedGroups.length>0}
 		<div class="max-h-[40%] shrink-0 overflow-y-auto border-b border-settings-separator px-3 py-2">
-			{#each machines.values() as machine (machine)}
-				{@const open=expanded[machine.id]??true}
+			{#each pairedGroups as {machine,page,rows,open} (machine)}
 				<Button variant="settings" aria-expanded={open} onclick={()=>expanded[machine.id]=!open}>
 					{machine.profile.name} · {machine.phase}
 				</Button>
 				{#if open}
-					{#if machine.phase==="Online" && machine.rights?.interactive}
+					{#if !searching && !selectMode && machine.phase==="Online" && machine.rights?.interactive}
                         {#each machine.projects as project (project.slug)}
                             <Button variant="settings" ariaLabel={`New session on ${project.slug}`} onclick={()=>selection.openDraft(scopedId(machine.profile,project.slug))}>+ New session · {project.title}</Button>
                         {/each}
@@ -546,17 +559,25 @@
                             <Button variant="settings" onclick={()=>navigate(getDraftHref(scopedId(machine.profile,draft.draftId),scopedId(machine.profile,draft.projectSlug)))}>Draft · {draft.firstLine}</Button>
                         {/each}
                     {/if}
-					{#each machine.rows.values() as row (scopedKey(machine.id,row.id))}
+					{#each rows as row (row.id)}
 						{@const stamp=row.updatedAt===undefined?null:new Date(row.updatedAt).getTime()}
-						{#if !searching || row.title.toLowerCase().includes(sessionState.searchQuery.trim().toLowerCase())}
-							<Button variant="settings" disabled={machine.phase!=="Online"} onclick={()=>navigate(getSessionHref(scopedId(machine.profile,row.id)))} data-testid="paired-session" data-session-id={row.id} data-environment={machine.id} class="min-w-0 px-2 py-2 text-sm">
+						{#if selectMode && machine.rights?.interactive}
+							<Button variant="settings" aria-pressed={selectedSessionIds.has(row.id)} onclick={()=>handleToggleSelection(row.id)} data-testid="paired-select">{selectedSessionIds.has(row.id)?"✓ ":""}{row.title}</Button>
+						{:else if !selectMode}
+							<Button variant="settings" disabled={machine.phase!=="Online"} onclick={()=>navigate(getSessionHref(row.id))} data-testid="paired-session" data-session-id={localId(row.id)} data-environment={machine.id} class="min-w-0 px-2 py-2 text-sm">
 								<div class="truncate text-text">{row.title || "New Session"}</div>
-								<div class="truncate text-xs text-text-muted">{machine.profile.name} · {row.projectSlug} · {machine.phase==="Online"?(machine.rights?.interactive?"Interactive":"Read only"):machine.phase}
+								<div class="truncate text-xs text-text-muted">{machine.profile.name} · {localId(row.projectSlug)} · {machine.phase==="Online"?(machine.rights?.interactive?"Interactive":"Read only"):machine.phase}
 									{#if stamp!==null} · {Math.max(0,Math.floor((machine.clock.now-stamp)/60000))}m{/if}
 								</div>
 							</Button>
+							{#if machine.rights?.interactive}
+								<Button variant="ghost" size="sm" ariaLabel={`${row.archivedAt?"Restore":"Archive"} ${row.title}`} onclick={()=>sessionCommandActions.archive(row,row.archivedAt==null)}>{row.archivedAt?"Restore":"Archive"}</Button>
+							{/if}
 						{/if}
 					{/each}
+					{#if searching && page?.more && !page.failure}
+						<Button variant="settings" disabled={page.loading} onclick={()=>page.fetch()}>Show more on {machine.profile.name}</Button>
+					{/if}
 				{/if}
 			{/each}
 		</div>

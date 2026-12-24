@@ -4,7 +4,9 @@
 	import { projectState } from "../../stores/project.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
-	import { failureLine } from "../../transport/rpc-errors.js";
+	import { EnvironmentSearch } from "../../stores/environment-search.svelte.js";
+	import { sessionRef, machineFor } from "../../stores/environment-session.svelte.js";
+	import SearchStatus from "./SearchStatus.svelte";
 	import { formatSnoozeTime, formatTimeAgo } from "../../utils/format.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";
@@ -25,17 +27,17 @@
 	let open = $state(false);
 	let query = $state("");
 	let includeArchived = $state(false);
-	let activeQuery = "";
-	let results = $state<SearchResult[]>([]);
-	let cursor = $state<SearchResponse["nextCursor"]>(null);
-	let hasMore = $state(false);
-	let loading = $state(false);
-	let failed = $state<string | null>(null);
+	const surface = new EnvironmentSearch();
+	const results = $derived(surface.hits);
+	const hasMore = $derived(!!query.trim() && surface.hasMore);
+	let typing = $state(false);
+	const loading = $derived(surface.loading || typing);
+	const failed = $derived(surface.failures[0]?.failure);
 	let highlighted = $state(-1);
 	let input: HTMLInputElement | undefined = $state();
 	let opener: HTMLElement | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-	let requestToken = 0;
+	onMount(() => () => {clearTimeout(debounceTimer); surface.clear();});
 
 	const announcement = $derived(
 		failed
@@ -48,6 +50,12 @@
 	);
 
 	function projectName(slug: string): string {
+		const ref = sessionRef(slug);
+		if (ref) {
+			const machine = machineFor(ref);
+			const title = machine?.projects.find(p=>p.slug===ref.id)?.title || ref.id;
+			return `${machine?.profile.name} · ${title}`;
+		}
 		return projectState.projects.find((project) => project.slug === slug)?.title || slug;
 	}
 
@@ -61,7 +69,7 @@
 	function close(): void {
 		open = false;
 		includeArchived = false;
-		requestToken++;
+		surface.clear();
 		if (debounceTimer !== undefined) clearTimeout(debounceTimer);
 	}
 
@@ -73,9 +81,9 @@
 		opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		open = true;
 		query = "";
-		results = [];
+		typing = false;
 		highlighted = -1;
-		void fetchPage("", true);
+		void fetchPage("");
 		void tick().then(() => input?.focus());
 	}
 
@@ -87,70 +95,28 @@
 
 	function handleInput(event: Event): void {
 		query = (event.currentTarget as HTMLInputElement).value;
-		requestToken++;
+		surface.cancel();
 		if (debounceTimer !== undefined) clearTimeout(debounceTimer);
-		// Keep the previous results on screen until the new page lands, so each
-		// keystroke does not flash the list empty.
-		cursor = null;
-		hasMore = false;
-		failed = null;
 		highlighted = -1;
-		loading = true;
+		typing = true;
 		const trimmed = query.trim();
 		if (!trimmed) includeArchived = false;
-		debounceTimer = setTimeout(() => void fetchPage(trimmed, true), trimmed ? 150 : 0);
+		debounceTimer = setTimeout(() => void fetchPage(trimmed), trimmed ? 150 : 0);
 	}
 
 	function toggleIncludeArchived(event: Event): void {
 		includeArchived = (event.currentTarget as HTMLInputElement).checked;
-		if (!includeArchived) results = results.filter((result) => result.archivedAt == null);
 		if (debounceTimer !== undefined) clearTimeout(debounceTimer);
-		cursor = null;
-		hasMore = false;
 		highlighted = -1;
-		void fetchPage(query.trim(), true);
+		void fetchPage(query.trim());
 	}
 
-	async function fetchPage(searchQuery: string, replace: boolean): Promise<void> {
-		const projectSlug = selection.scope?.project;
-		if (!projectSlug) {
-			loading = false;
-			failed = "Search unavailable";
-			return;
-		}
-		const token = replace ? ++requestToken : requestToken;
-		if (replace) activeQuery = searchQuery;
-		loading = true;
-		failed = null;
-		try {
-			const response = await search("ListDaemonSessions", {
-				projectSlug,
-				roots: true,
-				limit: searchQuery ? 20 : 8,
-				...(searchQuery ? { search: searchQuery } : {}),
-				...(includeArchived ? { includeArchived: true } : {}),
-				...(!replace && cursor ? { cursor } : {}),
-			});
-			if (token !== requestToken || !open) return;
-			if (replace) {
-				results = [...response.sessions];
-			} else {
-				const seen = new Set(results.map((row) => row.id));
-				results = [...results, ...response.sessions.filter((row) => !seen.has(row.id))];
-			}
-			cursor = searchQuery ? response.nextCursor : null;
-			hasMore = searchQuery ? response.hasMore : false;
-		} catch (error) {
-			if (token === requestToken && open) failed = failureLine(error, "Search unavailable");
-		} finally {
-			if (token === requestToken && open) loading = false;
-		}
+	function fetchPage(searchQuery:string):void{
+		typing=false;
+		void surface.start({kind:"search",load:search,query:searchQuery,roots:true,limit:searchQuery?20:8,includeArchived});
 	}
 
-	function showMore(): void {
-		if (loading || !hasMore || cursor === null) return;
-		void fetchPage(activeQuery, false);
-	}
+	function showMore():void{void surface.next();}
 
 	function choose(result: SearchResult): void {
 		close();
@@ -205,6 +171,7 @@
 			<span>{query.trim() ? "Results" : "Recent"}</span>
 			<span aria-live="polite" aria-atomic="true">{announcement}</span>
 		</div>
+		<SearchStatus search={surface}/>
 		<div id="deep-search-results" role="listbox" aria-label="Sessions" class="max-h-[55vh] overflow-y-auto">
 			{#each results as result, index (result.id)}
 				{@const slug = result.projectSlug}
@@ -242,8 +209,6 @@
 		</div>
 		{#if !loading && !failed && query.trim() && results.length === 0}
 			<p class="py-4 text-center text-sm text-text-secondary">No sessions match “{query.trim()}”</p>
-		{:else if !loading && failed}
-			<p class="py-4 text-center text-sm text-text-secondary">{failed}</p>
 		{/if}
 		{#if hasMore}
 			<Button variant="ghost" size="content" layout="flow" tone="inherit" hoverFill="surface" disabledStyle="undimmed" data-testid="deep-search-more" class="self-center rounded px-3 py-2 text-sm text-text-secondary" disabled={loading} onclick={showMore}>Show more</Button>

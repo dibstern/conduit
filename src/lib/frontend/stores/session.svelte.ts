@@ -38,6 +38,7 @@ import {
 	followSessionModelSettings,
 	refreshCatalogs,
 } from "./discovery.svelte.js";
+import { sidebarSearch } from "./environment-search.svelte.js";
 import {
 	localId,
 	machineFor,
@@ -124,11 +125,6 @@ const clientSession = $state({
 	} | null,
 	searchQuery: "",
 	searchIncludeArchived: false,
-	searchResults: null as SessionInfo[] | null,
-	searchSettledCounts: undefined as ListDaemonSessionsResponse["settledCounts"],
-	searchCursor: null as ListDaemonSessionsResponse["nextCursor"],
-	searchHasMore: false,
-	searchLoading: false,
 	now: serverNow(),
 });
 
@@ -159,16 +155,16 @@ export const sessionState = {
 		return familySessions;
 	},
 	get searchResults(): readonly SessionInfo[] | null {
-		return clientSession.searchResults;
+		return sidebarSearch.local?.rows ?? null;
 	},
 	get searchCursor() {
-		return clientSession.searchCursor;
+		return sidebarSearch.local?.cursor ?? null;
 	},
 	get searchHasMore() {
-		return clientSession.searchHasMore;
+		return sidebarSearch.local?.more ?? false;
 	},
 	get searchLoading() {
-		return clientSession.searchLoading;
+		return sidebarSearch.local?.loading ?? false;
 	},
 	get now() {
 		return clientSession.now;
@@ -213,10 +209,7 @@ export function leaveDeletedSession(
 	change: Extract<Change<SessionInfo>, { _tag: "remove" }>,
 ): void {
 	const { id, returnedTo, projectSlug } = change;
-	if (clientSession.searchResults)
-		clientSession.searchResults = clientSession.searchResults.filter(
-			(row) => row.id !== id,
-		);
+	sidebarSearch.remove(id);
 	if (returnedTo) handleDraftReturned({ session: id }, returnedTo);
 	markSessionDeleted(
 		id,
@@ -568,119 +561,41 @@ export function resetSessionFamily(): void {
 /** Rows shown per browse page and requested per search page. */
 export const DAEMON_SESSION_PAGE_SIZE = 30;
 
-/** The query the server is currently answering. Distinct from
- *  sessionState.searchQuery, which is what the user has typed this instant:
- *  the debounce means they disagree, and paging must repeat the committed one. */
-let activeSearch: {
-	query: string;
-	roots: boolean;
-	scope: string | null;
-	includeArchived: boolean;
-} | null = null;
-let daemonSearchToken = 0;
-
-/** Runs a fresh cross-project title search, replacing any earlier results. */
 export async function searchSessions(
 	query: string,
 	roots: boolean,
 ): Promise<void> {
-	const trimmed = query.trim();
-	if (!trimmed) {
+	if (!query.trim()) {
 		clearSessionSearch();
 		return;
 	}
-	daemonSearchToken += 1;
-	activeSearch = {
-		query: trimmed,
+	await sidebarSearch.start({
+		kind: "search",
+		query: query.trim(),
 		roots,
 		scope: getSessionScope(),
+		limit: DAEMON_SESSION_PAGE_SIZE,
 		includeArchived: clientSession.searchIncludeArchived,
-	};
-	clientSession.searchCursor = null;
-	clientSession.searchHasMore = false;
-	// Results are left on screen until the new page lands. Blanking them first
-	// makes every keystroke flash the list through its "no match" state.
-	await runSearchPage(daemonSearchToken, true);
+	});
 }
-
-/** Appends the next page of the active search. */
 export async function loadMoreSearchResults(): Promise<void> {
-	if (
-		activeSearch === null ||
-		clientSession.searchCursor === null ||
-		!sessionState.searchHasMore ||
-		sessionState.searchLoading
-	) {
-		return;
-	}
-	await runSearchPage(daemonSearchToken, false);
+	const local = sidebarSearch.local;
+	if (local?.more) await local.fetch();
 }
-
-export function clearSessionSearch(): void {
-	daemonSearchToken += 1;
-	activeSearch = null;
-	clientSession.searchResults = null;
-	clientSession.searchSettledCounts = undefined;
-	clientSession.searchCursor = null;
-	clientSession.searchHasMore = false;
-	clientSession.searchLoading = false;
+export function clearSessionSearch() {
+	sidebarSearch.clear();
 	clientSession.searchIncludeArchived = false;
 }
-
 export async function setSearchIncludeArchived(value: boolean): Promise<void> {
 	clientSession.searchIncludeArchived = value;
-	if (!value && clientSession.searchResults) {
-		clientSession.searchResults = clientSession.searchResults.filter(
-			(session) => session.archivedAt == null,
-		);
-	}
-	if (activeSearch)
-		await searchSessions(activeSearch.query, activeSearch.roots);
+	if (clientSession.searchQuery.trim())
+		await searchSessions(clientSession.searchQuery, true);
 }
-
-async function runSearchPage(token: number, replace: boolean): Promise<void> {
-	const search = activeSearch;
-	const projectSlug = selection.scope?.project;
-	if (search === null || !projectSlug) return;
-	const cursor = replace ? null : sessionState.searchCursor;
-	clientSession.searchLoading = true;
-	try {
-		const response = await rpc("ListDaemonSessions", {
-			projectSlug,
-			roots: search.roots,
-			search: search.query,
-			limit: DAEMON_SESSION_PAGE_SIZE,
-			...(search.includeArchived ? { includeArchived: true } : {}),
-			...(search.scope === null ? {} : { scope: search.scope }),
-			...(cursor === null ? {} : { cursor }),
-		});
-		if (token !== daemonSearchToken) return;
-		applySearchResultsResponse(response, replace);
-	} catch {
-		// Keep the previous search page visible and allow a retry.
-	} finally {
-		if (token === daemonSearchToken) clientSession.searchLoading = false;
-	}
-}
-
 export function applySearchResultsResponse(
 	response: ListDaemonSessionsResponse,
 	replace = true,
 ): void {
-	const incoming = response.sessions;
-	if (replace) {
-		clientSession.searchResults = [...incoming];
-	} else {
-		const previous = sessionState.searchResults ?? [];
-		const seen = new Set(previous.map((row) => row.id));
-		clientSession.searchResults = [
-			...previous,
-			...incoming.filter((session) => !seen.has(session.id)),
-		];
-	}
-	clientSession.searchCursor = response.nextCursor;
-	clientSession.searchSettledCounts = response.settledCounts;
-	clientSession.searchHasMore = response.hasMore;
+	sidebarSearch.seed(response, replace);
 }
 
 /**
@@ -779,7 +694,7 @@ export function getSettledSessionCount(): { count: number; exact: boolean } {
 	const scope = getSessionScope();
 	const searching = sessionState.searchResults !== null;
 	const status = getSessionStatusFilter();
-	const totals = clientSession.searchSettledCounts;
+	const totals = sidebarSearch.local?.settledCounts;
 	const queryReady = searching || sessionState.searchQuery.trim().length === 0;
 	if (searching && status === null && totals !== undefined) {
 		return {
@@ -872,6 +787,7 @@ export function groupSessionsByDate(
 
 /** Set the sidebar's immediate local filter while the server query debounces. */
 export function setSearchQuery(query: string): void {
+	sidebarSearch.cancel();
 	clientSession.searchQuery = query;
 	if (!query.trim()) clearSessionSearch();
 }

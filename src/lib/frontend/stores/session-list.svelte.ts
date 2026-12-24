@@ -10,6 +10,7 @@ import { WsRpcClients } from "../transport/shared-client.js";
 import { type FeedStatus, supervise } from "../transport/supervise.js";
 import type { SessionInfo } from "../types.js";
 import { flushPendingSeen } from "../utils/attention.js";
+import { sidebarSearch } from "./environment-search.svelte.js";
 import { projectState } from "./project-state.svelte.js";
 import { saveShell } from "./saved-shell.js";
 import {
@@ -51,7 +52,6 @@ export interface SessionListView {
 // This store is imported while session.svelte.ts is still initializing.
 export const browsePage = $state({ limit: 30 });
 
-let searchReady: Promise<void> = Promise.resolve();
 const searchQuery: SearchQuery = {
 	get results() {
 		return sessionState.searchResults ?? [];
@@ -63,7 +63,7 @@ const searchQuery: SearchQuery = {
 		return sessionState.searchLoading;
 	},
 	get ready() {
-		return searchReady;
+		return sidebarSearch.ready;
 	},
 	loadMore: () => loadMoreSearchResults(),
 	clear: () => clearSessionSearch(),
@@ -92,7 +92,7 @@ export const sessionList: SessionListView = {
 		return status._tag === "failing" ? status.since : null;
 	},
 	search(query) {
-		if (query.trim()) searchReady = searchSessions(query, true);
+		if (query.trim()) void searchSessions(query, true);
 		else {
 			clearSessionSearch();
 			browsePage.limit = DAEMON_SESSION_PAGE_SIZE;
