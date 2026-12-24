@@ -1,4 +1,6 @@
 <script lang="ts">
+	import EnvironmentSettings from "./EnvironmentSettings.svelte";
+	import {serveOrigin} from "../../transport/pairing.js";
 	import { refreshServerStatus, serverStatus } from "../../stores/server-status.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
@@ -45,3 +47,6 @@
 	/>
 	{#if error}<p data-testid="server-tailscale-error" role="alert" class="px-3 py-2 text-[12px] text-error">{error}</p>{/if}
 </SettingsGroup>
+{#if typeof location!=="undefined" && serveOrigin(location.origin)}
+	<EnvironmentSettings/>
+{/if}

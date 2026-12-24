@@ -11,6 +11,7 @@ import { hashPin } from "../../../src/lib/auth.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import { WS_PROTOCOL_VERSION } from "../../../src/lib/shared-types.js";
+import { verifyShell } from "./environment-shell.js";
 
 const dns = "b.example.ts.net";
 const origin = "https://a.example.ts.net:4242";
@@ -356,6 +357,19 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		expect(reset.exit._tag).toBe("Success");
 		expect(reset.exit.value.environmentId).not.toBe(environmentId);
 		expect(reset.exit.value.grants).toEqual([]);
+		await verifyShell({
+			origin,
+			port,
+			http,
+			invite: async () => {
+				const reply = await rpc(signedIn, "ManageEnvironment", {
+					_tag: "ManageEnvironment",
+					action: { kind: "invite", origin, rights },
+				});
+				const { invitation, environmentId } = reply.exit.value;
+				return { origin: own, invitation, environmentId };
+			},
+		});
 	} finally {
 		for (const ws of sockets) ws.terminate();
 		await daemon.stop();

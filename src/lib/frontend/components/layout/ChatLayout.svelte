@@ -29,6 +29,8 @@
 	import type { SettingsOpenDetail, SettingsSection } from "./chrome-actions.js";
 	import HeadLogDialog from "../overlays/HeadLogDialog.svelte";
 	import Button from "../ui/Button.svelte";
+	import Dialog from "../ui/Dialog.svelte";
+	import {watchMachines, pairing, acceptInvitation, discardInvitation} from "../../transport/environments.svelte.js";
 	import { clickOnLift } from "../../actions/click-on-lift.js";
 	import {
 		uiState,
@@ -330,6 +332,9 @@
 	});
 
 	const connected = $derived(getIsConnected());
+	let signedIn = $state(false);
+	$effect(() => { if (connected) signedIn = true; });
+	$effect(() => signedIn ? untrack(watchMachines) : undefined);
 	// The task drawer belongs to the session it was opened from.
 	$effect(() => {
 		void sessionState.currentId;
@@ -482,6 +487,21 @@
 </script>
 
 <AvatarFirstRun open={firstRun === false && connected && avatarState.loaded && avatarState.current.choice === null} />
+
+{#if signedIn&&pairing.pending}
+	<Dialog open ariaLabel="Pair machine" onclose={discardInvitation}>
+		<div class="mx-4 flex max-w-sm flex-col gap-4 rounded-xl bg-bg-raised p-5 text-text shadow-lg">
+			<h2 class="text-lg font-semibold">Pair this browser?</h2>
+			<p class="break-all">{pairing.pending.origin}</p>
+			<p>Only continue if you recognise this machine. Its sessions will be visible in this browser.</p>
+			{#if pairing.error}<p role="alert">{pairing.error}</p>{/if}
+			<div class="flex flex-wrap gap-2">
+				<Button variant="settings" onclick={discardInvitation}>Discard invitation</Button>
+				<Button disabled={pairing.busy} onclick={acceptInvitation}>Pair machine</Button>
+			</div>
+		</div>
+	</Dialog>
+{/if}
 
 {#if firstRun}
 	<FirstRunProjects oncomplete={() => { firstRun = false; }} />

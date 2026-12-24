@@ -1,0 +1,182 @@
+import { once } from "node:events";
+import { renameSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { createServer } from "node:https";
+import { connect, type Socket } from "node:net";
+import { backup, DatabaseSync } from "node:sqlite";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { Effect } from "effect";
+import { hashPin } from "../../../src/lib/auth.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
+import {
+	createReplayHarness,
+	type ReplayHarness,
+} from "../helpers/e2e-harness.js";
+
+const dns = "test.tailnet.ts.net";
+const pin = "4321";
+export const environmentOptions = {
+	ignoreHTTPSErrors: true,
+	launchOptions: { args: [`--host-resolver-rules=MAP ${dns} [::1]`] },
+};
+
+function tailnet(info: TestInfo) {
+	const bin = info.outputPath("tailscale.cjs");
+	writeFileSync(
+		bin,
+		`#!/usr/bin/env node
+const fs=require("node:fs"), file=__dirname+"/serve.json";
+if(process.argv[2]==="status") console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"${dns}."},CertDomains:["${dns}"]}));
+else {
+const obj=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{TCP:{},Web:{}};
+if(process.argv[3]==="status") console.log(JSON.stringify(obj));
+else if(process.argv[3]==="--bg"){
+ const proxy=process.argv.at(-1), port=new URL(proxy).port;
+ obj.TCP[port]={HTTPS:true};obj.Web["${dns}:"+port]={Handlers:{"/":{Proxy:proxy}}};
+ fs.writeFileSync(file,JSON.stringify(obj));
+}}`,
+		{ mode: 0o755 },
+	);
+	process.env["CONDUIT_TAILSCALE_BIN"] = bin;
+	const { key, cert } = makeTestTlsCerts();
+	return { key, cert };
+}
+
+async function serve(harness: ReplayHarness, tls: ReturnType<typeof tailnet>) {
+	const port = harness.appPort;
+	await harness.project.daemon.runPromise(
+		Effect.flatMap(DaemonSettings, (settings) =>
+			settings.update((current) => ({
+				...current,
+				pinHash: hashPin(pin),
+				tailscaleServeEnabled: true,
+			})),
+		),
+	);
+	const sockets = new Set<Socket>();
+	const paired = new Set<Socket>();
+	const server = createServer(tls, (req, res) => {
+		const proxy = request(
+			{
+				host: "127.0.0.1",
+				port,
+				method: req.method,
+				path: req.url,
+				headers: { ...req.headers, "x-forwarded-proto": "https" },
+			},
+			(response) => {
+				res.writeHead(response.statusCode ?? 502, response.headers);
+				response.pipe(res);
+			},
+		);
+		proxy.on("error", () => res.destroy());
+		req.pipe(proxy);
+	});
+	server.on("connection", (socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+	});
+	server.on("upgrade", (req, socket, head) => {
+		const proxy = connect(port, "127.0.0.1");
+		if (req.headers.origin !== `https://${dns}:${port}`) {
+			paired.add(proxy);
+			proxy.on("close", () => paired.delete(proxy));
+		}
+		proxy.on("error", () => socket.destroy());
+		socket.on("error", () => proxy.destroy());
+		socket.on("close", () => proxy.destroy());
+		proxy.on("close", () => socket.destroy());
+		proxy.write(`GET ${req.url} HTTP/1.1\r\n`);
+		for (let i = 0; i < req.rawHeaders.length; i += 2)
+			proxy.write(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`);
+		proxy.write("X-Forwarded-Proto: https\r\n\r\n");
+		proxy.write(head);
+		socket.pipe(proxy).pipe(socket);
+	});
+	server.listen(port, "::1");
+	await once(server, "listening");
+	function disconnect() {
+		for (const s of paired) s.destroy();
+	}
+	return {
+		origin: `https://${dns}:${port}`,
+		disconnect,
+		stop() {
+			server.close();
+			for (const s of sockets) s.destroy();
+			disconnect();
+		},
+	};
+}
+export async function signIn(page: Page) {
+	const input = page.getByPlaceholder("PIN (4-8 digits)");
+	await input.fill(pin);
+	await input.press("Enter");
+	await expect(input).toBeHidden();
+}
+export async function settings(page: Page) {
+	await page.getByRole("button", { name: "More actions", exact: true }).click();
+	await page.getByTestId("overflow-settings").click();
+	await page.getByTestId("settings-tab-server").click();
+}
+
+type TestMachine = Awaited<ReturnType<typeof serve>>;
+type TwoHosts = {
+	a: ReplayHarness;
+	b: ReplayHarness;
+	local: TestMachine;
+	remote: TestMachine;
+	host: Page;
+	invite: () => Promise<string>;
+};
+export const environmentTest = test.extend<{ hosts: TwoHosts }>({
+	hosts: async ({ browser, isMobile }, use, info) => {
+		test.skip(
+			isMobile,
+			"The desktop run exercises the transport with both machines.",
+		);
+		const previous = process.env["CONDUIT_TAILSCALE_BIN"];
+		const tls = tailnet(info);
+		const disposers: Array<() => Promise<void> | void> = [];
+		try {
+			const a = await createReplayHarness("chat-simple");
+			disposers.push(() => a.stop());
+			const b = await createReplayHarness("chat-simple");
+			disposers.push(() => b.stop());
+			const host = await browser.newPage({ ignoreHTTPSErrors: true });
+			disposers.push(() => host.close());
+
+			const source = new DatabaseSync(a.eventsDbPath, { readOnly: true });
+			try {
+				await backup(source, `${b.eventsDbPath}.seed`);
+			} finally {
+				source.close();
+			}
+			await b.restart(() =>
+				renameSync(`${b.eventsDbPath}.seed`, b.eventsDbPath),
+			);
+			const local = await serve(a, tls);
+			disposers.push(local.stop);
+			const remote = await serve(b, tls);
+			disposers.push(remote.stop);
+			const invite = async () => {
+				await expect(host.getByLabel("App origin")).toBeVisible();
+				await host.getByLabel("App origin").fill(local.origin);
+				await host.getByRole("button", { name: "Create invitation" }).click();
+				const link = host.getByLabel("Invitation link");
+				await expect(link).toHaveValue(/^https:.*#.*invitation=/);
+				const url = new URL(await link.inputValue());
+				expect(url.origin).toBe(local.origin);
+				expect(url.search).toBe("");
+				return url.href;
+			};
+
+			await use({ a, b, local, remote, host, invite });
+		} finally {
+			if (previous === undefined) delete process.env["CONDUIT_TAILSCALE_BIN"];
+			else process.env["CONDUIT_TAILSCALE_BIN"] = previous;
+			await Promise.all(disposers.reverse().map(async (dispose) => dispose()));
+		}
+	},
+});

@@ -41,6 +41,10 @@
 	import SessionListHeader from "./SessionListHeader.svelte";
 	import SessionListFilters from "./SessionListFilters.svelte";
 	import SessionListRows from "./SessionListRows.svelte";
+	import Button from "../ui/Button.svelte";
+	import {machines} from "../../transport/environments.svelte.js";
+	import {scopedKey} from "../../transport/pairing.js";
+	let expanded=$state<Record<string,boolean>>({});
 	import SessionListBulkBar from "./SessionListBulkBar.svelte";
 	import { runBulkChange, runBulkSnooze } from "./session-list-bulk-actions.js";
 	import { deleteAsking } from "./background-tasks.svelte.js";
@@ -524,6 +528,30 @@
 	{/if}
 	<SessionListHeader {selectMode} {selectionCount} {allSelected} onselectall={handleToggleSelectAll} ondone={resetSelectMode} />
 	<SessionListFilters {localSearchValue} {live} {searchSummary} onsearchinput={handleSearchInput} onclearsearch={clearSearch} {onaddproject} />
+	{#if machines.size>0 && !selectMode}
+		<div class="max-h-[40%] shrink-0 overflow-y-auto border-b border-settings-separator px-3 py-2">
+			{#each machines.values() as machine (machine)}
+				{@const open=expanded[machine.id]??true}
+				<Button variant="settings" aria-expanded={open} onclick={()=>expanded[machine.id]=!open}>
+					{machine.profile.name} · {machine.phase}
+				</Button>
+				{#if open}
+					{#each machine.rows.values() as row (scopedKey(machine.id,row.id))}
+						{@const stamp=row.updatedAt===undefined?null:new Date(row.updatedAt).getTime()}
+						{#if !searching || row.title.toLowerCase().includes(sessionState.searchQuery.trim().toLowerCase())}
+							<div data-testid="paired-session" data-session-id={row.id} data-environment={machine.id} class="min-w-0 px-2 py-2 text-sm">
+								<div class="truncate text-text">{row.title || "New Session"}</div>
+								<div class="truncate text-xs text-text-muted">{machine.profile.name} · {row.projectSlug} · {machine.phase==="Online"?"Read only":machine.phase}
+									{#if stamp!==null} · {Math.max(0,Math.floor((machine.clock.now-stamp)/60000))}m{/if}
+								</div>
+							</div>
+						{/if}
+					{/each}
+				{/if}
+			{/each}
+		</div>
+		<div class="px-4 pt-2 text-xs text-text-muted">This machine · {location.host}</div>
+	{/if}
 	{#if feedStale}
 		<div class="px-3.5 py-1 text-xs text-text-dimmer font-sans" data-testid="session-list-stale">May be out of date</div>
 	{/if}

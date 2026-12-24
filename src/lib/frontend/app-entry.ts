@@ -1,7 +1,10 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { initTheme } from "./stores/theme.svelte.js";
+import { readInvitation } from "./transport/environments.svelte.js";
 
+readInvitation();
+window.addEventListener("hashchange", readInvitation);
 const target = document.getElementById("app");
 if (!target) throw new Error("Missing #app mount point");
 

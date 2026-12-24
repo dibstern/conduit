@@ -1,6 +1,10 @@
 T3 Code (https://github.com/pingdotgg/t3code)
 Revision b8178e30dc460b726d4957e3d48bf15fa8751b20
 Adapted tests from apps/server/src/auth/RpcAuthorization.test.ts and PairingGrantStore.test.ts
+Adapted pairing and identity checks from packages/shared/src/remote.ts and
+packages/client-runtime/src/{environment/scoped.ts,connection/onboarding.ts}.
+Shell lifetimes and retry cases informed by state/environmentShells.ts,
+state/environmentStreams.ts, state/session.test.ts and clock.test.ts.
 
 MIT License
 

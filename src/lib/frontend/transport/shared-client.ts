@@ -31,6 +31,7 @@ import {
 } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+import { pairedProtocol } from "../../contracts/environment.js";
 import type { SessionDiffScope } from "../../contracts/session-diff.js";
 import type {
 	InputDraftKey,
@@ -308,6 +309,32 @@ export const setRedialBuildCheck = (check: () => Promise<void>) => {
 // Keepalives and per-chunk stream acks would flood the debug panel's ring buffer.
 const UNLOGGED_RPC_FRAMES = new Set(["Ping", "Pong", "Ack"]);
 
+function debugFrames(data: unknown, tracking: boolean) {
+	if (typeof data !== "string") return [];
+	if (
+		!wsDebugState.verboseMessages &&
+		!tracking &&
+		!data.includes("ManageEnvironment")
+	)
+		return [];
+	return parseDebugFrames(data);
+}
+
+function parseDebugFrames(data: string) {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(data);
+	} catch {
+		return [];
+	}
+	return [parsed].flat() as {
+		_tag?: string;
+		id?: string | number;
+		requestId?: string | number;
+		tag?: string;
+	}[];
+}
+
 /**
  * Feed this socket's RPC frames, both directions, to the debug panel while
  * verbose is on. Replies carry only a request id, so the socket remembers each
@@ -316,27 +343,18 @@ const UNLOGGED_RPC_FRAMES = new Set(["Ping", "Pong", "Ack"]);
 function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 	const rpcNames = new Map<string, string>();
 	const log = (arrow: "→" | "←", data: unknown) => {
-		if (!wsDebugState.verboseMessages || typeof data !== "string") return;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(data);
-		} catch {
-			return;
-		}
-		const frames = (Array.isArray(parsed) ? parsed : [parsed]) as {
-			_tag?: string;
-			id?: string | number;
-			requestId?: string | number;
-			tag?: string;
-		}[];
+		const frames = debugFrames(data, rpcNames.size > 0);
 		for (const frame of frames) {
 			const tag = frame._tag ?? "?";
 			if (UNLOGGED_RPC_FRAMES.has(tag)) continue;
 			const rawId = frame.id ?? frame.requestId;
 			const id = rawId === undefined ? undefined : String(rawId);
 			if (tag === "Request" && id && frame.tag) rpcNames.set(id, frame.tag);
-			const rpc = id === undefined ? "" : ` ${rpcNames.get(id) ?? `#${id}`}`;
+			const name = id === undefined ? undefined : rpcNames.get(id);
 			if (tag === "Exit" && id !== undefined) rpcNames.delete(id);
+			if (!wsDebugState.verboseMessages || name === "ManageEnvironment")
+				continue;
+			const rpc = id === undefined ? "" : ` ${name ?? `#${id}`}`;
 			wsDebugLogMessage(
 				connectionState.status,
 				`${trafficClass} ${arrow} ${tag}${rpc}`,
@@ -355,89 +373,148 @@ function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 	}
 }
 
-const connectWebSocket: WsRpcConnect = ({ url, trafficClass, wake }) => {
-	let wakeVersion = wake?.version ?? 0;
-	let currentSocket: WebSocket | undefined;
-	let opened = false;
-	let failedDials = 0;
-	const onCreate = (socket: WebSocket) => {
-		currentSocket = socket;
-		wakeVersion = wake?.version ?? 0;
-		socket.addEventListener("open", () => {
-			opened = true;
-			failedDials = 0;
-		});
-	};
+export interface PairedDial {
+	readonly url: string;
+	readonly ticket: (
+		signal: AbortSignal,
+		traffic: TrafficClass,
+	) => Promise<string>;
+	readonly track: (socket: WebSocket, traffic: TrafficClass) => void;
+	readonly connected: () => void;
+}
+
+// Resolve admission inside reader acquisition so even RPC's own redials get
+// fresh tickets. Never put tickets in URLs, logs, or a shared mutable slot.
+function pairedSocket(
+	dial: PairedDial,
+	traffic: TrafficClass,
+	onCreate: (ws: WebSocket) => void,
+) {
+	const acquire = Effect.tryPromise({
+		try: (signal) => dial.ticket(signal, traffic),
+		catch: () =>
+			new Socket.SocketError({
+				reason: new Socket.SocketOpenError({
+					kind: "Unknown",
+					cause: "Pairing unavailable",
+				}),
+			}),
+	}).pipe(
+		Effect.map((ticket) => {
+			const socket = new WebSocket(dial.url, [pairedProtocol, ticket]);
+			onCreate(socket);
+			dial.track(socket, traffic);
+			return socket;
+		}),
+	);
+	return Socket.fromWebSocket(
+		Effect.acquireRelease(acquire, (ws) => Effect.sync(() => ws.close(1000)), {
+			interruptible: true,
+		}),
+	);
+}
+
+function transportLayer(
+	dial: PairedDial | undefined,
+	url: string,
+	trafficClass: TrafficClass,
+	onCreate: (socket: WebSocket) => void,
+	opened: () => boolean,
+) {
 	const checkedUrl = Effect.promise(async () => {
-		if (opened) await redialBuildCheck();
+		if (opened()) await redialBuildCheck();
 		return url;
 	});
-	const onWake = () => {
-		// Ignore healthy wakes, but keep a wake during CLOSING: tab visibility
-		// may close a stale socket before its asynchronous close event arrives.
-		if (currentSocket?.readyState === 1) wakeVersion = wake?.version ?? 0;
-	};
-	const retrySchedule = Schedule.forever.pipe(
-		Schedule.modifyDelay(() =>
-			Effect.suspend(() => {
-				const delay = redialDelay(failedDials++);
-				if (wake === undefined) return Effect.succeed(delay);
-				if (wake.version !== wakeVersion) {
-					wakeVersion = wake.version;
-					return Effect.succeed(Duration.zero);
-				}
-				// The schedule driver sleeps after this callback. Race the wait here
-				// and return zero so an event can interrupt a delay already in flight.
-				return Effect.race(Effect.sleep(delay), wake.wait(wakeVersion)).pipe(
-					Effect.tap(() =>
-						Effect.sync(() => {
-							wakeVersion = wake.version;
-						}),
-					),
-					Effect.as(Duration.zero),
-				);
-			}),
-		),
-	);
-	return Effect.andThen(
-		wake === undefined
-			? Effect.void
-			: Effect.acquireRelease(
-					Effect.sync(() => wake.signal.addEventListener("wake", onWake)),
-					() =>
-						Effect.sync(() => wake.signal.removeEventListener("wake", onWake)),
-				),
-		Layer.build(
-			RpcClient.layerProtocolSocket({ retryPolicy: retrySchedule }).pipe(
+	return dial
+		? Layer.effect(Socket.Socket, pairedSocket(dial, trafficClass, onCreate))
+		: Layer.effect(Socket.Socket, Socket.makeWebSocket(checkedUrl)).pipe(
 				Layer.provide(
-					Layer.effect(Socket.Socket, Socket.makeWebSocket(checkedUrl)).pipe(
-						Layer.provide(
-							Layer.succeed(Socket.WebSocketConstructor, (url) => {
-								const socket = new globalThis.WebSocket(url);
-								onCreate(socket);
-								logRpcFrames(socket, trafficClass);
-								if (trafficClass === "control") trackControlSocket(socket);
-								return socket;
-							}),
-						),
-					),
-				),
-				// The protocol clears its stored error before onConnect. A caller
-				// reacting to `connected` can therefore issue requests immediately.
-				Layer.provide(
-					Layer.succeed(RpcClient.ConnectionHooks, {
-						onConnect:
-							trafficClass === "control"
-								? Effect.sync(markControlSocketOpen)
-								: Effect.void,
-						onDisconnect: Effect.void,
+					Layer.succeed(Socket.WebSocketConstructor, (url) => {
+						const socket = new globalThis.WebSocket(url);
+						onCreate(socket);
+						logRpcFrames(socket, trafficClass);
+						if (trafficClass === "control") trackControlSocket(socket);
+						return socket;
 					}),
 				),
-				Layer.provide(RpcSerialization.layerJson),
+			);
+}
+
+const connectWebSocket =
+	(dial?: PairedDial): WsRpcConnect =>
+	({ url, trafficClass, wake }) => {
+		let wakeVersion = wake?.version ?? 0;
+		let currentSocket: WebSocket | undefined;
+		let opened = false;
+		let failedDials = 0;
+		const onCreate = (socket: WebSocket) => {
+			currentSocket = socket;
+			wakeVersion = wake?.version ?? 0;
+			socket.addEventListener("open", () => {
+				opened = true;
+				failedDials = 0;
+			});
+		};
+		const onWake = () => {
+			// Ignore healthy wakes, but keep a wake during CLOSING: tab visibility
+			// may close a stale socket before its asynchronous close event arrives.
+			if (currentSocket?.readyState === 1) wakeVersion = wake?.version ?? 0;
+		};
+		const retrySchedule = Schedule.forever.pipe(
+			Schedule.modifyDelay(() =>
+				Effect.suspend(() => {
+					const delay = redialDelay(failedDials++);
+					if (wake === undefined) return Effect.succeed(delay);
+					if (wake.version !== wakeVersion) {
+						wakeVersion = wake.version;
+						return Effect.succeed(Duration.zero);
+					}
+					// The schedule driver sleeps after this callback. Race the wait here
+					// and return zero so an event can interrupt a delay already in flight.
+					return Effect.race(Effect.sleep(delay), wake.wait(wakeVersion)).pipe(
+						Effect.tap(() =>
+							Effect.sync(() => {
+								wakeVersion = wake.version;
+							}),
+						),
+						Effect.as(Duration.zero),
+					);
+				}),
 			),
-		).pipe(Effect.flatMap((protocol) => Effect.provide(wsRpcClient, protocol))),
-	);
-};
+		);
+		return Effect.andThen(
+			wake === undefined
+				? Effect.void
+				: Effect.acquireRelease(
+						Effect.sync(() => wake.signal.addEventListener("wake", onWake)),
+						() =>
+							Effect.sync(() =>
+								wake.signal.removeEventListener("wake", onWake),
+							),
+					),
+			Layer.build(
+				RpcClient.layerProtocolSocket({ retryPolicy: retrySchedule }).pipe(
+					Layer.provide(
+						transportLayer(dial, url, trafficClass, onCreate, () => opened),
+					),
+					// The protocol clears its stored error before onConnect. A caller
+					// reacting to `connected` can therefore issue requests immediately.
+					Layer.provide(
+						Layer.succeed(RpcClient.ConnectionHooks, {
+							onConnect:
+								trafficClass === "control"
+									? Effect.sync(dial?.connected ?? markControlSocketOpen)
+									: Effect.void,
+							onDisconnect: Effect.void,
+						}),
+					),
+					Layer.provide(RpcSerialization.layerJson),
+				),
+			).pipe(
+				Effect.flatMap((protocol) => Effect.provide(wsRpcClient, protocol)),
+			),
+		);
+	};
 
 export class WsRpcClients extends Context.Service<
 	WsRpcClients,
@@ -553,4 +630,10 @@ export const makeWsRpcClientsLayer = (
 ): Layer.Layer<WsRpcClients> => Layer.effect(WsRpcClients, make(connect));
 
 /** The shared client over real WebSockets. Mounted by the transport runtime. */
-export const WsRpcClientsLayer = makeWsRpcClientsLayer(connectWebSocket);
+export const WsRpcClientsLayer = makeWsRpcClientsLayer(connectWebSocket());
+
+/** Each caller owns one paired installation in its connection scope. */
+export const pairedClients = (
+	dial: PairedDial,
+): Effect.Effect<WsRpcClients["Service"], never, Scope.Scope> =>
+	make(connectWebSocket(dial));

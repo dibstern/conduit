@@ -61,6 +61,14 @@ function active(config: DaemonSettings, port: number) {
 	};
 }
 
+// The settings may have changed while the CLI was running.
+function sameBinding(
+	before: NonNullable<ReturnType<typeof active>>,
+	after: ReturnType<typeof active>,
+) {
+	return before.host === after?.host && before.pin === after.pin;
+}
+
 export const EnvironmentAccessLive = (dir: string) =>
 	Layer.effect(
 		EnvironmentAccessTag,
@@ -80,16 +88,12 @@ export const EnvironmentAccessLive = (dir: string) =>
 						Effect.provideService(TailscaleCliTag, cli),
 					);
 					const after = active(yield* settings.get, port);
-					if (
-						verified !== host ||
-						after?.host !== host ||
-						after.pin !== before.pin
-					) {
+					if (verified !== host || !sameBinding(before, after)) {
 						store.disconnect();
 						return;
 					}
 					return yield* Effect.try(() => {
-						store.bind(host, after.pin);
+						store.bind(before.host, before.pin);
 						return run(store);
 					});
 				}).pipe(
@@ -110,7 +114,7 @@ export const EnvironmentAccessLive = (dir: string) =>
 				store,
 				Effect.gen(function* () {
 					const host = active(yield* settings.get, port)?.host;
-					return yield* admit(host, () => true);
+					if (!(yield* admit(host, () => true))) store.disconnect();
 				}),
 			).pipe(Effect.forkScoped());
 			yield* Effect.addFinalizer(() => Effect.sync(() => store.disconnect()));
@@ -155,10 +159,7 @@ function followAccessSettings(
 }
 
 // A Serve change made outside Conduit produces no DaemonSettings event.
-function monitor(
-	store: EnvironmentAccess,
-	verify: Effect.Effect<boolean | undefined>,
-) {
+function monitor(store: EnvironmentAccess, verify: Effect.Effect<void>) {
 	// A slow status subprocess must never stall expiry of live grants.
 	const expiry = Effect.forever(
 		Effect.andThen(Effect.sleep("1 second"), () =>
@@ -168,7 +169,7 @@ function monitor(
 	const mapping = Effect.forever(
 		Effect.gen(function* () {
 			yield* Effect.sleep("15 seconds");
-			if (store.connected && !(yield* verify)) store.disconnect();
+			if (store.connected) yield* verify;
 		}),
 	);
 	return Effect.all([expiry, mapping], {

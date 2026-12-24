@@ -822,7 +822,7 @@
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 15,
-			"lib.frontend.transport.shared-client.logRpcFrames": 18,
+			"lib.frontend.transport.shared-client.logRpcFrames": 17,
 			"lib.frontend.transport.shared-client.makeSubscriptions": 19
 		},
 		"src/lib/frontend/transport/subscription-state.ts": {
