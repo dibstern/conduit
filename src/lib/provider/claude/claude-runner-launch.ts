@@ -198,6 +198,8 @@ export const makeClaudeRunnerLaunch = (
 			const queryOptions = {
 				...queryLaunchOptions,
 				enableFileCheckpointing: false,
+				// Settings can hold credentials; argv is readable by other users.
+				settingsDelivery: "initialize" as const,
 				...(conduit.prompt.length > 0 &&
 				typeof queryLaunchOptions.systemPrompt === "string"
 					? {

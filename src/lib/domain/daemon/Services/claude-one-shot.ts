@@ -174,6 +174,7 @@ export const makeClaudeOneShot = (options: {
 										outputStyle: "default",
 										claudeMdExcludes: ["**"],
 									},
+									settingsDelivery: "initialize",
 									...options.isolation,
 									persistSession: false,
 									enableFileCheckpointing: false,
