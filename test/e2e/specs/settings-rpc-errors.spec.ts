@@ -295,3 +295,35 @@ for (const failFirst of [false, true]) {
 		});
 	});
 }
+
+test("a usage save answered before its settings frame keeps what it saved", async ({
+	page,
+	harness,
+}) => {
+	const writes: UsageLimitsSetting[] = [];
+	// The answer and the settings stream are separate messages, so the frame can
+	// come second. This server never sends it.
+	await openSettings(page, harness.appBaseUrl, {
+		SetUsageLimitsSetting: ({ usageLimits }) => {
+			writes.push(usageLimits);
+			return { usageLimits };
+		},
+	});
+	await page.getByTestId("settings-tab-usage").click();
+	const limits = page.locator("#usage-limit-settings");
+	const toggle = limits.getByRole("switch", {
+		name: "Toggle auto-resume limited sessions",
+		exact: true,
+	});
+	await toggle.click();
+	await expect.poll(() => writes).toHaveLength(1);
+	await chooseSettingsOption(
+		page,
+		limits.getByRole("button", { name: /^Warn me at\b/ }),
+		"90",
+	);
+	await expect
+		.poll(() => writes.at(-1))
+		.toMatchObject({ autoResume: true, warnAt: 90 });
+	await expect(toggle).toHaveAttribute("aria-checked", "true");
+});

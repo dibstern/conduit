@@ -1,4 +1,5 @@
 <script module lang="ts">
+	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -9,10 +10,14 @@
 
 	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting): Promise<UsageLimitsSetting> {
 		++usageLimitsPending;
-		const request = usageLimitsSaves.then(() => rpc("SetUsageLimitsSetting", { usageLimits }));
+		const request = usageLimitsSaves.then(async () => {
+			const { usageLimits: saved } = await rpc("SetUsageLimitsSetting", { usageLimits });
+			// The answer can beat the settings frame. Without it here, the tab reloads the old value.
+			if (daemonSettings.settings) daemonSettings.settings = { ...daemonSettings.settings, usageLimits: saved };
+			return saved;
+		});
 		usageLimitsSaves = request.then(() => { --usageLimitsPending; }, () => { --usageLimitsPending; });
-		const result = await request;
-		return result.usageLimits;
+		return request;
 	}
 </script>
 
@@ -29,7 +34,6 @@
 	import { findSession } from "../../stores/session.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import { applyUsageLimitsSetting, orderedSettingsUsageAccounts, usageAlert, usageState } from "../../stores/usage.svelte.js";
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { usageDisplay, usageForecastDuration, usageForecastTime, usageForecastWindow, usagePaceLine, usageResetTime, usageWindowLimited } from "../../utils/continuation.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
