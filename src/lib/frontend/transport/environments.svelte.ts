@@ -8,6 +8,7 @@ import type {
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
+import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
 import { HostClock } from "../stores/clock.svelte.js";
 import { machines, scopedRow } from "../stores/environment-session.svelte.js";
 import type { SessionInfo } from "../types.js";
@@ -236,6 +237,7 @@ export class Machine {
 	private down() {
 		this.socket = undefined;
 		this.synchronized = false;
+		if (this.connection) receiveBrowserTabs([], this.profile);
 		this.connection?.abort();
 		this.connection = undefined;
 		this.accounts = undefined;
@@ -373,6 +375,9 @@ export class Machine {
 						follow(subscriptions.drafts(), (rows) => {
 							this.drafts = rows;
 						}),
+						follow(subscriptions.browserTabs(), ({ tabs }) =>
+							receiveBrowserTabs(tabs, this.profile),
+						),
 						follow(subscriptions.approvals(), (change) => {
 							this.approvals = reduce(this.approvals, change, approvalId);
 						}),

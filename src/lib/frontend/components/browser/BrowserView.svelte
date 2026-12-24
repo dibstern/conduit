@@ -4,6 +4,7 @@
 	import { untrack } from "svelte";
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
+	import { sessionRef } from "../../stores/environment-session.svelte.js";
 	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, type ShownFrame, streamStats, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { keepTile, ScrollFollower, type Tile } from "../../stores/scroll-follower.js";
@@ -162,6 +163,7 @@
 	/** The tab's app through the Preview Gate: none off the session's servers, no address while Tailscale serve is off. */
 	const device = $derived.by(() => {
 		const href = localLinkTarget(address.url, currentServers())?.href;
+		if (href === address.url && tabId && sessionRef(tabId)) return;
 		return href === undefined ? undefined : { href: href === address.url ? undefined : href };
 	});
 	/** Where This device's frame opened. It stays the phone's own page as the agent's tab moves on, and

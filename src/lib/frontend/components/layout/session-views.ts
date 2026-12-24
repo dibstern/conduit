@@ -55,8 +55,7 @@ const browserView: SessionView = {
 	label: "Browser",
 	icon: "compass",
 	shortcut: 6,
-	hidden: () =>
-		remoteRoute() || sessionBrowserTabs(sessionState.currentId).length === 0,
+	hidden: () => sessionBrowserTabs(sessionState.currentId).length === 0,
 	loadPane: () => import("../browser/BrowserView.svelte"),
 	isOn: () =>
 		sessionViewState.rightPaneView === "browser" &&
@@ -143,7 +142,9 @@ export const sessionViews: readonly SessionView[] = [
 		icon: "globe",
 		shortcut: 5,
 		badge: () => currentServers().length || undefined,
-		hidden: () => remoteRoute() || currentServers().length === 0,
+		hidden: () =>
+			(remoteRoute() && !routeMachine()?.rights?.interactive) ||
+			currentServers().length === 0,
 		loadPane: () => import("../session/SessionServers.svelte"),
 		isOn: () =>
 			sessionViewState.rightPaneView === "servers" &&

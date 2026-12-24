@@ -61,9 +61,14 @@ function addressed(payload: Payload<UnaryTag>) {
 	for (const [field, value] of Object.entries(payload)) {
 		if (
 			typeof value === "string" &&
-			["sessionId", "projectSlug", "draftId", "requestId", "toolId"].includes(
-				field,
-			)
+			[
+				"sessionId",
+				"projectSlug",
+				"draftId",
+				"requestId",
+				"toolId",
+				"tabId",
+			].includes(field)
 		)
 			next[field] = take(value);
 		else if (
@@ -85,7 +90,7 @@ function scopeReply<T>(
 	result: T,
 ): T {
 	if (result && typeof result === "object" && !Array.isArray(result))
-		return scopeFields(profile, result, "sessionId", "projectSlug");
+		return scopeFields(profile, result, "sessionId", "projectSlug", "tabId");
 	return result;
 }
 /** Call through the address on the operation. Unqualified requests are local. */

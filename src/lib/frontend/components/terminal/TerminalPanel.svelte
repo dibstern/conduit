@@ -5,7 +5,6 @@
   Each TerminalTab handles its own resize via ResizeObserver.
 -->
 <script lang="ts">
-	
 	import { tick } from "svelte";
 	import { MediaQuery } from "svelte/reactivity";
 	import {

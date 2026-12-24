@@ -1,6 +1,7 @@
 <!-- One Page Visit in the expanded log: the page, its steps, and a live thumbnail
      while it is still its tab's current visit (V20, V21). -->
 <script lang="ts">
+	import { localId,sessionRef } from "../../stores/environment-session.svelte.js";
 	import { agentColor, BrowserViewer, selectBrowserTab, sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
@@ -21,7 +22,7 @@
 	const bare = (url: string) => url.replace(/^https?:\/\//, "");
 	let expanded = $state(false);
 	const tabs = $derived(sessionBrowserTabs(sessionId ?? null));
-	const tabIndex = $derived(tabs.findIndex((tab) => tab.tabId === visit.tabId));
+	const tabIndex = $derived(tabs.findIndex((tab) => localId(tab.tabId) === visit.tabId));
 	const tab = $derived(tabs[tabIndex]);
 	const current = $derived(tab?.visitId === visit.visitId);
 	const failed = $derived(visit.steps.some(({ tool }) => tool.status === "error"));
@@ -32,9 +33,9 @@
 	// A thumbnail viewer scales the frame and never reports a size, so the tab keeps its own.
 	let viewer = $state<BrowserViewer>();
 	// A scalar, so the live turn rebuilding its entry keeps the socket.
-	const tabId = $derived(visit.tabId);
+	const tabId = $derived(tab?.tabId);
 	$effect(() => {
-		if (!expanded || !current) return;
+		if (!expanded || !current || !tabId) return;
 		const attached = new BrowserViewer(tabId, "thumbnail");
 		viewer = attached;
 		return () => {
@@ -110,9 +111,12 @@
 	// Open tab asks where from its button. A new tab opens the tab's page as a chat link would,
 	// so a session's server goes through the Preview Gate while the gate serves its port.
 	let openAnchor = $state<HTMLElement>();
-	const newTabHref = $derived(
-		tab && (localLinkTarget(tab.url, findSession(sessionId ?? "")?.servers ?? [])?.href ?? tab.url),
-	);
+	const newTabHref = $derived.by(() => {
+		if (!tab) return;
+		const local = localLinkTarget(tab.url, findSession(sessionId ?? "")?.servers ?? []);
+		if (!local) return tab.url;
+		return local.href === tab.url && sessionRef(tab.tabId) ? undefined : local.href;
+	});
 </script>
 
 <div data-testid="browser-visit" data-visit-id={visit.visitId} data-current={current}>
@@ -171,7 +175,7 @@
 </div>
 {#if openAnchor && tab}
 	<OpenWhereMenu anchor={openAnchor} title={tab.title || bare(tab.url)} detail={bare(tab.url)} href={newTabHref}
-		onconduit={() => { if (sessionId) { selectBrowserTab(sessionId, visit.tabId); showBrowserView(); } }}
+		onconduit={() => { if (sessionId && tabId) { selectBrowserTab(sessionId, tabId); showBrowserView(); } }}
 		onclose={() => (openAnchor = undefined)} />
 {/if}
 

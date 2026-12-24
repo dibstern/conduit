@@ -3,7 +3,11 @@ import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRpcControl, setSessionRowStatus } from "./shared.js";
+import {
+	requireRpcControl,
+	setSessionRowStatus,
+	settleTransitions,
+} from "./shared.js";
 
 const sheetSelector =
 	'[data-testid="session-bar-island-menu"], [data-testid="session-action-sheet"]';
@@ -500,6 +504,9 @@ export const sessionSheetsHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			const tile = world.page.getByTestId("session-ctx-snooze");
 			await expect(tile).toHaveAttribute("aria-disabled", "true");
+			// CDP taps use absolute coordinates. The sheet grows from the overflow
+			// trigger, so a tile can still be over that trigger when it first appears.
+			await settleTransitions(world.page);
 			await tile.scrollIntoViewIfNeeded();
 			const box = await tile.boundingBox();
 			if (!box) throw new Error("Unavailable Snooze tile is not visible");

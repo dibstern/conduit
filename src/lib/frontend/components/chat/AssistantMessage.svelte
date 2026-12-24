@@ -7,6 +7,8 @@
 	import type { AssistantMessage, ModelExecution, UserMessage } from "../../types.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import { isLoading, sessionMessages } from "../../stores/chat.svelte.js";
+	import { sessionRef } from "../../stores/environment-session.svelte.js";
+	import { getSessionHref } from "../../stores/router.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { initTableScrollShadows } from "../../utils/table-scroll.js";
 	import { localLinkTarget } from "../../utils/links.js";
@@ -101,14 +103,18 @@
 	// data-server-link keeps the link as written.
 	$effect(() => {
 		void message.html;
-		const servers = findSession(sessionId ?? sessionState.currentId ?? "")?.servers ?? [];
+		const source = sessionId ?? sessionState.currentId ?? "";
+		const servers = findSession(source)?.servers ?? [];
 		for (const link of containerEl?.querySelectorAll<HTMLAnchorElement>(".md-content a[href], .md-content a[data-server-link]") ?? []) {
 			const written = link.dataset["serverLink"] ?? link.getAttribute("href") ?? "";
 			const local = localLinkTarget(written, servers);
 			if (local?.href !== undefined) {
 				link.dataset["serverLink"] = written;
 				link.dataset["serverChip"] = "live";
-				link.href = local.href;
+				const onHost = sessionRef(source) && local.href === written;
+				link.href = onHost ? getSessionHref(source) : local.href;
+				link.dataset["sourceSession"] = source;
+				link.dataset["serverExternal"] = onHost ? "" : local.href;
 				link.target = "_blank";
 				link.rel = "noopener noreferrer";
 			} else if (local) {
@@ -272,8 +278,8 @@
 </div>
 {#if openingChip}
 	{@const written = openingChip.dataset["serverLink"] ?? openingChip.href}
-	{@const sessionOf = sessionId ?? sessionState.currentId}
-	<OpenWhereMenu anchor={openingChip} title={openingChip.textContent?.trim() || written} detail={written.replace(/^https?:\/\//, "")} href={openingChip.href}
+	{@const sessionOf = openingChip.dataset["sourceSession"]}
+	<OpenWhereMenu anchor={openingChip} title={openingChip.textContent?.trim() || written} detail={written.replace(/^https?:\/\//, "")} href={openingChip.dataset["serverExternal"] || undefined}
 		onconduit={() => sessionOf && openLinkTab(sessionOf, written)}
 		onclose={() => (openingChip = undefined)} />
 {/if}
