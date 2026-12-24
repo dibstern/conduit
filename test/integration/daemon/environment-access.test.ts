@@ -238,6 +238,35 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			lapse.mockRestore();
 		}
 		const peer = await dial();
+		const draft = { key: { draft: "pair-draft" }, id: "item" };
+		const review = {
+			_tag: "AddDraftReview",
+			...draft,
+			review: {
+				folder: "project",
+				path: "same.txt",
+				side: "additions",
+				lines: { start: 1, end: 1 },
+				excerpt: "+hello",
+				text: "Check this",
+			},
+		};
+		const remove = { _tag: "RemoveDraftAttachment", ...draft };
+		for (const payload of [
+			{
+				_tag: "AddDraftAttachment",
+				...draft,
+				name: "paired.txt",
+				mime: "text/plain",
+				dataUrl: "data:text/plain;base64,YQ==",
+			},
+			review,
+			remove,
+		]) {
+			expect(JSON.stringify(await rpc(peer, payload._tag, payload))).toContain(
+				"environment-forbidden",
+			);
+		}
 		expect((await rpc(peer, "SubscribeShell", {}))._tag).toBe("Chunk");
 		expect((await rpc(peer, "GetServerTime")).exit._tag).toBe("Success");
 		for (const name of [
@@ -264,6 +293,15 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 					projectSlug: "missing",
 					originId: "launch",
 					permissionMode: "ask",
+				},
+			],
+			[
+				"GenerateRecap",
+				{
+					_tag: "GenerateRecap",
+					sessionId: "missing",
+					turnId: "turn",
+					scope: "whole",
 				},
 			],
 			["GetFileList", { _tag: "GetFileList", projectSlug: "missing" }],
@@ -337,6 +375,13 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		}
 		const oldViewer = await authorization(viewer);
 		const elevated = await dial();
+		const { slug } = await daemon.addProject(dir);
+		for (const payload of [review, remove]) {
+			expect(
+				(await rpc(elevated, payload._tag, { ...payload, projectSlug: slug }))
+					.exit,
+			).toMatchObject({ _tag: "Success" });
+		}
 		expect(
 			JSON.stringify(await rpc(elevated, "GetStatus", { _tag: "GetStatus" })),
 		).toContain("environment-forbidden");
@@ -469,7 +514,6 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 		expect(reset.exit._tag).toBe("Success");
 		expect(reset.exit.value.environmentId).not.toBe(environmentId);
 		expect(reset.exit.value.grants).toEqual([]);
-		const { slug } = await daemon.addProject(dir);
 		const db = new DatabaseSync(join(dir, "config", "events.db"));
 		try {
 			db.prepare(

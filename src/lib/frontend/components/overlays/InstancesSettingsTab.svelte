@@ -1,7 +1,12 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {getCachedInstances,getDriverTraits,getInstanceTraits,scans:{getProxyDetection,getScanResult,isScanInFlight}}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		getCachedInstances,
+		getDriverTraits,
+		getInstanceTraits,
+		scans: { getProxyDetection, getScanResult, isScanInFlight },
+	} = target;
 	import { isKnownDriverKind, type KnownProviderDriverKind } from "../../../contracts/provider-instance.js";
 	import { onDestroy } from "svelte";
 	import type { ServerForm } from "./ServerSettingsTab.svelte";
@@ -44,7 +49,7 @@
 			if (target.mode === "edit") state.expandedInstanceId = null;
 			onToggleForm(key);
 		},
-	},target);
+	}, target);
 	$effect(() => { void accountActions.detectProxy(); });
 	onDestroy(() => {
 		if (state.copyTimer) clearTimeout(state.copyTimer);
@@ -73,41 +78,49 @@
 	function handleToggleInstance(instanceId: string) {
 		state.expandedInstanceId = state.expandedInstanceId === instanceId ? null : instanceId;
 	}
-	let prepare=0;
-onDestroy(()=>{++prepare;});
-$effect(()=>{
-const id=form.editingId;
-if(id&&!instances.some(item=>item.id===id)){
-form.close();
-showToast("The account was removed.",{variant:"warn"});
-}
-});
-function openAddInstance(driver: KnownProviderDriverKind = "claude") {
+	let prepare = 0;
+	onDestroy(() => {
 		++prepare;
-if (openForm === "instance-add") { form.close(); return; }
+	});
+	$effect(() => {
+		const id = form.editingId;
+		if (id && !instances.some((item) => item.id === id)) {
+			form.close();
+			showToast("The account was removed.", { variant: "warn" });
+		}
+	});
+	function openAddInstance(driver: KnownProviderDriverKind = "claude") {
+		++prepare;
+		if (openForm === "instance-add") {
+			form.close();
+			return;
+		}
 		form.close();
 		form.openAdd(driver);
 		onToggleForm("instance-add");
 	}
 	async function openEditInstance(inst: OpenCodeInstance) {
-const request=++prepare;
-		if (openForm === `instance-edit:${inst.id}`) { form.close(); return; }
+		const request = ++prepare;
+		if (openForm === `instance-edit:${inst.id}`) {
+			form.close();
+			return;
+		}
 		// The messaging feed omits credentials. Prepare the edit only after explicit admin action.
-if(target.machine){
-try{
-const response=await target.rpc("GetInstances",{});
-if(request!==prepare)return;
-const account=projectInstances(response,[]).find(row=>row.id===inst.id);
-if(!account||!instances.some(item=>item.id===inst.id)){
- showToast("The account was removed.",{variant:"warn"});
- return;
-}
-form.openEdit(account);
-}catch{
-if(request===prepare)showToast("Could not load account settings.",{variant:"warn"});
-return;
-}
-}else form.openEdit(inst);
+		if (target.machine) {
+			try {
+				const response = await target.rpc("GetInstances", {});
+				if (request !== prepare) return;
+				const account = projectInstances(response, []).find((row) => row.id === inst.id);
+				if (!account || !instances.some((item) => item.id === inst.id)) {
+					showToast("The account was removed.", { variant: "warn" });
+					return;
+				}
+				form.openEdit(account);
+			} catch {
+				if (request === prepare) showToast("Could not load account settings.", { variant: "warn" });
+				return;
+			}
+		} else form.openEdit(inst);
 		onToggleForm(`instance-edit:${inst.id}`);
 	}
 	async function handleCopy(text: string, key: string) {

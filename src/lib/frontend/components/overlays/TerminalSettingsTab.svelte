@@ -1,7 +1,7 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {rpc}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
 	import { selection } from "../../stores/selection.svelte.js";
 	import { untrack } from "svelte";
 	import {
@@ -9,7 +9,7 @@
 		type TerminalKeyAction,
 		type TerminalKeysSetting,
 	} from "../../../contracts/terminal-keys.js";
-	const projectState=target.terminal;
+	const projectState = target.terminal;
 	import { getCurrentRoute } from "../../stores/router.svelte.js";
 	import { getIsConnected } from "../../transport/connection-status.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";

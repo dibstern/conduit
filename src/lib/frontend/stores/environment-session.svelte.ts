@@ -39,9 +39,13 @@ export function ownerOf(key: string): Machine | undefined {
 }
 export function projectSockets(
 	clients: WsRpcClients["Service"],
-	project: string,
+	address: string | { sessionId: string },
 ) {
-	const machine = ownerOf(project);
+	// Daemon-wide feeds need the session's connection but no project slug.
+	const project = typeof address === "string" ? address : "";
+	const machine = ownerOf(
+		typeof address === "string" ? address : address.sessionId,
+	);
 	return machine
 		? Effect.promise(() => machine.forProject(localId(project)))
 		: clients.forProject(project);

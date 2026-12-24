@@ -1,7 +1,9 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {server:{refreshServerStatus,restartServer,serverStatus,shutdownServer}}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		server: { refreshServerStatus, restartServer, serverStatus, shutdownServer },
+	} = target;
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import Button from "../ui/Button.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
@@ -24,7 +26,7 @@
 	async function confirmShutdown(): Promise<void> {
 		try {
 			await shutdownServer();
-			if(!target.machine)onClose?.();
+			if (!target.machine) onClose?.();
 		} catch (error) {
 			toastFailure("Failed to shut down conduit")(error);
 		}

@@ -59,6 +59,8 @@ const harness = ProcessHarness.create({
 		delayMs: Number(process.env["CLAUDE_DELAY_MS"] ?? 0),
 	},
 	rootPrefix: "/tmp/conduit-verify-",
+	// Successful replays must leave server output for the logs and cleanup checks.
+	logLevel: "info",
 	serverLogFile: join(runDir, "server.log"),
 });
 const codexDir = join(harness.root, "codex");

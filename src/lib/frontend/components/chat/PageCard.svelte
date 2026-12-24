@@ -26,8 +26,10 @@
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
 	const isFocusChanged = Schema.is(PageFocusChangedSchema);
-	const resource = $derived(remoteResource(project,page.page.attachmentHash));
-	const src = $derived(resource ? "" : `/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`);
+	const resource = $derived(remoteResource(project, page.page.attachmentHash));
+	const src = $derived(
+		resource ? "" : `/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`,
+	);
 
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let card: HTMLElement;
@@ -63,7 +65,13 @@
 
 	$effect(() => {
 		if (!frame || !resource) return;
-		return watchPage(frame,resource,loadTheme,()=>loaded,reason=>failure=reason);
+		return watchPage(
+			frame,
+			resource,
+			loadTheme,
+			() => loaded,
+			(reason) => (failure = reason),
+		);
 	});
 
 	// Runs again whenever the theme changes or Retry makes a new frame.
@@ -98,11 +106,11 @@
 		try {
 			const response = await fetch(src);
 			void response.body?.cancel();
-			if(target!==frame)return;
+			if (target !== frame) return;
 			if (response.ok) loaded = true;
 			else if (!loaded) failure = `Conduit answered ${response.status} for it.`;
 		} catch {
-			if (target===frame && !loaded) failure = "Conduit didn’t answer.";
+			if (target === frame && !loaded) failure = "Conduit didn’t answer.";
 		}
 	}
 

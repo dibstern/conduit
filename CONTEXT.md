@@ -1,5 +1,17 @@
 # Conduit project model
 
+## Machine
+
+A **Machine** is one Conduit installation with a persistent Environment ID.
+A browser can open sessions from several machines in the same tab. The
+**app origin** serves the tab. Unqualified links refer to its own machine.
+A paired machine grants that origin and browser a **Device grant**. A grant
+has its own ID and access rights. Re-pairing replaces the grant and ends
+the old connection's authority, even when the Environment ID is unchanged.
+
+Session IDs, project slugs and account names are local to a machine. The
+same path on two machines denotes two separate checkouts.
+
 ## Project
 
 A **Project** is a named, saved set of one or more Project Folders and the only
@@ -8,7 +20,7 @@ no other project may use as its main folder; other folders can be shared.
 Every session belongs to one project for life, and projects never merge.
 Conduit is never "in" a project: the `?p=<slug>` Scope names a project but is
 not app state, and the server keeps no current project either; each request
-names its project. A project is not a runtime: one daemon serves every project,
+names its project. A project is not a runtime: one daemon serves all projects on its machine,
 and a project's lifetime is its Owner Scope.
 _Avoid_: current project; project relay as a place a project lives.
 
@@ -509,7 +521,7 @@ conduit stores. The one exception is a tool row a snapshot creates: it takes
 its start and end from the same provider part, the only evidence for history.
 A row a live event started keeps both ends on the Server Clock. The browser
 never compares a stored time with its own `Date.now()`: its clock store
-measures an offset to the Server Clock on each connect and whenever the page
+measures a separate offset to each machine's Server Clock on each connect and whenever the page
 becomes visible, and every timer reads that store's `now` (ADR-0018).
 _Avoid_: provider clock, browser clock, for anything compared with a stored time.
 

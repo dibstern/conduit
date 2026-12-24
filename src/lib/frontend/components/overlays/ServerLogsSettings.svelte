@@ -1,7 +1,10 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {rpc,server:{refreshServerStatus,serverStatus}}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		rpc,
+		server: { refreshServerStatus, serverStatus },
+	} = target;
 	import { RpcLogLevelSchema, type RpcLogLevel } from "../../transport/ws-rpc.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import SettingsPicker from "../ui/SettingsPicker.svelte";

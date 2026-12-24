@@ -14,7 +14,7 @@
 	let ordering = $state(false);
 
 	async function moveUp(index: number) {
-		const projectOrder = projects.map(p => p.slug);
+		const projectOrder = projects.map((p) => p.slug);
 		const slug = projectOrder[index];
 		if (!slug || index < 1) return;
 		projectOrder.splice(index, 1);

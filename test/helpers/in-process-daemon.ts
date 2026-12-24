@@ -225,6 +225,8 @@ export async function createDaemonProject(
 		}),
 	);
 	const loaded = loadDaemonConfigStartupResult(configDir);
+	const saved = Result.isSuccess(loaded) ? loaded.success.config : undefined;
+	const pageBrowserPath = options.pageBrowserPath ?? saved?.pageBrowserPath;
 	const sdk = options.claudeSdk ?? fakeClaudeSdk;
 	const daemon = makeDaemonRuntime({
 		configDir,
@@ -238,24 +240,15 @@ export async function createDaemonProject(
 			hostExplicit: true,
 			// Only the fake CLI may restore a test Serve mapping.
 			tailscaleServeEnabled: Boolean(
-				process.env["CONDUIT_TAILSCALE_BIN"] &&
-					Result.isSuccess(loaded) &&
-					loaded.success.config.tailscaleServe,
+				process.env["CONDUIT_TAILSCALE_BIN"] && saved?.tailscaleServe,
 			),
-			// Carry the saved PIN across restarts, as foreground startup does.
-			...(Result.isSuccess(loaded) &&
-				loaded.success.config.pinHash && {
-					pinHash: loaded.success.config.pinHash,
-				}),
-			// An answered avatar question, as foreground startup carries it over.
-			...(Result.isSuccess(loaded) &&
-				loaded.success.config.avatar !== undefined && {
-					avatar: loaded.success.config.avatar,
-				}),
-			...(options.pageBrowserPath !== undefined && {
-				pageBrowserPath: options.pageBrowserPath,
-			}),
-			...(options.pageTools !== undefined && { pageTools: options.pageTools }),
+			// Match foreground startup for account access and tool preferences.
+			...(saved?.pinHash && { pinHash: saved.pinHash }),
+			...(saved?.avatar !== undefined && { avatar: saved.avatar }),
+			...(pageBrowserPath !== undefined && { pageBrowserPath }),
+			pageTools: options.pageTools ?? saved?.pageTools,
+			browserTools: saved?.browserTools,
+			sessionTools: saved?.sessionTools,
 		}),
 		smartDefault: false,
 		defaultOpencodeUrl: options.opencodeUrl ?? mock.url,

@@ -4,6 +4,7 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { localId, projectSockets } from "./environment-session.svelte.js";
 
 /** One mounted turn owns its cached versions and cancels its feed on navigation. */
 export class TurnRecapState {
@@ -64,38 +65,43 @@ export class TurnRecapState {
 				if (cancelled) return;
 				const feed = runtime.runFork(
 					Effect.flatMap(WsRpcClients, (clients) =>
-						Effect.flatMap(clients.forProject(""), ({ subscriptions }) =>
-							Stream.runForEach(
-								supervise(
-									Stream.suspend(() =>
-										subscriptions.recaps({ sessionId, turnId }),
+						Effect.flatMap(
+							projectSockets(clients, { sessionId: sessionId }),
+							({ subscriptions }) =>
+								Stream.runForEach(
+									supervise(
+										Stream.suspend(() =>
+											subscriptions.recaps({
+												sessionId: localId(sessionId),
+												turnId,
+											}),
+										),
+										(status) => {
+											if (
+												!cancelled &&
+												request === this.#request &&
+												status._tag === "failed"
+											)
+												this.error = status.lastError;
+										},
+									).pipe(
+										Stream.takeUntil(
+											(snapshot) => !watch && !snapshot.generating,
+										),
 									),
-									(status) => {
-										if (
-											!cancelled &&
-											request === this.#request &&
-											status._tag === "failed"
-										)
-											this.error = status.lastError;
-									},
-								).pipe(
-									Stream.takeUntil(
-										(snapshot) => !watch && !snapshot.generating,
-									),
+									(snapshot) =>
+										Effect.sync(() => {
+											if (cancelled || request !== this.#request) return;
+											this.#merge(snapshot.versions);
+											this.#remoteGenerating = snapshot.generating;
+											this.generating =
+												this.#manualGenerating || snapshot.generating;
+											if (!this.#manualGenerating) {
+												this.error = snapshot.error ?? "";
+												this.retry = snapshot.retry ?? null;
+											}
+										}),
 								),
-								(snapshot) =>
-									Effect.sync(() => {
-										if (cancelled || request !== this.#request) return;
-										this.#merge(snapshot.versions);
-										this.#remoteGenerating = snapshot.generating;
-										this.generating =
-											this.#manualGenerating || snapshot.generating;
-										if (!this.#manualGenerating) {
-											this.error = snapshot.error ?? "";
-											this.retry = snapshot.retry ?? null;
-										}
-									}),
-							),
 						),
 					),
 				);

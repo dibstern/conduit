@@ -5,9 +5,25 @@ type Entry = {
 	recipient: Alias;
 	operation: string;
 	correlation: string;
-	event: "open" | "close" | "sent" | "accepted" | "denied";
+	event:
+		| "open"
+		| "close"
+		| "sent"
+		| "accepted"
+		| "denied"
+		| "cancelled"
+		| "failed";
 	background: boolean;
 };
+// Switching views can interrupt a subscription before its first Chunk.
+function outcome(
+	exit: { _tag: string; cause?: unknown } | undefined,
+): Entry["event"] {
+	if (exit?._tag !== "Failure") return "accepted";
+	const reason = JSON.stringify(exit.cause ?? []);
+	if (reason.includes("environment-forbidden")) return "denied";
+	return reason.includes('"_tag":"Interrupt"') ? "cancelled" : "failed";
+}
 // Never persist requests, URL parameters, frame bodies, cookies or protocol headers.
 export function recordEnvironment(page: Page, a: string, b: string) {
 	const entries: Entry[] = [];
@@ -51,7 +67,7 @@ export function recordEnvironment(page: Page, a: string, b: string) {
 			if (request && ["Chunk", "Exit"].includes(frame._tag)) {
 				entries.push({
 					...request,
-					event: frame.exit?._tag === "Failure" ? "denied" : "accepted",
+					event: outcome(frame.exit),
 				});
 				requests.delete(frame.requestId);
 			}
@@ -75,11 +91,16 @@ export function recordEnvironment(page: Page, a: string, b: string) {
 			recipient,
 			operation,
 			correlation: String(++next),
-			event: res.ok() ? "accepted" : "denied",
+			event: res.ok()
+				? "accepted"
+				: [401, 403].includes(res.status())
+					? "denied"
+					: "failed",
 			background: operation === "descriptor",
 		});
 	});
 	return {
+		since: (index = 0) => entries.slice(index),
 		count: (recipient: Alias, operation: string) =>
 			entries.filter(
 				(e) =>

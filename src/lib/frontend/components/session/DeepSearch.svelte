@@ -37,7 +37,10 @@
 	let input: HTMLInputElement | undefined = $state();
 	let opener: HTMLElement | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-	onMount(() => () => {clearTimeout(debounceTimer); surface.clear();});
+	onMount(() => () => {
+		clearTimeout(debounceTimer);
+		surface.clear();
+	});
 
 	const announcement = $derived(
 		failed
@@ -53,7 +56,7 @@
 		const ref = sessionRef(slug);
 		if (ref) {
 			const machine = machineFor(ref);
-			const title = machine?.projects.find(p=>p.slug===ref.id)?.title || ref.id;
+			const title = machine?.projects.find((p) => p.slug === ref.id)?.title || ref.id;
 			return `${machine?.profile.name} · ${title}`;
 		}
 		return projectState.projects.find((project) => project.slug === slug)?.title || slug;
@@ -111,12 +114,21 @@
 		void fetchPage(query.trim());
 	}
 
-	function fetchPage(searchQuery:string):void{
-		typing=false;
-		void surface.start({kind:"search",load:search,query:searchQuery,roots:true,limit:searchQuery?20:8,includeArchived});
+	function fetchPage(searchQuery: string): void {
+		typing = false;
+		void surface.start({
+			kind: "search",
+			load: search,
+			query: searchQuery,
+			roots: true,
+			limit: searchQuery ? 20 : 8,
+			includeArchived,
+		});
 	}
 
-	function showMore():void{void surface.next();}
+	function showMore(): void {
+		void surface.next();
+	}
 
 	function choose(result: SearchResult): void {
 		close();

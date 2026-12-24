@@ -1,9 +1,9 @@
 <script lang="ts">
 	import SheetChrome from "../ui/SheetChrome.svelte";
-	import {routeMachine} from "../../stores/router.svelte.js";
-import { flushSync } from "svelte";
+	import { routeMachine } from "../../stores/router.svelte.js";
+	import { flushSync } from "svelte";
 	import { usageClock } from "../../stores/usage.svelte.js";
- const clock=$derived(usageClock());
+	const clock = $derived(usageClock());
 	import type { UsageReading, UsageWindow } from "../../../contracts/limit-recovery.js";
 	import { getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { DISMISS_FRACTION, FLICK_PX_PER_MS, placeSheet } from "../../actions/drag-to-dismiss.js";
@@ -11,7 +11,7 @@ import { flushSync } from "svelte";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { setUsageFooterCollapsed, uiState } from "../../stores/ui.svelte.js";
 	import { composerAccountId, orderedUsageAccounts, viewedUsage } from "../../stores/usage.svelte.js";
- const usageState=$derived(viewedUsage());
+	const usageState = $derived(viewedUsage());
 	import { usageDisplay, usageResetTime } from "../../utils/continuation.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -107,9 +107,9 @@ import { flushSync } from "svelte";
 		if (defaultSaving || getInstanceById(instanceId)?.isDefault) return;
 		defaultSaving = true;
 		try {
-			const machine=routeMachine();
-if(machine)await rpc("SetDefault",{instanceId},machine);
-else applyInstanceListResponse(await rpc("SetDefault", { instanceId }));
+			const machine = routeMachine();
+			if (machine) await rpc("SetDefault", { instanceId }, machine);
+			else applyInstanceListResponse(await rpc("SetDefault", { instanceId }));
 		} catch (error: unknown) {
 			toastFailure("Failed to change default account", "warn")(error);
 		} finally {

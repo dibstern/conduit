@@ -18,6 +18,7 @@
 -->
 
 <script lang="ts">
+	import { routeMachine } from "../../stores/router.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { tick, untrack } from "svelte";
 	import { currentChat, isProcessing } from "../../stores/chat.svelte.js";
@@ -89,6 +90,7 @@
 	// "New Session" matches session/SessionItem.svelte, so an untitled session
 	// reads the same in the bar as it does in the list it came from.
 	const session = $derived(findSession(sessionState.currentId ?? ""));
+	const machine = $derived(routeMachine());
 	const title = $derived(session?.title || "New Session");
 	const parent = $derived(getParentSessionContext());
 	const isSideThread = $derived(session?.sideThread === true && parent.id !== null);
@@ -575,6 +577,12 @@
 <!-- One border for the session controls. -->
 {#snippet identityBlock()}
 	<div id="session-bar-meta" class="flex min-w-0 items-center gap-2">
+		{#if machine}
+			<span data-testid="session-machine" title={machine.profile.origin} class="flex min-w-0 items-center gap-1 text-xs font-medium text-accent">
+				<Icon name="laptop" size={14} class="shrink-0" />
+				<span class="truncate">{machine.profile.name}</span>
+			</span>
+		{/if}
 		<Surface variant="capsule" radius="none" class="session-bar-segments" data-testid="session-controls-pill">
 			<SessionSkillsChip presentation={sessionViewState.compact ? "sheet" : "popover"} />
 			{#if sideThreads.length > 0 && !session?.sideThread}

@@ -14,7 +14,7 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import { rpc } from "../transport/ws-rpc-client.js";
-import { localId, ownerOf } from "./environment-session.svelte.js";
+import { localId, projectSockets } from "./environment-session.svelte.js";
 import { fileTreeState } from "./file-tree.svelte.js";
 import { getCurrentSessionId } from "./router.svelte.js";
 
@@ -127,13 +127,10 @@ export class SessionDiffView {
 		void getRuntime()
 			.then((runtime) => {
 				if (stopped) return;
-				const owner = ownerOf(this.sessionId);
 				feed = runtime.runFork(
 					Effect.flatMap(WsRpcClients, (clients) =>
 						Effect.flatMap(
-							owner
-								? Effect.promise(() => owner.forProject(""))
-								: clients.forProject(""),
+							projectSockets(clients, { sessionId: this.sessionId }),
 							({ subscriptions }) =>
 								Stream.runForEach(
 									supervise(

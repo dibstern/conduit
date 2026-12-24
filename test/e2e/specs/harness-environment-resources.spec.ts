@@ -1,8 +1,9 @@
 // A Page is active content. Fail on a reused frame ticket, a cross-frame
 // action, a local attachment read, or an object URL surviving its session.
+
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import { expect } from "@playwright/test";
+import { publish } from "../helpers/environment-content.js";
 import {
 	environmentOptions,
 	settings,
@@ -12,61 +13,6 @@ import {
 import { recordEnvironment } from "../helpers/environment-recorder.js";
 
 test.use(environmentOptions);
-function publish(path: string, session: string) {
-	const db = new DatabaseSync(path, { timeout: 5000 });
-	function blob(mime: string, bytes: Buffer) {
-		const hash = createHash("sha256")
-			.update(mime + "\0")
-			.update(bytes)
-			.digest("hex");
-		db.prepare(
-			"INSERT INTO attachment_blobs(hash,mime,size,bytes,created_at) VALUES(?,?,?,?,?)",
-		).run(hash, mime, bytes.length, bytes, Date.now());
-		return hash;
-	}
-	try {
-		const hash = blob(
-			"text/html",
-			Buffer.from(
-				"<!doctype html><html><head></head><body>Published on B</body></html>",
-			),
-		);
-		const mime = "image/png";
-		const png = blob(
-			mime,
-			Buffer.from(
-				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
-				"base64",
-			),
-		);
-		db.prepare("UPDATE sessions SET history_complete=1 WHERE id=?").run(
-			session,
-		);
-		db.prepare(
-			"INSERT INTO turns(id,session_id,state,user_message_id,requested_at) VALUES('media',?,'completed','request',1)",
-		).run(session);
-		db.prepare(
-			"INSERT INTO messages(id,session_id,turn_id,role,text,created_at,updated_at,completed_at) VALUES('request',?,'media','user','Render',1,1,1),('answer',?,'media','assistant','Done',2,2,2)",
-		).run(session, session);
-		db.prepare(`INSERT INTO message_parts(id,message_id,type,text,sort_order,created_at,updated_at,metadata) VALUES
- ('text','request','text','Render',0,1,1,NULL),('png','request','file','',1,1,1,?),('done','answer','text','Done',1,2,2,NULL)`).run(
-			JSON.stringify({
-				mime,
-				filename: "paired.png",
-				source: { mime, attachmentHash: png },
-			}),
-		);
-		db.prepare(
-			`INSERT INTO message_parts(id,message_id,type,tool_name,call_id,input,result,status,sort_order,created_at,updated_at,metadata) VALUES('render','answer','tool','html_render','call','{}','Rendered.','completed',0,2,2,?)`,
-		).run(JSON.stringify({ refs: { _tag: "page", pageId: hash } }));
-		db.prepare(
-			"INSERT INTO pages(session_id,page_id,title,page_hash,heights,version) VALUES(?,?,'Remote report',?,'[]',1)",
-		).run(session, hash, hash);
-		return { hash, png };
-	} finally {
-		db.close();
-	}
-}
 test("private media stays on the owner through expand, switch and revoke", async ({
 	page: chrome,
 	hosts: { a, b, local, remote, host, invite, webkitPage },

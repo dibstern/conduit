@@ -1,7 +1,7 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {rpc}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
 	import { STOPS, SURFACE_LEVELS } from "../../utils/turn-stops.js";
 	import { onMount } from "svelte";
 	import type { MessageSurfacingPatch, MessageSurfacingStatus } from "../../../contracts/message-surfacing.js";
@@ -65,7 +65,7 @@
 		error = "";
 		if (patch.apiKey !== undefined) apiKey = "";
 		try {
-			settings = target.machine?await rpc("UpdateMessageSurfacing",patch):await updateMessageSurfacing(patch);
+			settings = target.machine ? await rpc("UpdateMessageSurfacing", patch) : await updateMessageSurfacing(patch);
 			if (patch.apiKey !== undefined) replacing = false;
 		}
 		catch (cause) {

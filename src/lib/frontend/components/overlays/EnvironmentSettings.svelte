@@ -7,11 +7,7 @@
 		EnvironmentRights,
 	} from "../../../contracts/environment.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
-	import {
-		machines,
-		proposeInvitation,
-		pairing,
-	} from "../../transport/environments.svelte.js";
+	import { machines, proposeInvitation, pairing } from "../../transport/environments.svelte.js";
 	import { invitationLink, serveOrigin } from "../../transport/pairing.js";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
@@ -46,8 +42,7 @@
 				rights = { interactive: false, administrative: false };
 			}
 		} catch {
-			error =
-				"Open this machine’s private Serve address with PIN access enabled to manage devices.";
+			error = "Open this machine’s private Serve address with PIN access enabled to manage devices.";
 		} finally {
 			busy = false;
 		}

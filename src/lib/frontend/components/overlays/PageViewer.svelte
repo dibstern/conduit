@@ -20,7 +20,12 @@
 	import { actOnReaderMessage } from "../../utils/page-frame.js";
 	import Button from "../ui/Button.svelte";
 
-	let { src, title, sessionId, resource }: { resource?: MediaResource | undefined; src: string; title: string; sessionId: string | undefined } = $props();
+	let {
+		src,
+		title,
+		sessionId,
+		resource,
+	}: { resource?: MediaResource | undefined; src: string; title: string; sessionId: string | undefined } = $props();
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
 	// design-token-waiver: controls on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would make this hover tint vanish.
@@ -51,7 +56,13 @@
 	let attempt = $state(0);
 	$effect(() => {
 		if (!frame || !resource) return;
-		return watchPage(frame,resource,loadTheme,()=>loaded,reason=>failure=reason);
+		return watchPage(
+			frame,
+			resource,
+			loadTheme,
+			() => loaded,
+			(reason) => (failure = reason),
+		);
 	});
 
 	// The card's frame posts the same messages, so only this frame's count here.

@@ -1,8 +1,10 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {rpc}=target;
-const replaceCategorySet:typeof replaceLocal=target.machine?(input)=>rpc("ReplaceCategorySet",input):replaceLocal;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
+	const replaceCategorySet: typeof replaceLocal = target.machine
+		? (input) => rpc("ReplaceCategorySet", input)
+		: replaceLocal;
 	import { untrack } from "svelte";
 	import { Schema } from "effect";
 	import { CategorySetRejected, surfacingLevel, type CategorySet, type SurfacingFeedbackEntry } from "../../../contracts/category-set.js";
@@ -92,7 +94,10 @@ const replaceCategorySet:typeof replaceLocal=target.machine?(input)=>rpc("Replac
 		error = "";
 		try {
 			await rpc("SetSurfacingMark", { sessionId: entry.sessionId, partId: entry.partId, mark: null });
-			if(!target.machine) feedbackLedger.entries = feedbackLedger.entries.filter((item) => item.sessionId !== entry.sessionId || item.partId !== entry.partId);
+			if (!target.machine)
+				feedbackLedger.entries = feedbackLedger.entries.filter(
+					(item) => item.sessionId !== entry.sessionId || item.partId !== entry.partId,
+				);
 			proposal = null;
 			notice = "";
 			await load();

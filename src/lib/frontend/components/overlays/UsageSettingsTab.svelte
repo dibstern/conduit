@@ -1,36 +1,46 @@
 <script module lang="ts">
-import type {UsageLimitsSetting} from "../../../contracts/limit-recovery.js";
-import type {Machine} from "../../transport/environments.svelte.js";
-class SaveQueue {
-pending=$state(0);
-tail:Promise<void>=Promise.resolve();
-}
-const queues=new WeakMap<Machine, SaveQueue>();
-const local=new SaveQueue();
-function queueFor(machine:Machine|undefined){
-if(!machine)return local;
-const queue=queues.get(machine)??new SaveQueue();
-queues.set(machine,queue);
-return queue;
-}
+	import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
+	import type { Machine } from "../../transport/environments.svelte.js";
+	class SaveQueue {
+		pending = $state(0);
+		tail: Promise<void> = Promise.resolve();
+	}
+	const queues = new WeakMap<Machine, SaveQueue>();
+	const local = new SaveQueue();
+	function queueFor(machine: Machine | undefined) {
+		if (!machine) return local;
+		const queue = queues.get(machine) ?? new SaveQueue();
+		queues.set(machine, queue);
+		return queue;
+	}
 </script>
 
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {getCachedInstances,getDriverTraits,getInstanceById,applyUsageLimitsSetting,orderedSettingsUsageAccounts,usageState,daemonSettings}=target;
- const {rpc}=target;
- import {selection} from "../../stores/selection.svelte.js";
- import {localId,scopedId} from "../../stores/environment-session.svelte.js";
- import {routeMachine,unavailableEnvironment} from "../../stores/router.svelte.js";
- const saves=queueFor(target.machine);
- async function setUsageLimitsSettingRpc(usageLimits:UsageLimitsSetting){
- ++saves.pending;
- const request=saves.tail.then(()=>rpc("SetUsageLimitsSetting",{usageLimits}));
- const finish=()=>{--saves.pending;};
- saves.tail=request.then(finish,finish);
- return (await request).usageLimits;
- }
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		getCachedInstances,
+		getDriverTraits,
+		getInstanceById,
+		applyUsageLimitsSetting,
+		orderedSettingsUsageAccounts,
+		usageState,
+		daemonSettings,
+	} = target;
+	const { rpc } = target;
+	import { selection } from "../../stores/selection.svelte.js";
+	import { localId, scopedId } from "../../stores/environment-session.svelte.js";
+	import { routeMachine, unavailableEnvironment } from "../../stores/router.svelte.js";
+	const saves = queueFor(target.machine);
+	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting) {
+		++saves.pending;
+		const request = saves.tail.then(() => rpc("SetUsageLimitsSetting", { usageLimits }));
+		const finish = () => {
+			--saves.pending;
+		};
+		saves.tail = request.then(finish, finish);
+		return (await request).usageLimits;
+	}
 	import { accountLimit } from "../../../contracts/account-limit.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { UsageReading, UsageWindow } from "../../../contracts/limit-recovery.js";
@@ -55,11 +65,15 @@ return queue;
 	import UsageLimitsSettings from "./UsageLimitsSettings.svelte";
 
 	const sameMachine=$derived(!unavailableEnvironment()&&target.machine===routeMachine());
-const projects=$derived(target.machine?.projects??projectState.projects);
-const project=$derived(sameMachine&&selection.scope?.project?localId(selection.scope.project):undefined);
-const refreshSlug=$derived(projects.find(p=>p.slug===project)?.slug??projects[0]?.slug);
-const claudeAccounts=$derived(getClaudeAccounts(target.machine&&refreshSlug?scopedId(target.machine.profile,refreshSlug):refreshSlug??""));
-const defaultAccountId=$derived(sameMachine?getEffectiveInstanceId():undefined);
+	const projects = $derived(target.machine?.projects ?? projectState.projects);
+	const project = $derived(sameMachine && selection.scope?.project ? localId(selection.scope.project) : undefined);
+	const refreshSlug = $derived(projects.find((p) => p.slug === project)?.slug ?? projects[0]?.slug);
+	const claudeAccounts = $derived(
+		getClaudeAccounts(
+			target.machine && refreshSlug ? scopedId(target.machine.profile, refreshSlug) : (refreshSlug ?? ""),
+		),
+	);
+	const defaultAccountId = $derived(sameMachine ? getEffectiveInstanceId() : undefined);
 	const accounts = $derived(orderedSettingsUsageAccounts().filter((account) => account.harness === "claude"));
 	const cursorAccounts = $derived(getCachedInstances().filter((account) => getDriverTraits(account.driver)?.usageHarness === "cursor"));
 	const several = $derived(accounts.length > 1);

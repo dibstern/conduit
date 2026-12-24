@@ -1,9 +1,7 @@
 // T3 preview regressions: stale frames across reconnects, resize without
 // redial, and refusing input on handback. Identical IDs on both hosts.
-import { chromium, expect } from "@playwright/test";
-import { Effect, Stream } from "effect";
-import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
-import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+import { expect } from "@playwright/test";
+import { openTab } from "../helpers/environment-content.js";
 import {
 	environmentOptions,
 	settings,
@@ -30,37 +28,8 @@ test("Browser Tabs drive only the chosen host", async ({
 				].join("/"),
 			);
 	});
-	const open = (h: typeof a, color: string) =>
-		h.project.daemon.runPromise(
-			Effect.gen(function* () {
-				yield* (yield* DaemonSettings).update((current) => ({
-					...current,
-					pageBrowserPath: chromium.executablePath(),
-				}));
-				const tabs = yield* BrowserTabs;
-				const { tabId } = yield* tabs.open({
-					sessionId,
-					by: "agent",
-					target: { _tag: "url", url: "about:blank" },
-				});
-				yield* tabs.list.pipe(
-					Stream.filter((rows) =>
-						rows.some((row) => row.tabId === tabId && !row.loading),
-					),
-					Stream.runHead,
-				);
-				const target = yield* tabs.page(tabId);
-				yield* Effect.promise(async () => {
-					await target.waitForLoadState("load");
-					await target.setContent(
-						`<style>body{background:${color}}</style><body onclick="document.title='clicked'" style="margin:0;height:100vh"></body>`,
-					);
-				});
-				return { tabId, target };
-			}),
-		);
-	const left = await open(a, "red"),
-		right = await open(b, "blue");
+	const left = await openTab(sessionId, a, "red"),
+		right = await openTab(sessionId, b, "blue");
 	// Give both installations A's tab id in this browser. Restore B's real
 	// wire id only at its own boundary, including ticket acquisition.
 	await page.addInitScript(

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { selection } from "../../stores/selection.svelte.js";
-	import {EnvironmentSearch} from "../../stores/environment-search.svelte.js";
-	import {sessionRef,machineFor} from "../../stores/environment-session.svelte.js";
+	import { EnvironmentSearch } from "../../stores/environment-search.svelte.js";
+	import { sessionRef, machineFor } from "../../stores/environment-session.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import type { SessionInfo } from "../../types.js";
 	import { formatTimeAgo } from "../../utils/format.js";
@@ -14,17 +14,17 @@
 	type ListRpc = typeof rpc<"ListArchivedSessions">;
 	let { load = rpc, onClose }: { load?: ListRpc; onClose?: (() => void) | undefined } = $props();
 	const archive = new EnvironmentSearch();
-	const sessions=$derived(archive.hits);
-	const loading=$derived(archive.loading);
-	const hasMore=$derived(archive.hasMore);
-	const error=$derived(archive.failures.length>0);
-	const unavailable=$derived(archive.groups.flatMap(group=>group.unavailable));
+	const sessions = $derived(archive.hits);
+	const loading = $derived(archive.loading);
+	const hasMore = $derived(archive.hasMore);
+	const error = $derived(archive.failures.length > 0);
+	const unavailable = $derived(archive.groups.flatMap((group) => group.unavailable));
 
-	function label(session:SessionInfo) {
-		const ref=sessionRef(session.projectSlug);
-		if(!ref) return getProjectLabel(session)||session.projectSlug;
-		const machine=machineFor(ref);
-		return `${machine?.profile.name} · ${machine?.projects.find(p=>p.slug===ref.id)?.title||ref.id}`;
+	function label(session: SessionInfo) {
+		const ref = sessionRef(session.projectSlug);
+		if (!ref) return getProjectLabel(session) || session.projectSlug;
+		const machine = machineFor(ref);
+		return `${machine?.profile.name} · ${machine?.projects.find((p) => p.slug === ref.id)?.title || ref.id}`;
 	}
 	let pending = $state<string[]>([]);
 
@@ -40,8 +40,8 @@
 	});
 
 	onMount(() => {
-		void archive.start({kind:"archive",load});
-		return ()=>archive.clear();
+		void archive.start({ kind: "archive", load });
+		return () => archive.clear();
 	});
 
 	async function act(session: SessionInfo, action: "unarchive" | "delete", origin: EventTarget | null): Promise<void> {

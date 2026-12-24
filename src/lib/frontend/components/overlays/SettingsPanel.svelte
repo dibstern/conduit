@@ -2,10 +2,10 @@
 
 <script lang="ts">
 	import SettingsScope from "./SettingsScope.svelte";
-import Select from "../ui/Select.svelte";
-import {machines,type Machine} from "../../transport/environments.svelte.js";
-import {routeMachine,unavailableEnvironment} from "../../stores/router.svelte.js";
-import { tick, untrack } from "svelte";
+	import Select from "../ui/Select.svelte";
+	import { machines, type Machine } from "../../transport/environments.svelte.js";
+	import { routeMachine, unavailableEnvironment } from "../../stores/router.svelte.js";
+	import { tick, untrack } from "svelte";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { uiState, markTerminalSettingsSeen } from "../../stores/ui.svelte.js";
 	import Dialog from "../ui/Dialog.svelte";
@@ -51,17 +51,19 @@ import { tick, untrack } from "svelte";
 	let contentEl = $state<HTMLDivElement>();
 	let surfacingPage = $state<{ title: string; back: () => void } | null>(null);
 	let providerPage = $state<{ title: string; back: () => void } | null>(null);
-	let target=$state.raw<Machine|null>();
-const machine=$derived(target??undefined);
-const unavailable=$derived(target===null||!!machine&&(machines.get(machine.id)!==machine||machine.phase!=="Online"));
-const canEdit=$derived(!unavailable&&(!machine||machine.rights?.administrative));
-const projectSelected=$derived(!unavailableEnvironment()&&routeMachine()===target);
-function choose(next:Machine|null|undefined){
-target=next;
-providerPage=null;
-surfacingPage=null;
-}
-let contentHeight = $state(548);
+	let target = $state.raw<Machine | null>();
+	const machine = $derived(target ?? undefined);
+	const unavailable = $derived(
+		target === null || (!!machine && (machines.get(machine.id) !== machine || machine.phase !== "Online")),
+	);
+	const canEdit = $derived(!unavailable && (!machine || machine.rights?.administrative));
+	const projectSelected = $derived(!unavailableEnvironment() && routeMachine() === target);
+	function choose(next: Machine | null | undefined) {
+		target = next;
+		providerPage = null;
+		surfacingPage = null;
+	}
+	let contentHeight = $state(548);
 	const shown = $derived(section ?? "general");
 	const listHidden = $derived(sessionViewState.compact && section !== null);
 	const sectionLabel = $derived(SETTINGS_TABS.find((tab) => tab.value === shown)?.label ?? "Settings");
@@ -70,8 +72,8 @@ let contentHeight = $state(548);
 
 	$effect(() => {
 		if (!visible) return;
-		choose(untrack(()=>routeMachine()??(unavailableEnvironment()?null:undefined)));
-section = initialTab ?? (untrack(() => sessionViewState.compact) ? null : "general");
+		choose(untrack(() => routeMachine() ?? (unavailableEnvironment() ? null : undefined)));
+		section = initialTab ?? (untrack(() => sessionViewState.compact) ? null : "general");
 		providerPage = null;
 		void scrollContent(initialAnchor);
 	});

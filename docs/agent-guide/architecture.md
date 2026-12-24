@@ -321,10 +321,27 @@ the server is unavailable it prints guidance to run `conduit serve` or
 
 ## Browser Routes
 
-Browser session addresses are `/s/<id>`; `/` opens the session list without
-selecting or creating a session. `/?p=<slug>` hints which project to attach.
-The daemon accepts browser sockets only at `/rpc`, including query strings, and
-each RPC names its project.
+Browser session addresses are `/s/<id>` on the app origin and
+`/s/<id>?env=<environmentId>` for a paired machine. `/` opens the session
+list without selecting or creating a session. Unknown or offline targets
+must never resolve against the app origin's daemon.
+
+The browser connects directly to each daemon's `/rpc`. Each daemon keeps
+its own store and sees only its own IDs. The browser scopes IDs by machine
+and grant in `stores/environment-session.svelte.ts`. The RPC client rejects
+mixed owners and removes that scope at the wire boundary. Each Machine
+in `transport/environments.svelte.ts` owns its subscriptions, clock offset
+and connection lifetime. Capture the originating connection's abort signal
+for delayed work. A changed selection never retargets an outstanding action.
+
+Pairing requires a PIN-protected Tailscale Serve origin. The host issues
+a one-use invitation for the exact app origin. The browser exchanges it
+for a device credential and requests a fresh purpose-bound ticket for every
+RPC socket, Browser Tab stream, attachment read or Page navigation.
+`server/environment-access.ts` owns admission and per-method rights. Keep
+credentials out of links, logs and the server-side session store. Revocation
+retires the grant and closes its connections. The ordinary same-origin
+browser and CLI retain their existing authentication paths.
 
 `GET /api/projects` remains only as a liveness probe, used by
 `test/integration/flows/daemon-lifecycle.integration.ts`,
@@ -332,8 +349,8 @@ each RPC names its project.
 `test/unit/server/`. Browser project lists and project removal use daemon RPC.
 The dashboard's `DELETE /api/projects/:slug` endpoint has been removed.
 
-The sidebar Scope is one project selected by `?p=<slug>`, or all projects when
-`p` is absent. Search, paging and live rows filter by project slug. Project
+The sidebar Scope is one project selected by `?p=<slug>` locally or
+`?p=~<environmentId>~<slug>` remotely, or all projects when `p` is absent. Search, paging and live rows filter by project slug. Project
 arrangement shows one heading per project using its title, even when projects
 share Repository Identity. Identity belongs to folders and remains visible in
 the project dialog. Project Groups and their settings have retired; old group

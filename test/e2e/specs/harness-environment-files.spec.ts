@@ -1,9 +1,8 @@
 // T3 filesystem race: a late directory or content reply may update
 // neither another view nor a later navigation in the originating view.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
+import { checkouts, serveFiles } from "../helpers/environment-content.js";
 import {
 	environmentOptions,
 	settings,
@@ -13,51 +12,14 @@ import {
 import { recordEnvironment } from "../helpers/environment-recorder.js";
 
 test.use({ ...environmentOptions, projectFolders: true });
-test.beforeEach(async ({ projectFolders }, info) => {
-	if (!projectFolders) return;
-	for (const name of ["A", "B"]) {
-		const folder = info.outputPath(name, "project");
-		mkdirSync(folder, { recursive: true });
-		const git = (...args: string[]) =>
-			execFileSync("git", ["-C", folder, ...args], { stdio: "ignore" });
-		git("init", "-b", "main");
-		writeFileSync(join(folder, "same.txt"), "base\n");
-		writeFileSync(join(folder, name + "-only.txt"), name);
-		git("add", "same.txt", name + "-only.txt");
-		git(
-			"-c",
-			"user.name=Fixture",
-			"-c",
-			"user.email=test@example.invalid",
-			"commit",
-			"-m",
-			"base",
-		);
-		writeFileSync(join(folder, "same.txt"), "checkout-" + name + "\n");
-	}
+test.beforeEach(({ projectFolders }, info) => {
+	if (projectFolders) checkouts(info);
 });
 test("late file replies and mentions stay with their checkout", async ({
 	page,
 	hosts: { a, b, host, local, remote, invite },
 }, info) => {
-	// The replay provider owns the read API. Populate its endpoint responses
-	// from the two disposable Git checkouts used by the real diff handler.
-	for (const [name, harness] of [
-		["A", a],
-		["B", b],
-	] as const) {
-		harness.mock.setExactResponse("GET", "/file", 200, [
-			{ name: "same.txt", type: "file" },
-			{ name: name + "-only.txt", type: "file" },
-		]);
-		harness.mock.setExactResponse("GET", "/file/content", 200, {
-			content: readFileSync(
-				info.outputPath(name, "project", "same.txt"),
-				"utf8",
-			),
-			type: "text",
-		});
-	}
+	serveFiles(info, a, b);
 	const log = recordEnvironment(page, local.origin, remote.origin);
 	await page.addInitScript(() => {
 		window.WebSocket = class extends WebSocket {

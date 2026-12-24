@@ -183,11 +183,17 @@ type TwoHosts = {
 export const environmentTest = test.extend<{
 	hosts: TwoHosts;
 	projectFolders: boolean;
+	workspaceJourney: boolean;
 }>({
 	projectFolders: [false, { option: true }],
-	hosts: async ({ browser, isMobile, projectFolders }, use, info) => {
+	workspaceJourney: [false, { option: true }],
+	hosts: async (
+		{ browser, isMobile, projectFolders, workspaceJourney },
+		use,
+		info,
+	) => {
 		test.skip(
-			isMobile,
+			isMobile && !workspaceJourney,
 			"The desktop run exercises the transport with both machines.",
 		);
 		const previous = process.env["CONDUIT_TAILSCALE_BIN"];
@@ -196,7 +202,7 @@ export const environmentTest = test.extend<{
 		try {
 			const harness = (name: string) =>
 				createReplayHarness(
-					"chat-simple",
+					workspaceJourney && !isMobile ? "advanced-diff" : "chat-simple",
 					projectFolders
 						? { projectDir: info.outputPath(name, "project") }
 						: {},
@@ -205,7 +211,12 @@ export const environmentTest = test.extend<{
 			disposers.push(() => a.stop());
 			const b = await harness("B");
 			disposers.push(() => b.stop());
-			const host = await browser.newPage({ ignoreHTTPSErrors: true });
+			const host = await browser.newPage({
+				ignoreHTTPSErrors: true,
+				viewport: { width: 1440, height: 900 },
+				isMobile: false,
+				hasTouch: false,
+			});
 			disposers.push(() => host.close());
 
 			const source = new DatabaseSync(a.eventsDbPath, { readOnly: true });

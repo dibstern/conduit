@@ -30,7 +30,12 @@
 	import HeadLogDialog from "../overlays/HeadLogDialog.svelte";
 	import Button from "../ui/Button.svelte";
 	import Dialog from "../ui/Dialog.svelte";
-	import {watchMachines, pairing, acceptInvitation, discardInvitation} from "../../transport/environments.svelte.js";
+	import {
+		watchMachines,
+		pairing,
+		acceptInvitation,
+		discardInvitation,
+	} from "../../transport/environments.svelte.js";
 	import { clickOnLift } from "../../actions/click-on-lift.js";
 	import {
 		uiState,
@@ -46,7 +51,13 @@
 	import { getIsConnected, viewProjectStatus } from "../../transport/connection-status.svelte.js";
 	import { avatarState, loadAvatar } from "../../stores/avatar.svelte.js";
 	import AvatarFirstRun from "../overlays/AvatarFirstRun.svelte";
-	import { getCurrentRoute, getCurrentSearchParams, routerState, unavailableEnvironment,routeMachine } from "../../stores/router.svelte.js";
+	import {
+		getCurrentRoute,
+		getCurrentSearchParams,
+		routerState,
+		unavailableEnvironment,
+		routeMachine,
+	} from "../../stores/router.svelte.js";
 	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { terminalState, viewPtys } from "../../stores/terminal.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
@@ -333,8 +344,10 @@
 
 	const connected = $derived(getIsConnected());
 	let signedIn = $state(false);
-	$effect(() => { if (connected) signedIn = true; });
-	$effect(() => signedIn ? untrack(watchMachines) : undefined);
+	$effect(() => {
+		if (connected) signedIn = true;
+	});
+	$effect(() => (signedIn ? untrack(watchMachines) : undefined));
 	// The task drawer belongs to the session it was opened from.
 	$effect(() => {
 		void sessionState.currentId;
@@ -348,19 +361,19 @@
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
 	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
-	const adminMachine=$derived(routeMachine()?.rights?.administrative?routeMachine():undefined);
-const settingsProject=$derived(adminMachine?shownProject:localProject);
-$effect(()=>{
-const machine=adminMachine;
-if (!machine||machine.phase!=="Online")return;
-return untrack(()=>machine.settings.acquire(machine));
-});
-$effect(()=>{
-const project=settingsProject;
-untrack(()=>viewProjectSettings(project));
-return ()=>viewProjectSettings(null);
-});
-const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
+	const adminMachine = $derived(routeMachine()?.rights?.administrative ? routeMachine() : undefined);
+	const settingsProject = $derived(adminMachine ? shownProject : localProject);
+	$effect(() => {
+		const machine = adminMachine;
+		if (!machine || machine.phase !== "Online") return;
+		return untrack(() => machine.settings.acquire(machine));
+	});
+	$effect(() => {
+		const project = settingsProject;
+		untrack(() => viewProjectSettings(project));
+		return () => viewProjectSettings(null);
+	});
+	const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
 		const project = localProject;
 		const terminalProject = ptyProject;

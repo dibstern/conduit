@@ -1,7 +1,7 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {rpc}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
 	import { STOPS } from "../../utils/turn-stops.js";
 	import type { CategorySetContents } from "../../../contracts/category-set.js";
 	import type { CategoryTuningScore } from "../../../contracts/category-tuning.js";

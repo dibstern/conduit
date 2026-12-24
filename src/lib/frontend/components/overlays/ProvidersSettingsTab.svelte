@@ -1,7 +1,7 @@
 <script lang="ts">
-	import {useSettings} from "../../stores/settings-target.svelte.js";
-	const target=useSettings();
-	const {getCachedInstances,usageState}=target;
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { getCachedInstances, usageState } = target;
 	import { tick } from "svelte";
 	import type { OpenCodeInstance } from "../../types.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -22,8 +22,12 @@
 	})));
 	const accounts = $derived(groups.flatMap((group) => group.accounts));
 	let selectedId = $state<string>();
-$effect(()=>{if(selectedId===undefined&&accounts[0])selectedId=accounts[0].id;});
-	const selected = $derived(selectedId===undefined?accounts[0]:accounts.find((account) => account.id === selectedId));
+	$effect(() => {
+		if (selectedId === undefined && accounts[0]) selectedId = accounts[0].id;
+	});
+	const selected = $derived(
+		selectedId === undefined ? accounts[0] : accounts.find((account) => account.id === selectedId),
+	);
 	let focusedId = $state<string>();
 	const tabStopId = $derived(accounts.find((account) => account.id === focusedId)?.id ?? selected?.id);
 	let pushedAccountId = $state<string>();
