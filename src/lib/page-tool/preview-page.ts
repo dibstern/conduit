@@ -17,6 +17,7 @@ import {
 	PageLoadCheckSchema,
 } from "../contracts/page.js";
 import {
+	PAGE_BROWSER_DENSITY,
 	PAGE_CHECK_BOLD_WEIGHT,
 	PAGE_CHECK_LARGE_BOLD_TEXT_PX,
 	PAGE_CHECK_LARGE_TEXT_CONTRAST,
@@ -335,7 +336,8 @@ const previewJob = (
 				const { data } = yield* Effect.promise(() =>
 					cdp.send("Page.captureScreenshot", {
 						format: "png",
-						clip: { x: 0, y, width, height, scale: 1 },
+						// The browser draws at its own density; this brings a tile back to 1x.
+						clip: { x: 0, y, width, height, scale: 1 / PAGE_BROWSER_DENSITY },
 						captureBeyondViewport: true,
 					}),
 				);

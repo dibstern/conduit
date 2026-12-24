@@ -24,7 +24,7 @@
 				class="rounded-[4px] focus-visible:ring-offset-2 focus-visible:ring-offset-turn-bg gap-[6px] text-[13px] min-w-0" data-testid="turn-continuation-toggle" aria-expanded={open} onclick={ontoggle}>
 				<Icon name={open ? "chevron-down" : "chevron-right"} size={14} class="shrink-0 text-text-dimmer" />
 				<span class="text-[14px] font-semibold text-text">{duration === undefined ? "Continued" : "Continued for"}</span>
-				{#if duration !== undefined}<span class="font-mono text-[12px] text-text-dimmer shrink-0">{fmtDuration(duration)}</span>{/if}
+				{#if duration !== undefined}<span class="font-mono text-[12px] text-text-muted shrink-0">{fmtDuration(duration)}</span>{/if}
 				{#if counts}<span class="truncate text-[12px] text-text-muted">· {counts}</span>{/if}
 			</Button>
 		</div>

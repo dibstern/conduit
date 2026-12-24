@@ -48,6 +48,7 @@ import {
 import { type Browser, type BrowserContext, chromium } from "playwright-core";
 import {
 	PAGE_BROWSER_CLOSE_WAIT_MS,
+	PAGE_BROWSER_DENSITY,
 	PAGE_BROWSER_IDLE_SHUTDOWN_MS,
 	PAGE_BROWSER_LAUNCH_TIMEOUT_MS,
 	PAGE_BROWSER_MAX_CONCURRENT_JOBS,
@@ -369,7 +370,7 @@ export const makePageBrowserLive = (
 										`--ignore-certificate-errors-spki-list=${certificate.spkiPin}`,
 										// A screencast has the browser's own pixel density, whatever a page's
 										// emulates, so a tab's frames are sharp on retina screens only with this.
-										"--force-device-scale-factor=2",
+										`--force-device-scale-factor=${PAGE_BROWSER_DENSITY}`,
 									],
 								}),
 							catch: (error) =>
@@ -561,7 +562,7 @@ export const makePageBrowserLive = (
 									acceptDownloads: false,
 									permissions: [],
 									// Draws the page at the browser's density, for sharp frames.
-									deviceScaleFactor: 2,
+									deviceScaleFactor: PAGE_BROWSER_DENSITY,
 								}),
 							catch: pageFailure,
 						}).pipe(Effect.tapError(() => failIfCrashed(live))),

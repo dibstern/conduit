@@ -199,7 +199,7 @@ for (const mode of [
 			await page.keyboard.press("Escape");
 			await row.focus();
 			await page.keyboard.press("u");
-			await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+			await expect(row).toHaveAccessibleName(/Done, unread/);
 			await row.focus();
 			await page.keyboard.press("s");
 			await page.getByTestId("confirm-modal-action").click();

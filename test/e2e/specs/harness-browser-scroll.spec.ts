@@ -376,7 +376,7 @@ const decodeDown = Schema.decodeUnknownOption(
 for (const { variant, net } of VARIANTS.flatMap((variant) =>
 	LINKS.map((net) => ({ variant, net })),
 ))
-	test(`${variant.title}: a phone scroll on ${net.title}: the content stays under the finger, turns with it, glides after a flick and never shows blank`, async ({
+	test(`${variant.title}: a phone scroll on ${net.title}: the content stays under the finger, turns with it, glides after a flick and never shows blank @timed`, async ({
 		harness,
 		browser,
 	}) => {

@@ -383,14 +383,22 @@ test("stop and run: an open question still refuses the command without interrupt
 	const app = new AppPage(page);
 	await app.goto(`${harness.baseUrl}/s/${sessionId}`);
 	await app.sendMessage("question-stop-and-run");
-	await expect(page.locator(".question-card")).toBeVisible();
-	await app.input.fill("/compact");
-	await app.input.press("ControlOrMeta+Enter");
-	await expect(page.getByTestId("composer-steer-refused")).toContainText(
-		"Answer the open prompt first.",
-	);
-	await expect(app.input).toHaveValue("/compact");
-	await expect(page.locator(".question-card")).toBeVisible();
+	const dock = page.getByTestId("question-dock");
+	await expect(dock).toBeVisible();
+	// The dock takes over the composer, so only another client can still send this.
+	await expect(app.input).toHaveCount(0);
+	expect(
+		await Effect.runPromise(
+			browser.rpc["input.submit"]({
+				sessionId,
+				originId: randomUUID(),
+				inputId: randomUUID(),
+				text: "/compact",
+				delivery: "steer",
+			}),
+		),
+	).toMatchObject({ ok: false, reason: "prompt_open" });
+	await expect(dock).toBeVisible();
 	await expect(page.getByTestId("pending-input-tray")).toHaveCount(0);
 	expect(
 		marks(harness)

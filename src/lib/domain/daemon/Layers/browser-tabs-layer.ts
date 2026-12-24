@@ -1322,6 +1322,19 @@ const driverOf = (entry: BrowserTabEntry): BrowserStreamDown => ({
 	epoch: entry.driverEpoch,
 });
 
+/**
+ * Restarts the tab's screencast. Chromium refuses one while a new page is still
+ * swapping in, so a refused cast counts as none and the next adaptAll asks again.
+ */
+const startCast = (tab: Tab) =>
+	Effect.ignore(
+		withCdp(tab, (cdp) =>
+			recast(cdp, tab.screencast).catch(() => {
+				tab.screencast = undefined;
+			}),
+		),
+	);
+
 /** Runs one screencast while the tab has viewers, sized for who watches. */
 const recastFor = (tab: Tab) =>
 	tab.screen.withPermits(1)(
@@ -1334,7 +1347,7 @@ const recastFor = (tab: Tab) =>
 			);
 			if (Equal.equals(cast, tab.screencast)) return Effect.void;
 			tab.screencast = cast;
-			return Effect.ignore(withCdp(tab, (cdp) => recast(cdp, cast)));
+			return startCast(tab);
 		}),
 	);
 
@@ -1430,12 +1443,7 @@ const applyViewport = (r: Registry, tab: Tab) =>
 	});
 
 /** Restarts the screencast, whose frame at a new size Chromium otherwise holds until the page repaints. */
-const castAgain = (tab: Tab) =>
-	tab.screen.withPermits(1)(
-		Effect.suspend(() =>
-			Effect.ignore(withCdp(tab, (cdp) => recast(cdp, tab.screencast))),
-		),
-	);
+const castAgain = (tab: Tab) => tab.screen.withPermits(1)(startCast(tab));
 
 /** Why `by`, who does not drive the tab, was refused; `outcome` says what the agent's call did not do. */
 const notDriving = (tab: Tab, by: BrowserDriver, outcome: string) =>

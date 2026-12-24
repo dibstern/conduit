@@ -225,6 +225,8 @@ afterAll(() => {
 const screencastCalls: { method: string; params: unknown }[] = [];
 const screencastWaiters = new Set<() => void>();
 let recordingScreencasts = false;
+/** Refuses the next screencast start, as Chromium does while a page is still swapping in. */
+let refuseNextStart = false;
 /** Records screencast calls; Playwright exports CDPSession only as a type. */
 const recordScreencasts = async (page: Page) => {
 	if (recordingScreencasts) return;
@@ -241,6 +243,10 @@ const recordScreencasts = async (page: Page) => {
 		if (method === "Page.startScreencast" || method === "Page.stopScreencast") {
 			screencastCalls.push({ method, params });
 			for (const wake of screencastWaiters) wake();
+		}
+		if (method === "Page.startScreencast" && refuseNextStart) {
+			refuseNextStart = false;
+			return Promise.reject(new Error("Not attached to an active page"));
 		}
 		return send.apply(this, args);
 	} as CDPSession["send"];
@@ -682,6 +688,8 @@ describe("Browser tab stream", () => {
 					}),
 				)
 				.then((opened) => opened.tabId);
+			// Its first cast is refused, so the tab must ask again.
+			refuseNextStart = true;
 			const fast = await watch(port, second, "full");
 			const stalled = await watch(port, second, "full");
 			await stalled.seen(is("frame"));
@@ -834,21 +842,27 @@ describe("Browser tab stream", () => {
 			expect(afterMini).toBe(390);
 
 			// Frames carry twice the pixels of the page's CSS size, so retina screens show them sharp.
+			const pixelsOf = (frame: Frame) => {
+				const jpeg = Buffer.from(frame.data);
+				// The first baseline or progressive start-of-frame marker holds the pixel size.
+				const sof = jpeg.findIndex(
+					(byte, at) =>
+						byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
+				);
+				return {
+					width: jpeg.readUInt16BE(sof + 7),
+					height: jpeg.readUInt16BE(sof + 5),
+				};
+			};
+			// A frame caught mid-resize can hold the old shape at the new width; the resize's own follows it.
 			const sized = await a.seen(
-				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
-					message._tag === "frame" && message.width === 390,
+				(message): message is Frame =>
+					message._tag === "frame" &&
+					message.width === 390 &&
+					pixelsOf(message).height === 1400,
 				sizedFrom,
 			);
-			const jpeg = Buffer.from(sized.data);
-			// The first baseline or progressive start-of-frame marker holds the pixel size.
-			const sof = jpeg.findIndex(
-				(byte, at) =>
-					byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
-			);
-			const pixels = {
-				width: jpeg.readUInt16BE(sof + 7),
-				height: jpeg.readUInt16BE(sof + 5),
-			};
+			const pixels = pixelsOf(sized);
 			report["framePixels"] = {
 				css: { width: sized.width, height: sized.height },
 				pixels,

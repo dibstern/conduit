@@ -206,7 +206,7 @@ export const MixedRead: Story = {
 			const toggle = verb.closest("button");
 			if (!toggle) throw new Error("Missing turn head toggle");
 			// Phones keep only the skill count in the head (xdyjq.1); this turn ran none.
-			await expect(toggle.querySelector(".truncate")).toBeNull();
+			await expect(toggle).not.toHaveTextContent("·");
 			await expect(toggle.scrollWidth).toBeLessThanOrEqual(toggle.clientWidth);
 		} else {
 			await expect(style.fontSize).toBe("13px");

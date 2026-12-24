@@ -194,6 +194,10 @@ export function ptyEnvelope(
 		: undefined;
 }
 
+// An upgrade test starts on an older build, which refuses a config with no pid.
+// This build ignores the key.
+const OLD_BUILD_CONFIG = { pid: 0 };
+
 export class ProcessHarness {
 	readonly root: string;
 	readonly projectDir: string;
@@ -454,7 +458,10 @@ export class ProcessHarness {
 					}
 				: {}),
 		};
-		writeFileSync(join(this.configDir, "daemon.json"), JSON.stringify(config));
+		writeFileSync(
+			join(this.configDir, "daemon.json"),
+			JSON.stringify({ ...config, ...OLD_BUILD_CONFIG }),
+		);
 		writeFileSync(
 			join(this.root, "runner-identity-fixture.mjs"),
 			`import childProcess from "node:child_process";
@@ -1100,6 +1107,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 				join(this.configDir, "daemon.json"),
 				JSON.stringify({
 					...config,
+					...OLD_BUILD_CONFIG,
 					instances: [
 						{
 							id: MANAGED_OPENCODE_ACCOUNT_ID,
@@ -2105,6 +2113,20 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		}
 	}
 
+	/** The Daemon Generation the foreground CLI's Keeper serves, its one child. */
+	servingPid(): number {
+		const keeper = this.child?.pid;
+		if (!this.foregroundCli || keeper === undefined)
+			throw new Error("Only the foreground CLI runs under a Keeper");
+		return Number(
+			execFileSync("pgrep", ["-P", String(keeper)], {
+				encoding: "utf8",
+				timeout: 2000,
+				maxBuffer: 4096,
+			}).trim(),
+		);
+	}
+
 	/**
 	 * Asks for a Replace (RestartWithConfig over the CLI socket by default) and
 	 * waits until the next Daemon Generation serves under the same Keeper.
@@ -2113,20 +2135,9 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		ask: () => Promise<unknown> = () =>
 			this.requestRpc({ _tag: "RestartWithConfig" }),
 	): Promise<{ previous: number; next: number }> {
-		const keeper = this.child;
-		const stdout = keeper?.stdout;
-		if (!this.foregroundCli || keeper?.pid === undefined || !stdout)
-			throw new Error("A Replace needs the foreground CLI's Keeper");
-		// The Keeper's one child is the Daemon Generation it serves.
-		const daemon = () =>
-			Number(
-				execFileSync("pgrep", ["-P", String(keeper.pid)], {
-					encoding: "utf8",
-					timeout: 2000,
-					maxBuffer: 4096,
-				}).trim(),
-			);
-		const previous = daemon();
+		const stdout = this.child?.stdout;
+		if (!stdout) throw new Error("A Replace needs a running server");
+		const previous = this.servingPid();
 		let printed = "";
 		const record = (data: Buffer) => {
 			printed += data.toString();
@@ -2149,7 +2160,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		} finally {
 			stdout.off("data", record);
 		}
-		return { previous, next: daemon() };
+		return { previous, next: this.servingPid() };
 	}
 
 	async disconnectParent(): Promise<void> {

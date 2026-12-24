@@ -648,19 +648,22 @@ interface SessionPick {
 // A session has no pick here until its own GetModels reply arrives. Its
 // confirmed value and pending clicks live together, never in draft state.
 // Only GetModels replies write `pick`. A click stays in `choice` until a read
-// issued after the server acknowledged it lands (`settlesAtReadSeq`).
+// issued after the server acknowledged it lands (`settlesAtReadSeq`). A newer
+// click keeps the acknowledged value `beneath` it, to show if it is refused.
+type SessionChoice = {
+	[Field in keyof SessionPick]?: {
+		value: SessionPick[Field];
+		clickId: symbol;
+		settlesAtReadSeq?: number;
+		beneath?: { value: SessionPick[Field]; settlesAtReadSeq: number };
+	};
+};
 const sessionPicks = $state<
 	Record<
 		string,
 		{
 			pick: SessionPick | undefined;
-			choice: {
-				[Field in keyof SessionPick]?: {
-					value: SessionPick[Field];
-					clickId: symbol;
-					settlesAtReadSeq?: number;
-				};
-			};
+			choice: SessionChoice;
 			readSeq: number;
 			appliedReadSeq: number;
 		}
@@ -748,8 +751,8 @@ function nextSessionRead(sessionId: string): number {
 
 /** The server's acknowledgement replaces the click's values. They show until
  *  a read issued after it lands, such as the catalog refresh that follows a
- *  switch; an earlier read may predate the switch on the server. A newer
- *  click keeps its fields. */
+ *  switch; an earlier read may predate the switch on the server. They go
+ *  beneath a newer click's fields. */
 export function followSessionPickChange(
 	sessionId: string,
 	click: UndoChoice,
@@ -759,15 +762,15 @@ export function followSessionPickChange(
 	return (patch) => {
 		if (!state?.pick || !clickId || sessionPicks[sessionId] !== state) return;
 		for (const field of Object.keys(patch) as (keyof SessionPick)[]) {
-			const owner = state.choice[field]?.clickId;
-			if (owner && owner !== clickId) continue;
-			Object.assign(state.choice, {
-				[field]: {
-					value: patch[field],
-					clickId,
-					settlesAtReadSeq: state.readSeq + 1,
-				},
-			});
+			const acknowledged = {
+				value: patch[field],
+				settlesAtReadSeq: state.readSeq + 1,
+			};
+			const shown = state.choice[field];
+			if (shown && shown.clickId !== clickId)
+				Object.assign(shown, { beneath: acknowledged });
+			else
+				Object.assign(state.choice, { [field]: { ...acknowledged, clickId } });
 		}
 	};
 }
@@ -779,6 +782,36 @@ function refreshSessionPick(sessionId: string): void {
 		.catch(() => undefined);
 }
 
+function pushChoice<Field extends keyof SessionPick>(
+	choice: SessionChoice,
+	field: Field,
+	value: SessionPick[Field] | undefined,
+	clickId: symbol,
+): void {
+	const shown = choice[field];
+	const beneath =
+		shown?.settlesAtReadSeq === undefined ? shown?.beneath : shown;
+	Object.assign(choice, { [field]: { value, clickId, beneath } });
+}
+
+function dropChoice(
+	choice: SessionChoice,
+	field: keyof SessionPick,
+	{ beneath, clickId }: NonNullable<SessionChoice[keyof SessionPick]>,
+): void {
+	if (beneath) Object.assign(choice, { [field]: { ...beneath, clickId } });
+	else delete choice[field];
+}
+
+function settleChoices(choice: SessionChoice, readSeq: number): void {
+	const settled = (at = Infinity) => readSeq >= at;
+	for (const [field, shown] of Object.entries(choice)) {
+		if (settled(shown.settlesAtReadSeq))
+			delete choice[field as keyof SessionPick];
+		else if (settled(shown.beneath?.settlesAtReadSeq)) delete shown.beneath;
+	}
+}
+
 function chooseSessionPick(
 	sessionId: string,
 	patch: Partial<SessionPick>,
@@ -787,17 +820,14 @@ function chooseSessionPick(
 	if (!state?.pick) return () => {};
 	const clickId = Symbol();
 	const fields = Object.keys(patch) as (keyof SessionPick)[];
-	for (const field of fields) {
-		Object.assign(state.choice, {
-			[field]: { value: patch[field], clickId },
-		});
-	}
+	for (const field of fields)
+		pushChoice(state.choice, field, patch[field], clickId);
 	return Object.assign(
 		() => {
 			if (sessionPicks[sessionId] !== state) return;
 			for (const field of fields) {
-				if (state.choice[field]?.clickId === clickId)
-					delete state.choice[field];
+				const shown = state.choice[field];
+				if (shown?.clickId === clickId) dropChoice(state.choice, field, shown);
 			}
 			refreshSessionPick(sessionId);
 		},
@@ -1621,11 +1651,7 @@ export function applyGetModelsResponse(
 				: null,
 		};
 		state.pick = pick;
-		for (const field of Object.keys(state.choice) as (keyof SessionPick)[]) {
-			const settlesAt = state.choice[field]?.settlesAtReadSeq;
-			if (settlesAt !== undefined && seq >= settlesAt)
-				delete state.choice[field];
-		}
+		settleChoices(state.choice, seq);
 	}
 	const previous = modelsFor(scope);
 	modelCatalogs[scope.key] = {

@@ -329,9 +329,9 @@ test.describe("Claude background task ages", () => {
 				id,
 				firstSeenAt,
 			}));
-			// Advance browser time while the real runner remains held mid-task.
-			const now = Date.now() + 12_000;
-			await page.clock.setFixedTime(now);
+			// A browser clock an hour ahead must not change an age: the page reads
+			// the server's clock (ADR-0018).
+			await page.clock.install({ time: Date.now() + 3_600_000 });
 			snapshots.clear();
 			await page.reload();
 			await expect.poll(() => snapshots.tasks.length).toBe(4);
@@ -343,18 +343,31 @@ test.describe("Claude background task ages", () => {
 				snapshots.tasks.map(({ id, firstSeenAt }) => ({ id, firstSeenAt })),
 			).toEqual(original);
 			for (const task of originalTasks) {
-				const seconds = Math.floor((now - task.firstSeenAt) / 1000);
-				const row = page
+				const age = page
 					.getByTestId("background-tasks-panel")
 					.getByTestId("background-task")
 					.filter({
 						has: page
 							.getByTestId("background-task-description")
 							.filter({ hasText: task.description }),
-					});
-				await expect(row.getByTestId("background-task-age")).toHaveText(
-					seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m`,
-				);
+					})
+					.getByTestId("background-task-age");
+				const matchesServerAge = async () => {
+					const shown = await age.textContent();
+					const seconds = (Date.now() - task.firstSeenAt) / 1000;
+					// The page redraws once a second, so it may trail by a tick.
+					return [seconds, seconds - 1, seconds - 2].some(
+						(value) =>
+							shown ===
+							(value < 60
+								? `${Math.floor(value)}s`
+								: `${Math.floor(value / 60)}m`),
+					);
+				};
+				await expect.poll(matchesServerAge).toBe(true);
+				const before = (await age.textContent()) ?? "";
+				await expect(age).not.toHaveText(before, { timeout: 61_000 });
+				await expect.poll(matchesServerAge).toBe(true);
 			}
 		} finally {
 			replayer.release();
@@ -569,7 +582,8 @@ test.describe("Claude ended stream task liveness", () => {
 					db.close();
 				}
 			};
-			expect(siblingStatus()).toBe("busy");
+			// A child's run opens after its task is listed.
+			await expect.poll(siblingStatus).toBe("busy");
 			// Live polls may already have persisted agent A's prompt, which ends in
 			// "A done." too; only the final transcript carries the reply itself.
 			const finalHistoryCount = () => {

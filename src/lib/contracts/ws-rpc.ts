@@ -4431,7 +4431,11 @@ export const ServerStatusSchema = Schema.Struct({
 	buildId: Schema.String,
 	restartAvailable: Schema.Boolean,
 	sessionsRevision: Schema.Number,
-	restartFailures: Schema.Number,
+	// A server from before this field must still decode, or a newer page on it
+	// never learns it is stale.
+	restartFailures: Schema.Number.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(0)),
+	),
 });
 export type ServerStatus = typeof ServerStatusSchema.Type;
 

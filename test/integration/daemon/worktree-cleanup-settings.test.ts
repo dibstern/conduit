@@ -40,7 +40,6 @@ describe("Worktree cleanup settings through the in-process daemon", () => {
 						? {}
 						: { configVersion: legacy.version }
 					: { configVersion: 2 }),
-				pid: 0,
 				port: 0,
 				pinHash: null,
 				tls: false,
@@ -207,7 +206,6 @@ describe("Worktree cleanup settings through the in-process daemon", () => {
 		expect(await setting()).toEqual({ global: migrated });
 		expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({
 			...config,
-			pid: process.pid,
 			port: fixture.port,
 		});
 	});

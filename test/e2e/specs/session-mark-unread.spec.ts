@@ -58,7 +58,8 @@ test("context menu, focused row and transcript toggle read state with undo", asy
 	await expect(
 		page.getByRole("status").filter({ hasText: "Marked unread" }),
 	).toHaveCount(1);
-	await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+	// The row's commands replace its state word while the pointer or focus is on it.
+	await expect(row.getByTestId("session-unread-dot")).toHaveCount(1);
 	await expect(row).toHaveAttribute("aria-label", /Done, unread/);
 	await expect(page.getByTestId("session-filter-chip-unread")).toContainText(
 		"1",
@@ -68,20 +69,20 @@ test("context menu, focused row and transcript toggle read state with undo", asy
 
 	await row.focus();
 	await page.keyboard.press("u");
-	await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+	await expect(row.getByTestId("session-unread-dot")).toHaveCount(1);
 	await row.click({ button: "right" });
 	await page.getByTestId("session-ctx-mark-read").click();
 	await expect(row.getByTestId("session-unread-dot")).toHaveCount(0);
 
 	await page.locator("#messages").focus();
 	await page.keyboard.press("u");
-	await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+	await expect(row.getByTestId("session-unread-dot")).toHaveCount(1);
 	await page.locator("#input").fill("u");
-	await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+	await expect(row.getByTestId("session-unread-dot")).toHaveCount(1);
 	await page.keyboard.press("ControlOrMeta+Shift+U");
 	await expect(row.getByTestId("session-unread-dot")).toHaveCount(0);
 	await page.keyboard.press("ControlOrMeta+Shift+U");
-	await expect(row.getByTestId("session-unread-dot")).toBeVisible();
+	await expect(row.getByTestId("session-unread-dot")).toHaveCount(1);
 	await expect(page.locator("#input")).toHaveValue("u");
 });
 

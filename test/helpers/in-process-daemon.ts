@@ -299,7 +299,10 @@ export async function createDaemonProject(
 				const projects = yield* ProjectServices;
 				yield* Effect.all(
 					[
-						openRegisteredProject(slug),
+						openRegisteredProject(slug).pipe(
+							// A browser reconnecting after a restart can open it first.
+							Effect.catchTag("ProjectAlreadyReady", () => Effect.void),
+						),
 						Effect.forEach(
 							(yield* ProviderAdapters).recoveryProjects.filter(
 								(recovering) => recovering !== slug,

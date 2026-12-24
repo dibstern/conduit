@@ -478,13 +478,18 @@ test.describe("Scroll Stability — Mobile", () => {
 		await waitForStableScroll(page);
 		await page.getByTestId("session-bar-expand").click();
 		await expect(bar).toHaveAttribute("data-collapsed", "false");
+		// The head moves once the open bar has been measured, a frame or more later.
+		await expect
+			.poll(() =>
+				head.evaluate((node) => Number.parseFloat(getComputedStyle(node).top)),
+			)
+			.toBeGreaterThan(collapsedHead.top);
 		await waitForStableScroll(page);
 		const expandedHead = await head.evaluate((node) => ({
 			height: node.getBoundingClientRect().height,
 			top: Number.parseFloat(getComputedStyle(node).top),
 		}));
 		expect(expandedHead.height).toBe(collapsedHead.height);
-		expect(expandedHead.top).toBeGreaterThan(collapsedHead.top);
 		const headBottom = await head.evaluate(
 			(node) => node.getBoundingClientRect().bottom,
 		);

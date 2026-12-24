@@ -439,8 +439,8 @@ cutoverTest(
 			const after = daemonStoreManifest(destination);
 			// The restart adopts the surviving runner and reports it live again,
 			// reattached (CONTRACT.md 2121-2125: "true on every `recover()` adoption
-			// after a daemon restart"). That one event, and the sequence, cursor and
-			// counter it advances, is the only change the restart may make.
+			// after a daemon restart"). That one event, and the sequence, cursor,
+			// counter and ledger position it advances, is the only change the restart may make.
 			const beforeIds = new Set(
 				before.tables["events"]?.map(({ event_id }) => event_id),
 			);
@@ -484,6 +484,12 @@ cutoverTest(
 					),
 					claude_runner_cursors: tables["claude_runner_cursors"]?.map(
 						({ attachment_id: _attachment, ...row }) => row,
+					),
+					// The Run Ledger folds the added event, so its session's row follows it.
+					run_ledger_sessions: tables["run_ledger_sessions"]?.map((row) =>
+						row["session_id"] === added[0]?.["session_id"]
+							? { ...row, event_sequence: added[0]?.["sequence"] }
+							: row,
 					),
 				};
 			};

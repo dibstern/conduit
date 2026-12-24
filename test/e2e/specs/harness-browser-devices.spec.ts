@@ -247,7 +247,7 @@ test.afterEach(() => {
 	devServer = undefined;
 });
 
-test("the Browser's device checks: viewport switches show at once on the desktop, and the phone taps, types, pans its dock to the page's end and closes the tab", async ({
+test("the Browser's device checks: viewport switches show at once on the desktop, and the phone taps, types, pans its dock to the page's end and closes the tab @timed", async ({
 	harness,
 	page: desktop,
 	browser,

@@ -44,31 +44,50 @@ const open = <T>(path: string, read: (db: Database.Database) => T): T => {
 	}
 };
 
-/** Every session's messages and parts, column by column, in transcript order. */
-const transcripts = (path: string) =>
-	open(path, (db) =>
+/** The columns a table has both before and after the upgrade: migrations add and drop some. */
+const sharedColumns = (before: string, after: string, table: string) => {
+	const [old, current] = [before, after].map((path) =>
+		open(
+			path,
+			(db) =>
+				db
+					.prepare("SELECT name FROM pragma_table_info(?)")
+					.pluck()
+					.all(table) as string[],
+		),
+	);
+	return (old ?? []).filter((name) => current?.includes(name));
+};
+
+/** Every session's messages and parts, over `columns`, in transcript order. */
+const transcripts = (
+	path: string,
+	columns: { messages: string[]; parts: string[] },
+) => {
+	const select = (alias: string, names: string[]) =>
+		names.map((name) => `${alias}."${name}"`).join(", ");
+	return open(path, (db) =>
 		Object.fromEntries(
 			(
 				db.prepare("SELECT id FROM sessions ORDER BY created_at, id").all() as {
 					id: string;
 				}[]
 			).map(({ id }) => {
-				const messages = (
-					db
-						.prepare(
-							"SELECT * FROM messages WHERE session_id = ? ORDER BY ordinal, created_at, id",
-						)
-						.all(id) as Row[]
-				).map(({ history_node_id: _node, ...row }) => row);
+				const messages = db
+					.prepare(
+						`SELECT ${select("m", columns.messages)} FROM messages m WHERE m.session_id = ? ORDER BY m.ordinal, m.created_at, m.id`,
+					)
+					.all(id) as Row[];
 				const parts = db
 					.prepare(
-						"SELECT p.* FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? ORDER BY m.ordinal, m.created_at, m.id, p.sort_order, p.id",
+						`SELECT ${select("p", columns.parts)} FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? ORDER BY m.ordinal, m.created_at, m.id, p.sort_order, p.id`,
 					)
 					.all(id) as Row[];
 				return [id, { messages, parts }];
 			}),
 		),
 	);
+};
 
 /** A session's graph: its nodes, Head, the path from the Head to the root, and kept rows. */
 const graph = (path: string, sessionId: string) =>
@@ -210,9 +229,13 @@ describe("the History Graph over a store written before it", () => {
 		"cursor",
 		"opencode",
 	] as const)("%s: every session's head path reads exactly as its messages did before the upgrade (9)", async (name) => {
-		const before = transcripts(fixture(name));
 		const { browser, store } = await upgrade(name);
-		const after = transcripts(store);
+		const columns = {
+			messages: sharedColumns(fixture(name), store, "messages"),
+			parts: sharedColumns(fixture(name), store, "message_parts"),
+		};
+		const before = transcripts(fixture(name), columns);
+		const after = transcripts(store, columns);
 		const running = sessionByTitle(store, "Upgrade running");
 		const proof: Record<string, unknown> = {};
 		for (const [sessionId, transcript] of Object.entries(before)) {

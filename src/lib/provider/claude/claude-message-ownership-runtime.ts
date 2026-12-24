@@ -10,6 +10,7 @@ import {
 } from "../event-sink-errors.js";
 import type { EventSink } from "../types.js";
 import {
+	claimBackgroundEnd,
 	claudeTaskNotificationMetadata,
 	claudeTaskOutcome,
 	claudeTaskProgressMetadata,
@@ -493,7 +494,7 @@ function reportChildToolProgressEffect(
 		);
 		// A foreground tool ends with its own result; a launched one already holds its receipt.
 		const outcome = terminalTaskOutcome(decision.message);
-		if (outcome && isBackgroundLaunch(ctx, partId))
+		if (outcome && claimBackgroundEnd(ctx, partId))
 			yield* sink.push(
 				claudeRuntimeEvent("tool.completed", target.childSessionId, {
 					messageId,

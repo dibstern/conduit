@@ -185,6 +185,11 @@ export class MockOpenCodeServer {
 	 * used by the test, enabling correct per-session routing in conduit.
 	 */
 	private recordedPromptSessionIds: string[] = [];
+	/**
+	 * Each recorded session's id in this run. A turn can end after another
+	 * session is prompted, so its events keep their session's id by then.
+	 */
+	private readonly actualSessionIds = new Map<string, string>();
 
 	/**
 	 * The client's replies by request id, once holdRepliesUntilAnswered is on.
@@ -308,6 +313,7 @@ export class MockOpenCodeServer {
 		this.sseMessages.clear();
 		this.pendingReverts.clear();
 		this.promptMessageIds.clear();
+		this.actualSessionIds.clear();
 		this.sessionCounter = 0;
 		this.recordedPromptSessionIds = [];
 		this.answers?.clear();
@@ -376,23 +382,18 @@ export class MockOpenCodeServer {
 
 		const recordedSessionId =
 			this.recordedPromptSessionIds[this.promptsFired - 1];
-
-		const sessionIdMap =
-			actualSessionId &&
-			recordedSessionId &&
-			actualSessionId !== recordedSessionId
-				? { from: recordedSessionId, to: actualSessionId }
-				: undefined;
+		if (recordedSessionId)
+			this.actualSessionIds.set(recordedSessionId, actualSessionId);
 
 		if (this.promptsFired === 1) {
 			const combined = [
 				...(this.sseSegments[0] ?? []),
 				...(this.sseSegments[1] ?? []),
 			];
-			this.emitEvents(combined, sessionIdMap);
+			this.emitEvents(combined, new Map(this.actualSessionIds));
 		} else {
 			const segment = this.sseSegments[this.promptsFired] ?? [];
-			this.emitEvents(segment, sessionIdMap);
+			this.emitEvents(segment, new Map(this.actualSessionIds));
 		}
 	}
 
@@ -504,6 +505,7 @@ export class MockOpenCodeServer {
 		this.sseMessages.clear();
 		this.pendingReverts.clear();
 		this.promptMessageIds.clear();
+		this.actualSessionIds.clear();
 		this.sessionCounter = 0;
 		this.recordedPromptSessionIds = [];
 		this.buildQueues();
@@ -1100,9 +1102,9 @@ export class MockOpenCodeServer {
 			}
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify(session));
-			const updateQueue =
-				this.getActiveQueue(this.exactQueues, exact) ??
-				this.getActiveQueue(this.normalizedQueues, normalized);
+			// Only a recorded fork's update carries events, and a replayed fork keeps
+			// its recorded id. Another session's rename must not release them.
+			const updateQueue = this.getActiveQueue(this.exactQueues, exact);
 			const recordedUpdate = updateQueue?.[0];
 			if (recordedUpdate?.sseEvents) {
 				if (updateQueue && updateQueue.length > 1) updateQueue.shift();
@@ -1452,13 +1454,13 @@ export class MockOpenCodeServer {
 			if (body.messageID && userEcho)
 				this.promptMessageIds.set(userEcho.id, body.messageID);
 
-			// Build the session ID mapping for rewriting
-			const sessionIdMap =
-				actualSessionId &&
-				recordedSessionId &&
-				actualSessionId !== recordedSessionId
-					? { from: recordedSessionId, to: actualSessionId }
-					: undefined;
+			if (actualSessionId && recordedSessionId)
+				this.actualSessionIds.set(recordedSessionId, actualSessionId);
+			const sessionIds = new Map(this.actualSessionIds);
+			const rewrite =
+				actualSessionId && recordedSessionId !== actualSessionId
+					? ` rewrite=${recordedSessionId?.slice(0, 12)}→${actualSessionId.slice(0, 12)}`
+					: "";
 
 			if (this.promptsFired === 1) {
 				const combined = [
@@ -1467,16 +1469,16 @@ export class MockOpenCodeServer {
 				];
 				this.diag(
 					"prompt_async",
-					`#${this.promptsFired} seg0=${this.sseSegments[0]?.length ?? 0} seg1=${this.sseSegments[1]?.length ?? 0} combined=${combined.length} sseClients=${sseClientCount}${sessionIdMap ? ` rewrite=${sessionIdMap.from.slice(0, 12)}→${sessionIdMap.to.slice(0, 12)}` : ""}`,
+					`#${this.promptsFired} seg0=${this.sseSegments[0]?.length ?? 0} seg1=${this.sseSegments[1]?.length ?? 0} combined=${combined.length} sseClients=${sseClientCount}${rewrite}`,
 				);
-				this.emitEvents(combined, sessionIdMap, hold);
+				this.emitEvents(combined, sessionIds, hold);
 			} else {
 				const segment = this.sseSegments[this.promptsFired] ?? [];
 				this.diag(
 					"prompt_async",
-					`#${this.promptsFired} segment=${segment.length} sseClients=${sseClientCount}${sessionIdMap ? ` rewrite=${sessionIdMap.from.slice(0, 12)}→${sessionIdMap.to.slice(0, 12)}` : ""}`,
+					`#${this.promptsFired} segment=${segment.length} sseClients=${sseClientCount}${rewrite}`,
 				);
-				this.emitEvents(segment, sessionIdMap, hold);
+				this.emitEvents(segment, sessionIds, hold);
 			}
 		}
 
@@ -1579,38 +1581,30 @@ export class MockOpenCodeServer {
 		this.emitEvents(batch);
 	}
 
-	/**
-	 * Rewrite session IDs in SSE event properties.
-	 * Only replaces occurrences of `map.from` with `map.to` so that
-	 * events for other sessions (e.g. session.created for the NEXT session)
-	 * are left untouched.
-	 */
+	/** Replace recorded session ids in SSE event properties with this run's. */
 	private rewriteSessionIds(
 		properties: Record<string, unknown>,
-		map: { from: string; to: string },
+		ids: ReadonlyMap<string, string>,
 	): Record<string, unknown> {
 		const props = structuredClone(properties);
-		// Top-level sessionID (most common: message.part.delta, session.status, etc.)
-		if (props["sessionID"] === map.from) {
-			props["sessionID"] = map.to;
-		}
-		// Nested in part (message.part.updated)
-		const part = props["part"] as Record<string, unknown> | undefined;
-		if (part && part["sessionID"] === map.from) {
-			part["sessionID"] = map.to;
-		}
-		// Nested in info (session.updated, message.updated)
-		const info = props["info"] as Record<string, unknown> | undefined;
-		if (info) {
-			if (info["id"] === map.from) info["id"] = map.to;
-			if (info["sessionID"] === map.from) info["sessionID"] = map.to;
-		}
+		const rewrite = (target: unknown, key: string) => {
+			if (!target || typeof target !== "object") return;
+			const record = target as Record<string, unknown>;
+			const actual = ids.get(String(record[key]));
+			if (actual) record[key] = actual;
+		};
+		// Top level (message.part.delta, session.status), part
+		// (message.part.updated) and info (session.updated, message.updated).
+		rewrite(props, "sessionID");
+		rewrite(props["part"], "sessionID");
+		rewrite(props["info"], "sessionID");
+		rewrite(props["info"], "id");
 		return props;
 	}
 
 	private emitEvents(
 		events: SseEvent[],
-		sessionIdMap?: { from: string; to: string },
+		sessionIds?: ReadonlyMap<string, string>,
 		hold?: { type: string; untilReleased: Promise<void> },
 	): void {
 		if (events.length === 0) return;
@@ -1636,8 +1630,8 @@ export class MockOpenCodeServer {
 				}
 
 				const properties = this.rewriteMessageIds(
-					sessionIdMap
-						? this.rewriteSessionIds(event.properties, sessionIdMap)
+					sessionIds
+						? this.rewriteSessionIds(event.properties, sessionIds)
 						: event.properties,
 				) as Record<string, unknown>;
 

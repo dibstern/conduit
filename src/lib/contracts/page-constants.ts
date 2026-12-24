@@ -107,6 +107,8 @@ export const PAGE_PROVIDER_TIMEOUT_MS = 150_000;
  */
 export const CONDUIT_APPROVAL_WAIT_MS = 90_000;
 
+/** The page browser's pixel density, so a tab's frames are sharp on retina screens. */
+export const PAGE_BROWSER_DENSITY = 2;
 // Screenshots, taken at 1x scale and tiled down the page.
 /** html_preview's viewport height, which viewport height units resolve against. */
 export const PAGE_PREVIEW_VIEWPORT_HEIGHT_PX = 800;
