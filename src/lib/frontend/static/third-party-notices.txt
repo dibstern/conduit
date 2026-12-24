@@ -9,6 +9,8 @@ Viewer admission and download tests adapted from
 apps/server/src/preview/ServerBrowserStream.test.ts.
 Scoped route and pending question tests adapted from apps/web/src/threadRoutes.test.ts
 and packages/client-runtime/src/state/threadDetail.test.ts.
+Terminal identity and replacement cases adapted from packages/client-runtime/src/state/
+terminal.ts and terminalSession.test.ts.
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

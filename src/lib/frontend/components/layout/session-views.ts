@@ -92,7 +92,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "terminal",
-		hidden: remoteRoute,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Terminal",
 		icon: "terminal",
 		shortcut: 2,

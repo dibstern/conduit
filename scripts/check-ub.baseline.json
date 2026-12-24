@@ -706,7 +706,6 @@
 			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.submit": 4
 		},
 		"src/lib/frontend/stores/terminal.svelte.ts": {
-			"lib.frontend.stores.terminal.svelte.viewPtys": 9,
 			"lib.frontend.stores.terminal.svelte.writeOutput": 16
 		},
 		"src/lib/frontend/stores/todo.svelte.ts": {

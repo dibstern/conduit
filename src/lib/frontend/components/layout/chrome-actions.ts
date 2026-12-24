@@ -8,7 +8,6 @@ import {
 	getCurrentRoute,
 	getCurrentSessionId,
 } from "../../stores/router.svelte.js";
-import { selection } from "../../stores/selection.svelte.js";
 import { getActiveSession } from "../../stores/session.svelte.js";
 import {
 	beginCreateTab,
@@ -123,7 +122,8 @@ export function toggleTerminal(): void {
 	if (wasOpen) return;
 
 	if (terminalState.tabs.size === 0) {
-		const slug = selection.scope?.project;
+		const source = terminalState.view;
+		const slug = source?.project;
 		const sessionId = getCurrentSessionId();
 		const accountId = terminalAccountId();
 		if (slug && beginCreateTab()) {
@@ -132,7 +132,8 @@ export function toggleTerminal(): void {
 				originId: getBrowserClientId(),
 				...(accountId === undefined ? {} : { accountId }),
 			}).catch((error) => {
-				failCreateTab(failureLine(error, "Failed to create terminal"));
+				if (source === terminalState.view)
+					failCreateTab(failureLine(error, "Failed to create terminal"));
 			});
 		}
 	}

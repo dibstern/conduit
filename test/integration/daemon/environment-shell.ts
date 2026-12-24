@@ -13,6 +13,12 @@ import {
 	scopedId,
 } from "../../../src/lib/frontend/stores/environment-session.svelte.js";
 import {
+	getScrollback,
+	renameTab,
+	terminalState,
+	viewPtys,
+} from "../../../src/lib/frontend/stores/terminal.svelte.js";
+import {
 	attachmentUrl,
 	navigatePage,
 	openViewer,
@@ -31,6 +37,33 @@ import {
 import { disposeRuntime } from "../../../src/lib/frontend/transport/runtime.js";
 import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
 
+async function verifyTerminal(projectSlug: string) {
+	viewPtys(projectSlug);
+	try {
+		await rpc("CreatePty", { projectSlug, originId: "fixture" });
+		// test-waits-allow polling: PTY output, snapshot and mutation acknowledgments are independent.
+		await expect.poll(() => terminalState.activeTabId).toBeTruthy();
+		const ptyId = terminalState.activeTabId;
+		if (!ptyId) throw new Error("No PTY");
+		renameTab(ptyId, "paired");
+		await rpc("PtyInput", {
+			projectSlug,
+			ptyId,
+			data: "echo 'terminal-proof'\r",
+		});
+		viewPtys(null);
+		expect(terminalState.tabs.size).toBe(0);
+		viewPtys(projectSlug);
+		// test-waits-allow polling: Reattachment may receive output either in the initial snapshot or as a live delta.
+		await expect
+			.poll(() => getScrollback(ptyId).join(""))
+			.toContain("terminal-proof");
+		expect(terminalState.tabs.get(ptyId)?.title).toBe("paired");
+		await rpc("ClosePty", { projectSlug, ptyId });
+	} finally {
+		viewPtys(null);
+	}
+}
 export async function verifyShell(input: {
 	origin: string;
 	slug: string;
@@ -227,6 +260,7 @@ export async function verifyShell(input: {
 				projectSlug: scopedId(second.profile, slug),
 			}),
 		).rejects.toBeDefined();
+		await verifyTerminal(scopedId(second.profile, slug));
 		first.forget();
 		expect(machines.get(first.id)).toBe(second);
 		second.forget();

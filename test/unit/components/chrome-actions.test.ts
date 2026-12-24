@@ -10,8 +10,11 @@ const world = vi.hoisted(() => ({
 		draft?: boolean;
 	},
 	sessionId: "s1" as string | null,
-	project: "conduit" as string | undefined,
-	terminal: { panelOpen: false, tabs: new Map<string, unknown>() },
+	terminal: {
+		view: { project: "conduit" as string | undefined },
+		panelOpen: false,
+		tabs: new Map<string, unknown>(),
+	},
 	canCreate: true,
 	rpc: vi.fn(),
 	failCreateTab: vi.fn(),
@@ -21,13 +24,6 @@ const world = vi.hoisted(() => ({
 vi.mock("../../../src/lib/frontend/stores/router.svelte.js", () => ({
 	getCurrentRoute: () => world.route,
 	getCurrentSessionId: () => world.sessionId,
-}));
-vi.mock("../../../src/lib/frontend/stores/selection.svelte.js", () => ({
-	selection: {
-		get scope() {
-			return world.project === undefined ? null : { project: world.project };
-		},
-	},
 }));
 vi.mock("../../../src/lib/frontend/stores/session.svelte.js", () => ({
 	getActiveSession: () => ({ id: "active" }),
@@ -68,7 +64,7 @@ function settingsDetails(open: () => void): unknown[] {
 beforeEach(() => {
 	world.route = { page: "chat", sessionId: "s1" };
 	world.sessionId = "s1";
-	world.project = "conduit";
+	world.terminal.view.project = "conduit";
 	world.terminal.panelOpen = false;
 	world.terminal.tabs.clear();
 	world.canCreate = true;
@@ -144,10 +140,10 @@ describe("toggleTerminal", () => {
 	});
 
 	it("asks for nothing without a project or when a tab can't start", () => {
-		world.project = undefined;
+		world.terminal.view.project = undefined;
 		toggleTerminal();
 		world.terminal.panelOpen = false;
-		world.project = "conduit";
+		world.terminal.view.project = "conduit";
 		world.canCreate = false;
 		toggleTerminal();
 		expect(world.rpc).not.toHaveBeenCalled();

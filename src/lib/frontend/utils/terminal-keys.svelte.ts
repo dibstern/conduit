@@ -424,7 +424,8 @@ export class TerminalKeysController {
 			);
 			return;
 		}
-		if (text) this.guardedPaste(terminal, text);
+		if (text && [...this.#terminals.values()].includes(terminal))
+			this.guardedPaste(terminal, text);
 	}
 
 	private async copy(text: string) {

@@ -5,7 +5,7 @@
   Each TerminalTab handles its own resize via ResizeObserver.
 -->
 <script lang="ts">
-	import { selection } from "../../stores/selection.svelte.js";
+	
 	import { tick } from "svelte";
 	import { MediaQuery } from "svelte/reactivity";
 	import {
@@ -45,6 +45,10 @@
 	import TextButton from "../ui/TextButton.svelte";
 	import TextInput from "../ui/TextInput.svelte";
 
+	// ChatLayout keys the renderer by the attachment. Queued input and
+	// resize callbacks must never adopt a later view, even on the same PTY id.
+	const source = terminalState.view;
+	const projectSlug = source?.project;
 	let { onTabBarTouchStart, folders = [] }: {
 		onTabBarTouchStart?: (e: TouchEvent) => void;
 		folders?: GetFileTreeResponse["roots"];
@@ -249,8 +253,7 @@
 	}
 
 	function handleFontSizeResize(size: { cols: number; rows: number }) {
-		const projectSlug = selection.scope?.project;
-		if (activeTabId && projectSlug) {
+		if (source === terminalState.view && activeTabId && projectSlug) {
 			void rpc("ResizePty", {
 				projectSlug,
 				ptyId: activeTabId,
@@ -262,22 +265,21 @@
 	}
 
 	function handleNewTab(root?: string) {
-		const projectSlug = selection.scope?.project;
 		const sessionId = getCurrentSessionId();
 		const accountId = terminalAccountId();
-		if (!projectSlug || !beginCreateTab()) return;
+		if (source !== terminalState.view || !projectSlug || !beginCreateTab()) return;
 		void rpc("CreatePty", {
 			...(sessionId ? { sessionId } : { projectSlug }),
 			originId: getBrowserClientId(),
 			...(accountId === undefined ? {} : { accountId }),
 			...(root === undefined ? {} : { root }),
 		}).catch((error) => {
-			failCreateTab(failureLine(error, "Failed to create terminal"));
+			if (source === terminalState.view) failCreateTab(failureLine(error, "Failed to create terminal"));
 		});
 	}
 
 	function handleCloseTab(ptyId: string) {
-		const projectSlug = selection.scope?.project;
+		if (source !== terminalState.view) return;
 		if (projectSlug) {
 			void rpc("ClosePty", { projectSlug, ptyId }).catch(() => undefined);
 		}

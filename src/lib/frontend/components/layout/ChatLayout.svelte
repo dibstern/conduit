@@ -348,10 +348,12 @@
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
 	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
+	const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
 		const project = localProject;
+		const terminalProject = ptyProject;
 		untrack(() => {
-			viewPtys(project);
+			viewPtys(terminalProject);
 			viewProjectSettings(project);
 			viewProjectStatus(project);
 		});
@@ -602,7 +604,7 @@
 					</div>
 
 					<!-- Terminal Panel (resizable bottom panel) -->
-					{#if terminalState.panelOpen}
+					{#if terminalState.panelOpen && terminalState.view}
 						<!-- Resize handle (a full-screen phone terminal has no height to resize) -->
 						{#if !mobileMaximized}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -616,7 +618,9 @@
 						{/if}
 						<div class={mobileMaximized ? "absolute inset-0 z-20 flex min-h-0 flex-col bg-bg-surface" : "shrink-0 min-h-0"} style={mobileMaximized ? "padding-top: var(--phone-chrome-clearance);" : `height: ${terminalHeight}px;`}>
 							{#await import("../terminal/TerminalPanel.svelte") then { default: TerminalPanel }}
-								<TerminalPanel folders={fileTreeState.roots} onTabBarTouchStart={handleTabBarTouchStart} />
+								{#key terminalState.view}
+									<TerminalPanel folders={routeMachine() ? [] : fileTreeState.roots} onTabBarTouchStart={handleTabBarTouchStart} />
+								{/key}
 							{/await}
 						</div>
 					{/if}
