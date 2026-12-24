@@ -4,6 +4,10 @@
 // application assets still require a live server connection.
 
 import type { PermissionId } from "../shared-types.js";
+import {
+	type NotificationTarget,
+	notificationTarget,
+} from "./utils/notification-target.js";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -37,16 +41,13 @@ self.addEventListener("fetch", (event: FetchEvent) => {
 	}
 });
 
-interface PushPayload {
+interface PushPayload extends NotificationTarget {
 	alertId?: string;
 	type?: string;
 	title?: string;
 	body?: string;
 	tag?: string;
-	url?: string;
 	requestId?: PermissionId;
-	slug?: string;
-	sessionId?: string;
 }
 
 self.addEventListener("push", (event: PushEvent) => {
@@ -196,6 +197,9 @@ function postNavigate(
 		client.postMessage({
 			type: "navigate_to_session",
 			sessionId: data.sessionId,
+			...(data.environmentId
+				? { environmentId: data.environmentId, grantId: data.grantId }
+				: {}),
 			slug: data.slug,
 			url: targetUrl,
 		});
@@ -208,20 +212,9 @@ self.addEventListener("notificationclick", (event: NotificationEvent) => {
 	const data: PushPayload = event.notification.data ?? {};
 	event.notification.close();
 
-	const baseUrl = self.registration.scope || "/";
-
-	// Build target URL with session specificity when available
-	let targetUrl: string;
-	if (data.url) {
-		targetUrl = data.url;
-	} else if (data.slug && data.sessionId) {
-		targetUrl = `${baseUrl}p/${data.slug}/s/${data.sessionId}`;
-	} else if (data.slug) {
-		targetUrl = `${baseUrl}p/${data.slug}/`;
-	} else {
-		targetUrl = baseUrl;
-	}
-
+	const baseUrl = self.registration.scope;
+	const targetUrl = notificationTarget(data, baseUrl);
+	if (!targetUrl) return;
 	const projectPrefix = data.slug ? `${baseUrl}p/${data.slug}/` : null;
 
 	event.waitUntil(
@@ -230,14 +223,14 @@ self.addEventListener("notificationclick", (event: NotificationEvent) => {
 			.then((clientList) => {
 				// Prefer a client already on the exact URL
 				for (const client of clientList) {
-					if (client.url.includes(targetUrl)) {
+					if (client.url === targetUrl && !data.environmentId) {
 						return client.focus();
 					}
 				}
 				// Client on the same project — tell it to navigate to the session
 				if (projectPrefix && data.sessionId) {
 					for (const client of clientList) {
-						if (client.url.includes(projectPrefix)) {
+						if (client.url.startsWith(projectPrefix)) {
 							postNavigate(client, data, targetUrl);
 							return client.focus();
 						}
@@ -261,7 +254,10 @@ self.addEventListener("notificationclick", (event: NotificationEvent) => {
 					return firstClient.focus();
 				}
 				// Open a new window
-				return self.clients.openWindow(targetUrl);
+				// A paired grant can be checked only against a live catalog.
+				return self.clients.openWindow(
+					data.environmentId ? baseUrl : targetUrl,
+				);
 			}),
 	);
 });

@@ -6,8 +6,19 @@ import type { Approval } from "../../shared-types.js";
 import type { BrowserMessage } from "../types.js";
 import { NOTIFICATION_DISMISS_MS } from "../ui-constants.js";
 import { getNotifSettings } from "../utils/notif-settings.js";
+import {
+	type NotificationTarget,
+	notificationTarget,
+} from "../utils/notification-target.js";
 import { emitDoneSound, readyDoneSound } from "../utils/sound.js";
+import {
+	localId,
+	machineFor,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import { selection } from "./selection.svelte.js";
+import { dismissToast, showToast } from "./ui.svelte.js";
 
 // When push notifications are active, browser alerts and the in-page ding are
 // suppressed: the alert travels through the service worker instead, which
@@ -89,10 +100,44 @@ async function handleInAppAlert(port: MessagePort | undefined): Promise<void> {
 	}
 }
 
-/**
- * Register the service worker message listener.
- * Safe to call multiple times — only registers once.
- */
+function openAlert(data: NotificationTarget) {
+	const id = data.sessionId;
+	if (
+		!id ||
+		!notificationTarget(data, globalThis.location?.origin ?? "http://localhost")
+	)
+		return;
+	if (!data.environmentId) {
+		selection.open(id);
+		return;
+	}
+	return openPairedSession(data, id);
+}
+function openPairedSession(data: NotificationTarget, id: string) {
+	if (!data.environmentId || !data.grantId) return;
+	const machine = machineFor({
+		environmentId: data.environmentId,
+		grantId: data.grantId,
+	});
+	if (machine?.phase !== "Online") return;
+	const sessionId = scopedId(machine.profile, id);
+	if (machine.onlineRow(id)) {
+		selection.open(sessionId);
+		return;
+	}
+	return resolveClick(sessionId, machine.signal);
+}
+// Look up rows outside the live shell on the connection that issued the alert.
+async function resolveClick(sessionId: string, signal: AbortSignal) {
+	const { rpc } = await import("../transport/ws-rpc-client.js");
+	if (signal.aborted) return;
+	return rpc("ResolveSession", { sessionId })
+		.then(({ projectSlug }) => {
+			if (projectSlug && !signal.aborted) selection.open(sessionId);
+		})
+		.catch(() => undefined);
+}
+
 export function initSWMessageListener(): void {
 	if (
 		_swListenerRegistered ||
@@ -108,7 +153,7 @@ export function initSWMessageListener(): void {
 			return;
 		}
 		if (event.data?.type === "navigate_to_session" && event.data.sessionId) {
-			selection.open(event.data.sessionId);
+			openAlert(event.data);
 		}
 	});
 }
@@ -121,8 +166,8 @@ export function initSWMessageListener(): void {
 function alertIdentity(msg: BrowserMessage | Approval): string {
 	if ("_tag" in msg)
 		return msg._tag === "permission"
-			? `${msg.sessionId}:permission:${msg.requestId}`
-			: `${msg.sessionId}:question:${msg.toolId}`;
+			? `${localId(msg.sessionId)}:permission:${msg.requestId}`
+			: `${localId(msg.sessionId)}:question:${msg.toolId}`;
 	const session = "sessionId" in msg ? msg.sessionId : "";
 	if ("alertId" in msg && msg.alertId) return msg.alertId;
 	return `${session}:${msg.type}`;
@@ -141,7 +186,7 @@ function showBrowserNotification(
 		notification.onclick = () => {
 			window.focus();
 			if (sessionId) {
-				selection.open(sessionId);
+				openAlert({ sessionId });
 			}
 			notification.close();
 		};
@@ -155,19 +200,85 @@ function showBrowserNotification(
 const unpersistedReceipts = new Set<string>();
 let receiptStorageWarningLogged = false;
 
+// A remote alert never checks or borrows this origin's push subscription.
+async function notifyHidden(
+	title: string,
+	options: NotificationOptions,
+	signal: AbortSignal,
+) {
+	if (
+		document.visibilityState === "hidden" &&
+		getNotifSettings().browser &&
+		globalThis.Notification?.permission === "granted"
+	) {
+		try {
+			const registration = await navigator.serviceWorker?.getRegistration();
+			if (signal.aborted) return false;
+			if (registration) {
+				await registration.showNotification(title, options);
+				return true;
+			}
+		} catch {
+			// A browser with no working notification API still gets the in-tab action.
+		}
+	}
+
+	return false;
+}
+async function pairedAlert(
+	msg: BrowserMessage | Approval,
+	ref: NonNullable<ReturnType<typeof sessionRef>>,
+) {
+	const machine = machineFor(ref);
+	if (machine?.phase !== "Online") return false;
+	const row = machine.onlineRow(ref.id);
+	const content = notificationContent(msg);
+	if (!content) return false;
+	const data = {
+		environmentId: ref.environmentId,
+		grantId: ref.grantId,
+		sessionId: ref.id,
+	};
+	const title = `${machine.profile.name} · ${content.title}`;
+	const body = row?.title || content.body;
+	const signal = machine.signal;
+	if (
+		await notifyHidden(
+			title,
+			{ body, tag: `${ref.environmentId}:${content.tag}`, data },
+			signal,
+		)
+	)
+		return true;
+	if (signal.aborted) return false;
+	const toast = showToast({
+		title,
+		body,
+		actions: [
+			{ kind: "primary", label: "Open session", run: () => openAlert(data) },
+		],
+	});
+	const dismiss = () => dismissToast(toast);
+	signal.addEventListener("abort", dismiss, { once: true });
+	setTimeout(() => signal.removeEventListener("abort", dismiss), 7000);
+	return true;
+}
 export async function triggerNotifications(
 	msg: BrowserMessage | Approval,
 ): Promise<void> {
 	// Approvals (from the approvals subscription) always deserve an alert. Idle
 	// hints update the UI; only an identified terminal event proves completion.
 	if (!("_tag" in msg) && (msg.type !== "done" || !msg.alertId)) return;
-	// A subscription survives reload and can change in another tab. Resolve it
-	// before choosing a channel, including the first event after page load.
-	if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-		await reconcilePushActive();
+	const ref =
+		"sessionId" in msg && msg.sessionId ? sessionRef(msg.sessionId) : undefined;
+	if (ref) {
+		const key = `conduit-alert:${JSON.stringify([ref.environmentId, alertIdentity(msg)])}`;
+		return deliverOnce(key, () => pairedAlert(msg, ref));
 	}
+	// Check actual coverage before the first local event after a reload.
+	if (typeof navigator !== "undefined" && "serviceWorker" in navigator)
+		await reconcilePushActive();
 	if (_pushActive || !_pushStateKnown) return;
-
 	const settings = getNotifSettings();
 	const deliver = async (): Promise<boolean> => {
 		if (settings.sound) {
@@ -202,7 +313,9 @@ export async function triggerNotifications(
 		return showBrowserNotification(content, sessionId);
 	};
 
-	const key = `conduit-alert:${alertIdentity(msg)}`;
+	return deliverOnce(`conduit-alert:${alertIdentity(msg)}`, deliver);
+}
+async function deliverOnce(key: string, deliver: () => Promise<boolean>) {
 	const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
 	try {
 		if (!locks) {

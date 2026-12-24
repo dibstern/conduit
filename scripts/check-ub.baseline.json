@@ -562,9 +562,6 @@
 		"src/lib/frontend/stores/composer-settings.svelte.ts": {
 			"lib.frontend.stores.composer-settings.svelte.approvalOptions": 9
 		},
-		"src/lib/frontend/stores/cursor-auth.svelte.ts": {
-			"lib.frontend.stores.cursor-auth.svelte.openCursorLogin": 4
-		},
 		"src/lib/frontend/stores/discovery.svelte.ts": {
 			"lib.frontend.stores.discovery.svelte.accountRefForSelection": 9,
 			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 40,
@@ -672,9 +669,6 @@
 		"src/lib/frontend/stores/session-list.svelte.ts": {
 			"lib.frontend.stores.session-list.svelte.followSessionList": 19
 		},
-		"src/lib/frontend/stores/session-scope.ts": {
-			"lib.frontend.stores.session-scope.getSessionScopeLabel": 4
-		},
 		"src/lib/frontend/stores/session-skills.svelte.ts": {
 			"lib.frontend.stores.session-skills.svelte.loadSessionSkills": 13,
 			"lib.frontend.stores.session-skills.svelte.sessionSkillRows": 3
@@ -753,7 +747,7 @@
 		},
 		"src/lib/frontend/stores/ws-notifications.ts": {
 			"lib.frontend.stores.ws-notifications.showBrowserNotification": 3,
-			"lib.frontend.stores.ws-notifications.triggerNotifications": 27
+			"lib.frontend.stores.ws-notifications.triggerNotifications": 22
 		},
 		"src/lib/frontend/stories/avatar.ts": {
 			"lib.frontend.stories.avatar.prepareAvatarStory": 6

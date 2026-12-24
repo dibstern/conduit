@@ -236,6 +236,17 @@ export async function createDaemonProject(
 			host: "127.0.0.1",
 			tlsEnabled: false,
 			hostExplicit: true,
+			// Only the fake CLI may restore a test Serve mapping.
+			tailscaleServeEnabled: Boolean(
+				process.env["CONDUIT_TAILSCALE_BIN"] &&
+					Result.isSuccess(loaded) &&
+					loaded.success.config.tailscaleServe,
+			),
+			// Carry the saved PIN across restarts, as foreground startup does.
+			...(Result.isSuccess(loaded) &&
+				loaded.success.config.pinHash && {
+					pinHash: loaded.success.config.pinHash,
+				}),
 			// An answered avatar question, as foreground startup carries it over.
 			...(Result.isSuccess(loaded) &&
 				loaded.success.config.avatar !== undefined && {

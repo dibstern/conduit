@@ -1,6 +1,10 @@
 // The project list and draft-project lookup, kept free of other stores so
 // low-level stores (discovery) can read them without an import cycle.
 
+import {
+	SCRATCH_PROJECT_SLUG,
+	SCRATCH_PROJECT_TITLE,
+} from "../../contracts/scratch-project.js";
 import { DEFAULT_TERMINAL_KEYS } from "../../contracts/terminal-keys.js";
 import type { ProjectMutationResponse } from "../transport/ws-rpc.js";
 import type { ProjectInfo } from "../types.js";
@@ -14,6 +18,14 @@ import {
 } from "./router.svelte.js";
 
 // The shell feed owns projects and the new-session preference.
+
+export function projectDisplayName(slug: string): string {
+	if (slug === SCRATCH_PROJECT_SLUG) return SCRATCH_PROJECT_TITLE;
+	return (
+		projectState.projects.find((project) => project.slug === slug)?.title ||
+		slug
+	);
+}
 
 export const projectState = $state({
 	projects: [] as ProjectInfo[],

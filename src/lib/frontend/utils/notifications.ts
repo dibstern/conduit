@@ -16,6 +16,7 @@ export async function enablePushSubscription(): Promise<PushSubscriptionJSON> {
 
 	// Register directly — let the real browser error propagate
 	const reg = await navigator.serviceWorker.register("/sw.js", {
+		type: "module",
 		scope: "/",
 	});
 

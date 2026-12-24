@@ -8,6 +8,7 @@ import type {
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
+import { applyAlert } from "../stores/alerts.js";
 import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
 import { HostClock } from "../stores/clock.svelte.js";
 import { MachineSettings } from "../stores/daemon-settings.svelte.js";
@@ -352,25 +353,29 @@ export class Machine {
 			this.connection = new AbortController();
 			this.phase = "Online";
 			const { interactive, administrative } = this.rights;
-			if (interactive || administrative)
-				void this.observe(this.connection.signal, (subscriptions, follow) => {
-					const accounts = follow(subscriptions.instances(), (frame) => {
-						this.accounts = frame;
-					});
-					if (!interactive) return [accounts];
-					return [
-						accounts,
-						follow(subscriptions.drafts(), (rows) => {
-							this.drafts = rows;
-						}),
-						follow(subscriptions.browserTabs(), ({ tabs }) =>
-							receiveBrowserTabs(tabs, this.profile),
-						),
-						follow(subscriptions.approvals(), (change) => {
-							this.approvals = reduce(this.approvals, change, approvalId);
-						}),
-					];
+			void this.observe(this.connection.signal, (subscriptions, follow) => {
+				const alerts = follow(subscriptions.alerts(), (event) => {
+					if (event._tag === "alert") applyAlert(event, this);
 				});
+				if (!interactive && !administrative) return [alerts];
+				const accounts = follow(subscriptions.instances(), (frame) => {
+					this.accounts = frame;
+				});
+				if (!interactive) return [alerts, accounts];
+				return [
+					alerts,
+					accounts,
+					follow(subscriptions.drafts(), (rows) => {
+						this.drafts = rows;
+					}),
+					follow(subscriptions.browserTabs(), ({ tabs }) =>
+						receiveBrowserTabs(tabs, this.profile),
+					),
+					follow(subscriptions.approvals(), (change) => {
+						this.approvals = reduce(this.approvals, change, approvalId);
+					}),
+				];
+			});
 		}
 	}
 	async observe(

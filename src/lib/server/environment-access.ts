@@ -192,7 +192,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	StopInstance: "administrative",
 	StopServer: "interactive",
 	StopTasks: "host",
-	SubscribeAlerts: "host",
+	SubscribeAlerts: "read",
 	SubscribeApprovals: "interactive",
 	SubscribeBrowserTabs: "interactive",
 	SubscribeDaemonSettings: "administrative",

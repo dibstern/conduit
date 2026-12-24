@@ -9,7 +9,7 @@ import {
 	scopedId,
 	sessionRef,
 } from "./environment-session.svelte.js";
-import { projectState } from "./project-state.svelte.js";
+import { projectDisplayName } from "./project-state.svelte.js";
 import {
 	GROUP_PARAM,
 	getCurrentSearchParams,
@@ -60,16 +60,10 @@ export function getSessionScope(): string | null {
 	return machine && slug ? scopedId(machine.profile, slug) : scope;
 }
 
-function projectLabel(slug: string) {
-	return (
-		projectState.projects.find((project) => project.slug === slug)?.title ||
-		slug
-	);
-}
 export function getSessionScopeLabel(scope: string | null): string {
 	if (scope === null) return "All projects";
 	const ref = sessionRef(scope);
-	if (!ref) return projectLabel(scope);
+	if (!ref) return projectDisplayName(scope);
 	return `${machineFor(ref)?.profile.name ?? "Unavailable"} · ${ref.id}`;
 }
 

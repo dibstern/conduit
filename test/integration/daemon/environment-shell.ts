@@ -183,6 +183,57 @@ export async function verifyShell(input: {
 		setSessionScope(null);
 		expect(getSessionScopeLabel(null)).toBe("All projects");
 		expect(getSessionScopeLabel(slug)).toBe(slug);
+		const { viewedCursor, localCursor, openCursorLogin } = await import(
+			"../../../src/lib/frontend/stores/cursor-auth.svelte.js"
+		);
+		expect(viewedCursor()).toBe(localCursor);
+		routerState.search = `?env=${first.id}`;
+		expect(viewedCursor()).toBeUndefined();
+		openCursorLogin("missing");
+		expect(localCursor.cursorAuth.current).toBeUndefined();
+		routerState.search = "";
+		const { triggerNotifications } = await import(
+			"../../../src/lib/frontend/stores/ws-notifications.js"
+		);
+		const { uiState, dismissToast } = await import(
+			"../../../src/lib/frontend/stores/ui.svelte.js"
+		);
+		vi.stubGlobal("navigator", {
+			locks: {
+				request: (_key: string, deliver: () => Promise<void>) => deliver(),
+			},
+		});
+		const notice = {
+			type: "done",
+			code: 0,
+			sessionId: pairedRoot,
+			alertId: "duplicate",
+		} as const;
+		await triggerNotifications(notice);
+		const delivered = uiState.toasts.at(-1);
+		expect(delivered?.title).toContain(first.profile.name);
+		await triggerNotifications(notice);
+		expect(uiState.toasts.at(-1)?.id).toBe(delivered?.id);
+		await delivered?.actions[0]?.run?.();
+		expect(routerState.search).toContain(first.id);
+		routerState.search = "";
+		routerState.path = "/";
+		if (delivered) dismissToast(delivered.id);
+		document.visibilityState = "hidden";
+		vi.stubGlobal("Notification", { permission: "granted" });
+		const showNotification = vi.fn().mockResolvedValue(undefined);
+		Object.assign(navigator, {
+			serviceWorker: { getRegistration: async () => ({ showNotification }) },
+		});
+		await triggerNotifications({ ...notice, alertId: "while hidden" });
+		expect(showNotification).toHaveBeenCalledOnce();
+		expect(showNotification.mock.calls[0]?.[1].data).toMatchObject({
+			environmentId: first.id,
+			sessionId: "paired-root",
+		});
+		document.visibilityState = "visible";
+		for (const key of Object.keys(storage))
+			if (key.startsWith("conduit-alert:")) delete storage[key];
 		const deep = new EnvironmentSearch();
 		const archive = new EnvironmentSearch();
 		const list = new EnvironmentSearch();
@@ -451,6 +502,12 @@ export async function verifyShell(input: {
 			]);
 			expect(pane.server.serverStatus.status?.port).toBe(port);
 			expect(local.server.serverStatus.status).toBeNull();
+			routerState.search = `?env=${second.id}`;
+			expect(viewedCursor()).toBe(pane.auth);
+			openCursorLogin("missing");
+			await pane.auth.refreshCursorAuth("missing");
+			expect(pane.auth.cursorAuthFor("missing").busy).toBe(false);
+			routerState.search = "";
 			const { auth } = pane;
 			const account = auth.cursorAuthFor("missing");
 			await Promise.all([
@@ -473,6 +530,12 @@ export async function verifyShell(input: {
 		first.forget();
 		expect(machines.get(first.id)).toBe(second);
 		second.forget();
+		await delivered?.actions[0]?.run?.();
+		expect(routerState.search).not.toContain(first.id);
+		await triggerNotifications({ ...notice, alertId: "stale" });
+		expect(
+			uiState.toasts.some((toast) => toast.title === delivered?.title),
+		).toBe(false);
 		await pane.server.refreshServerStatus();
 		expect(pane.server.serverStatus.error).toBeTruthy();
 		expect(local.server.serverStatus.error).toBeNull();

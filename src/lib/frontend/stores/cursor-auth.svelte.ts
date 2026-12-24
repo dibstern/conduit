@@ -125,17 +125,17 @@ export function viewedCursor() {
 	return;
 }
 
+function canLogin(auth: CursorAuthState | undefined) {
+	return (
+		auth && auth.source !== "environment" && auth.login.state !== "pending"
+	);
+}
 export function openCursorLogin(accountId: string | undefined): void {
 	openSettings("server", "instances");
 	const auth = viewedCursor();
-	if (!auth) return;
-	const state = auth.cursorAuthFor(accountId);
-	void auth.refreshCursorAuth(accountId).then(() => {
-		if (
-			state.current &&
-			state.current.source !== "environment" &&
-			state.current.login.state !== "pending"
-		)
+	void auth?.refreshCursorAuth(accountId).then(() => {
+		const { current } = auth.cursorAuthFor(accountId);
+		if (auth === viewedCursor() && canLogin(current))
 			void auth.changeCursorAuth("StartCursorLogin", accountId);
 	});
 }

@@ -7,32 +7,49 @@
 import { Effect, Fiber, Stream } from "effect";
 import { notificationContent } from "../../notification-content.js";
 import type { PermissionId } from "../../shared-types.js";
+import type { Machine } from "../transport/environments.svelte.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import type { Alert } from "../transport/ws-rpc.js";
 import type { BrowserMessage } from "../types.js";
+import { scopedId } from "./environment-session.svelte.js";
 import { findSession } from "./session.svelte.js";
 import { showToast } from "./ui.svelte.js";
 import { triggerNotifications } from "./ws-notifications.js";
 
-export const applyAlert = (alert: Alert): void => {
+function askNotification(alert: Alert, sessionId: string, toolName: string) {
+	return alert.kind === "permission"
+		? {
+				_tag: "permission" as const,
+				sessionId,
+				requestId: alert.alertId as PermissionId,
+				toolName,
+				toolInput: {},
+			}
+		: {
+				_tag: "question" as const,
+				sessionId,
+				toolId: alert.alertId,
+				questions: [],
+			};
+}
+export const applyAlert = (alert: Alert, machine?: Machine): void => {
+	const sessionId =
+		machine && alert.sessionId
+			? scopedId(machine.profile, alert.sessionId)
+			: (alert.sessionId ?? "");
 	if (alert.kind === "warning") {
-		if (alert.message) showToast(alert.message, { variant: "warn" });
+		if (alert.message)
+			showToast(
+				machine ? `${machine.profile.name} · ${alert.message}` : alert.message,
+				{ variant: "warn" },
+			);
 		return;
 	}
 	if (alert.kind === "permission" || alert.kind === "question") {
-		const sessionId = alert.sessionId ?? "";
 		void triggerNotifications(
-			alert.kind === "permission"
-				? {
-						_tag: "permission",
-						sessionId,
-						requestId: alert.alertId as PermissionId,
-						toolName: alert.message ?? "",
-						toolInput: {},
-					}
-				: { _tag: "question", sessionId, toolId: alert.alertId, questions: [] },
+			askNotification(alert, sessionId, alert.message ?? ""),
 		);
 		return;
 	}
@@ -41,21 +58,23 @@ export const applyAlert = (alert: Alert): void => {
 		type: "done",
 		code: failed ? 1 : 0,
 		alertId: alert.alertId,
-		sessionId: alert.sessionId ?? "",
+		sessionId,
 		...(failed ? { error: alert.message ?? "" } : {}),
 	};
 
 	// The server already suppresses subagent completions; this is
 	// belt-and-suspenders.
-	if (!failed && alert.sessionId && findSession(alert.sessionId)?.parentID)
-		return;
+	if (!failed && sessionId && findSession(sessionId)?.parentID) return;
 
 	void triggerNotifications(syntheticMsg);
 
 	// Toast errors only. Every "done" is synthesized from session.status idle,
 	// which OpenCode can emit between tool rounds, so a toast for it would be
 	// a spurious "Response complete" mid-turn.
-	if (!failed) return;
+	if (machine || !failed) return;
+	toastError(syntheticMsg);
+};
+function toastError(syntheticMsg: BrowserMessage) {
 	const content = notificationContent(syntheticMsg);
 	if (content)
 		showToast({
@@ -63,7 +82,7 @@ export const applyAlert = (alert: Alert): void => {
 			...(content.body ? { body: content.body } : {}),
 			variant: "warn",
 		});
-};
+}
 
 /** Follow every project's alerts until the returned stop is called. */
 export function followAlerts(): () => void {

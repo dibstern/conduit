@@ -14,6 +14,7 @@ terminal.ts and terminalSession.test.ts.
 Viewer reconnect and Driver tests adapted from packages/client-runtime/src/preview/serverBrowserStream.test.ts.
 Navigation guards and their race cases adapted from packages/client-runtime/src/state/filesystem.ts and filesystem.test.ts.
 Cancellation cases adapted from packages/client-runtime/src/state/attachments.test.ts.
+Machine-aware toast and click routing adapted from apps/web/src/components/ThreadNotificationCoordinator.tsx.
 Settings generation checks and removed account cases adapted from apps/web/src/hooks/useSettings.ts and apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx.
 Independent host search and partial result cases adapted from packages/client-runtime/src/state/threadSearch.ts and threadSearch.test.ts.
 MIT License
