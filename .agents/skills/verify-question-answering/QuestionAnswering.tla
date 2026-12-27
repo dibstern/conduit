@@ -44,8 +44,8 @@ VARIABLES
     push,         \* a draft row published to this tab, not yet applied: "none" | text
     msgOut,       \* message-stream events per request not yet in this tab: "result" | "followup"
     msgIn,        \* message-stream events per request this tab has
-    typedFor,     \* ghost: every text the reader typed into the Answer box for each request
-    crossed,      \* ghost: an answer went out with text never typed for its request
+    typedFor,     \* ghost: the request whose Answer box each record's text was typed into
+    crossed,      \* ghost: an answer went out with text typed for another request
     pinned,       \* the Turn panel holds the Turn open on Q&A (Break = "hold" only)
     reconnects
 
@@ -63,7 +63,7 @@ Init ==
     /\ wire = {} /\ replies = {} /\ msg = Idle
     /\ draft = Parked /\ serverDraft = Parked /\ push = "none"
     /\ msgOut = [r \in Requests |-> {}] /\ msgIn = [r \in Requests |-> {}]
-    /\ typedFor = [r \in Requests |-> {}] /\ crossed = FALSE
+    /\ typedFor = [r \in Requests |-> r] /\ crossed = FALSE
     /\ pinned = FALSE /\ reconnects = 0
 
 DefaultForm(r) == IF Kind[r] = "async" THEN "strip" ELSE "expanded"
@@ -208,7 +208,9 @@ ReaderTypes(r, t) ==
     /\ records' = IF Break = "shared-text"
                     THEN [x \in Requests |-> IF x \in rows THEN t ELSE records[x]]
                     ELSE [records EXCEPT ![r] = t]
-    /\ typedFor' = [typedFor EXCEPT ![r] = @ \cup {t}]
+    /\ typedFor' = IF Break = "shared-text"
+                     THEN [x \in Requests |-> IF x \in rows THEN r ELSE typedFor[x]]
+                     ELSE [typedFor EXCEPT ![r] = r]
     /\ draft' = IF Break = "shared-box" THEN t ELSE draft
     /\ UNCHANGED << server, askedMsg, resolvedMsg, rows, form, answers, outstanding, wire,
                     replies, msg, serverDraft, push, msgOut, msgIn, crossed, pinned, reconnects >>
@@ -234,7 +236,7 @@ SendAnswer(r, a) ==
     /\ wire' = wire \cup {<< r, a >>}
     /\ answers' = [answers EXCEPT ![r] = IF Break = "late-mark" THEN "none" ELSE "inflight"]
     /\ outstanding' = [outstanding EXCEPT ![r] = @ + 1]
-    /\ crossed' = (crossed \/ (a # "decline" /\ a \notin typedFor[r]))
+    /\ crossed' = (crossed \/ (a # "decline" /\ typedFor[r] # r))
     /\ pinned' = (pinned \/ Break = "hold")
     /\ UNCHANGED << server, askedMsg, resolvedMsg, rows, records, form, replies, msg, draft,
                     serverDraft, push, msgOut, msgIn, typedFor, reconnects >>
@@ -282,8 +284,11 @@ Internal ==
     \/ \E r \in Requests, ok \in {"ok", "fail"} : ReplyArrives(r, ok)
     \/ MessageReplyArrives
 
-\* Nothing is in flight: every call has its reply and every subscription is caught up.
-Quiet == ~ENABLED Internal
+\* Nothing is in flight: every call has its reply and every subscription is caught up. The same
+\* as ~ENABLED Internal, which TLC evaluates far more slowly.
+Quiet ==
+    /\ askedMsg = {} /\ resolvedMsg = {} /\ wire = {} /\ replies = {}
+    /\ msg.at = "idle" /\ push = "none" /\ \A r \in Requests : msgOut[r] = {}
 
 Done == Quiet /\ UNCHANGED vars
 

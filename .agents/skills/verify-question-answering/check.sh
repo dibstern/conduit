@@ -13,7 +13,7 @@ work=$(mktemp -d)
 replay_ui=test/unit/components/zz-verify-question-answering-ui.test.ts
 replay_input=test/unit/components/zz-verify-question-answering-input.test.ts
 replay_draft=test/unit/domain/project-services/zz-verify-question-answering-messages.test.ts
-trap 'rm -rf "$work"; rm -f "$root/$replay_ui" "$root/$replay_input" "$root/$replay_draft"' EXIT
+trap 'wait; rm -rf "$work"; rm -f "$root/$replay_ui" "$root/$replay_input" "$root/$replay_draft"' EXIT
 trap 'exit 130' INT TERM
 cp "$dir/QuestionAnswering.tla" "$work/"
 
@@ -98,6 +98,17 @@ if [ "$fail" = 1 ]; then
 fi
 echo "  all present"
 
+# The replays (4) run alongside the model runs (2 and 3).
+cp "$dir/replays/answering.test.ts" "$root/$replay_ui"
+cp "$dir/replays/input-area.test.ts" "$root/$replay_input"
+cp "$dir/replays/messages-and-drafts.test.ts" "$root/$replay_draft"
+(
+	cd "$root" && CONDUIT_VITEST_CACHE_DIR=node_modules/.vite-formal-question-answering \
+		pnpm exec vitest run --reporter=json --outputFile="$work/replays.json" \
+		"$replay_ui" "$replay_input" "$replay_draft" >"$work/vitest.out" 2>&1
+	echo $? >"$work/vitest.rc"
+) &
+
 # 2. Gate: with the F1 fix modelled, every rule must hold.
 echo "Gate (Fix = TRUE):"
 # shellcheck disable=SC2086
@@ -115,12 +126,8 @@ finding F1-DraftNeverLost DraftNeverLost || gone=1
 # 4. Replays against the real code: guard rows must pass at the sync commit and fail with
 #    their break applied; finding rows pass while the finding still reproduces.
 echo "Replays (vitest, real code):"
-cp "$dir/replays/answering.test.ts" "$root/$replay_ui"
-cp "$dir/replays/input-area.test.ts" "$root/$replay_input"
-cp "$dir/replays/messages-and-drafts.test.ts" "$root/$replay_draft"
-(cd "$root" && pnpm exec vitest run --reporter=json --outputFile="$work/replays.json" \
-	"$replay_ui" "$replay_input" "$replay_draft" >"$work/vitest.out" 2>&1)
-vitest_rc=$?
+wait
+vitest_rc=$(cat "$work/vitest.rc")
 if [ ! -s "$work/replays.json" ]; then
 	tail -c 2000 "$work/vitest.out"
 	exit 3

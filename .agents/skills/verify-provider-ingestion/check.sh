@@ -16,8 +16,15 @@ repo="$(cd "$skill/../../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/verify-provider-ingestion.XXXXXX")"
 guard_broke=0 finding_gone=0 harness=0
 # Keep the work dir (TLC outputs and traces) only when something did not match.
-trap '[ "$guard_broke$finding_gone$harness" = 000 ] && rm -rf "$work"' EXIT
+trap 'wait; [ "$guard_broke$finding_gone$harness" = 000 ] && rm -rf "$work"' EXIT
 cp "$skill/OpenCodeIngestion.tla" "$work/"
+
+# The replays against the real code run alongside the models; their results print last.
+cd "$repo"
+replays="replay-foreign-abort replay-repair-budget"
+for replay in $replays; do
+  (node_modules/.bin/tsx "$skill/$replay.ts" > "$work/$replay.log" 2>&1; echo $? > "$work/$replay.rc") &
+done
 
 # --- Anchors: each switch is TRUE only while the code still has the guard. ---
 has() { perl -0777 -ne "exit(/$2/ ? 0 : 1)" "$repo/$1" && echo TRUE || echo FALSE; }
@@ -89,11 +96,10 @@ if [ "${1:-}" = "--breaks" ]; then
   sed -i.bak '/HealthHonest/d' "$work/BreakEndClearsGap.cfg"; expect BreakEndClearsGap GapRecovered
 fi
 
-# Replays against the real code (exit 0 = the recorded finding still reproduces).
-cd "$repo"
-for replay in replay-foreign-abort replay-repair-budget; do
-  node_modules/.bin/tsx "$skill/$replay.ts" > "$work/$replay.log" 2>&1
-  r=$?
+# Replays: exit 0 = the recorded finding still reproduces.
+wait
+for replay in $replays; do
+  r=$(cat "$work/$replay.rc")
   grep -vE 'DEP0205|trace-deprecation|INFO' "$work/$replay.log" | tail -c 600
   case $r in
     0) echo "ok    $replay: finding reproduces" ;;

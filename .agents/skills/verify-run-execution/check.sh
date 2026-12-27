@@ -39,7 +39,7 @@ rows=(
 )
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'wait; rm -rf "$work"' EXIT
 guard_broke=0
 finding_gone=0
 harness=0
@@ -54,33 +54,43 @@ case "$sync_rc" in
 	*) echo "sync-guards failed (exit $sync_rc)"; exit 3 ;;
 esac
 
-for row in "${rows[@]}"; do
-	IFS='|' read -r kind rule expected drops meaning <<<"$row"
-	run="$work/run"
-	mkdir -p "$run"
+# One TLC run per row, so one violation cannot hide another. Output goes to $work/<row number>/.
+run_row() { # row number
+	local run="$work/$1" kind rule expected drops meaning cfg guard
+	IFS='|' read -r kind rule expected drops meaning <<<"${rows[$1]}"
+	mkdir "$run"
 	cp "$work/gen/RunExecution.tla" "$run/"
 	cfg="$(grep -v '^INVARIANT' "$work/gen/$kind.cfg")"
 	for guard in ${drops//,/ }; do
 		cfg="$(sed -E "/Guards = /{s/\"$guard\"(, )?//;s/, \}/}/;}" <<<"$cfg")"
 	done
 	printf '%s\nINVARIANTS TypeOK %s\n' "$cfg" "$rule" >"$run/run.cfg"
-	(cd "$run" && "$tlc" -config run.cfg -workers auto -metadir "$run/meta" RunExecution.tla >"$run/out.txt" 2>&1)
-	tlc_rc=$?
+	(cd "$run" && "$tlc" -config run.cfg -workers auto -metadir "$run/meta" RunExecution.tla >out.txt 2>&1)
+	echo $? >"$run/rc"
+}
+for i in "${!rows[@]}"; do
+	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 0.05; done
+	run_row "$i" &
+done
+wait
+
+for i in "${!rows[@]}"; do
+	IFS='|' read -r kind rule expected drops meaning <<<"${rows[$i]}"
+	out="$work/$i/out.txt"
 	# TLC missing: a broken sync-guards row still wins (exit 1 outranks 3).
-	if [ "$tlc_rc" -eq 127 ]; then cat "$run/out.txt" >&2; exit $((guard_broke ? 1 : 3)); fi
-	if grep -q "Invariant $rule is violated" "$run/out.txt"; then got=FAIL
-	elif grep -q "No error has been found" "$run/out.txt"; then got=PASS
+	if [ "$(cat "$work/$i/rc")" = 127 ]; then cat "$out" >&2; exit $((guard_broke ? 1 : 3)); fi
+	if grep -q "Invariant $rule is violated" "$out"; then got=FAIL
+	elif grep -q "No error has been found" "$out"; then got=PASS
 	else got=ERROR; fi
 	label="$kind $rule${drops:+ [without $drops]}"
 	if [ "$got" = "$expected" ]; then
 		echo "ok        $label: $got ($meaning)"
 	else
 		echo "MISMATCH  $label: expected $expected, got $got ($meaning)"
-		if [ "$got" = ERROR ]; then harness=1; tail -c 1500 "$run/out.txt"
+		if [ "$got" = ERROR ]; then harness=1; tail -c 1500 "$out"
 		elif [[ "$meaning" == finding* ]]; then finding_gone=1
 		else guard_broke=1; fi
 	fi
-	rm -rf "$run"
 done
 if [ "$guard_broke" = 1 ]; then exit 1; fi
 if [ "$harness" = 1 ]; then exit 3; fi

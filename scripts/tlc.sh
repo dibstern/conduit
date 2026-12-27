@@ -20,4 +20,15 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
-"$java" -XX:+UseParallelGC -Djava.io.tmpdir="$tmp" -cp "$jar" tlc2.TLC "$@"
+# Most runs are small, so JVM startup dominates: compile with C1 only and load TLC's classes from an
+# archive. The first run writes the archive; the rename keeps concurrent first runs from reading half
+# of one. Java ignores an archive
+# written by another java or jar, so the name changes when either file does.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/conduit"
+archive="$cache/tlc-$(ls -lL "$java" "$jar" | cksum | cut -d' ' -f1).jsa"
+if [ -f "$archive" ]; then share="-XX:SharedArchiveFile=$archive"; else share="-XX:ArchiveClassesAtExit=$tmp/tlc.jsa"; fi
+"$java" -XX:+IgnoreUnrecognizedVMOptions "$share" -Xlog:disable -Xlog:all=error:stderr \
+	-XX:+UseParallelGC -XX:TieredStopAtLevel=1 -Djava.io.tmpdir="$tmp" -cp "$jar" tlc2.TLC "$@"
+rc=$?
+[ -f "$tmp/tlc.jsa" ] && mkdir -p "$cache" && mv "$tmp/tlc.jsa" "$archive"
+exit "$rc"
