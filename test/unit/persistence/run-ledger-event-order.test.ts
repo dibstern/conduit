@@ -1,7 +1,8 @@
 // The event-order test (CONTRACT.md 11.3, 32.3): every ordering of up to six events for a Claude
 // session with one send and one steer, through the public interface (commitAndSignal, the arm's
-// fold, loadLedgerView) on real SQLite, a restart being a fresh persistence graph over the same
-// file. How it could fail:
+// fold, loadLedgerView) on real SQLite. Each ordering is played once, and the file copied after
+// every step; a restart is a fresh persistence graph over a copy, which plays the rest. So the six
+// places a restart can fall share one setup (conduit-test-10nwj). How it could fail:
 // 1. an effect ends twice: it leaves the live view and comes back, or its Run ends twice;
 // 2. a live effect names a Run that is not the active one (a running effect with no owner);
 // 3. (the inbox is main's module, D58; the ledger view holds none, CONTRACT.md 3610);
@@ -20,15 +21,13 @@ import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
-import {
-	type CanonicalEvent,
-	canonicalEvent,
-} from "../../../src/lib/persistence/events.js";
+import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { LedgerView } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 
@@ -44,7 +43,7 @@ const hold = (transmission: number) => ({
 	transmission,
 });
 
-/** Each step's event at its time; restart is no event. */
+/** Each step's event at its time. */
 const STEPS = {
 	claim: (id: string, now: number) =>
 		canonicalEvent("run.dispatched", id, hold(1), at(now)),
@@ -124,23 +123,16 @@ const STEPS = {
 		),
 	alarm: (id: string, now: number) =>
 		canonicalEvent("evidence.alarm_fired", id, { alarmAt: now }, at(now)),
-	restart: undefined,
 } as const;
 type Step = keyof typeof STEPS;
 
-/** Six steps each; every permutation, so every ordering of up to six within a group. */
+/** Five events each; every permutation, with the restart at each of the six places in it. */
 const GROUPS: readonly (readonly Step[])[] = [
-	["claim", "replyOld", "nativeTerminal", "refusal", "runnerLost", "restart"],
-	["claim", "stop", "hello", "resumeRejected", "alarm", "restart"],
-	[
-		"claim",
-		"retryClaim",
-		"attemptless",
-		"replyCurrent",
-		"nativeTerminal",
-		"restart",
-	],
+	["claim", "replyOld", "nativeTerminal", "refusal", "runnerLost"],
+	["claim", "stop", "hello", "resumeRejected", "alarm"],
+	["claim", "retryClaim", "attemptless", "replyCurrent", "nativeTerminal"],
 ];
+const EVENTS = 5;
 
 const permutations = <A>(items: readonly A[]): A[][] =>
 	items.length === 0
@@ -191,18 +183,17 @@ const prefix = (id: string) => [
 	),
 ];
 
-const sequences = GROUPS.flatMap((group, groupIndex) =>
+/** Every ordering's batches: the prefix, then one event a step. */
+const orderings = GROUPS.flatMap((group, groupIndex) =>
 	permutations(group).map((steps, index) => {
 		const id = `g${groupIndex}-${index}`;
-		return {
-			id,
-			steps,
-			events: steps.map((step, position) =>
-				step === "restart"
-					? undefined
-					: STEPS[step](id, 2000 + 1000 * position),
-			),
-		};
+		const batches: CanonicalEvent[][] = [
+			prefix(id),
+			...steps.map((step, position) => [
+				STEPS[step](id, 2000 + 1000 * position),
+			]),
+		];
+		return { id, steps, batches };
 	}),
 );
 
@@ -216,40 +207,44 @@ const entries = Effect.flatMap(
 );
 
 /**
- * One graph over the file: before the restart it commits each sequence's prefix and its steps up
- * to restart, after it the rest, reading the view after each commit.
+ * One graph over the file: commits every ordering's batches from the given one, a step at a time,
+ * reading each session's view after its step. The sessions share a step's commit; each folds alone.
  */
-const run = (
-	file: string,
-	phase: "before" | "after",
-	traces: Map<string, LedgerView[]>,
-	committed: Map<string, CanonicalEvent[]>,
-) =>
+const play = (file: string, from: number, copyTo?: (step: number) => string) =>
 	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
 		const commit = yield* makeCommitAndSignal;
-		for (const sequence of sequences) {
-			const restart = sequence.steps.indexOf("restart");
-			const steps =
-				phase === "before"
-					? sequence.events.slice(0, restart)
-					: sequence.events.slice(restart + 1);
-			const batches = [
-				...(phase === "before" ? [prefix(sequence.id)] : []),
-				...steps.map((event) => (event ? [event] : [])),
-			];
-			for (const batch of batches) {
-				yield* commit(batch);
-				committed.set(sequence.id, [
-					...(committed.get(sequence.id) ?? []),
-					...batch,
-				]);
-				const view = yield* loadLedgerView(sequence.id);
-				if (view)
-					traces.set(sequence.id, [...(traces.get(sequence.id) ?? []), view]);
+		const views = new Map<string, LedgerView[]>();
+		for (let step = from; step <= EVENTS; step++) {
+			yield* commit(orderings.flatMap(({ batches }) => batches[step] ?? []));
+			for (const { id } of orderings) {
+				const view = yield* loadLedgerView(id);
+				if (view) views.set(id, [...(views.get(id) ?? []), view]);
 			}
+			if (copyTo) yield* sql`VACUUM INTO ${copyTo(step)}`;
 		}
-		return yield* entries;
+		return { views, entries: yield* entries };
 	}).pipe(Effect.provide(makePersistenceEffectLayer(file, "test-project")));
+
+/** How often each session's Run ended: the decisions that set, or changed, its record's ended (LEDGER_ENDS_SQL). */
+const runEnds = (log: Effect.Success<typeof entries>) => {
+	const ends = new Map<string, number>();
+	const ended = new Map<string, string | undefined>();
+	for (const entry of log)
+		for (const change of JSON.parse(entry.changes_json) as {
+			kind: string;
+			value: { runId: string; ended?: unknown } | null;
+		}[]) {
+			if (change.kind !== "run" || change.value === null) continue;
+			const run = `${entry.session_id}\u0000${change.value.runId}`;
+			const was = ended.get(run);
+			const now = JSON.stringify(change.value.ended);
+			ended.set(run, now);
+			if (now === undefined || now === was) continue;
+			ends.set(entry.session_id, (ends.get(entry.session_id) ?? 0) + 1);
+		}
+	return ends;
+};
 
 /** The first view that breaks an invariant (index 0 is the prefix's), with its reason. */
 const firstViolation = (trace: readonly LedgerView[], runEnds: number) => {
@@ -319,16 +314,13 @@ describe("Run Ledger event order (11.3)", () => {
 				Effect.sync(() => mkdtempSync(join(tmpdir(), "run-ledger-order-"))),
 				(dir) =>
 					Effect.gen(function* () {
-						const file = join(dir, "events.db");
-						const traces = new Map<string, LedgerView[]>();
-						const committed = new Map<string, CanonicalEvent[]>();
-						yield* run(file, "before", traces, committed);
-						const live = yield* run(file, "after", traces, committed);
+						const copy = (step: number) => join(dir, `after-${step}.db`);
+						const unbroken = yield* play(join(dir, "events.db"), 0, copy);
 						// 7: the same events appended and replayed from scratch on a second file.
 						const replayed = yield* Effect.gen(function* () {
 							const store = yield* EventStoreEffectTag;
-							for (const sequence of sequences)
-								yield* store.appendBatch(committed.get(sequence.id) ?? []);
+							for (const { batches } of orderings)
+								yield* store.appendBatch(batches.flat());
 							yield* (yield* ProjectionRunnerEffectTag).recover();
 							return yield* entries;
 						}).pipe(
@@ -339,45 +331,42 @@ describe("Run Ledger event order (11.3)", () => {
 								),
 							),
 						);
-						// A Run ends at the decision that sets, or changes, its record's ended (LEDGER_ENDS_SQL).
-						const ends = new Map<string, number>();
-						const ended = new Map<string, string | undefined>();
-						for (const entry of live)
-							for (const change of JSON.parse(entry.changes_json) as {
-								kind: string;
-								value: { runId: string; ended?: unknown } | null;
-							}[]) {
-								if (change.kind !== "run" || change.value === null) continue;
-								const run = `${entry.session_id}\u0000${change.value.runId}`;
-								const was = ended.get(run);
-								const now = JSON.stringify(change.value.ended);
-								ended.set(run, now);
-								if (now === undefined || now === was) continue;
-								ends.set(
-									entry.session_id,
-									(ends.get(entry.session_id) ?? 0) + 1,
-								);
-							}
-						const violations = sequences.flatMap((sequence) => {
-							const found = firstViolation(
-								traces.get(sequence.id) ?? [],
-								ends.get(sequence.id) ?? 0,
-							);
-							if (!found) return [];
-							// View n follows the n-th committed step; restart commits nothing.
-							const committedAt = sequence.steps.flatMap((step, position) =>
-								step === "restart" ? [] : [position],
-							);
-							return [
-								{
-									steps: sequence.steps.slice(
-										0,
-										(committedAt[found.step - 1] ?? -1) + 1,
-									),
-									reason: found.reason,
-								},
-							];
-						});
+						const restarts = yield* Effect.forEach(
+							Array.from({ length: EVENTS + 1 }, (_, step) => step),
+							(step) =>
+								Effect.map(play(copy(step), step + 1), (rest) => {
+									const ends = runEnds(rest.entries);
+									const violations = orderings.flatMap(({ id, steps }) => {
+										const found = firstViolation(
+											[
+												...(unbroken.views.get(id) ?? []).slice(0, step + 1),
+												...(rest.views.get(id) ?? []),
+											],
+											ends.get(id) ?? 0,
+										);
+										// View n follows the n-th event.
+										return found
+											? [
+													{
+														steps: steps.slice(0, found.step),
+														restartAfter: step,
+														reason: found.reason,
+													},
+												]
+											: [];
+									});
+									return { step, entries: rest.entries, ends, violations };
+								}),
+						);
+						const violations = restarts.flatMap(
+							(restart) => restart.violations,
+						);
+						const differing = restarts
+							.filter(
+								(restart) =>
+									JSON.stringify(restart.entries) !== JSON.stringify(replayed),
+							)
+							.map((restart) => restart.step);
 						// Beside the test, ignored by git; Playwright wipes test-results/.
 						const artifacts = join(import.meta.dirname, "artifacts");
 						mkdirSync(artifacts, { recursive: true });
@@ -385,33 +374,39 @@ describe("Run Ledger event order (11.3)", () => {
 							join(artifacts, "run-ledger-event-order.json"),
 							`${JSON.stringify(
 								{
-									orderings: sequences.length,
+									orderings: orderings.length * restarts.length,
 									groups: GROUPS,
-									entries: live.length,
-									runEnds: [...ends.values()].reduce((a, b) => a + b, 0),
+									entries: restarts.reduce(
+										(n, { entries }) => n + entries.length,
+										0,
+									),
+									runEnds: restarts
+										.flatMap(({ ends }) => [...ends.values()])
+										.reduce((a, b) => a + b, 0),
 									violations: violations.length,
 									smallest:
 										[...violations].sort(
 											(a, b) => a.steps.length - b.steps.length,
 										)[0] ?? null,
-									replayMatches:
-										JSON.stringify(replayed) === JSON.stringify(live),
+									replayMatches: differing.length === 0,
 								},
 								null,
 								"\t",
 							)}\n`,
 						);
-						return { violations, live, replayed, ends };
+						return { violations, restarts, replayed };
 					}),
 				(dir) =>
 					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 			).pipe(
-				Effect.tap(({ violations, live, replayed, ends }) =>
+				Effect.tap(({ violations, restarts, replayed }) =>
 					Effect.sync(() => {
 						expect(violations.slice(0, 3)).toEqual([]);
-						expect(replayed).toEqual(live);
-						// The orderings reach the Run's end, so 1's end count is exercised.
-						expect(ends.size).toBeGreaterThan(sequences.length / 2);
+						for (const { entries, ends } of restarts) {
+							expect(entries).toEqual(replayed);
+							// The orderings reach the Run's end, so 1's end count is exercised.
+							expect(ends.size).toBeGreaterThan(orderings.length / 2);
+						}
 					}),
 				),
 			),
