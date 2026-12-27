@@ -47,14 +47,17 @@ rows=(
 )
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-cp "$here"/*.tla "$work/"
+trap 'wait; rm -rf "$work"' EXIT
 guard_broke=0
 finding_gone=0
 harness=0
-for row in "${rows[@]}"; do
-	IFS='|' read -r spec rule expected overrides meaning <<<"$row"
-	cfg="$work/run.cfg"
+
+# One TLC run per row, so one violation cannot hide another. Output goes to $work/<row number>/.
+run_row() { # row number
+	local run="$work/$1" spec rule expected overrides meaning
+	IFS='|' read -r spec rule expected overrides meaning <<<"${rows[$1]}"
+	mkdir "$run"
+	cp "$here/$spec.tla" "$run/"
 	{
 		echo "CONSTANTS"
 		awk '/^CONSTANTS/{on=1;next} /^[A-Z]+[ \t]*$|^SPECIFICATION|^INVARIANT/{on=0} on && /=/' "$here/$spec.cfg" |
@@ -65,22 +68,32 @@ for row in "${rows[@]}"; do
 			done
 		echo "SPECIFICATION Spec"
 		echo "INVARIANTS TypeOK $rule"
-	} >"$cfg"
-	(cd "$work" && "$tlc" -config run.cfg -workers 1 -metadir "$work/meta" "$spec.tla" >"$work/out.txt" 2>&1)
-	[ $? -eq 127 ] && cat "$work/out.txt" && exit 3
-	if grep -q "Invariant $rule is violated" "$work/out.txt"; then got=FAIL
-	elif grep -q "No error has been found" "$work/out.txt"; then got=PASS
+	} >"$run/run.cfg"
+	(cd "$run" && "$tlc" -config run.cfg -workers 1 -metadir "$run/meta" "$spec.tla" >out.txt 2>&1)
+	echo $? >"$run/rc"
+}
+for i in "${!rows[@]}"; do
+	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 0.05; done
+	run_row "$i" &
+done
+wait
+
+for i in "${!rows[@]}"; do
+	IFS='|' read -r spec rule expected overrides meaning <<<"${rows[$i]}"
+	out="$work/$i/out.txt"
+	[ "$(cat "$work/$i/rc")" = 127 ] && cat "$out" && exit 3
+	if grep -q "Invariant $rule is violated" "$out"; then got=FAIL
+	elif grep -q "No error has been found" "$out"; then got=PASS
 	else got=ERROR; fi
 	label="$spec $rule${overrides:+ [$overrides]}"
 	if [ "$got" = "$expected" ]; then
 		echo "ok        $label: $got ($meaning)"
 	else
 		echo "MISMATCH  $label: expected $expected, got $got ($meaning)"
-		if [ "$got" = ERROR ]; then harness=1; tail -c 1500 "$work/out.txt"
+		if [ "$got" = ERROR ]; then harness=1; tail -c 1500 "$out"
 		elif [[ "$meaning" == finding* ]]; then finding_gone=1
 		else guard_broke=1; fi
 	fi
-	rm -rf "$work/meta"
 done
 if [ "$guard_broke" = 1 ]; then exit 1; fi
 if [ "$harness" = 1 ]; then exit 3; fi

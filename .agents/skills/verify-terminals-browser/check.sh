@@ -18,7 +18,7 @@ rows=(
 )
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'wait; rm -rf "$work"' EXIT
 guard_broke=0
 finding_gone=0
 harness=0
@@ -34,36 +34,49 @@ judge() {
 	else guard_broke=1; fi
 }
 
-for row in "${rows[@]}"; do
-	IFS='|' read -r cfg rule expected mutation meaning <<<"$row"
-	cp "$here/ServerGate.tla" "$work/"
+# The replay runs the real publicProxy and sessionPolicy, with curl as the browser. It runs
+# alongside the model runs; its rows print last.
+(cd "$root" && pnpm exec tsx "$here/replay-server-gate.ts" >"$work/replay.txt" 2>&1; echo $? >"$work/replay.rc") &
+
+# One TLC run per row. Output goes to $work/<row number>/; no rc file means the mutation no longer applies.
+run_row() { # row number
+	local run="$work/$1" cfg rule expected mutation meaning
+	IFS='|' read -r cfg rule expected mutation meaning <<<"${rows[$1]}"
+	mkdir "$run"
+	cp "$here/ServerGate.tla" "$run/"
 	if [ "$mutation" = skip-own-check ]; then
 		# ReqDecides always goes to "connecting", as if `requests` skipped `still?.host === address`.
-		sed -i.orig 's/IF saw\[r\]\.listed \/\\ saw\[r\]\.holder = "Server"/IF TRUE/' "$work/ServerGate.tla"
-		if cmp -s "$work/ServerGate.tla" "$work/ServerGate.tla.orig"; then
-			judge "$expected" ERROR "$cfg $rule [$mutation]" "$meaning: the mutation no longer applies; edit it to match ReqDecides"
-			continue
-		fi
+		sed -i.orig 's/IF saw\[r\]\.listed \/\\ saw\[r\]\.holder = "Server"/IF TRUE/' "$run/ServerGate.tla"
+		cmp -s "$run/ServerGate.tla" "$run/ServerGate.tla.orig" && return
 	fi
 	{
 		sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/$cfg.cfg" | grep -v '^SPECIFICATION'
 		echo "SPECIFICATION Spec"
 		echo "INVARIANTS TypeOK $rule"
-	} >"$work/run.cfg"
-	(cd "$work" && "$tlc" -config run.cfg -workers 1 -metadir "$work/meta" ServerGate.tla >"$work/out.txt" 2>&1)
-	[ $? -eq 127 ] && cat "$work/out.txt" && exit 3
-	if grep -q "Invariant $rule is violated" "$work/out.txt"; then
-		got="FAIL@$(($(grep -cE '^State [0-9]+:' "$work/out.txt") - 1))"
-	elif grep -q "No error has been found" "$work/out.txt"; then got=PASS
+	} >"$run/run.cfg"
+	(cd "$run" && "$tlc" -config run.cfg -workers 1 -metadir "$run/meta" ServerGate.tla >out.txt 2>&1)
+	echo $? >"$run/rc"
+}
+for i in "${!rows[@]}"; do run_row "$i" & done
+wait
+
+for i in "${!rows[@]}"; do
+	IFS='|' read -r cfg rule expected mutation meaning <<<"${rows[$i]}"
+	out="$work/$i/out.txt"
+	if [ ! -f "$work/$i/rc" ]; then
+		judge "$expected" ERROR "$cfg $rule [$mutation]" "$meaning: the mutation no longer applies; edit it to match ReqDecides"
+		continue
+	fi
+	[ "$(cat "$work/$i/rc")" = 127 ] && cat "$out" && exit 3
+	if grep -q "Invariant $rule is violated" "$out"; then
+		got="FAIL@$(($(grep -cE '^State [0-9]+:' "$out") - 1))"
+	elif grep -q "No error has been found" "$out"; then got=PASS
 	else got=ERROR; fi
 	judge "$expected" "$got" "$cfg $rule${mutation:+ [$mutation]}" "$meaning"
-	[ "$got" = ERROR ] && tail -c 1500 "$work/out.txt"
-	rm -rf "$work/meta"
+	[ "$got" = ERROR ] && tail -c 1500 "$out"
 done
 
-# The replay runs the real publicProxy and sessionPolicy, with curl as the browser.
-(cd "$root" && pnpm exec tsx "$here/replay-server-gate.ts" >"$work/replay.txt" 2>&1)
-replay_rc=$?
+replay_rc="$(cat "$work/replay.rc")"
 guard="$(grep -oE '^OwnCheckBeforeRelay: (holds|BROKEN)' "$work/replay.txt" | sed 's/.*: //')"
 finding="$(grep -oE '^OnlyServerReceives finding: (reproduced|NOT reproduced)' "$work/replay.txt" | sed 's/.*: //')"
 if [ -z "$guard" ] || [ -z "$finding" ] || [ "$replay_rc" -gt 2 ]; then

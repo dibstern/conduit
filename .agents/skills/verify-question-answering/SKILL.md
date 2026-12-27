@@ -44,7 +44,7 @@ pnpm verify:formal verify-question-answering
 
 It runs `check.sh`, then lists the covered files that changed since the sync commit. `bash .agents/skills/verify-question-answering/check.sh` runs the check alone. TLC comes from `scripts/tlc.sh`, which says how to install it if it is missing. The check takes about ten seconds and does four things:
 1. **Anchors.** Greps each guard the model relies on. `ANCHOR GONE [name]` means the code moved or a guard was dropped. Read the diff there, then run `check.sh break name` to see what the dropped guard allows (names: `shared-box`, `clear-on-send`, `keep-records`, `shared-text`, `late-mark`, `hold`, `open-without-row`, `continuation-for-async`, `follow-up-without-call`). For `finding-F1`, read the change: if it fixes F1, follow "Update" below.
-2. **Gate.** With `Fix = TRUE`, every rule must hold (1,199,427 distinct states, a few seconds).
+2. **Gate.** With `Fix = TRUE`, every rule must hold (186,490 distinct states, a few seconds).
 3. **Known findings.** F1 must still break `DraftNeverLost`, with the path above.
 4. **Replays.** Copies `replays/*.test.ts` into `test/unit/` as `zz-verify-question-answering-*` (deleted on exit) and runs them with vitest. Each guard row is titled with its break and must pass; it fails when that break is applied to the code. The `F1` rows pass while F1 reproduces.
 

@@ -37,7 +37,7 @@ bus_test=test/unit/project-services/zz-verify-event-delivery-run-ended-bus.test.
 history_test=test/unit/stores/zz-verify-event-delivery-history-paging.test.ts
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"; (cd "$root" && rm -f "$guard_test" "$grants_test" "$bus_test" "$history_test")' EXIT
+trap 'wait; rm -rf "$work"; (cd "$root" && rm -f "$guard_test" "$grants_test" "$bus_test" "$history_test")' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$here"/*.cfg "$work/"
 guard_broke=0
@@ -57,26 +57,7 @@ compare() { # label expected got kind meaning
 	esac
 }
 
-echo "== models (TLC)"
-for row in "${models[@]}"; do
-	IFS='|' read -r cfg expected kind meaning <<<"$row"
-	spec="${cfg%.cfg}"
-	spec="${spec%%-*}"
-	out="$work/$cfg.out"
-	(cd "$work" && "$root/scripts/tlc.sh" -workers auto -metadir "$work/meta-$cfg" -config "$cfg" "$spec.tla" >"$out" 2>&1)
-	[ $? -eq 127 ] && cat "$out" && exit 3
-	broken="$(grep -m1 -oE 'Invariant [A-Za-z]+ is violated' "$out" | cut -d' ' -f2)"
-	if [ -n "$broken" ]; then got="$broken"
-	elif grep -q 'Temporal properties were violated' "$out"; then
-		got="$(awk '/^PROPERTY/{printf "%s%s", sep, $2; sep=","}' "$work/$cfg")"
-	elif grep -q 'No error has been found' "$out"; then got=PASS
-	else got=ERROR; fi
-	compare "$cfg" "$expected" "$got" "$kind" "$meaning"
-	[ "$got" = ERROR ] && tail -c 1500 "$out"
-	echo "          $(grep -oE '[0-9]+ distinct states found' "$out" | tail -n 1)"
-done
-
-echo "== replays (vitest, real code)"
+# The replays run alongside the models; the rows below print in order.
 cd "$root"
 cp "$here/replays/feed-grants-guard.test.ts" "$guard_test"
 cp "$here/replays/feed-grants-findings.test.ts" "$grants_test"
@@ -94,9 +75,42 @@ if ! awk -v block="$here/replays/history-paging.block.ts" '
 	harness=1
 fi
 # --allowOnly: the history block narrows its copied file with it.only; vitest refuses that under CI.
-pnpm exec vitest run --allowOnly --reporter=json --outputFile="$work/replays.json" \
-	"$guard_test" "$grants_test" "$bus_test" "$history_test" >"$work/vitest.out" 2>&1
-vitest_rc=$?
+(
+	CONDUIT_VITEST_CACHE_DIR=node_modules/.vite-formal-event-delivery \
+		pnpm exec vitest run --allowOnly --reporter=json --outputFile="$work/replays.json" \
+		"$guard_test" "$grants_test" "$bus_test" "$history_test" >"$work/vitest.out" 2>&1
+	echo $? >"$work/vitest.rc"
+) &
+
+run_model() { # config
+	local spec="${1%.cfg}"
+	(cd "$work" && "$root/scripts/tlc.sh" -workers auto -metadir "$work/meta-$1" -config "$1" "${spec%%-*}.tla" >"$1.out" 2>&1)
+	echo $? >"$work/$1.rc"
+}
+for row in "${models[@]}"; do
+	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 0.05; done
+	run_model "${row%%|*}" &
+done
+wait
+
+echo "== models (TLC)"
+for row in "${models[@]}"; do
+	IFS='|' read -r cfg expected kind meaning <<<"$row"
+	out="$work/$cfg.out"
+	[ "$(cat "$work/$cfg.rc")" = 127 ] && cat "$out" && exit 3
+	broken="$(grep -m1 -oE 'Invariant [A-Za-z]+ is violated' "$out" | cut -d' ' -f2)"
+	if [ -n "$broken" ]; then got="$broken"
+	elif grep -q 'Temporal properties were violated' "$out"; then
+		got="$(awk '/^PROPERTY/{printf "%s%s", sep, $2; sep=","}' "$work/$cfg")"
+	elif grep -q 'No error has been found' "$out"; then got=PASS
+	else got=ERROR; fi
+	compare "$cfg" "$expected" "$got" "$kind" "$meaning"
+	[ "$got" = ERROR ] && tail -c 1500 "$out"
+	echo "          $(grep -oE '[0-9]+ distinct states found' "$out" | tail -n 1)"
+done
+
+echo "== replays (vitest, real code)"
+vitest_rc="$(cat "$work/vitest.rc")"
 if [ ! -s "$work/replays.json" ]; then
 	tail -c 2000 "$work/vitest.out"
 	harness=1
