@@ -12,13 +12,15 @@ if [ $# -gt 0 ]; then skills=("$@"); else
 fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-trap 'kill $(jobs -p) 2>/dev/null; wait; exit 130' INT TERM
+trap 'for job in $(jobs -p); do kill -- "-$job" 2>/dev/null; done; wait; exit 130' INT TERM
 
-# Every check runs at once; the loop below reports them in order.
+# Every check runs at once; the loop below reports them in order. Each is its own process group
+# (set -m), so stopping this script also stops the TLC runs and replays under it.
+set -m
 run_check() { # skill
 	local start=$SECONDS rc
 	bash ".agents/skills/$1/check.sh" >"$work/$1.log" 2>&1 &
-	trap "kill $!; wait $!" TERM
+	trap "wait $!" TERM
 	wait $!
 	rc=$?
 	echo "$rc $((SECONDS - start))" >"$work/$1.rc"
@@ -38,7 +40,7 @@ for skill in "${skills[@]}"; do
 		continue
 	fi
 	log="$work/$skill.log"
-	read -r rc seconds <"$work/$skill.rc"
+	read -r rc seconds <"$work/$skill.rc" || rc=3
 	if [ "$rc" -eq 0 ]; then
 		echo "$skill  ok (${seconds}s)"
 	else

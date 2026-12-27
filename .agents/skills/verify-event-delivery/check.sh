@@ -130,7 +130,7 @@ else
 	done
 	if awk -F'\t' '$1 != "passed" { found = 1 } END { exit !found }' "$work/replays.tsv"; then
 		tail -c 2500 "$work/vitest.out"
-	elif [ "$vitest_rc" -ne 0 ]; then
+	elif [ "$vitest_rc" != 0 ]; then
 		echo "MISMATCH  vitest exited $vitest_rc with every replay passing (an unhandled error?)"
 		tail -c 2500 "$work/vitest.out"
 		harness=1
