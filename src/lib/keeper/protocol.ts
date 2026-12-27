@@ -40,6 +40,8 @@ export type DaemonMessage =
 			readonly keeper: "serving";
 			readonly endpoints: Partial<Record<PortEndpoint, PortRequest>>;
 	  }
+	/** Startup ran: a generation that exits after this crashed, not failed to start. */
+	| { readonly keeper: "started" }
 	| { readonly keeper: "ask"; readonly ask: "replace" | "stop" };
 
 export type KeeperMessage =
@@ -50,6 +52,8 @@ export type KeeperMessage =
 	  }
 	/** Sent with the connection's socket, unread. */
 	| { readonly keeper: "connection"; readonly endpoint: KeeperEndpoint }
+	/** The next generation failed in Warm-up, so the one serving keeps serving. */
+	| { readonly keeper: "replaceFailed" }
 	| { readonly keeper: "stepDown"; readonly keepChildren: boolean };
 
 /**

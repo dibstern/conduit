@@ -225,6 +225,8 @@ afterAll(() => {
 const screencastCalls: { method: string; params: unknown }[] = [];
 const screencastWaiters = new Set<() => void>();
 let recordingScreencasts = false;
+/** Refuses the next screencast start, as Chromium does while a page is still swapping in. */
+let refuseNextStart = false;
 /** Records screencast calls; Playwright exports CDPSession only as a type. */
 const recordScreencasts = async (page: Page) => {
 	if (recordingScreencasts) return;
@@ -241,6 +243,10 @@ const recordScreencasts = async (page: Page) => {
 		if (method === "Page.startScreencast" || method === "Page.stopScreencast") {
 			screencastCalls.push({ method, params });
 			for (const wake of screencastWaiters) wake();
+		}
+		if (method === "Page.startScreencast" && refuseNextStart) {
+			refuseNextStart = false;
+			return Promise.reject(new Error("Not attached to an active page"));
 		}
 		return send.apply(this, args);
 	} as CDPSession["send"];
@@ -313,25 +319,34 @@ interface Received {
 	readonly at: number;
 }
 
-/** A viewer of one tab over the stream socket. */
+/** A viewer of one tab over the stream socket, on a link that carries `bytesPerMs`. */
 const watch = async (
 	port: number,
 	tabId: BrowserTabId,
 	viewer: BrowserViewerKind,
+	bytesPerMs = Number.POSITIVE_INFINITY,
 ) => {
 	const ws = new WebSocket(
 		`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=${viewer}&format=${BROWSER_STREAM_FORMAT}`,
 	);
 	const received: Received[] = [];
 	const waiters = new Set<() => void>();
+	let crossedAt = 0;
 	ws.on("message", (data: Buffer, isBinary: boolean) => {
 		const message = isBinary
 			? Option.getOrThrow(decodeBrowserPicture(new Uint8Array(data)))
 			: decodeDown(data.toString());
 		received.push({ message, bytes: data.length, at: Date.now() });
 		// Like the app, it acks each frame and probe as it arrives, which times the link.
-		if (message._tag === "frame" || message._tag === "probe")
-			ws.send(JSON.stringify({ _tag: "ack", seq: message.seq }));
+		if (message._tag === "frame" || message._tag === "probe") {
+			const ack = JSON.stringify({ _tag: "ack", seq: message.seq });
+			crossedAt =
+				Math.max(crossedAt, Date.now()) +
+				(message._tag === "frame" ? data.length / bytesPerMs : 0);
+			if (crossedAt <= Date.now()) ws.send(ack);
+			// test-waits-allow real-wait: a slow link's ack comes once the frame's bytes have crossed.
+			else setTimeout(() => ws.send(ack), crossedAt - Date.now());
+		}
 		for (const wake of waiters) wake();
 	});
 	await new Promise((resolve, reject) => {
@@ -673,6 +688,8 @@ describe("Browser tab stream", () => {
 					}),
 				)
 				.then((opened) => opened.tabId);
+			// Its first cast is refused, so the tab must ask again.
+			refuseNextStart = true;
 			const fast = await watch(port, second, "full");
 			const stalled = await watch(port, second, "full");
 			await stalled.seen(is("frame"));
@@ -825,21 +842,27 @@ describe("Browser tab stream", () => {
 			expect(afterMini).toBe(390);
 
 			// Frames carry twice the pixels of the page's CSS size, so retina screens show them sharp.
+			const pixelsOf = (frame: Frame) => {
+				const jpeg = Buffer.from(frame.data);
+				// The first baseline or progressive start-of-frame marker holds the pixel size.
+				const sof = jpeg.findIndex(
+					(byte, at) =>
+						byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
+				);
+				return {
+					width: jpeg.readUInt16BE(sof + 7),
+					height: jpeg.readUInt16BE(sof + 5),
+				};
+			};
+			// A frame caught mid-resize can hold the old shape at the new width; the resize's own follows it.
 			const sized = await a.seen(
-				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
-					message._tag === "frame" && message.width === 390,
+				(message): message is Frame =>
+					message._tag === "frame" &&
+					message.width === 390 &&
+					pixelsOf(message).height === 1400,
 				sizedFrom,
 			);
-			const jpeg = Buffer.from(sized.data);
-			// The first baseline or progressive start-of-frame marker holds the pixel size.
-			const sof = jpeg.findIndex(
-				(byte, at) =>
-					byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
-			);
-			const pixels = {
-				width: jpeg.readUInt16BE(sof + 7),
-				height: jpeg.readUInt16BE(sof + 5),
-			};
+			const pixels = pixelsOf(sized);
 			report["framePixels"] = {
 				css: { width: sized.width, height: sized.height },
 				pixels,
@@ -1618,7 +1641,11 @@ describe("Browser tab stream", () => {
 						epoch: entry?.driverEpoch ?? 0,
 					}),
 				);
-				const phone = await watch(project.port, tabId, "full");
+				// The rows page's moving JPEGs (11kB) would hold this link up, so they go as video. The
+				// first page's noise (1MB a frame) would only clog it.
+				await page.waitForURL(`http://localhost:${serverPort}/`);
+				await page.goto(`http://localhost:${serverPort}/rows`);
+				const phone = await watch(project.port, tabId, "full", 500);
 				phone.send({ _tag: "decodes", codecs: ["jpeg", "h264"] });
 				await phone.settled();
 
@@ -1661,7 +1688,7 @@ describe("Browser tab stream", () => {
 					const { moving } = await fingerScroll(
 						phone,
 						{ x: (shown?.width ?? 0) / 2, y: (shown?.height ?? 0) / 2 },
-						6,
+						12,
 						80,
 					);
 					return phone

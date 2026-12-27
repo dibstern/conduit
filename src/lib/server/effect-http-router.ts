@@ -37,6 +37,7 @@ import {
 	withAuthGate,
 } from "../domain/server/Layers/auth-middleware.js";
 import { serveStaticFile } from "../domain/server/Services/static-file-handler.js";
+import { SERVER_BUILD_ID } from "../env.js";
 import { wrapPage } from "../page/wrap-page.js";
 import type { AttachmentStore } from "../persistence/attachment-store.js";
 import type {
@@ -51,7 +52,6 @@ import type {
 	VapidKeyResponse,
 } from "../shared-types.js";
 import { getVersion } from "../version.js";
-import { SERVER_BUILD_ID } from "./build-update.js";
 import { type PairedAccess, parseResource } from "./environment-access.js";
 import { isOwnOrigin } from "./http-utils.js";
 import { mcpHandler } from "./mcp-route.js";

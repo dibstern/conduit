@@ -564,7 +564,7 @@
 		},
 		"src/lib/frontend/stores/discovery.svelte.ts": {
 			"lib.frontend.stores.discovery.svelte.accountRefForSelection": 9,
-			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 40,
+			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 36,
 			"lib.frontend.stores.discovery.svelte.buildAgentTooltip": 3,
 			"lib.frontend.stores.discovery.svelte.catalogScope": 13,
 			"lib.frontend.stores.discovery.svelte.chooseAgent": 4,
@@ -659,9 +659,6 @@
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
 			"lib.frontend.stores.selection.svelte.watchSelection": 65
-		},
-		"src/lib/frontend/stores/server-status.svelte.ts": {
-			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10
 		},
 		"src/lib/frontend/stores/session-family-feed.ts": {
 			"lib.frontend.stores.session-family-feed.viewFamily": 19
@@ -767,10 +764,7 @@
 			"lib.frontend.stories.touch-target.inspectTouchTarget": 29
 		},
 		"src/lib/frontend/stories/turn-controls.ts": {
-			"lib.frontend.stories.turn-controls.expandTurn": 4,
-			"lib.frontend.stories.turn-controls.expectTurnStop": 3,
-			"lib.frontend.stories.turn-controls.showTurnStop": 3,
-			"lib.frontend.stories.turn-controls.tabName": 3
+			"lib.frontend.stories.turn-controls.expandTurn": 4
 		},
 		"src/lib/frontend/stories/turn-fixtures.ts": {
 			"lib.frontend.stories.turn-fixtures.tool": 5
@@ -791,7 +785,7 @@
 			"lib.frontend.transport.resume.holdRow": 10,
 			"lib.frontend.transport.resume.payloadOf": 11,
 			"lib.frontend.transport.resume.record": 26,
-			"lib.frontend.transport.resume.resumeStream": 25
+			"lib.frontend.transport.resume.resumeStream": 24
 		},
 		"src/lib/frontend/transport/rpc-errors.ts": {
 			"lib.frontend.transport.rpc-errors.isPromptSettled": 3
@@ -803,7 +797,7 @@
 			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 10
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
-			"lib.frontend.transport.shared-client.connectWebSocket": 15,
+			"lib.frontend.transport.shared-client.connectWebSocket": 14,
 			"lib.frontend.transport.shared-client.logRpcFrames": 17,
 			"lib.frontend.transport.shared-client.makeSubscriptions": 19
 		},
@@ -1774,7 +1768,7 @@
 			"lib.provider.runner.runner-turn-failure.failRunnerTurn": 13
 		},
 		"src/lib/provider/runner/runner-upgrade.ts": {
-			"lib.provider.runner.runner-upgrade.makeRunnerUpgrade": 12
+			"lib.provider.runner.runner-upgrade.makeRunnerUpgrade": 11
 		},
 		"src/lib/provider/runner/send-scope.ts": {
 			"lib.provider.runner.send-scope.makeSendScopes": 16

@@ -205,6 +205,11 @@ export interface ClaudeSubagentTaskContext {
 	readonly pausedMs?: number;
 	/** The task runs on in the background, so its tool's result is a launch receipt. */
 	readonly background?: true;
+	/** The background tool call whose launch receipt or end was already sent. */
+	readonly backgroundCall?: {
+		readonly toolUseId: string;
+		readonly ended: boolean;
+	};
 	/** The task's terminal report, independent of transcript read success. */
 	readonly outcome?: "completed" | "error" | "interrupted";
 	readonly failureMessage?: string;

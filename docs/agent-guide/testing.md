@@ -226,6 +226,12 @@ timing ratio. `scripts/test-all.sh` runs those in a second phase on one worker,
 because other workers' load on a 4-vCPU CI runner breaks such budgets without
 any regression.
 
+On macOS, launchd limits the CPU and disk use of a login service, and of every
+session shell a conduit server started that way runs. A `@timed` failure seen
+there can be that limit: rerun it from a normal terminal, or from a `launchctl
+bootstrap` job whose plist sets `ProcessType` to `Interactive`, before treating
+it as a regression.
+
 If the frontend is already built or you need to avoid package-script argument forwarding, run Playwright directly:
 
 ```bash

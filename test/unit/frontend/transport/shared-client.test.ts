@@ -445,7 +445,7 @@ describe("shared two-socket RPC client over WebSockets", () => {
 								listener,
 								options,
 							) {
-								if (type === "wake" && armed) {
+								if (type === "raise" && armed) {
 									armed = false;
 									// Deliver a real wake after the version check, before
 									// the waiting child registers its listener.

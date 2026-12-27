@@ -370,8 +370,8 @@ test.describe("Claude background shell ending between turns", () => {
 					turns: column(
 						"SELECT state AS value FROM turns WHERE session_id = ? ORDER BY requested_at, rowid",
 					),
-					toolsStartedAfterTurnEnd: column(
-						"SELECT json_extract(data, '$.toolName') AS value FROM events WHERE session_id = ?1 AND type = 'tool.started' AND sequence > (SELECT MIN(sequence) FROM events WHERE session_id = ?1 AND type = 'turn.completed')",
+					toolEventsAfterTurnEnd: column(
+						"SELECT type AS value FROM events WHERE session_id = ?1 AND type IN ('tool.started', 'tool.completed') AND sequence > (SELECT MIN(sequence) FROM events WHERE session_id = ?1 AND type = 'turn.completed') ORDER BY sequence",
 					),
 					queued: column(
 						"SELECT input_id AS value FROM pending_inputs WHERE session_id = ? AND state = 'queued'",
@@ -390,8 +390,8 @@ test.describe("Claude background shell ending between turns", () => {
 			await app.goto(appUrl);
 			await app.sendMessage("Run sleep 8 in the background");
 			await expect
-				.poll(() => ledger().toolsStartedAfterTurnEnd)
-				.toHaveLength(1);
+				.poll(() => ledger().toolEventsAfterTurnEnd)
+				.toEqual(["tool.completed"]);
 			report["shellEnded"] = ledger();
 			expect(
 				report["shellEnded"],

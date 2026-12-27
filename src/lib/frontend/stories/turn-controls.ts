@@ -1,14 +1,16 @@
 import { expect, userEvent, within } from "storybook/test";
 import { type ShowStop, STOPS } from "../utils/turn-stops.js";
 
-type ShowChoice = ShowStop | "qa";
+type ShowChoice = ShowStop | "qa" | "tasks";
 
-function tabName(choice: ShowChoice): string | RegExp {
-	if (choice === "qa") return "Q&A";
+const CHOICES: Record<ShowChoice, { short: string | RegExp; menu: string }> = {
+	...STOPS,
 	// A lone log stop (Jev off) is labelled Log rather than Full log.
-	if (choice === "log") return /^(Full log|Log)$/;
-	return STOPS[choice].short;
-}
+	log: { short: /^(Full log|Log)$/, menu: STOPS.log.menu },
+	qa: { short: "Q&A", menu: "Q&A" },
+	// The badge follows the name.
+	tasks: { short: /^Tasks/, menu: "Tasks" },
+};
 
 /** Opens a collapsed turn the way a reader would, by its head. */
 export async function expandTurn(canvasElement: HTMLElement): Promise<void> {
@@ -29,7 +31,9 @@ export async function showTurnStop(
 	const canvas = within(canvasElement);
 	const trigger = canvas.queryByRole("button", { name: "Show messages" });
 	if (!trigger) {
-		await userEvent.click(canvas.getByRole("tab", { name: tabName(choice) }));
+		await userEvent.click(
+			canvas.getByRole("tab", { name: CHOICES[choice].short }),
+		);
 		return;
 	}
 	await userEvent.click(trigger);
@@ -38,7 +42,7 @@ export async function showTurnStop(
 	});
 	await userEvent.click(
 		within(menu).getByRole("menuitemradio", {
-			name: choice === "qa" ? "Q&A" : STOPS[choice].menu,
+			name: CHOICES[choice].menu,
 		}),
 	);
 }
@@ -50,12 +54,10 @@ export async function expectTurnStop(
 	const canvas = within(canvasElement);
 	const trigger = canvas.queryByRole("button", { name: "Show messages" });
 	if (trigger)
-		await expect(trigger).toHaveTextContent(
-			`Show · ${choice === "qa" ? "Q&A" : STOPS[choice].menu}`,
-		);
+		await expect(trigger).toHaveTextContent(`Show · ${CHOICES[choice].menu}`);
 	else
 		await expect(
-			canvas.getByRole("tab", { name: tabName(choice) }),
+			canvas.getByRole("tab", { name: CHOICES[choice].short }),
 		).toHaveAttribute("aria-selected", "true");
 }
 

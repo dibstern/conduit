@@ -480,7 +480,7 @@
 		"timeout-override": 1
 	},
 	"test/integration/daemon/claude-account-rebind.test.ts": {
-		"polling": 18,
+		"polling": 17,
 		"timeout-override": 9
 	},
 	"test/integration/daemon/claude-account-scopes.test.ts": {

@@ -88,7 +88,6 @@ export function makeRunnerUpgrade<
 		const activity = runner.upgrade.activity;
 		let replacement: T | undefined;
 		let committed = false;
-		let interrupted = false;
 		const failed = (cause: unknown) =>
 			Effect.gen(function* () {
 				let backoff = backoffs.get(runner);
@@ -137,19 +136,15 @@ export function makeRunnerUpgrade<
 				);
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
-						if (Failure.isInterruptedOnly(cause)) {
-							interrupted = true;
-							return;
-						}
-						yield* failed(Failure.squashCause(cause));
-					}),
+					Failure.isInterruptedOnly(cause)
+						? Effect.void
+						: failed(Failure.squashCause(cause)),
 				),
+				// Removing the account interrupts a warm attempt too, so an interrupt must
+				// not leave its candidate running. `stop` skips itself while closing.
 				Effect.ensuring(
 					Effect.suspend(() =>
-						replacement && !committed && !interrupted
-							? options.stop(replacement)
-							: Effect.void,
+						replacement && !committed ? options.stop(replacement) : Effect.void,
 					),
 				),
 				Effect.ensuring(

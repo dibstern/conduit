@@ -61,7 +61,9 @@ export async function finger(
 	target: Locator,
 	at: { x: number; y: number } = { x: 0, y: 0 },
 ) {
-	await target.scrollIntoViewIfNeeded();
+	// CDP touches skip Playwright's own checks, so wait here for the target to
+	// stop moving: a sheet that is still opening leaves its old spot empty.
+	await target.hover({ trial: true });
 	const box = await target.boundingBox();
 	if (!box) throw new Error("touch target is not visible");
 	const x0 = box.x + box.width * (0.5 + at.x);

@@ -389,6 +389,9 @@ export async function startForegroundDaemon(
 	);
 	try {
 		handle = await runRuntimeEffect(runtime, DaemonHandleTag);
+		// Startup runs once the generation serves, so a project slow to recover
+		// doesn't hold the daemon. It ends by telling the Keeper it started: an
+		// exit before that is a failed start, not a crash to restart from.
 		projectState = await runRuntimeEffect(runtime, ProjectRegistryTag);
 		await runRuntimeEffect(
 			runtime,
@@ -431,6 +434,7 @@ export async function startForegroundDaemon(
 				);
 				yield* adapters.recover;
 				yield* (yield* DaemonOrchestration).start;
+				yield* (yield* KeeperLink).started;
 			}),
 		);
 		({ startupStatus, onboardingPort } = await runRuntimeEffect(

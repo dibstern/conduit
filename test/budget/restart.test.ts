@@ -19,8 +19,11 @@ const { chromium } = await import("@playwright/test");
 
 // Clock B's median over 5 restarts, in ms, measured on d6980b1b2 (before the
 // Keeper) at a 1-minute load average of 215. Other sessions held the load near
-// 200, and medians there ranged from 1635 to 5850 ms (1621 when quieter), so the
-// gate allows 60% over the baseline. Check d6980b1b2 out to re-measure it quiet.
+// 200, and medians there ranged from 1635 to 5850 ms (1621 when quieter). Before
+// the Keeper the socket dropped at the trigger, so all of clock B was dead UI.
+// Now the old generation serves through warm-up, so the gate is the dead UI
+// alone, from the old socket's drop to everything back: 80% faster is 20% of
+// the baseline. Check d6980b1b2 out to re-measure it quiet.
 const BASELINE_MS = 3835;
 const RESTARTS = 5;
 const PROMPT = "load-stream-clock-restart-budget";
@@ -179,9 +182,11 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 		const restarts: {
 			milestonesMs: Milestones;
 			totalMs: number;
+			/** From the old generation's socket dropping to every milestone. */
+			deadMs: number;
 			diagnostics: {
 				daemonReadyMs: number;
-				/** When the old generation's socket dropped; the outage is totalMs minus this. */
+				/** When the old generation's socket dropped. */
 				droppedMs: number;
 				windowMs: number;
 				launches: DaemonBudgetMeasurement["launches"];
@@ -275,9 +280,11 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 				);
 				if (snapshot.kind !== "budget-snapshot")
 					throw new Error("not a budget snapshot");
+				const totalMs = Math.max(...Object.values(milestonesMs));
 				restarts.push({
 					milestonesMs,
-					totalMs: Math.max(...Object.values(milestonesMs)),
+					totalMs,
+					deadMs: totalMs - (dropped - triggeredAt),
 					diagnostics: {
 						daemonReadyMs: (await servedAt) - triggeredAt,
 						droppedMs: dropped - triggeredAt,
@@ -295,10 +302,11 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
 					]),
 				),
 				total: median(restarts.map(({ totalMs }) => totalMs)),
+				dead: median(restarts.map(({ deadMs }) => deadMs)),
 			};
 			report["medianMs"] = medianMs;
-			expect(medianMs.total, "median restart (clock B)").toBeLessThanOrEqual(
-				BASELINE_MS * 1.6,
+			expect(medianMs.dead, "median dead UI").toBeLessThanOrEqual(
+				BASELINE_MS * 0.2,
 			);
 		} catch (error) {
 			report["error"] = error instanceof Error ? error.message : String(error);

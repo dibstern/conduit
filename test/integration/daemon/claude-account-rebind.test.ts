@@ -377,10 +377,18 @@ it("drops removed account credentials after upgrade and through A B A rebinding"
 	await fixture.kill();
 	await fixture.restart({ buildId: "rebind-env-new" });
 	browser = await fixture.connect(sessionId);
-	await vi.waitFor(() => expect(controller()?.pid).not.toBe(old?.pid), {
-		timeout: 15_000,
-	});
-	const upgraded = controller();
+	// A warming replacement is listed before it takes over, and the next request
+	// would cancel it. Only the switched mark names the runner that took over.
+	const switched = await fixture.waitForMark(
+		(mark) =>
+			mark.kind === "runner-upgrade" &&
+			mark.phase === "switched" &&
+			mark.oldPid === old?.pid,
+	);
+	const upgraded = discoverRunners(fixture.projectDir, fixture.configDir).find(
+		(entry) =>
+			switched.kind === "runner-upgrade" && entry.pid === switched.newPid,
+	);
 	expect(upgraded).toBeDefined();
 	await fixture.requestRpc({
 		_tag: "UpdateInstance",

@@ -145,10 +145,18 @@ const checkoutPresent = (folder: string, path: string) =>
 const createsCheckout = (cause: RecordedWorkspace["cause"]) =>
 	cause === "launch" || cause === "new-worktree";
 
-/** The project folders whose mapped worktree is gone. */
+/**
+ * The project folders whose mapped worktree is gone. A folder mapped to itself is
+ * a project folder chosen to work in, not a worktree, so it never closes.
+ */
 const goneFolders = (workspace: RecordedWorkspace | null) =>
 	Effect.filter(Object.entries(workspace?.worktrees ?? {}), ([folder, path]) =>
-		Effect.map(checkoutPresent(folder, path), (present) => !present),
+		Effect.gen(function* () {
+			const own = yield* realWorkspacePath(folder).pipe(
+				Effect.orElseSucceed(() => resolvePath(folder)),
+			);
+			return own !== path && !(yield* checkoutPresent(folder, path));
+		}),
 	).pipe(Effect.map((gone) => gone.map(([folder]) => folder)));
 
 export const SessionWorkspaceLive = Layer.effect(

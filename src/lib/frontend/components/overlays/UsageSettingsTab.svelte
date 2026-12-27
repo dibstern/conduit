@@ -34,12 +34,17 @@
 	const saves = queueFor(target.machine);
 	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting) {
 		++saves.pending;
-		const request = saves.tail.then(() => rpc("SetUsageLimitsSetting", { usageLimits }));
+		const request = saves.tail.then(async () => {
+			const { usageLimits: saved } = await rpc("SetUsageLimitsSetting", { usageLimits });
+			// The answer can beat the settings frame. Without it here, the tab reloads the old value.
+			if (daemonSettings.settings) daemonSettings.settings = { ...daemonSettings.settings, usageLimits: saved };
+			return saved;
+		});
 		const finish = () => {
 			--saves.pending;
 		};
 		saves.tail = request.then(finish, finish);
-		return (await request).usageLimits;
+		return request;
 	}
 	import { accountLimit } from "../../../contracts/account-limit.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";

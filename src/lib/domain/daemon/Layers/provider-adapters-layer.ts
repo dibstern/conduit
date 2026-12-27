@@ -29,6 +29,11 @@ import {
 	ClaudeEventPersistEffectError,
 	ClaudeEventPersistEffectTag,
 } from "../../../persistence/effect/claude-event-persist-effect.js";
+import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
+import {
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../persistence/effect/event-store-effect.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
 import {
 	type ProviderStateEffect,
@@ -102,10 +107,11 @@ const browserToolsOf = (
 	});
 
 /**
- * Wakes a session's project, which dispatches the goal tracker's resends to the Run Ledger (8.6).
- * With no project to dispatch them nothing will answer them, so the tracker drops them.
+ * Announces that a session's row changed. An open project redraws it and sends the goal tracker's
+ * resends to the Run Ledger (8.6). With none open the daemon redraws it, since the sidebar lists
+ * every project, and the tracker drops the resends, which nothing would answer.
  */
-const wakeProject = (
+const announceRow = <A, E>(
 	project:
 		| {
 				readonly onBackgroundWorkChanged?: (
@@ -116,12 +122,17 @@ const wakeProject = (
 		| undefined,
 	sessionId: string,
 	resends: readonly GoalResend[],
-	drop: (sessionId: string, id: string) => unknown,
-) => {
-	if (project?.onBackgroundWorkChanged)
-		return project.onBackgroundWorkChanged(sessionId, resends);
-	for (const { id } of resends) drop(sessionId, id);
-};
+	unopened: {
+		readonly drop: (sessionId: string, id: string) => unknown;
+		readonly redraw: Effect.Effect<A, E>;
+	},
+) =>
+	Effect.gen(function* () {
+		if (project?.onBackgroundWorkChanged)
+			return project.onBackgroundWorkChanged(sessionId, resends);
+		for (const { id } of resends) unopened.drop(sessionId, id);
+		yield* unopened.redraw;
+	});
 
 export const makeProviderAdaptersLive = (
 	configDir: string,
@@ -139,6 +150,13 @@ export const makeProviderAdaptersLive = (
 			const store = yield* PersistenceStore;
 			const sql = Context.get(store, SqlClient.SqlClient);
 			const projects = yield* ProjectRegistryTag;
+			const commit = yield* makeUnboundCommitAndSignal.pipe(
+				Effect.provideServiceEffect(
+					UnboundEventStoreEffectTag,
+					makeUnboundEventStoreEffect,
+				),
+				Effect.provide(store),
+			);
 			const unavailable = yield* DaemonStoreAvailability;
 			const accounts = yield* AccountDirectory;
 			const settings = yield* DaemonSettings;
@@ -403,10 +421,13 @@ export const makeProviderAdaptersLive = (
 			) =>
 				runBackground(
 					projectContext(sessionId).pipe(
-						Effect.tap((project) =>
-							Effect.sync(() =>
-								wakeProject(project, sessionId, resends, activity.goals.drop),
-							),
+						Effect.flatMap((project) =>
+							announceRow(project, sessionId, resends, {
+								drop: activity.goals.drop,
+								redraw: commit.write((_project, _stamp, overlay) =>
+									overlay([sessionId]),
+								),
+							}),
 						),
 						Effect.catch((cause) =>
 							Effect.logWarning("Could not announce background work", cause),
@@ -492,8 +513,9 @@ export const makeProviderAdaptersLive = (
 				const view = yield* loadLedgerView(session_id).pipe(
 					Effect.provideService(SqlClient.SqlClient, sql),
 				);
+				// Published without an announcement: a restart alone moves no row.
 				if (view?.servers?.size)
-					onLedgerTasks(session_id, view.tasks, undefined, view);
+					activity.background.publish(session_id, view.tasks, undefined, view);
 			}
 			// A server's gate link moves its session's row too.
 			activity.onServersMoved.add(announce);

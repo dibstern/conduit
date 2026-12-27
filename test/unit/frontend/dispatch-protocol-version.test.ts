@@ -33,6 +33,7 @@ const status = (overrides: Partial<ServerStatus> = {}): ServerStatus => ({
 	buildId: BUILD_ID,
 	restartAvailable: false,
 	sessionsRevision: 0,
+	restartFailures: 0,
 	...overrides,
 });
 

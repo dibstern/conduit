@@ -880,6 +880,10 @@ test(
 				'#messages .turn-activity-toggle[aria-expanded="false"]',
 			);
 			while ((await collapsed.count()) > 0) await collapsed.first().click();
+			// Expanding a turn asks for its file changes; both turns' answers must land.
+			await expect(
+				page.locator("#messages").getByTestId("turn-diff-toggle"),
+			).toHaveCount(2);
 			// The scroll button shows only while the view is detached: leave its rail
 			// out, so a scroll race can neither fake nor mask a difference in content.
 			return (
