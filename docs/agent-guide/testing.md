@@ -52,7 +52,8 @@ again from the pre-push hook (`.beads/hooks/pre-push`, written by
 temporary worktree, so uncommitted and untracked files in your checkout cannot
 change the result. A push that fails is refused with the failures shown. A push
 that changes neither `src` nor the baseline skips it. `CHECK_UB=0` skips the
-gate for one push.
+gate for one push. The same hook refuses a push to `main` of anything but local
+`main`; see "Landing on main" in `AGENTS.md`.
 
 Gotchas:
 
