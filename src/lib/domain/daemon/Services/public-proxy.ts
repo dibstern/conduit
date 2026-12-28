@@ -34,7 +34,6 @@ import {
 	type IncomingMessage,
 	type ServerResponse,
 } from "node:http";
-import { request as httpsRequest } from "node:https";
 import {
 	connect,
 	createServer,
@@ -103,7 +102,8 @@ export type ProxyDecision<Reason extends string> =
 			readonly address: string;
 			/**
 			 * When set, every HTTP/1.1 request and WebSocket upgrade on the
-			 * connection is asked first, and a reason refuses that request alone.
+			 * connection is asked once connected and before a byte is sent, and a
+			 * reason refuses that request alone.
 			 * TLS is opened with the proxy's certificate and read the same way.
 			 */
 			readonly requests?: RequestCheck<Reason> | undefined;
@@ -207,7 +207,7 @@ const checkedLookup =
 /** Joins the browser to the first of `addresses` that answers, then answers the SOCKS request. */
 const forward = (
 	client: Socket,
-	target: { readonly host: string; readonly port: number },
+	target: Target,
 	addresses: ReadonlyArray<LookupAddress>,
 	early: ReadonlyArray<Buffer>,
 	track: (socket: Socket) => Socket,
@@ -243,32 +243,50 @@ const forward = (
 	client.on("close", () => upstream.destroy());
 };
 
-// The Server's own certificate goes unchecked: the policy already named who
-// holds the port, by its ServerKey, and a dev server's is often self-signed.
-const VOUCHED_TLS = { rejectUnauthorized: false } as const;
+type Target = { readonly host: string; readonly port: number };
 
 /**
- * Connects to `target`, sends `first`, and joins the two sockets until either
- * closes. Over TLS when the browser's side is.
+ * Connects to `target` and sends nothing; undefined when it cannot. Whoever
+ * listens as it connects has the connection, so a check made after it, not
+ * before, says who that is.
  */
+export const dial = (target: Target) =>
+	new Promise<Socket | undefined>((resolve) => {
+		const socket = connect({ host: target.host, port: target.port });
+		socket.on("error", () => socket.destroy());
+		socket.once("connect", () => resolve(socket));
+		socket.once("close", () => resolve(undefined));
+	});
+
+/**
+ * The connection to the Server, over TLS when the browser's side is. The
+ * Server's own certificate goes unchecked: the policy already named who holds
+ * the port, by its ServerKey, and a dev server's is often self-signed.
+ */
+const likeBrowser = (
+	browser: Socket,
+	upstream: Socket,
+	track: (socket: Socket) => Socket,
+) =>
+	browser instanceof TLSSocket
+		? track(
+				tlsConnect({
+					socket: upstream,
+					ALPNProtocols: ["http/1.1"],
+					rejectUnauthorized: false,
+				}),
+			)
+		: upstream;
+
+/** Sends `first` to `upstream`, and joins the two sockets until either closes. */
 const splice = (
 	socket: Socket,
-	target: { readonly host: string; readonly port: number },
+	upstream: Socket,
 	first: ReadonlyArray<string | Buffer>,
-	track: (socket: Socket) => Socket,
 ) => {
-	socket.pause();
-	const secure = socket instanceof TLSSocket;
-	const upstream = track(
-		secure
-			? tlsConnect({ host: target.host, port: target.port, ...VOUCHED_TLS })
-			: connect({ host: target.host, port: target.port }),
-	);
-	upstream.once(secure ? "secureConnect" : "connect", () => {
-		for (const chunk of first) upstream.write(chunk);
-		upstream.pipe(socket);
-		socket.pipe(upstream);
-	});
+	for (const chunk of first) upstream.write(chunk);
+	upstream.pipe(socket);
+	socket.pipe(upstream);
 	upstream.on("close", () => socket.destroy());
 	socket.on("close", () => upstream.destroy());
 };
@@ -283,45 +301,71 @@ const upgradeHead = (request: IncomingMessage) => {
 	return `${lines.join("\r\n")}\r\n\r\n`;
 };
 
-/**
- * One checked request on its own upstream connection, and its answer back.
- * Over TLS when the browser's side is.
- */
+/** One checked request on its own connection to the Server, and its answer back. */
 const relay = (
-	target: { readonly host: string; readonly port: number },
+	connection: Socket,
 	request: IncomingMessage,
 	response: ServerResponse,
-	track: (socket: Socket) => Socket,
 ) => {
-	const options = {
-		host: target.host,
-		port: target.port,
-		method: request.method,
-		path: request.url,
-		headers: endToEnd(request.rawHeaders),
-		agent: false,
-	} as const;
-	const back = (answer: IncomingMessage) => {
-		response.writeHead(
-			answer.statusCode ?? 502,
-			answer.statusMessage,
-			endToEnd(answer.rawHeaders),
-		);
-		// A Server that stops mid-body ends the browser's response too.
-		answer.on("error", () => response.destroy());
-		answer.pipe(response);
-	};
-	const upstream =
-		request.socket instanceof TLSSocket
-			? httpsRequest({ ...options, ...VOUCHED_TLS }, back)
-			: httpRequest(options, back);
-	upstream.on("socket", track);
+	const upstream = httpRequest(
+		{
+			createConnection: () => connection,
+			method: request.method,
+			path: request.url,
+			headers: endToEnd(request.rawHeaders),
+		},
+		(answer) => {
+			response.writeHead(
+				answer.statusCode ?? 502,
+				answer.statusMessage,
+				endToEnd(answer.rawHeaders),
+			);
+			// A Server that stops mid-body ends the browser's response too.
+			answer.on("error", () => response.destroy());
+			answer.pipe(response);
+		},
+	);
 	response.on("close", () => upstream.destroy());
 	upstream.on("error", () => {
 		if (response.headersSent) response.destroy();
 		else response.writeHead(502).end();
 	});
 	request.pipe(upstream);
+};
+
+interface Inspection<Reason> {
+	readonly check: (headers: IncomingHttpHeaders) => Promise<Reason | undefined>;
+	readonly report: (reason: Reason) => void;
+	readonly track: (socket: Socket) => Socket;
+}
+
+/**
+ * The Server's connection for one request, "refused" by the check, or
+ * undefined when none could be made. It connects before the check reads who
+ * holds the port, so a process that takes the port around the check gets at
+ * most an empty connection.
+ */
+const admit = async <Reason>(
+	{ socket: browser, headers }: IncomingMessage,
+	target: Target,
+	{ check, report, track }: Inspection<Reason>,
+) => {
+	const upstream = await dial(target);
+	if (upstream !== undefined) track(upstream);
+	let vouched = false;
+	try {
+		const reason = await check(headers);
+		if (reason !== undefined) {
+			report(reason);
+			return "refused";
+		}
+		vouched = !browser.destroyed;
+	} finally {
+		if (!vouched) upstream?.destroy();
+	}
+	return upstream === undefined || upstream.destroyed
+		? undefined
+		: likeBrowser(browser, upstream, track);
 };
 
 /**
@@ -332,41 +376,23 @@ const relay = (
  */
 const inspect = <Reason>(
 	client: Socket,
-	target: { readonly host: string; readonly port: number },
+	target: Target,
 	early: ReadonlyArray<Buffer>,
-	{
-		check,
-		report,
-		track,
-		certificate,
-	}: {
-		readonly check: (
-			headers: IncomingHttpHeaders,
-		) => Promise<Reason | undefined>;
-		readonly report: (reason: Reason) => void;
-		readonly track: (socket: Socket) => Socket;
-		readonly certificate:
-			| { readonly key: string; readonly cert: string }
-			| undefined;
-	},
+	inspection: Inspection<Reason>,
+	certificate: { readonly key: string; readonly cert: string } | undefined,
 ) => {
 	client.write(reply(REPLY.succeeded));
-	const allowed = (headers: IncomingHttpHeaders) =>
-		check(headers).then((reason) => {
-			if (reason === undefined) return true;
-			report(reason);
-			return false;
-		});
 	const http = createHttpServer((request, response) => {
-		allowed(request.headers).then(
-			(pass) => {
+		admit(request, target, inspection).then(
+			(upstream) => {
 				// The browser left during the check: nothing to answer.
 				if (client.destroyed) return;
-				if (pass) relay(target, request, response, track);
-				else
+				if (upstream === undefined) response.writeHead(502).end();
+				else if (upstream === "refused")
 					response
 						.writeHead(403, { "content-type": "text/plain" })
 						.end("conduit refused this request\n");
+				else relay(upstream, request, response);
 			},
 			() => response.destroy(),
 		);
@@ -375,14 +401,15 @@ const inspect = <Reason>(
 		"upgrade",
 		(request: IncomingMessage, socket: Socket, head: Buffer) => {
 			socket.pause();
-			allowed(request.headers).then(
-				(pass) => {
+			admit(request, target, inspection).then(
+				(upstream) => {
 					if (socket.destroyed) return;
-					if (pass) splice(socket, target, [upgradeHead(request), head], track);
-					else
+					if (upstream === undefined) socket.destroy();
+					else if (upstream === "refused")
 						socket.end(
 							"HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
 						);
+					else splice(socket, upstream, [upgradeHead(request), head]);
 				},
 				() => socket.destroy(),
 			);
@@ -400,7 +427,7 @@ const inspect = <Reason>(
 		else
 			http.emit(
 				"connection",
-				track(
+				inspection.track(
 					new TLSSocket(client, {
 						isServer: true,
 						secureContext: createSecureContext(certificate),
@@ -574,12 +601,17 @@ export const publicProxy = <Reason extends string = never>({
 					if (requests === undefined)
 						forward(client, target, next.addresses, early, track);
 					else
-						inspect(client, target, early, {
-							check: (headers) => decide(requests(headers)),
-							report: (reason) => report({ reason }),
-							track,
+						inspect(
+							client,
+							target,
+							early,
+							{
+								check: (headers) => decide(requests(headers)),
+								report: (reason) => report({ reason }),
+								track,
+							},
 							certificate,
-						});
+						);
 				},
 				// The policy was interrupted: the proxy is closing.
 				() => client.destroy(),

@@ -18,6 +18,8 @@
 //  9. Bytes sent with the CONNECT are lost.
 // 10. A Connect without a check does not join the sockets, or a closed port
 //     is not answered connection refused.
+// 11. The port changes hands around the check, and the process that took it
+//     receives a request, an upgrade or a TLS hello (conduit-test-gna0v.6).
 import { once } from "node:events";
 import {
 	createServer as createHttpServer,
@@ -401,5 +403,64 @@ describe("publicProxy vouched connections", () => {
 				expect((await socks(proxy, gone)).code).toBe(5);
 			},
 		);
+	});
+
+	it.each([
+		["request", "", false],
+		["upgrade", "connection: upgrade\r\nupgrade: websocket\r\n", false],
+		["TLS request", "", true],
+		["TLS upgrade", "connection: upgrade\r\nupgrade: websocket\r\n", true],
+	] as const)("sends no byte of a %s to a process that takes the port as the check passes or before it (11)", async (_, headers, secure) => {
+		const certificate = makeProxyCertificate();
+		const received: Buffer[] = [];
+		const taker = createServer((socket) => {
+			socket.on("data", (chunk: Buffer) => {
+				received.push(chunk);
+				socket.destroy();
+			});
+			socket.on("error", () => {});
+		});
+		const server = await httpServer(secure ? certificate : undefined);
+		const [listener] = servers;
+		if (listener === undefined) throw new Error("no server");
+		let checks = 0;
+		await withProxy(
+			new Map([
+				[
+					server.port,
+					{
+						_tag: "Connect",
+						address: "127.0.0.1",
+						// Answers who held the port as it ran; the first call then hands it over.
+						requests: () =>
+							Effect.promise(async () => {
+								checks += 1;
+								if (checks > 1) return "nope" as const;
+								listener.close();
+								servers.push(taker);
+								taker.listen(server.port, "127.0.0.1");
+								await once(taker, "listening");
+								return undefined;
+							}),
+					},
+				],
+			]),
+			async (proxy) => {
+				const ask = async (path: string) => {
+					const { socket } = await socks(proxy, server.port);
+					const browser = secure
+						? tlsConnect({ socket, rejectUnauthorized: false })
+						: socket;
+					browser.write(get(path, headers));
+					await readUntil(browser, (read) => read.includes("\r\n\r\n"));
+					browser.destroy();
+				};
+				await ask("/as-it-passes");
+				await ask("/before");
+			},
+			certificate,
+		);
+		expect(checks).toBe(2);
+		expect(Buffer.concat(received)).toHaveLength(0);
 	});
 });

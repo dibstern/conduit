@@ -141,8 +141,8 @@ export const sessionPolicy = (sessionId: string, reads: SessionReads) => {
 			? Effect.succeed(false)
 			: reads.live(port).pipe(Effect.map((live) => live !== undefined));
 	};
-	// Each request makes its own upstream connection, so each one checks the
-	// Server still holds the port, as the connection did.
+	// Each request makes its own upstream connection, so each one checks, once
+	// connected, that the Server still holds the port.
 	const requests =
 		(port: number, address: string) => (headers: IncomingHttpHeaders) =>
 			reads.live(port).pipe(

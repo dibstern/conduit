@@ -20,7 +20,7 @@ import {
 	request,
 	type Server,
 } from "node:http";
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Clock, Config, Effect, Layer, Schedule } from "effect";
 import { formatErrorDetail } from "../../../errors.js";
@@ -29,8 +29,10 @@ import {
 	parseCookies,
 } from "../../server/Layers/auth-middleware.js";
 import { DaemonSettings } from "../Services/daemon-settings.js";
+import { dial } from "../Services/public-proxy.js";
 import {
 	liveServerOn,
+	type SessionActivity,
 	SessionActivityTag,
 } from "../Services/session-activity.js";
 import { serveRoots, TailscaleCliTag } from "./tailscale-serve-layer.js";
@@ -53,6 +55,43 @@ interface Gate {
 }
 type Owned = readonly { readonly port: number; readonly proxy: string }[];
 
+/**
+ * A connection to the session's listed listener on `port`. The listener is read again once
+ * connected, so a process that took the port meanwhile gets no byte.
+ */
+const connectListed = (
+	activity: SessionActivity,
+	sessionId: string,
+	port: number,
+) =>
+	Effect.gen(function* () {
+		const live = yield* liveServerOn(activity, sessionId, port);
+		if (live === undefined) return undefined;
+		const upstream = yield* Effect.promise(() =>
+			dial({ host: live.host, port }),
+		);
+		const still = yield* liveServerOn(activity, sessionId, port);
+		if (upstream === undefined || upstream.destroyed) return undefined;
+		if (still?.host === live.host) return upstream;
+		upstream.destroy();
+		return undefined;
+	});
+
+// What the server sees: its own localhost host, and none of conduit's credentials.
+const upstreamHeaders = (port: number, headers: IncomingHttpHeaders) => {
+	const { cookie, "x-relay-pin": _pin, ...rest } = headers;
+	const kept = (cookie ?? "")
+		.split(";")
+		.map((part) => part.trim())
+		.filter((part) => part !== "" && !part.startsWith("relay_session="))
+		.join("; ");
+	return {
+		...rest,
+		host: `localhost:${port}`,
+		...(kept !== "" && { cookie: kept }),
+	};
+};
+
 export const makePreviewGateLive = (configDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
@@ -60,6 +99,7 @@ export const makePreviewGateLive = (configDir: string) =>
 			const activity = yield* SessionActivityTag;
 			const auth = yield* AuthManagerTag;
 			const cli = yield* TailscaleCliTag;
+			const run = Effect.runPromiseWith(yield* Effect.context<never>());
 			// A server that just left Servers keeps its gate a while, showing "Server stopped".
 			const lingerMs = yield* Config.Int("CONDUIT_PREVIEW_GATE_LINGER_MS").pipe(
 				Config.withDefault(60_000),
@@ -86,11 +126,11 @@ export const makePreviewGateLive = (configDir: string) =>
 				);
 
 			/**
-			 * The address of the listed listener the request may reach on `port`, or the page to show
-			 * if none. Node's request callbacks are the boundary, so this is the gate's one run into Effect.
+			 * A connection to the listed listener on `port`, or the page to show if none. Node's
+			 * request callbacks are the boundary, so this is the gate's one run into Effect.
 			 */
 			const admit = (port: number, headers: IncomingHttpHeaders) =>
-				Effect.runPromise(
+				run(
 					Effect.gen(function* () {
 						const cookie = parseCookies(headers.cookie)["relay_session"];
 						if (
@@ -99,29 +139,12 @@ export const makePreviewGateLive = (configDir: string) =>
 						)
 							return { status: 401, page: UNAUTHENTICATED } as const;
 						const sessionId = activity.background.ports().get(port);
-						const live =
-							sessionId === undefined
-								? undefined
-								: yield* liveServerOn(activity, sessionId, port);
-						return live === undefined
-							? ({ status: 503, page: STOPPED } as const)
-							: { host: live.host };
+						const stopped = { status: 503, page: STOPPED } as const;
+						if (sessionId === undefined) return stopped;
+						const upstream = yield* connectListed(activity, sessionId, port);
+						return upstream === undefined ? stopped : { upstream };
 					}),
 				);
-			// What the server sees: its own localhost host, and none of conduit's credentials.
-			const upstreamHeaders = (port: number, headers: IncomingHttpHeaders) => {
-				const { cookie, "x-relay-pin": _pin, ...rest } = headers;
-				const kept = (cookie ?? "")
-					.split(";")
-					.map((part) => part.trim())
-					.filter((part) => part !== "" && !part.startsWith("relay_session="))
-					.join("; ");
-				return {
-					...rest,
-					host: `localhost:${port}`,
-					...(kept !== "" && { cookie: kept }),
-				};
-			};
 			const ownOrigin = (port: number) =>
 				new RegExp(
 					`^https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):${port}(?=[/?#]|$)`,
@@ -147,19 +170,21 @@ export const makePreviewGateLive = (configDir: string) =>
 							return;
 						}
 						void admit(port, req.headers).then((admitted) => {
-							if (!("host" in admitted)) {
+							if (!("upstream" in admitted)) {
 								send(admitted.status, admitted.page);
 								return;
 							}
-							// No agent: each request is a new upstream connection, checked above.
+							// The browser left during the check.
+							if (res.destroyed) {
+								admitted.upstream.destroy();
+								return;
+							}
 							const upstream = request(
 								{
-									host: admitted.host,
-									port,
+									createConnection: () => admitted.upstream,
 									method: req.method,
 									path: req.url,
 									headers: upstreamHeaders(port, req.headers),
-									agent: false,
 								},
 								(answer) => {
 									const {
@@ -218,24 +243,27 @@ export const makePreviewGateLive = (configDir: string) =>
 							return;
 						}
 						void admit(port, req.headers).then((admitted) => {
-							if (!("host" in admitted)) {
+							if (!("upstream" in admitted)) {
 								socket.end(refuse(admitted.status));
 								return;
 							}
-							const upstream = connect(port, admitted.host, () => {
-								const lines = Object.entries(
-									upstreamHeaders(port, req.headers),
-								).flatMap(([name, value]) =>
-									(Array.isArray(value) ? value : [value]).map(
-										(one) => `${name}: ${one}\r\n`,
-									),
-								);
-								upstream.write(
-									`${req.method} ${req.url} HTTP/1.1\r\n${lines.join("")}\r\n`,
-								);
-								upstream.write(head);
-								upstream.pipe(socket).pipe(upstream);
-							});
+							const { upstream } = admitted;
+							if (socket.destroyed) {
+								upstream.destroy();
+								return;
+							}
+							const lines = Object.entries(
+								upstreamHeaders(port, req.headers),
+							).flatMap(([name, value]) =>
+								(Array.isArray(value) ? value : [value]).map(
+									(one) => `${name}: ${one}\r\n`,
+								),
+							);
+							upstream.write(
+								`${req.method} ${req.url} HTTP/1.1\r\n${lines.join("")}\r\n`,
+							);
+							upstream.write(head);
+							upstream.pipe(socket).pipe(upstream);
 							upstream.on("error", () => socket.destroy());
 							socket.on("close", () => upstream.destroy());
 						});

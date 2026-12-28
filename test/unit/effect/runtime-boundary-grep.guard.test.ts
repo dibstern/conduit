@@ -25,7 +25,7 @@ const allowedRuntimeBoundaries: readonly AllowedRuntimeBoundary[] = [
 	},
 	{
 		path: "src/lib/domain/daemon/Layers/preview-gate-layer.ts",
-		linePattern: /Effect\.runPromise\s*\(/,
+		linePattern: /Effect\.runPromiseWith\s*\(/,
 		reason:
 			"Preview Gate admits each proxied request from a node:http callback",
 	},
