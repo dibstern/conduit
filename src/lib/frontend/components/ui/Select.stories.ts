@@ -61,6 +61,7 @@ export const Selection: Story = {
 // field, and it is a box-shadow painted outside the border box — so without a
 // story that forces the state, nothing in the suite would notice it vanishing.
 // The visual spec pads the capture root for any story whose id says "focus".
+// Scoped to the select: `true` would also ring the arrow, which never has focus.
 export const FocusVisible: Story = {
-	parameters: { pseudo: { focusVisible: true } },
+	parameters: { pseudo: { focusVisible: ["select"] } },
 };
