@@ -1280,7 +1280,6 @@
 		"timeout-override": 6
 	},
 	"test/integration/flows/stop-resume-cohort.integration.ts": {
-		"polling": 9,
 		"timeout-override": 2
 	},
 	"test/integration/flows/streaming-cost.integration.ts": {
