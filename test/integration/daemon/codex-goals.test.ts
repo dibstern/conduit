@@ -548,6 +548,32 @@ describe("Codex goals through the daemon and detached runner", () => {
 		TIMEOUT * 2,
 	);
 
+	// rmjv: Codex's receipts never settle the ledger's command (D46), so an answered set read as
+	// unanswered, and a restart launched Codex for it once the goal's own had exited.
+	it("starts no Codex after a daemon restart for a goal it already finished", async () => {
+		const { fixture, browser, id, restartOptions } = await start(
+			"goal-finished-restart",
+			"goal-chain",
+		);
+		await goalSend(browser, id);
+		// test-waits-allow polling: the app-server's exit reaches only its capture.
+		await vi.waitFor(
+			() => expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
+			{ timeout: TIMEOUT },
+		);
+		const runners = fixture.remainingRunnerPids();
+		expect(runners).toHaveLength(1);
+		const finished = readFileSync(capturePath, "utf8");
+		await fixture.kill();
+		await fixture.restart(restartOptions);
+		await fixture.connect(id);
+		// test-waits-allow real-wait: no launch is an absence, which only elapsed time can show.
+		await new Promise((done) => setTimeout(done, 3_000));
+		// The runner is still there to be told, and a launch would start this capture again.
+		expect(fixture.remainingRunnerPids()).toEqual(runners);
+		expect(readFileSync(capturePath, "utf8")).toBe(finished);
+	});
+
 	it("launches Codex for a goal set with no live thread; Codex works on it with no message", async () => {
 		const { fixture, browser, id } = await start("goal-launch", "goal-chain");
 		writeTrace(selfStarted(fixtureRows("goal-chain")));
