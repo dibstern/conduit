@@ -34,7 +34,9 @@ import { readAppendedText } from "../../helpers/read-appended-text.js";
 const DNS = "gate-test.example.ts.net";
 const LINGER_MS = 1500;
 const ARTIFACT_DIR = "test/integration/daemon/artifacts";
-// Serve status and edits as tailscale applies them; any other command fails the run.
+// Serve status and edits as tailscale applies them; any other command fails the run. Like the real
+// one, it refuses an edit when another landed since it read the config. A removal reads late and an
+// addition writes late, so two started together always overlap.
 const FAKE_TAILSCALE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -45,7 +47,12 @@ const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
 if (args.join(" ") === "status --json") process.stdout.write(read("status.json"));
 else if (args.join(" ") === "serve status --json") process.stdout.write(read("serve.json"));
 else {
-  const config = JSON.parse(read("serve.json"));
+  const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  if (!args.includes("--bg")) pause(100);
+  const before = read("serve.json");
+  const config = JSON.parse(before);
+  if (args.includes("--bg")) pause(300);
+  if (read("serve.json") !== before) { process.stderr.write("Another client is changing the serve config; please try again."); process.exit(1); }
   const https = args.find((arg) => arg.startsWith("--https="));
   const key = "${DNS}:" + https.slice("--https=".length);
   const server = ((config.Web ??= {})[key] ??= { Handlers: {} });
@@ -259,7 +266,11 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 			CONDUIT_PREVIEW_GATE_LINGER_MS: String(LINGER_MS),
 		},
 	});
-	await serveSettles(() => proxyOf(4999) === undefined);
+	// The daemon turns its own address on and removes the crashed daemon's handler at once.
+	const ownPort = Number(new URL(harness.baseUrl).port);
+	await serveSettles(
+		() => proxyOf(4999) === undefined && proxyOf(ownPort) !== undefined,
+	);
 	expect(proxyOf(4998)).toBe("http://127.0.0.1:7777");
 
 	const browser = await harness.connect();
