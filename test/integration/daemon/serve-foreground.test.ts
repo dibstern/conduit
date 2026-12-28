@@ -15,7 +15,6 @@ import {
 	type IncomingMessage,
 } from "node:http";
 import { get as httpsGet } from "node:https";
-import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -31,6 +30,7 @@ import {
 	registerRunner,
 } from "../../../src/lib/provider/runner/runner-registry.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
+import { freePortPair } from "../../helpers/free-port-pair.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -1716,24 +1716,6 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		});
 	});
 });
-
-/**
- * A free port whose successor is free too, below the ephemeral ranges (32768
- * up on Linux, 49152 up on macOS), so a parallel test's port-0 bind takes
- * neither before the server binds them.
- */
-async function freePortPair(): Promise<number> {
-	const free = (port: number) =>
-		new Promise<boolean>((resolve) => {
-			const probe = createNetServer();
-			probe.once("error", () => resolve(false));
-			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
-		});
-	for (;;) {
-		const port = 20_000 + Math.floor(Math.random() * 12_000);
-		if ((await free(port)) && (await free(port + 1))) return port;
-	}
-}
 
 function get(
 	url: string,

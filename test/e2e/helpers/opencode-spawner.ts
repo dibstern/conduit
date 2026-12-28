@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,6 +45,25 @@ async function waitForHealth(port: number, timeoutMs = 30_000): Promise<void> {
 	);
 }
 
+/**
+ * OpenCode installs its plugin package from npm into every config folder that
+ * lacks it, inside the server process. On a busy machine that froze the server
+ * for minutes. A folder that already lists the package is left alone.
+ */
+function markPluginInstalled(configHome: string): void {
+	const dir = path.join(configHome, "opencode");
+	const dependencies = { "@opencode-ai/plugin": "*" };
+	mkdirSync(path.join(dir, "node_modules"), { recursive: true });
+	writeFileSync(
+		path.join(dir, "package.json"),
+		JSON.stringify({ dependencies }),
+	);
+	writeFileSync(
+		path.join(dir, "package-lock.json"),
+		JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies } } }),
+	);
+}
+
 export interface SpawnedOpenCode {
 	port: number;
 	url: string;
@@ -64,6 +83,8 @@ export async function spawnOpenCode(opts?: {
 }): Promise<SpawnedOpenCode> {
 	const port = await getEphemeralPort();
 	const tmpDir = mkdtempSync(path.join(tmpdir(), "opencode-e2e-"));
+	const configHome = path.join(tmpDir, "config");
+	markPluginInstalled(configHome);
 
 	const proc = spawn("opencode", ["serve", "--port", String(port)], {
 		env: {
@@ -71,7 +92,9 @@ export async function spawnOpenCode(opts?: {
 			XDG_DATA_HOME: tmpDir,
 			// Isolate config so the ephemeral instance doesn't read the
 			// user's ~/.config/opencode/ (which may set auth, providers, etc.)
-			XDG_CONFIG_HOME: path.join(tmpDir, "config"),
+			XDG_CONFIG_HOME: configHome,
+			// This checkout's own .opencode folder would get the install too.
+			OPENCODE_DISABLE_PROJECT_CONFIG: "1",
 			// Disable auth — ephemeral instances are localhost-only and
 			// short-lived. If the parent process has OPENCODE_SERVER_PASSWORD
 			// set, the child would inherit it and reject unauthenticated

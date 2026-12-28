@@ -66,6 +66,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+      # Ubuntu blocks the user namespaces Chromium's sandbox needs, and conduit never turns the sandbox off.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: ./.github/actions/setup
         with:
           opencode: "true"

@@ -241,7 +241,7 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 		} finally {
 			db.close();
 		}
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"claude/stop/runner",
 			harness.daemonStorePath(),
 			sessionId,

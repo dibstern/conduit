@@ -307,7 +307,7 @@ describe("Managed OpenCode starts on first use", () => {
 		);
 		// Keep failures active until ingress retries: message pollers also read
 		// this endpoint and must not consume a fixed failure count first.
-		writeFileSync(failureFile, JSON.stringify({ [sessionId]: true }));
+		writeFileSync(failureFile, JSON.stringify({ [sessionId]: "rejected" }));
 		// Reconnect invalidates the completed history and launches a new backfill.
 		await fixture.closeOpenCodeStreams();
 		await vi.waitFor(

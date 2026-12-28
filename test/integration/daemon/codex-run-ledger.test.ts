@@ -533,7 +533,7 @@ describe("Codex on the Run Ledger", () => {
 			requeued: [],
 		});
 		prove("steer-crash", ledger, { lost: processEvidence(ledger) });
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/steer/runner/uncertain",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1190,7 +1190,7 @@ describe("Codex on the Run Ledger", () => {
 			).length,
 		);
 		prove("restart-mid-turn", ledger);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/send/daemon/running",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1231,7 +1231,7 @@ describe("Codex on the Run Ledger", () => {
 		]);
 		reattachedOnce(ledger);
 		expect(captured("turn/start", "out")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"two-build/codex",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1354,7 +1354,7 @@ describe("Codex on the Run Ledger", () => {
 		prove("restart-unheld", ledger, {
 			lost: processEvidence(ledger),
 		});
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/send/daemon/absent",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1385,11 +1385,15 @@ describe("Codex on the Run Ledger", () => {
 		sessionId: string,
 		threadId: string,
 	) => {
+		// A send that beats conduit's notice of the death queues behind the dying turn, whose
+		// failure then pauses the queue. An unanswered turn/start leaves that turn pending.
 		// test-waits-allow polling: the runner's death reaches only the store and the process table.
 		await vi.waitFor(
 			() => {
 				expect(fixture.remainingRunnerPids()).toEqual([]);
-				expect(read(fixture, sessionId).turns).not.toContain("running");
+				const { turns } = read(fixture, sessionId);
+				expect(turns).not.toContain("pending");
+				expect(turns).not.toContain("running");
 			},
 			{ timeout: TIMEOUT, interval: 200 },
 		);
@@ -1464,7 +1468,7 @@ describe("Codex on the Run Ledger", () => {
 		reattachedOnce(ledger);
 		expect(captured("turn/interrupt", "out")).toHaveLength(1);
 		expect(captured("turn/start", "out")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/stop/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1494,7 +1498,7 @@ describe("Codex on the Run Ledger", () => {
 			{ status: "error", ends: ["interrupted"] },
 			{ status: "completed", ends: ["completed"] },
 		]);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/stop/runner",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1530,7 +1534,7 @@ describe("Codex on the Run Ledger", () => {
 		reattachedOnce(ledger);
 		expect(captured("turn/steer", "out")).toHaveLength(1);
 		expect(captured("turn/start", "out")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/steer/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1572,7 +1576,7 @@ describe("Codex on the Run Ledger", () => {
 		endsOnce(ledger);
 		expect(ledger.runs).toHaveLength(2);
 		expect(replied()).toEqual([]);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/answer/runner",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1609,7 +1613,7 @@ describe("Codex on the Run Ledger", () => {
 		]);
 		reattachedOnce(ledger);
 		expect(captured("turn/start", "out")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/journal/finished",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1640,7 +1644,7 @@ describe("Codex on the Run Ledger", () => {
 			"error",
 			"completed",
 		]);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"codex/journal/uncertain",
 			fixture.daemonStorePath(),
 			sessionId,

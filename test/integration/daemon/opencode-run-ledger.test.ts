@@ -1507,7 +1507,7 @@ describe("OpenCode on the Run Ledger", () => {
 		]);
 		// Main repeats an abort OpenCode has not settled; S9.5 bounds it at five transmissions.
 		expect(aborts().length).toBeLessThanOrEqual(5);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"opencode/stop/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1534,7 +1534,7 @@ describe("OpenCode on the Run Ledger", () => {
 		]);
 		// Main repeats an abort OpenCode has not settled; S9.5 bounds it at five transmissions.
 		expect(aborts().length).toBeLessThanOrEqual(5);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"opencode/stop/runner",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1619,7 +1619,7 @@ describe("OpenCode on the Run Ledger", () => {
 			"permission.asked",
 			"permission.resolved",
 		]);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"opencode/answer/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1655,7 +1655,7 @@ describe("OpenCode on the Run Ledger", () => {
 			first?.id,
 		]);
 		expect(again?.id).not.toBe(first?.id);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"opencode/answer/runner",
 			fixture.daemonStorePath(),
 			sessionId,

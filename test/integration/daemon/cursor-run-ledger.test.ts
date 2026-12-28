@@ -1167,7 +1167,7 @@ describe("Cursor on the Run Ledger", () => {
 			{ status: "completed", ends: ["completed"] },
 		]);
 		expect(captured("send.options")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/journal/finished",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1199,7 +1199,7 @@ describe("Cursor on the Run Ledger", () => {
 			{ status: "completed", ends: ["completed"] },
 		]);
 		expect(captured("send.options")).toHaveLength(2);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/journal/uncertain",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1235,7 +1235,7 @@ describe("Cursor on the Run Ledger", () => {
 			{ status: "completed", ends: ["completed"] },
 		]);
 		expect(captured("send.options")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"two-build/cursor",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1331,7 +1331,7 @@ describe("Cursor on the Run Ledger", () => {
 		await turns(fixture, sessionId, ["completed", "completed"]);
 		expect(captured("steer.call")).toHaveLength(1);
 		expect(captured("send.options")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/steer/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1355,7 +1355,7 @@ describe("Cursor on the Run Ledger", () => {
 		expect(cellRuns(fixture, sessionId)).toEqual([
 			{ status: "interrupted", ends: ["interrupted"] },
 		]);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/stop/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1392,7 +1392,7 @@ describe("Cursor on the Run Ledger", () => {
 			["completed"],
 		]);
 		expect(captured("send.options")).toHaveLength(2);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/stop/runner",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1414,7 +1414,7 @@ describe("Cursor on the Run Ledger", () => {
 			{ status: "completed", ends: ["completed"] },
 		]);
 		expect(captured("custom.result")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/answer/daemon",
 			fixture.daemonStorePath(),
 			sessionId,
@@ -1438,7 +1438,7 @@ describe("Cursor on the Run Ledger", () => {
 		]);
 		expect(captured("custom.result")).toHaveLength(1);
 		expect(captured("send.options")).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"cursor/answer/runner",
 			fixture.daemonStorePath(),
 			sessionId,

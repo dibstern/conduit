@@ -125,7 +125,7 @@ describe("lost background work", () => {
 			sessionId,
 		);
 		expect(afterReload).toEqual(lost);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"background/lost-work",
 			harness.daemonStorePath(),
 			sessionId,

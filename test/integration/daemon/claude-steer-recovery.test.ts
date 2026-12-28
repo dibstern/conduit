@@ -481,7 +481,7 @@ describe("Claude pending steer recovery through the process seam", () => {
 			{ timeout: 30_000 },
 		);
 		expect(enqueued()).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"claude/steer/daemon",
 			harness.daemonStorePath(),
 			sessionId,

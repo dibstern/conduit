@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import { freePortPair } from "../../helpers/free-port-pair.js";
 
 // Generate test certs (same pattern as server.pbt.test.ts)
 
@@ -163,7 +164,7 @@ describe("Daemon TLS integration", () => {
 			const d = await startForegroundDaemon({
 				configDir: tmpDir,
 				socketPath: join(tmpDir, "relay.sock"),
-				port: 0,
+				port: await freePortPair(),
 				staticDir,
 				tlsEnabled: true,
 				smartDefault: false,
@@ -197,7 +198,7 @@ describe("Daemon TLS integration", () => {
 			const d = await startForegroundDaemon({
 				configDir: tmpDir,
 				socketPath: join(tmpDir, "relay.sock"),
-				port: 0,
+				port: await freePortPair(),
 				staticDir,
 				tlsEnabled: true,
 				smartDefault: false,
@@ -226,7 +227,7 @@ describe("Daemon TLS integration", () => {
 			const d = await startForegroundDaemon({
 				configDir: tmpDir,
 				socketPath: join(tmpDir, "relay.sock"),
-				port: 0,
+				port: await freePortPair(),
 				staticDir,
 				tlsEnabled: true,
 				smartDefault: false,
@@ -267,7 +268,7 @@ describe("Daemon TLS integration", () => {
 			const d = await startForegroundDaemon({
 				configDir: tmpDir,
 				socketPath: join(tmpDir, "relay.sock"),
-				port: 0,
+				port: await freePortPair(),
 				host: "127.0.0.1", // Explicit host — should NOT be overridden
 				staticDir,
 				tlsEnabled: true,
@@ -293,7 +294,7 @@ describe("Daemon TLS integration", () => {
 			const d = await startForegroundDaemon({
 				configDir: tmpDir,
 				socketPath: join(tmpDir, "relay.sock"),
-				port: 0,
+				port: await freePortPair(),
 				staticDir,
 				tlsEnabled: true,
 				smartDefault: false,

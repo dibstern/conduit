@@ -642,9 +642,13 @@ describe("Codex goals through the daemon and detached runner", () => {
 			if (stopped === "runner") {
 				for (const pid of fixture.remainingRunnerPids())
 					process.kill(pid, "SIGKILL");
-				// test-waits-allow polling: the runners' exit is seen only as their pids.
+				// Resume before conduit records the loss is sent again when it does (8.6).
+				// test-waits-allow polling: the runner's loss reaches only the store.
 				await vi.waitFor(
-					() => expect(fixture.remainingRunnerPids()).toEqual([]),
+					() =>
+						expect(
+							snapshot(fixture, id).events.map(({ type }) => type),
+						).toContain("evidence.process_lost"),
 					{ timeout: TIMEOUT },
 				);
 			} else expect(fixture.remainingRunnerPids()).not.toEqual([]);
