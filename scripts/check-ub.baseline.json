@@ -992,7 +992,7 @@
 			"lib.instance.managed-opencode-process.probeOpenCodeHealth": 7,
 			"lib.instance.managed-opencode-process.spawnManagedOpenCode": 10,
 			"lib.instance.managed-opencode-process.startupExitError": 5,
-			"lib.instance.managed-opencode-process.stopManagedOpenCode": 11,
+			"lib.instance.managed-opencode-process.stopManagedOpenCode": 10,
 			"lib.instance.managed-opencode-process.waitForOpenCodeHealth": 10
 		},
 		"src/lib/instance/managed-opencode-supervisor.ts": {
@@ -1690,7 +1690,7 @@
 			"lib.provider.runner.runner-protocol.RunnerSocket.commandEffect": 15,
 			"lib.provider.runner.runner-protocol.RunnerSocket.constructor": 41,
 			"lib.provider.runner.runner-protocol.RunnerSocket.observedCommandStatus": 3,
-			"lib.provider.runner.runner-protocol.RunnerSocket.requestEffect": 21,
+			"lib.provider.runner.runner-protocol.RunnerSocket.requestEffect": 19,
 			"lib.provider.runner.runner-protocol.RunnerSocket.write": 11
 		},
 		"src/lib/provider/runner/runner-provider-instance.ts": {
