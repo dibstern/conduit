@@ -69,9 +69,10 @@ export const browserPlayer = $state({
  *  focused, so the full view can keep that field above the keyboard. */
 export const pageTapY = new SvelteMap<string, number>();
 
-/** The tabs this phone shows as the real app through the Preview Gate (This device), each by the
- *  gate address it was turned on at. In memory only: a reload shows the stream again. */
-export const onThisDevice = new SvelteMap<string, string>();
+/** What you picked with This device on each tab: the address its page loads from here, or `false` for
+ *  the stream. No pick shows a page you opened itself, and the agent's stream. In memory only, and
+ *  kept while a paired machine reconnects, which empties its tab list. */
+export const onThisDevice = new SvelteMap<string, string | false>();
 
 /** Takes a tab list frame. A tab the agent opens shows in its session's
  *  player, never in place of a Browser view you are looking at. */
@@ -111,7 +112,6 @@ function selectNewTabs(tabs: readonly BrowserTabEntry[]) {
 
 function forgetTab({ tabId, sessionId }: BrowserTabEntry) {
 	pageTapY.delete(tabId);
-	onThisDevice.delete(tabId);
 	if (selectedTabs.get(sessionId) === tabId) selectedTabs.delete(sessionId);
 	minimisedPlayers.delete(sessionId);
 }

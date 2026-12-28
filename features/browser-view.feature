@@ -323,36 +323,108 @@ Scenario: The pinned Browser row goes when the last tab closes
 Scenario: On the phone, a tab on a gated server offers This device, which shows the app itself, and the stream again when off
   Given a session already exists on the Claude harness
   And the viewport is a phone
-  And the Preview Gate serves port 5173 at https://devbox.tail1234.ts.net:5173
+  And the Preview Gate serves port 5173 at http://localhost:9443
   And the session's user drives its phone checkout Browser Tab at epoch 4
-  And the app at https://devbox.tail1234.ts.net:5173/checkout reads Checkout on this phone
+  And the app at http://localhost:9443/checkout reads Checkout on this phone
   When I open the overflow session sheet
   And I choose the Browser view card
-  Then This device is off, and Open in Safari links to https://devbox.tail1234.ts.net:5173/checkout
+  Then This device is off, and Open in browser links to http://localhost:9443/checkout
   And the right-pane region visually matches phone-browser-this-device-offered at 98 percent
   When I tap This device
-  Then the Browser shows https://devbox.tail1234.ts.net:5173/checkout itself, reading Checkout on this phone
+  Then the Browser shows http://localhost:9443/checkout itself, reading Checkout on this phone
   And the right-pane region visually matches phone-browser-this-device-on at 98 percent
   When I tap This device
   Then the Browser shows the tab's stream again
 
 Scenario: On the phone, This device waits for Tailscale serve while the gate is off, and says so when tapped
-  Given a session already exists on the Claude harness
+  Given conduit is open on another device
+  And a session already exists on the Claude harness
   And the viewport is a phone
   And the session has 1 detected servers
   And the session's user drives its phone checkout Browser Tab at epoch 4
   When I open the overflow session sheet
   And I choose the Browser view card
-  Then This device is dimmed, reading Turn on Tailscale serve in Settings, with no Open in Safari link
+  Then This device is dimmed, reading Turn on Tailscale serve in Settings, with no Open in browser link
   And the right-pane region visually matches phone-browser-this-device-unavailable at 98 percent
   When I tap This device
   Then a toast reads Turn on Tailscale serve in Settings
   And the Browser still shows the tab's stream
 
-Scenario: On the phone, a tab off the session's servers offers neither This device nor Open in Safari
+Scenario: On the phone, a tab off the session's servers offers neither This device nor Open in browser
   Given a session already exists on the Claude harness
   And the viewport is a phone
   And the session's user drives its phone checkout Browser Tab at epoch 4
   When I open the overflow session sheet
   And I choose the Browser view card
-  Then the Browser offers neither This device nor Open in Safari
+  Then the Browser offers neither This device nor Open in browser
+
+Scenario: A page you opened loads in the pane itself, and This device switches it to the stream and back
+  Given a session already exists on the Claude harness
+  And the page at https://harbor.example/pricing reads Harbor pricing
+  And I opened the Browser Tab at https://harbor.example/pricing, which conduit may frame
+  When I open the Browser view to the page itself
+  Then the Browser shows https://harbor.example/pricing itself, reading Harbor pricing
+  And the right-pane region visually matches browser-view-page-itself at 98 percent
+  When I tap This device
+  Then the Browser shows the tab's stream
+  When I tap This device
+  Then the Browser shows https://harbor.example/pricing itself, reading Harbor pricing
+  When I click Reload
+  Then the Browser shows https://harbor.example/pricing itself, reading Harbor pricing
+  And the view has sent no navigation and no Driver switch
+
+Scenario: On the phone, a page you opened loads in the full view itself
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the page at https://harbor.example/pricing reads Harbor pricing
+  And I opened the Browser Tab at https://harbor.example/pricing, which conduit may frame
+  When I open the overflow session sheet
+  And I choose the Browser view card to the page itself
+  Then the Browser shows https://harbor.example/pricing itself, reading Harbor pricing
+  And Open in browser links to https://harbor.example/pricing
+  And the right-pane region visually matches phone-browser-page-itself at 98 percent
+
+Scenario: A page that forbids framing streams, with a link that opens it in your own browser
+  Given a session already exists on the Claude harness
+  And I opened the Browser Tab at https://harbor.example/account, which conduit may not frame
+  When I open the Browser view
+  Then the Browser streams the page with no This device
+  And Open in browser links to https://harbor.example/account
+
+  When the tab moves on to https://harbor.example/pricing, which conduit may frame
+  Then This device is offered while the Browser streams
+
+Scenario: A server's page that redirects to one that forbids framing streams
+  Given a session already exists on the Claude harness
+  And the Preview Gate serves port 5173 at http://localhost:9443
+  And I opened the Browser Tab at http://localhost:5173/account, which conduit may frame
+  And its page redirects to https://login.example/, which conduit may not frame
+  When I open the Browser view
+  Then the Browser streams the page with no This device
+  And Open in browser links to https://login.example/
+
+Scenario: On conduit's own machine, a server's page that forbids framing opens in your own browser without the gate
+  Given a session already exists on the Claude harness
+  And the session has 1 detected servers
+  And I opened the Browser Tab at http://localhost:5173/account, which conduit may not frame
+  When I open the Browser view
+  Then the Browser streams the page with no This device
+  And Open in browser links to http://localhost:5173/account
+
+Scenario: A tab the agent has used streams while you drive it, so what you sign in to stays the agent's
+  Given a session already exists on the Claude harness
+  And the page at https://harbor.example/login reads Sign in to Harbor
+  And I took over the agent's Browser Tab at https://harbor.example/login, which conduit may frame
+  When I open the Browser view
+  Then the Browser shows the tab's stream
+  And the Driver toggle reads You're driving · Hand back to Claude
+
+Scenario: A page showing itself goes back to the stream once the agent uses its tab
+  Given a session already exists on the Claude harness
+  And the page at https://harbor.example/pricing reads Harbor pricing
+  And I opened the Browser Tab at https://harbor.example/pricing, which conduit may frame
+  When I open the Browser view to the page itself
+  Then the Browser shows https://harbor.example/pricing itself, reading Harbor pricing
+  When the agent uses the tab
+  Then the Browser shows the tab's stream
+  And the Driver toggle reads Claude has control · Take control

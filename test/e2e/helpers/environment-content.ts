@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium, type TestInfo } from "@playwright/test";
 import { Effect, Stream } from "effect";
+import type { BrowserDriver } from "../../../src/lib/contracts/browser.js";
 import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import type { ReplayHarness } from "./e2e-harness.js";
@@ -88,7 +89,12 @@ export function publish(path: string, session: string) {
 	}
 }
 
-export const openTab = (sessionId: string, h: ReplayHarness, color: string) =>
+export const openTab = (
+	sessionId: string,
+	h: ReplayHarness,
+	color: string,
+	by: BrowserDriver = "agent",
+) =>
 	h.project.daemon.runPromise(
 		Effect.gen(function* () {
 			yield* (yield* DaemonSettings).update((current) => ({
@@ -98,7 +104,7 @@ export const openTab = (sessionId: string, h: ReplayHarness, color: string) =>
 			const tabs = yield* BrowserTabs;
 			const { tabId } = yield* tabs.open({
 				sessionId,
-				by: "agent",
+				by,
 				target: { _tag: "url", url: "about:blank" },
 			});
 			yield* tabs.list.pipe(

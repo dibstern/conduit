@@ -14,7 +14,7 @@
 // F3 the page loads but its WebSocket back to itself does not round-trip through the gate;
 // F4 conduit's login cookie reaches the dev server;
 // F5 a request or WebSocket without conduit's login reaches the dev server;
-// F6 This device is missing from the session server's Browser Tab, or its frame doesn't load the
+// F6 a tab you open on the session's server doesn't start as the app itself, or its frame doesn't load the
 //    app at the tab's path through the gate;
 // F7 the app's own X-Frame-Options or frame-ancestors still blocks conduit, or any other origin,
 //    even one on the tailnet name, can frame it;
@@ -462,20 +462,9 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 				status: 401,
 				refusedSocket: "closed",
 			});
-			// F6: the chip's tab in conduit's browser, then This device loads the app in the panel at
-			// the tab's path, through the gate.
+			// F6: the chip's tab in conduit's browser is one you opened, so it loads the app itself in
+			// the panel at the tab's path, through the gate, with nothing to turn on.
 			await chip.click();
-			await page
-				.getByRole("menuitem", { name: "Open in conduit browser" })
-				.click();
-			const stream = page.getByTestId("browser-frame");
-			await expect(stream).toBeVisible();
-			const tabAddress = `localhost:${appPort}/from-chat`;
-			await expect(page.getByTestId("browser-address")).toHaveText(tabAddress);
-			await expect(
-				page.getByRole("link", { name: "Open in Safari" }),
-			).toHaveAttribute("href", `${gateUrl}/from-chat`);
-			const toggle = page.getByRole("button", { name: "This device" });
 			const [framed] = await Promise.all([
 				context.waitForEvent("response", {
 					predicate: (answer) =>
@@ -483,9 +472,16 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 						answer.request().isNavigationRequest() &&
 						answer.url().startsWith(gateUrl),
 				}),
-				toggle.click(),
+				page.getByRole("menuitem", { name: "Open in conduit browser" }).click(),
 			]);
+			const stream = page.getByTestId("browser-frame");
+			const toggle = page.getByRole("button", { name: "This device" });
 			await expect(toggle).toHaveAttribute("aria-pressed", "true");
+			const tabAddress = `localhost:${appPort}/from-chat`;
+			await expect(page.getByTestId("browser-address")).toHaveText(tabAddress);
+			await expect(
+				page.getByRole("link", { name: "Open in browser" }),
+			).toHaveAttribute("href", `${gateUrl}/from-chat`);
 			await expect(stream).toBeHidden();
 			const device = page.getByTestId("browser-device");
 			const appView = page.frameLocator('[data-testid="browser-device"]');
@@ -521,7 +517,7 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 				.poll(() => appFrame?.evaluate(() => scrollY))
 				.toBeGreaterThan(0);
 			const scrolledBy = await appFrame?.evaluate(() => scrollY);
-			// F9: off again, the stream is back and the agent's tab never moved.
+			// F9: off again, the stream is back and the tab never moved.
 			await toggle.click();
 			await expect(toggle).toHaveAttribute("aria-pressed", "false");
 			await expect(device).toHaveCount(0);
@@ -560,13 +556,13 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 				{ origin: "https://elsewhere.example", status: 401 },
 			]);
 
-			// F10: the server stops with This device on. It leaves Servers, so the Safari link goes,
+			// F10: the server stops with This device on. It leaves Servers, so the browser link goes,
 			// but the frame stays and shows the gate's own page.
 			await toggle.click();
 			await expect(appView.locator("#ws")).toHaveText("echo ping /from-chat");
 			if (app?.pid !== undefined) process.kill(-app.pid, "SIGKILL");
 			await expect(
-				page.getByRole("link", { name: "Open in Safari" }),
+				page.getByRole("link", { name: "Open in browser" }),
 			).toHaveCount(0);
 			await expect(toggle).toHaveAttribute("aria-pressed", "true");
 			await page.getByRole("button", { name: "Reload" }).click();

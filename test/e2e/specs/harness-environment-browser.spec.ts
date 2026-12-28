@@ -1,6 +1,7 @@
 // T3 preview regressions: stale frames across reconnects, resize without
 // redial, and refusing input on handback. Identical IDs on both hosts.
 import { expect } from "@playwright/test";
+import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
 import { openTab } from "../helpers/environment-content.js";
 import {
 	environmentOptions,
@@ -164,4 +165,50 @@ test("Browser Tabs drive only the chosen host", async ({
 			contentType: "application/json",
 		});
 	}
+});
+
+test("a page set to stream stays streamed when its paired machine drops and returns", async ({
+	page,
+	hosts: { b, a, remote, host, invite },
+}) => {
+	const site = "https://shop.example/";
+	const shop = { contentType: "text/html", body: "<h1>Shop</h1>" };
+	const { tabId, target } = await openTab(
+		decodeURIComponent(a.projectUrl.slice(3)),
+		b,
+		"blue",
+		"user",
+	);
+	await target.route(`${site}**`, (route) => route.fulfill(shop));
+	await page.route(`${site}**`, (route) => route.fulfill(shop));
+	await b.project.daemon.runPromise(
+		BrowserTabs.use((tabs) => tabs.navigate(tabId, { _tag: "url", url: site })),
+	);
+	await host.goto(remote.origin);
+	await signIn(host);
+	await settings(host);
+	await host
+		.getByRole("checkbox", { name: "Allow interactive access" })
+		.check();
+	await page.goto(await invite());
+	await signIn(page);
+	await page.getByRole("button", { name: "Pair machine" }).click();
+	const other = page.getByTestId("paired-session");
+	const itself = page.getByTestId("browser-device");
+	const stream = page.getByTestId("browser-frame");
+	await other.click();
+	await page.getByTestId("views-rail-browser").click();
+	await expect(
+		itself.contentFrame().getByRole("heading", { name: "Shop" }),
+	).toBeVisible();
+	await page.getByRole("button", { name: "This device" }).click();
+	await expect(stream).toBeVisible();
+
+	const descriptor = `${remote.origin}/environment/descriptor`;
+	await page.route(descriptor, (route) => route.abort());
+	remote.disconnect();
+	await expect(stream).toHaveCount(0);
+	await page.unroute(descriptor);
+	await expect(stream).toBeVisible();
+	await expect(itself).toHaveCount(0);
 });

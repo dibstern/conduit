@@ -48,6 +48,8 @@ export const browserVisitHandlers: StepHandler[] = [
 					crashed: false,
 					appearance: "page",
 					viewport: { _tag: "fill" },
+					yours: null,
+					frameable: false,
 					tabId: CHECKOUT,
 					visitId: "visit-checkout",
 					url: "http://localhost:5173/checkout",

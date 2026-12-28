@@ -150,6 +150,8 @@ const server = require("node:http").createServer((req, res) => {
 		return res.end();
 	}
 	res.setHeader("content-type", "text/html");
+	// Conduit may not frame it, so both devices stream it.
+	res.setHeader("x-frame-options", "DENY");
 	res.end(fs.readFileSync(url.pathname === "/glide" ? process.env.GLIDE : process.env.PAGE, "utf8"));
 });
 server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;

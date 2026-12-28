@@ -153,6 +153,22 @@ export const BrowserTabEntry = Schema.Struct({
 	/** The tab's latest Page Visit; null until the agent opens or navigates it. */
 	visitId: Schema.NullOr(PageVisitId),
 	url: Schema.String,
+	/**
+	 * Set while the agent has never used the tab, so your browser may show its page itself; what you
+	 * do there never reaches the agent's. Null for a popup, whose opener may be waiting for it.
+	 */
+	yours: Schema.NullOr(
+		Schema.Struct({
+			/** Where you last sent the tab. */
+			sentUrl: Schema.String,
+			/** The page that answered, past any redirect; the page's own links leave it alone. */
+			landed: Schema.NullOr(
+				Schema.Struct({ url: Schema.String, frameable: Schema.Boolean }),
+			),
+		}),
+	),
+	/** Whether the page at `url` lets conduit frame it, by its own headers; false until it loads. */
+	frameable: Schema.Boolean,
 	title: Schema.String,
 	loading: Schema.Boolean,
 	/** The Page Browser died under the tab; it stays listed until it is closed or reaped. */

@@ -219,6 +219,8 @@ interface Tab {
 		{ readonly width: number; readonly height: number }
 	>;
 	refused: { host: string; port: number; reason: string } | undefined;
+	// Whether the page now arriving lets conduit frame it, listed once it shows.
+	frameable: boolean;
 	diagnostics: Diagnostics;
 	// The modifier keys your input holds down in the page.
 	readonly held: Set<string>;
@@ -507,6 +509,7 @@ const navigationFailed = (
 			);
 			return update(r, tab.entry.tabId, {
 				url: request.url(),
+				frameable: false,
 				title: "",
 				loading: false,
 			});
@@ -514,11 +517,30 @@ const navigationFailed = (
 		Effect.ignore,
 	);
 
-const navigated = (r: Registry, tab: Tab, url: string) =>
+type Yours = NonNullable<BrowserTabEntry["yours"]>;
+
+// Only the first page to show after you send the tab somewhere is where that landed.
+const landOn =
+	(page: NonNullable<Yours["landed"]>) =>
+	(yours: Yours): Yours => ({ ...yours, landed: yours.landed ?? page });
+
+const changeYours = (
+	{ yours }: BrowserTabEntry,
+	change: (yours: Yours) => Yours,
+) => yours && change(yours);
+
+const navigated = (r: Registry, tab: Tab, address: string) =>
 	Effect.suspend(() => {
-		const shown = shownUrl(url);
-		tab.refused = shown.url === undefined ? tab.refused : undefined;
-		return update(r, tab.entry.tabId, shown);
+		const { url, ...shown } = shownUrl(address);
+		// What shows for a refused address isn't a page, and the tab already names the address.
+		if (url === undefined) return update(r, tab.entry.tabId, shown);
+		tab.refused = undefined;
+		const page = { url, frameable: tab.frameable };
+		return update(r, tab.entry.tabId, {
+			...shown,
+			...page,
+			yours: changeYours(tab.entry, landOn(page)),
+		});
 	});
 
 type OpenDialog = NonNullable<Tab["dialog"]>;
@@ -572,6 +594,22 @@ const answerPage =
 
 const mainFrameNavigation = (page: Page, request: Request) =>
 	request.isNavigationRequest() && request.frame() === page.mainFrame();
+
+const limitsFramers = (directive: string) =>
+	/^\s*frame-ancestors(\s|$)/i.test(directive) && !/\s\*(\s|$)/.test(directive);
+
+// Conduit's address varies, so only a page that names no framer, or allows any, counts.
+const letsAnyoneFrame = ({
+	"x-frame-options": options,
+	"content-security-policy": policies = "",
+}: Readonly<Record<string, string>>) =>
+	options === undefined && !policies.split(/[;,]/).some(limitsFramers);
+
+// A redirect answers first, so the last answer is the page's own.
+const noteFraming = (tab: Tab, response: Response) => {
+	if (mainFrameNavigation(tab.page, response.request()))
+		tab.frameable = letsAnyoneFrame(response.headers());
+};
 
 const challenged = (response: Response) =>
 	response.status() === 401 &&
@@ -694,7 +732,10 @@ const addTab = (
 	r: Registry,
 	home: SessionContext,
 	page: Page,
-	entry: Pick<BrowserTabEntry, "projectSlug" | "driver" | "visitId" | "url">,
+	entry: Pick<
+		BrowserTabEntry,
+		"projectSlug" | "driver" | "visitId" | "url" | "yours"
+	>,
 	settle: () => Promise<unknown>,
 ) =>
 	Effect.gen(function* () {
@@ -703,6 +744,7 @@ const addTab = (
 			...entry,
 			tabId,
 			sessionId: home.sessionId,
+			frameable: false,
 			title: "",
 			loading: true,
 			crashed: false,
@@ -742,6 +784,7 @@ const addTab = (
 			slowOverscan: undefined,
 			sizes: new Map(),
 			refused: undefined,
+			frameable: false,
 			diagnostics: noDiagnostics(),
 			held: new Set(),
 			dialog: undefined,
@@ -785,7 +828,10 @@ const addTab = (
 		});
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
 		page.on("request", (request) => r.run(signInLeft(r, tab, request)));
-		page.on("response", (response) => r.run(signInAsked(r, tab, response)));
+		page.on("response", (response) => {
+			noteFraming(tab, response);
+			r.run(signInAsked(r, tab, response));
+		});
 		watchDiagnostics(page, () => diagnosticsOf(r, tabId));
 		page.on("crash", () =>
 			r.run(update(r, tabId, { crashed: true, loading: false })),
@@ -1052,6 +1098,7 @@ const adopt = (
 						driver: opener.entry.driver,
 						visitId: null,
 						url: popup.url(),
+						yours: null,
 					},
 					() => popup.waitForLoadState(),
 				),
@@ -1248,7 +1295,13 @@ const openTab = (
 					r,
 					home,
 					page,
-					{ projectSlug, driver: by, visitId: visitFor(by), url },
+					{
+						projectSlug,
+						driver: by,
+						visitId: visitFor(by),
+						url,
+						yours: yoursUnder(by, { sentUrl: url, landed: null }),
+					},
 					() => page.goto(url),
 				);
 			}),
@@ -1295,6 +1348,10 @@ const markUsed = (r: Registry, tabId: BrowserTabId) =>
 		}),
 	);
 
+// Once the agent has driven a tab, it is never yours alone again.
+const yoursUnder = (driver: BrowserDriver, yours: Yours | null) =>
+	driver === "agent" ? null : yours;
+
 // The epoch check and the switch are one synchronous step, so of two switches
 // naming the same epoch only the first lands.
 const setDriver = (
@@ -1308,7 +1365,12 @@ const setDriver = (
 		(tab): Effect.Effect<void, BrowserTabGone | BrowserDriverStale> => {
 			if (epoch !== tab.entry.driverEpoch)
 				return Effect.fail(new BrowserDriverStale({ tabId }));
-			tab.entry = { ...tab.entry, driver, driverEpoch: epoch + 1 };
+			tab.entry = {
+				...tab.entry,
+				yours: yoursUnder(driver, tab.entry.yours),
+				driver,
+				driverEpoch: epoch + 1,
+			};
 			// The new Driver may change the select, so an open menu would go stale.
 			closeSelect(tab);
 			broadcast(tab, driverOf(tab.entry));
@@ -1686,6 +1748,19 @@ const pointAt = (
 		broadcast(tab, { _tag: "agentPointer", ...point }),
 	);
 
+const sentTo = (entry: BrowserTabEntry, navigation: BrowserNavigation) => {
+	const sent = (target: BrowserOpenTarget) =>
+		changeYours(entry, () => ({ sentUrl: urlOf(target), landed: null }));
+	const moved = () => entry.yours;
+	return Match.valueTags(navigation, {
+		url: sent,
+		server: sent,
+		back: moved,
+		forward: moved,
+		reload: moved,
+	});
+};
+
 // Runs on after the call returns; the stream and the tab list report how it goes.
 const navigate = (
 	r: Registry,
@@ -1698,7 +1773,10 @@ const navigate = (
 		// Chromium cannot leave a page whose dialog is open, so leaving dismisses it.
 		if (tab.dialog !== undefined)
 			yield* Effect.ignore(answerDialog(r, tabId, { accept: false }, "user"));
-		yield* update(r, tabId, { loading: true });
+		yield* update(r, tabId, {
+			loading: true,
+			yours: sentTo(tab.entry, navigation),
+		});
 		// A failed navigation reports itself, and the page may still show the
 		// URL it failed to leave.
 		r.run(

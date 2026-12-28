@@ -3,7 +3,11 @@ import { expect, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { BrowserStreamUp } from "../../../src/lib/contracts/browser.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRpcControl, setSessionRowStatus } from "./shared.js";
+import {
+	requireDaemonControl,
+	requireRpcControl,
+	setSessionRowStatus,
+} from "./shared.js";
 
 export const CHECKOUT = "tab-checkout";
 // The harbor checkout from the V1 mockup, as the tab's screencast sends it.
@@ -151,8 +155,8 @@ export const sentInput = (page: Page) =>
 
 const thisDevice = (page: Page) =>
 	page.getByRole("button", { name: "This device" });
-const openInSafari = (page: Page) =>
-	page.getByRole("link", { name: "Open in Safari" });
+const openInBrowser = (page: Page) =>
+	page.getByRole("link", { name: "Open in browser" });
 
 async function openMenu(page: Page, testId: string, label: string) {
 	await page.getByTestId(testId).click();
@@ -176,6 +180,8 @@ export const browserViewHandlers: StepHandler[] = [
 				crashed: false,
 				appearance: "page",
 				viewport: { _tag: "fill" },
+				yours: null,
+				frameable: false,
 			};
 			listTabs(world.page, [
 				{
@@ -959,7 +965,7 @@ export const browserViewHandlers: StepHandler[] = [
 	},
 	{
 		name: "serve the app's page through the Preview Gate",
-		match: /^the app at (\S+) reads (.+)$/,
+		match: /^the (?:app|page) at (\S+) reads (.+)$/,
 		run: async ({ world, match }) => {
 			await world.page.route(match[1] ?? "", (route) =>
 				route.fulfill({
@@ -970,14 +976,183 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "seed a Browser Tab by who opened it and whether conduit may frame it",
+		match:
+			/^I (opened|took over) the (?:agent's )?Browser Tab at (\S+), which conduit (may|may not) frame$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const url = match[2] ?? "";
+			const frameable = match[3] === "may";
+			listTabs(page, [
+				{
+					projectSlug: "myapp",
+					sessionId: currentSessionId(page),
+					tabId: CHECKOUT,
+					visitId: null,
+					url,
+					title: "Harbor",
+					loading: false,
+					crashed: false,
+					appearance: "page",
+					viewport: { _tag: "fill" },
+					driver: "user",
+					driverEpoch: 0,
+					frameable,
+					yours:
+						match[1] === "opened"
+							? { sentUrl: url, landed: { url, frameable } }
+							: null,
+				},
+			]);
+			const rpc = requireRpcControl(page);
+			rpc.sendBrowserStream(CHECKOUT, FRAME);
+			rpc.sendBrowserStream(CHECKOUT, {
+				_tag: "navigation",
+				url,
+				title: "Harbor",
+				loading: false,
+				canGoBack: true,
+				canGoForward: true,
+			});
+			// The phone has no rail; its views sheet shows Browser once the tab lands.
+			if ((page.viewportSize()?.width ?? 0) > 768)
+				await expect(page.getByTestId("views-rail-browser")).toBeVisible();
+		},
+	},
+	{
+		name: "open the Browser view to the page itself",
+		match:
+			/^I (open the Browser view|choose the Browser view card) to the page itself$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			if (match[1] === "open the Browser view")
+				await page.keyboard.press("Alt+Digit6");
+			else await page.getByTestId("overflow-view-browser").click();
+			const device = page.getByTestId("browser-device");
+			await expect(device).toBeVisible();
+			if (match[1] === "choose the Browser view card")
+				// The phone view grows in; shoot only once it has come to rest.
+				await expect
+					.poll(async () => (await device.boundingBox())?.width)
+					.toBe(page.viewportSize()?.width);
+			await page.mouse.move(8, 8);
+		},
+	},
+	{
+		name: "the agent uses the tab",
+		match: /^the agent uses the tab$/,
+		run: async ({ world }) => {
+			listTabs(
+				world.page,
+				(listedTabs.get(world.page) ?? []).map((tab) => ({
+					...tab,
+					yours: null,
+					driver: "agent",
+					driverEpoch: 1,
+				})),
+			);
+		},
+	},
+	{
+		// Any other name for this machine will do: its localhost is then not the servers' own.
+		name: "open conduit from another device",
+		match: /^conduit is open on another device$/,
+		run: async ({ world }) => {
+			const daemon = requireDaemonControl(world.page);
+			const connections = daemon.connections;
+			const app = new URL(world.page.url());
+			app.hostname = "devbox.localhost";
+			await world.page.goto(app.toString());
+			await expect.poll(() => daemon.connections).toBeGreaterThan(connections);
+		},
+	},
+	{
+		// A link in the stream moves the tab, not where you sent it.
+		name: "the page moves on by its own link",
+		match: /^the tab moves on to (\S+), which conduit may frame$/,
+		run: async ({ world, match }) => {
+			listTabs(
+				world.page,
+				(listedTabs.get(world.page) ?? []).map((tab) => ({
+					...tab,
+					url: match[1] ?? "",
+					frameable: true,
+				})),
+			);
+			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
+				_tag: "navigation",
+				url: match[1] ?? "",
+				title: "Harbor",
+				loading: false,
+				canGoBack: true,
+				canGoForward: false,
+			});
+		},
+	},
+	{
+		name: "the address you opened redirects",
+		match: /^its page redirects to (\S+), which conduit may not frame$/,
+		run: async ({ world, match }) => {
+			const url = match[1] ?? "";
+			listTabs(
+				world.page,
+				(listedTabs.get(world.page) ?? []).map(({ yours, ...tab }) => ({
+					...tab,
+					url,
+					frameable: false,
+					yours: yours && { ...yours, landed: { url, frameable: false } },
+				})),
+			);
+			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
+				_tag: "navigation",
+				url,
+				title: "Harbor",
+				loading: false,
+				canGoBack: false,
+				canGoForward: false,
+			});
+		},
+	},
+	{
+		name: "assert the Open in browser link",
+		match: /^Open in browser links to (\S+)$/,
+		run: async ({ world, match }) => {
+			await expect(openInBrowser(world.page)).toHaveAttribute(
+				"href",
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "assert a page conduit may not frame",
+		match: /^the Browser streams the page with no This device$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("browser-frame")).toBeVisible();
+			await expect(world.page.getByTestId("browser-device")).toHaveCount(0);
+			await expect(thisDevice(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the stream offers This device",
+		match: /^This device is offered while the Browser streams$/,
+		run: async ({ world }) => {
+			await expect(thisDevice(world.page)).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await expect(world.page.getByTestId("browser-frame")).toBeVisible();
+			await expect(world.page.getByTestId("browser-device")).toHaveCount(0);
+		},
+	},
+	{
 		name: "assert This device is offered",
-		match: /^This device is off, and Open in Safari links to (\S+)$/,
+		match: /^This device is off, and Open in browser links to (\S+)$/,
 		run: async ({ world, match }) => {
 			await expect(thisDevice(world.page)).toHaveAttribute(
 				"aria-pressed",
 				"false",
 			);
-			await expect(openInSafari(world.page)).toHaveAttribute(
+			await expect(openInBrowser(world.page)).toHaveAttribute(
 				"href",
 				match[1] ?? "",
 			);
@@ -985,23 +1160,24 @@ export const browserViewHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert This device waits for Tailscale serve",
-		match: /^This device is dimmed, reading (.+), with no Open in Safari link$/,
+		match:
+			/^This device is dimmed, reading (.+), with no Open in browser link$/,
 		run: async ({ world, match }) => {
 			await expect(thisDevice(world.page)).toHaveAttribute(
 				"title",
 				match[1] ?? "",
 			);
 			await expect(thisDevice(world.page)).toHaveCSS("opacity", "0.45");
-			await expect(openInSafari(world.page)).toHaveCount(0);
+			await expect(openInBrowser(world.page)).toHaveCount(0);
 		},
 	},
 	{
-		name: "assert neither This device nor Open in Safari",
-		match: /^the Browser offers neither This device nor Open in Safari$/,
+		name: "assert neither This device nor Open in browser",
+		match: /^the Browser offers neither This device nor Open in browser$/,
 		run: async ({ world }) => {
 			await expect(world.page.getByTestId("browser-frame")).toBeVisible();
 			await expect(thisDevice(world.page)).toHaveCount(0);
-			await expect(openInSafari(world.page)).toHaveCount(0);
+			await expect(openInBrowser(world.page)).toHaveCount(0);
 		},
 	},
 	{

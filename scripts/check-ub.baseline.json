@@ -868,9 +868,6 @@
 		"src/lib/frontend/utils/launch-rail.ts": {
 			"lib.frontend.utils.launch-rail.launchRail": 15
 		},
-		"src/lib/frontend/utils/links.ts": {
-			"lib.frontend.utils.links.localLinkTarget": 6
-		},
 		"src/lib/frontend/utils/page-frame.ts": {
 			"lib.frontend.utils.page-frame.actOnReaderMessage": 10
 		},
