@@ -3163,6 +3163,42 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		});
 	});
 
+	// hyx7k.16: only a serving runner's own task facts apply whatever their query (task-runs.test.ts).
+	it.each<Unsolicited>([
+		{ kind: "tasks_snapshot", tasks: [shell, agent] },
+		{ kind: "tasks_confirmed" },
+		{
+			kind: "task_event",
+			key: shell.key,
+			event: {
+				tag: "started",
+				taskType: "local_bash",
+				description: "late",
+				backgrounded: true,
+				ambient: false,
+			},
+		},
+		{
+			kind: "task_event",
+			key: shell.key,
+			event: { tag: "ended", outcome: "completed" },
+		},
+	])("LI7: a retired runner's $kind changes neither authority nor liveness (8.3)", (evidence) => {
+		agreed("claude", (d) => {
+			snapshot(d, []);
+			started(d, "r2:1");
+			noLifecycleChange(d, {
+				verb: "observe",
+				observation: {
+					tag: "Unsolicited",
+					label: "r1:1",
+					eventId: "retired",
+					...evidence,
+				},
+			});
+		});
+	});
+
 	it('stop_tasks: "all" stops the live tasks and a named key its own; a task is gone only when a later snapshot omits it (8.4, LI8)', () => {
 		agreed("claude", (d) => {
 			snapshot(d, [shell, subagent]);

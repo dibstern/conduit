@@ -10,7 +10,7 @@ type RunEvent = Extract<Evidence, { kind: "task_event" }>["event"];
 export interface RunFact {
 	/** When the ledger received it: the provider dates no pause. */
 	readonly at: number;
-	/** From the run's own runner, at its current query; otherwise only an outcome counts. */
+	/** From the run's own runner, not retired, at any query; otherwise only an outcome counts. */
 	readonly own: boolean;
 	/** The run its start's parent task named when the start came. */
 	readonly parent?: TaskKey | undefined;

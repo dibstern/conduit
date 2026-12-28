@@ -1444,7 +1444,7 @@ type TaskList = Extract<Evidence, { kind: "tasks_snapshot" }>;
 
 /**
  * 8.3: a new run, which overtakes its task's earlier ones: no task has two open runs. The end of one
- * an earlier query or another runner names leaves them be: LI7, it changes no liveness.
+ * a retired or another runner names leaves them be: LI7, it changes no liveness.
  */
 function openRun(
 	world: World,
@@ -1558,6 +1558,34 @@ function taskList(
 }
 
 /**
+ * hyx7k.16: a list its runner had yet to deliver when a newer query began. Its runs take it as any
+ * other; its bare tasks are only the last known ones, for the newer query to settle.
+ */
+function earlierList(
+	world: World,
+	step: Step,
+	runner: Runner,
+	{ label, tasks: listed }: TaskList & { readonly label: Label },
+): Outcome {
+	if (runner.tasks.tag === "Known")
+		return noop("the newer query's tasks are known already (8.3)");
+	const { stale = [], ...unknown } = runner.tasks;
+	const before = [recorded(world), JSON.stringify(stale)];
+	const tasks = listedRuns(
+		world,
+		step,
+		splitLabel(label).runnerId,
+		listed,
+		false,
+	);
+	runner.tasks = tasks.length > 0 ? { ...unknown, stale: tasks } : unknown;
+	if (recorded(world) === before[0] && JSON.stringify(tasks) === before[1])
+		return noop("an earlier query's list that changes nothing (F5)");
+	relist(world);
+	return changed;
+}
+
+/**
  * hyx7k.16: the runner has nothing left to report, so what it last listed stands. It ends an
  * Unknown at the runner's latest label; the runs being checked wait their 60 s afresh.
  */
@@ -1579,13 +1607,12 @@ function runEvidence(
 	world: World,
 	step: Step,
 	label: Label,
-	place: "older" | "current",
 	observation: Extract<Evidence, { kind: "task_event" }>,
 ): Outcome {
 	const runnerId = splitLabel(label).runnerId;
 	const shown = JSON.stringify(runTasks(world, runnerId));
 	const before = recorded(world);
-	giveEvidence(world, step, runnerId, place, observation);
+	giveEvidence(world, step, runnerId, observation);
 	if (JSON.stringify(runTasks(world, runnerId)) !== shown) relist(world);
 	return recorded(world) === before
 		? noop("a task fact that changes no run (F4)")
@@ -1594,18 +1621,18 @@ function runEvidence(
 
 /**
  * hyx7k.4 (8.3): which run a frame's fact belongs to, and whether that run takes it; the fold says
- * what it does there. Another runner, or a replaced query, tells a run only its outcome.
+ * what it does there. Another runner, or a retired one, tells a run only its outcome.
  */
 function giveEvidence(
 	world: World,
 	step: Step,
 	runnerId: string,
-	place: "older" | "current",
 	{ key, event }: Extract<Evidence, { kind: "task_event" }>,
 ): void {
 	let run = namedRun(world, runnerId, key);
 	const own =
-		place === "current" && (run === undefined || run.runnerId === runnerId);
+		world.runners.get(runnerId)?.retired === false &&
+		(run === undefined || run.runnerId === runnerId);
 	if (!own && event.tag !== "ended") return;
 	if (run === undefined) {
 		// Only a frame naming a run by its id opens one, and a start only above its task's highest.
@@ -1690,16 +1717,18 @@ function unsolicited(
 	const wake = wakeOn(world, label);
 	switch (observation.kind) {
 		case "tasks_snapshot": {
-			if (place === "older") return noop("older-label snapshot (L1.4)");
 			const runner = world.runners.get(splitLabel(label).runnerId);
-			if (runner === undefined) return noop();
+			if (runner === undefined || runner.retired)
+				return noop("a retired runner's list (L1.4)");
+			if (place === "older")
+				return earlierList(world, step, runner, observation);
 			return taskList(world, step, runner, label, observation);
 		}
 		case "tasks_confirmed":
 			if (place === "older") return noop("older-label confirmation (L1.4)");
 			return tasksConfirmed(world, step, label);
 		case "task_event":
-			return runEvidence(world, step, label, place, observation);
+			return runEvidence(world, step, label, observation);
 		case "turn_started": {
 			if (place === "older")
 				return noop("older label gives no wake Run (L1.4)");

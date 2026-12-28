@@ -415,7 +415,7 @@ const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
 			);
 /**
  * 8.3: a task has one live run, so a later one overtakes the earlier one still open, paused or not.
- * One known only by its end from another runner or an earlier query changes nothing else (LI7).
+ * One known only by its end from another runner or a retired one changes nothing else (LI7).
  */
 function addRun(
 	book: Book,
@@ -2289,6 +2289,8 @@ type ListedTask = Extract<
  * 8.3: a snapshot replaces its label's set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
  * serving is derived from linked servers at view time (taskView). conduit-test-hyx7k.2 (F5): the
  * list its label already holds changes nothing the task view reads (D45), so it writes nothing.
+ * hyx7k.16: an earlier query's list was undelivered when its query was replaced. It applies to its
+ * runs and leaves the tasks Unknown; once the latest query settled them, it is out of date.
  */
 function replaceTasks(
 	book: Book,
@@ -2296,19 +2298,24 @@ function replaceTasks(
 	step: Step,
 	runner: { tasks: TaskState },
 	label: Label,
+	older: boolean,
 	listed: readonly ListedTask[],
 	unchanged: (diagnostic: string) => Outcome,
 ): Outcome {
-	const fresh = runner.tasks.tag !== "Known" || runner.tasks.label !== label;
-	const before = JSON.stringify([book.taskRuns, lastKnown(runner.tasks)]);
+	const prior = runner.tasks;
+	if (older && prior.tag === "Known")
+		return unchanged("an earlier query's list, its successor's known (8.3)");
+	const fresh = !older && (prior.tag !== "Known" || prior.label !== label);
+	const before = JSON.stringify([book.taskRuns, prior]);
 	const { runnerId } = splitLabel(label);
 	const tasks = listRuns(book, fact.now, runnerId, listed, fresh).map(
 		ledgerTask,
 	);
-	step.delisted.push(...delisted(runner.tasks, label, listed));
-	if (!fresh && JSON.stringify([book.taskRuns, tasks]) === before)
+	step.delisted.push(...delisted(prior, label, listed));
+	const known: TaskState = { tag: "Known", label, tasks };
+	runner.tasks = older ? unknownTasks(prior.label, known) : known;
+	if (JSON.stringify([book.taskRuns, runner.tasks]) === before)
 		return unchanged("task list unchanged (F5)");
-	runner.tasks = { tag: "Known", label, tasks };
 	book.snapshotEntry++;
 	openRetireGate(book);
 	return changed;
@@ -2430,13 +2437,13 @@ function taskEvent(
 	book: Book,
 	fact: Fact,
 	runnerId: string,
-	older: boolean,
+	retired: boolean,
 	reported: TaskEvent,
 	unchanged: (diagnostic?: string) => Outcome,
 ): Outcome {
 	const before = JSON.stringify(book.taskRuns);
 	const shown = JSON.stringify(backgroundRuns(book, runnerId));
-	applyTaskFact(book, fact, runnerId, older, reported);
+	applyTaskFact(book, fact, runnerId, retired, reported);
 	// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
 	if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
 		book.snapshotEntry++;
@@ -2449,18 +2456,18 @@ function taskEvent(
 
 /**
  * 8.3 (hyx7k.4): one run's own evidence, in the order its runner reported it. started opens a run,
- * or merges into the one it names; updated changes only a held run; ended ends one. From another
- * runner or a replaced query only a real outcome applies.
+ * or merges into the one it names; updated changes only a held run; ended ends one. Its query is no
+ * second order (hyx7k.16). From another runner or a retired one only a real outcome applies.
  */
 function applyTaskFact(
 	book: Book,
 	fact: Fact,
 	runnerId: string,
-	older: boolean,
+	retired: boolean,
 	{ key, event }: TaskEvent,
 ): void {
 	const run = namedRun(book, runnerId, key);
-	const own = !older && (run === undefined || run.runnerId === runnerId);
+	const own = !retired && (run === undefined || run.runnerId === runnerId);
 	if (event.tag === "ended") {
 		if (run !== undefined || key.runId !== undefined)
 			endRun(
@@ -2612,22 +2619,28 @@ function unsolicited(
 	);
 	switch (kind) {
 		case "tasks_snapshot":
-			// runner.retired narrows; older already includes it.
-			if (runner.retired || older)
-				return unchanged("older-label snapshot (L1.4)");
+			if (runner.retired) return unchanged("retired runner's list (L1.4)");
 			return replaceTasks(
 				book,
 				fact,
 				step,
 				runner,
 				label,
+				older,
 				observation.tasks,
 				unchanged,
 			);
 		case "tasks_confirmed":
 			return confirmTasks(book, fact, label, older, unchanged);
 		case "task_event":
-			return taskEvent(book, fact, runnerId, older, observation, unchanged);
+			return taskEvent(
+				book,
+				fact,
+				runnerId,
+				runner.retired,
+				observation,
+				unchanged,
+			);
 		case "turn_started": {
 			if (older) return unchanged("older label gives no wake Run (L1.4)");
 			const inputRun = activeInputRun(book);

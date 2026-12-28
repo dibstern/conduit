@@ -59,11 +59,13 @@
  * - P1  a fact that arrives after the run ended (description, paused total) is dropped, or changes
  *       the outcome.
  * - P2  a fact the provider says again is taken for the old one: A, B, A ends at B.
- * - P3  another runner's facts, or an earlier query's, change a run beyond a real outcome.
+ * - P3  another runner's facts, or a retired one's, change a run beyond a real outcome.
  * - P4  a bare list entry handed to the run that starts after it overwrites that start.
  * - P5  a confirmation changes a Known list, counts from an earlier query, drops the list the ledger
  *       holds, or leaves a check its old deadline.
  * - P6  a runner that never listed its tasks stays Unknown after a confirmation.
+ * - P7  a serving runner's facts from before its query was replaced lose a run, its description or
+ *       its overtaking; or its list from then settles the tasks, or arms an alarm before they settle.
  *
  * conduit-test-hyx7k.17: the daemon starts with a stored list. Written before the code:
  * - S1  an off-list alarm fires between the daemon's start and the runner's next list, at the start
@@ -328,6 +330,28 @@ describe("[hyx7k.16] task facts apply in the order they arrive", () => {
 		expect(p.events).toBe(0);
 		p.advance(offList - 1_000);
 		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
+	});
+
+	it("P7: facts undelivered when their query was replaced apply, and leave the tasks Unknown", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		p.started("r1:2", true);
+		task(p, "r1:1", ...start("a", "r2"));
+		task(p, "r1:1", keyOf("a", "r2"), update({ description: "renamed" }));
+		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
+		expect(runs(p.view()).get("a/r2")?.description).toBe("renamed");
+		list(p, "r1:1", [keyOf("b", "r1"), keyOf("p")]);
+		expect(runs(p.view()).get("a/r2")?.checking).toBe(true);
+		expect(p.view().tasks.tag).toBe("unknown");
+		expect(p.alarmAt).toBeUndefined();
+		list(p, "r1:1", [keyOf("b", "r1"), keyOf("p")]);
+		expect(p.events).toBe(0);
+		confirm(p, "r1:2");
+		expect(shown(p.view()).sort()).toEqual(["a/r2", "b/r1", "p/-"]);
+		expect(p.alarmAt).toBe(p.now + offList);
+		// The runner delivers in order, so nothing earlier follows what settled them.
+		list(p, "r1:1", []);
+		expect(p.events).toBe(0);
 	});
 
 	it("a confirmation from an earlier query changes nothing", () => {
@@ -666,10 +690,10 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(shown(p.view())).toEqual(["a/-"]);
 	});
 
-	it("LI7: a later run's end from an earlier query is recorded and leaves the open run be", () => {
+	it("LI7: a later run's end from a retired runner is recorded and leaves the open run be", () => {
 		const p = pair();
-		p.observe("r1:2", { kind: "activity" });
-		list(p, "r1:2", [keyOf("a", "r1")]);
+		p.started("r2:1");
+		list(p, "r2:1", [keyOf("a", "r1")]);
 		task(p, "r1:1", keyOf("a", "r2"), end("completed"));
 		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
 		expect(runs(p.view()).get("a/r2")?.outcome).toBe("completed");

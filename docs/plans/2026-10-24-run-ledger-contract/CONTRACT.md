@@ -543,7 +543,8 @@ Only evidence and conduit's decisions, each once:
 - **Older labels (L1.4).** A label is older when its runner is retired (L1, 3.3) or its `querySeq`
   is below the latest seen for that runner. Older-label evidence is recorded only where it changes
   a join (3.8), and never gives authority, liveness or a wake Run. A send's own label is never
-  older for that send.
+  older for that send. A live runner's own task facts are the exception: they apply whatever their
+  query (8.3).
 - Freshness compares issue order of sends. There are no version counters. A native-session idle
   probe covers only sends issued before it, and only where the native policy can prove the covered
   work can no longer execute.
@@ -2984,7 +2985,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - **A task has one live run.** A resume keeps the task id under a new run id, so it opens a new Task
   Run. When a later run of the task opens, an earlier one still open, paused or not, ends lost at
   once, reason "off list"; a late real outcome still replaces that. A later run the ledger learns of
-  only by an end from another runner or an earlier query is recorded and ends no other (LI7).
+  only by an end from another runner or a retired one is recorded and ends no other (LI7).
   Whether Claude reports an end for a paused run it resumes is not known from a trace: Claude Code
   2.1.337 pauses only a `local_workflow`, from its terminal, and the SDK has no request for it. Its
   code sends a pause as a `task_updated` alone, with no `task_notification`, so the rule does not
@@ -3008,9 +3009,14 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
     nothing when there is none. A list's entry with no run id names the latest open one; one that
     names no run stays in the snapshot set, unless a run opened since has taken its task.
   - A nested run's parent is its parent task's latest run when its `started` arrives.
-  - From another runner, a retired one or an earlier query only a real outcome applies.
-- Older-label evidence follows L1.4 (3.4): recorded only where it changes a join, never authority,
-  liveness or a wake Run.
+  - From another runner or a retired one only a real outcome applies.
+  - The query is no second order. A live runner's facts apply whatever query they came from, since
+    delivery sends an earlier query's before a later one's. The query decides only what ends
+    `Unknown`: an earlier query's list applies to its runs and leaves the tasks `Unknown`, and its
+    confirmation changes nothing. Once the current query's tasks are `Known`, an earlier query's
+    list changes nothing.
+- All other older-label evidence follows L1.4 (3.4): recorded only where it changes a join, never
+  authority, liveness or a wake Run.
 - **Wake executions (D47).** An unsolicited `turn_started` names no send, so the execution it
   starts for its label is a **wake execution**, outstanding work in its own right that no send's
   chains can end. It is outstanding until the first of these, which clears it even without
@@ -3048,7 +3054,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing; revised 2026-12-28: a live runner's task facts apply whatever their query, which decides only what ends `Unknown`, so facts undelivered when their query was replaced are not lost); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 
@@ -3637,7 +3643,9 @@ Behavioural statements the rebuilt decider must make impossible to violate:
   - LI6: a native command enters `live` and `nativeCommands` in the decision that folds its
     `native_command` control, alive process or not.
   - LI7: older-label evidence never changes authority or liveness; a send's own label is never older
-    for that send (3.4).
+    for that send (3.4). A live runner's own task facts may change which tasks are live, never
+    authority or what its turns and sends hold live (8.3).
+    <!-- src: conduit-test-hyx7k.16 (2026-12-28: the query label is no second order for task facts) -->
   - LI8: `anythingMayAct` is false only when the fake has no running turn, no unfinished send other
     than a probe (D31) or a `stop_task` whose task is gone (3.5), and no live task, but for a turn
     or send whose work the ledger stop deadline's alarm ended (forced, L6), which the alarm never

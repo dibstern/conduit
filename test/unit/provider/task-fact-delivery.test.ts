@@ -6,7 +6,8 @@
 // 2. facts spooled while nothing was connected arrive out of order;
 // 3. the confirmation lands ahead of facts the runner had yet to deliver, or never;
 // 4. a daemon restart leaves the runner's tasks Unknown, or an off-list alarm it waited for fires;
-// 5. a connection dropped before the confirmation's receipt holds up the backlog behind it.
+// 5. a connection dropped before the confirmation's receipt holds up the backlog behind it;
+// 6. a query replaced behind the backlog makes the facts before it read as out of date.
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -227,8 +228,8 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	});
 	afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-	/** One recorded run delivered whole, cut once on the way or never. */
-	const deliver = (run: readonly Fact[], cut?: Cut) =>
+	/** One recorded run delivered whole, cut once on the way or never. A query starts at each index. */
+	const deliver = (run: readonly Fact[], cut?: Cut, queries = [0]) =>
 		Effect.gen(function* () {
 			const file = join(directory, `events-${n++}.db`);
 			copyFileSync(template, file);
@@ -262,19 +263,22 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 			const { emit } = yield* host.ready;
 			const reporting = yield* Effect.forkChild(
 				Effect.forEach(run, ({ type, data }, i) =>
-					emit({
-						type: "event",
-						sinkId: "sink-1",
-						event: {
-							eventId: `evt_${i}`,
-							type,
-							providerId: "claude",
-							sessionId: SESSION,
-							providerRefs: {},
-							rawSource: { kind: "claude.sdk.message" },
-							createdAt: start + i,
-							data,
-						} as ProviderRuntimeEvent,
+					Effect.suspend(() => {
+						if (queries.includes(i)) host.callbacks.queryStarted({});
+						return emit({
+							type: "event",
+							sinkId: "sink-1",
+							event: {
+								eventId: `evt_${i}`,
+								type,
+								providerId: "claude",
+								sessionId: SESSION,
+								providerRefs: {},
+								rawSource: { kind: "claude.sdk.message" },
+								createdAt: start + i,
+								data,
+							} as ProviderRuntimeEvent,
+						});
 					}),
 				),
 			);
@@ -299,19 +303,19 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	const sameAtEveryCut = async (
 		run: readonly Fact[],
 		how: Omit<Cut, "at">,
-	): Promise<void> => {
-		const { types: _, ...whole } = await deliver(run);
+		queries?: number[],
+	) => {
+		const { types: _, ...whole } = await deliver(run, undefined, queries);
 		expect(whole.facts).toHaveLength(run.length);
-		expect(whole.tasks).toEqual({ tag: "none" });
 		expect(whole.runs?.length).toBeGreaterThan(0);
 		for (let at = 1; at <= run.length + 1; at++) {
-			const { types: _, ...cut } = await deliver(run, { at, ...how });
+			const { types: _, ...cut } = await deliver(run, { at, ...how }, queries);
 			expect(cut, `cut at output ${at}`).toEqual(whole);
 		}
+		return whole;
 	};
 
-	// The captured run: agents, a shell, a stop, and a resume through SendMessage.
-	it.each<Omit<Cut, "at">>([
+	const losses: readonly Omit<Cut, "at">[] = [
 		{ drops: "connection", when: "received", back: "at once" },
 		{ drops: "connection", when: "stored", back: "at once" },
 		{ drops: "connection", when: "received", back: "after the rest" },
@@ -320,17 +324,53 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 		{ drops: "daemon", when: "stored", back: "at once" },
 		{ drops: "daemon", when: "received", back: "after the rest" },
 		{ drops: "daemon", when: "stored", back: "after the rest" },
-	])("ends a recorded run the same with the $drops lost at every output, once $when, and back $back", async (how) => {
-		await sameAtEveryCut(recorded("task-runs-send-message-resume"), how);
+	];
+
+	// The captured run: agents, a shell, a stop, and a resume through SendMessage.
+	it.each(
+		losses,
+	)("ends a recorded run the same with the $drops lost at every output, once $when, and back $back", async (how) => {
+		const { tasks } = await sameAtEveryCut(
+			recorded("task-runs-send-message-resume"),
+			how,
+		);
+		expect(tasks).toEqual({ tag: "none" });
+	});
+
+	// The captured run's query is replaced with a shell in the background and one in the foreground.
+	// The next starts with an empty list, as the payload reports it, and runs its own tasks.
+	it.each(
+		losses.filter(({ back }) => back === "after the rest"),
+	)("ends two queries' runs the same with the $drops lost at every output, once $when, until the second has reported", async (how) => {
+		const first = recorded("task-runs-send-message-resume").slice(0, 15);
+		const second: readonly Fact[] = [
+			{ type: "evidence.tasks_snapshot", data: { label: "", tasks: [] } },
+			...recorded("task-runs-resume-turn"),
+		];
+		const { runs } = await sameAtEveryCut([...first, ...second], how, [
+			0,
+			first.length,
+		]);
+		// The first query's runs reported no end: only the background ones left a list.
+		expect(
+			runs
+				?.filter(({ state }) => state === "open")
+				.map(({ description, checking }) => [description, checking]),
+		).toEqual([
+			["long sleep", true],
+			["count one", true],
+			["Create directory two and sleep 4 seconds", false],
+		]);
 	});
 
 	// A synthetic run, for what no capture shows: a pause, a new description, an end after its list.
 	it("ends a run that pauses, is renamed and leaves its list early the same after a restart at every output", async () => {
-		await sameAtEveryCut(recorded("task-runs-resume-turn"), {
+		const { tasks } = await sameAtEveryCut(recorded("task-runs-resume-turn"), {
 			drops: "daemon",
 			when: "stored",
 			back: "after the rest",
 		});
+		expect(tasks).toEqual({ tag: "none" });
 	});
 
 	it("reads a session that never used a task idle once its restarted daemon hears from it", async () => {

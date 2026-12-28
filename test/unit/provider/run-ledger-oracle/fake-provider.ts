@@ -861,6 +861,16 @@ export class FakeProvider {
 				(this.latestQuerySeq.get(runner) ?? -Infinity)
 		);
 	}
+	/** 8.3, LI7 (hyx7k.16): a serving runner's own task fact from before its query was replaced. It was undelivered, not out of date, so its runs take it. */
+	private earlierTaskFact(observation: Observation): boolean {
+		return (
+			observation.tag === "Unsolicited" &&
+			(observation.kind === "tasks_snapshot" ||
+				observation.kind === "task_event") &&
+			this.older(observation) &&
+			!this.dead(runnerOf(observation.label))
+		);
+	}
 	/** 8.5, LI7 (CONTRACT.md 2924, 3435-3436): a native command is a session send, so its receipts under the label it was delivered on are its own, never older for it. */
 	private ownReceipt(observation: Observation): boolean {
 		return (
@@ -1988,7 +1998,12 @@ export class FakeProvider {
 			}
 			return;
 		}
-		if (this.older(observation) && !this.wakeEnd(observation)) return;
+		if (
+			this.older(observation) &&
+			!this.wakeEnd(observation) &&
+			!this.earlierTaskFact(observation)
+		)
+			return;
 		if (observation.tag === "Unsolicited") {
 			// Evidence its provider cannot produce is Rejected and never raises the querySeq (L1, 3.4):
 			// task evidence from Cursor or OpenCode, command_lifecycle (D46) or turn_ended (2.1 row 215,
@@ -2034,6 +2049,15 @@ export class FakeProvider {
 				this.turnFinished = false;
 			}
 			const own = observation.label === this.label;
+			// 8.3: an earlier query's list is the last known one until the newest query's tasks are known.
+			if (
+				observation.kind === "tasks_snapshot" &&
+				this.earlierTaskFact(observation) &&
+				this.taskState === "unknown"
+			) {
+				this.listedTasks = observation.tasks;
+				this.taskVersion++;
+			}
 			// Every wake execution label keeps its own Run-end evidence (D28), and a native command its
 			// receipts (8.5).
 			if (
@@ -2745,6 +2769,10 @@ export class FakeProvider {
 			!isGateAnswer(command) &&
 			command.verb === "observe" &&
 			this.older(command.observation);
+		const earlierTaskFact =
+			!isGateAnswer(command) &&
+			command.verb === "observe" &&
+			this.earlierTaskFact(command.observation);
 		// Clearing an older wake execution may release the fence a queued Run waits on (8.3, D18).
 		const olderWakeEnd =
 			older &&
@@ -3209,13 +3237,15 @@ export class FakeProvider {
 					unblocked(before),
 					"LI7: older-label evidence changed Run authority or liveness",
 				);
-			assert.deepEqual(
-				after.tasks,
-				before.tasks,
-				"LI7: older-label evidence changed task liveness",
-			);
+			// 8.3 (hyx7k.16): a serving runner's own task facts move its runs whatever their query.
+			if (!earlierTaskFact)
+				assert.deepEqual(
+					after.tasks,
+					before.tasks,
+					"LI7: older-label evidence changed task liveness",
+				);
 			// 8.3: an older wake execution's Run-end evidence clears its liveness; LI8 checks the result.
-			if (!olderWakeEnd)
+			if (!olderWakeEnd && !earlierTaskFact)
 				assert.equal(
 					after.anythingMayAct,
 					before.anythingMayAct,
