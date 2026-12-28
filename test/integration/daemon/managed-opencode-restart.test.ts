@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	appendFileSync,
 	existsSync,
@@ -11,7 +12,15 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Result as Either } from "effect";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+	vi,
+} from "vitest";
 
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { stopManagedOpenCode } from "../../../src/lib/instance/managed-opencode-process.js";
@@ -1010,5 +1019,34 @@ process.kill(process.pid, "SIGKILL");`,
 			pidBefore: before.pid,
 			pidAfter: after.pid,
 		});
+	});
+
+	// An OpenCode crash makes its supervisor stop too, so a stop can reach a supervisor that no longer
+	// answers but still holds its PID. Reading that as "not ours" loses the crash (conduit-test-rmjv).
+	it("confirms a stop whose supervisor exits instead of answering", async () => {
+		const supervisor = spawn(process.execPath, [
+			"-e",
+			`const server = require("node:net").createServer((socket) => {
+				socket.destroy();
+				server.close();
+				setTimeout(() => process.exit(), 300);
+			});
+			server.listen(0, "127.0.0.1", () => console.log(server.address().port));`,
+		]);
+		const supervisorPid = supervisor.pid;
+		if (!supervisorPid) throw new Error("No supervisor");
+		onTestFinished(() => void supervisor.kill("SIGKILL"));
+		const [port] = (await once(supervisor.stdout, "data")) as [Buffer];
+		expect(
+			await stopManagedOpenCode({
+				pid: supervisorPid,
+				processIdentity: {
+					supervisorPid,
+					controlPort: Number(port.toString()),
+					token: "unused",
+				},
+			}),
+		).toBe(true);
+		expect(alive(supervisorPid)).toBe(false);
 	});
 });
