@@ -378,8 +378,10 @@ export const WebSocketRoutingLive: Layer.Layer<
 		const rpcHandler = yield* makeRoutedWsRpcWebSocketHandler(
 			resolveRpcContext,
 			daemonHandlers,
-			(req) => {
+			(req, paired) => {
 				const host = servedHost(req.headers, req.socket.remoteAddress);
+				// Paired sockets authenticated with a ticket for this Serve host.
+				if (paired) return Effect.succeed(host);
 				const cookie = parseCookies(req.headers.cookie ?? "")["relay_session"];
 				if (!host || host !== req.headers.origin || !cookie)
 					return Effect.succeed(undefined);

@@ -5,7 +5,7 @@
 // harness rather than pretending a replayed task was killed.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { Effect } from "effect";
@@ -14,6 +14,7 @@ import {
 	taskStopFixture,
 } from "../../helpers/fake-claude-process-sdk.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -26,7 +27,7 @@ test.use({ harnessOptions: { restartProof: true } });
 function readMarks(harness: ProcessHarness): Record<string, unknown>[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => {

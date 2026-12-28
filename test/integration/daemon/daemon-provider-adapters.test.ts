@@ -15,6 +15,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface AdapterObservation {
 	daemonPid: number;
@@ -54,7 +55,7 @@ describe("daemon-owned provider adapters", () => {
 		if (!harness) return [];
 		const path = join(harness.root, "daemon-adapters.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -418,7 +419,7 @@ describe("daemon-owned provider adapters", () => {
 				},
 			});
 		}
-		const cursorLaunches = readFileSync(cursorCapture, "utf8")
+		const cursorLaunches = readAppendedText(cursorCapture)
 			.trim()
 			.split("\n")
 			.map(
@@ -992,7 +993,7 @@ describe("daemon-owned provider adapters", () => {
 		const sdkProof = join(fixture.root, "sdk-proof.ndjson");
 		await vi.waitFor(
 			() => {
-				const rows = readFileSync(sdkProof, "utf8")
+				const rows = readAppendedText(sdkProof)
 					.trim()
 					.split("\n")
 					.map(

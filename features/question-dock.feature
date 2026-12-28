@@ -171,3 +171,38 @@ Scenario: on a short phone the dock unfolds when the keyboard closes
   And the dock is expanded in Answer mode
   When I press Answer
   Then the docked answer is sent as SQLite
+
+Scenario: on a phone a long question scrolls inside the dock
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking long question
+  Then the question reads as paragraphs, numbered steps and a command
+  And the dock's controls and the Answer box are on screen
+  And the composer region visually matches question-dock-long-phone at 98 percent
+  When I scroll the dock to its end
+  Then the option Leave it open is in view
+  When I choose Leave it open in the dock
+  And I press Answer
+  Then the docked answer is sent as Leave it open
+
+Scenario: a long question leaves room for the keyboard
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking long question
+  And the keyboard leaves 430px of the screen in view
+  Then the dock and the Answer box fit in the bottom 430px of the page
+
+Scenario: each long question in a set starts at its top
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And a session already exists on the Claude harness
+  And the docked question answers are stubbed
+  When Claude asks a blocking set of two long questions
+  And I scroll the dock to its end
+  And I choose Leave it open in the dock
+  Then the next question starts at its top
+  And the option Leave it open keeps the keyboard focus

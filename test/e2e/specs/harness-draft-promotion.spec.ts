@@ -20,6 +20,7 @@ import type {
 	ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { claudeModels, pickClaudeModel } from "../helpers/draft-model.js";
 import {
 	expect,
@@ -160,7 +161,7 @@ function create(
 function providerImages(harness: ProcessHarness, inputId: string) {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line): Record<string, unknown> => JSON.parse(line))

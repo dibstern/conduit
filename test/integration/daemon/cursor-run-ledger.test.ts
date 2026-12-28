@@ -60,6 +60,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
 
@@ -87,7 +88,7 @@ const STEER = "After the tool, say STEER_SEEN_7931.";
 
 const traceRows = (path: string): TraceRow[] =>
 	existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as TraceRow)

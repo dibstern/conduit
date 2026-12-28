@@ -7,10 +7,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
 import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: queued readiness loses to an overdue timer; a never-ready
 // runner is accepted or leaks; EPERM hides a timeout or a late exit logs twice;
@@ -74,9 +76,8 @@ describe("built runner startup deadlines", () => {
 				expect(history).toContain("Runner startup timed out");
 			}
 			const proof = () =>
-				readFileSync(
+				readAppendedText(
 					join(harness?.root ?? "", "runner-startup-evidence.jsonl"),
-					"utf8",
 				)
 					.trim()
 					.split("\n")
@@ -175,7 +176,7 @@ describe("built runner startup deadlines", () => {
 							).toBeDefined(),
 						{ timeout: 5000 },
 					);
-					expect(() => process.kill(childPid, 0)).toThrow();
+					expect(testRunnerAlive(childPid)).toBe(false);
 				}
 				expect(
 					selectedProof().some(
@@ -240,7 +241,7 @@ describe("built runner startup deadlines", () => {
 				if (harness) {
 					const path = join(harness.root, "runner-startup-evidence.jsonl");
 					const observations = existsSync(path)
-						? readFileSync(path, "utf8")
+						? readAppendedText(path)
 								.trim()
 								.split("\n")
 								.map((line) => JSON.parse(line) as Record<string, unknown>)

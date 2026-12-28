@@ -2,7 +2,7 @@
 // for provider delivery. Deliberately blocked outbox claims expose the durable
 // checkpoint without a timing race or a second application send path.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as SqliteNode from "@effect/sql-sqlite-node/SqliteClient";
@@ -23,6 +23,7 @@ import {
 	legacyImageRef,
 } from "../../helpers/legacy-inline-attachment-store.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import {
 	expect,
 	test as harnessTest,
@@ -339,7 +340,7 @@ function assertStoredRefs(
 function providerImages(harness: ProcessHarness, inputId: string) {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(file)) return [];
-	return readFileSync(file, "utf8")
+	return readAppendedText(file)
 		.split("\n")
 		.filter(Boolean)
 		.map((line): Record<string, unknown> => JSON.parse(line))

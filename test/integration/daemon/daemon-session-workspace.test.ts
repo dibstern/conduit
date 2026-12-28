@@ -14,6 +14,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface WorkspaceObservation {
 	sessionId: string;
@@ -37,7 +38,7 @@ describe("daemon-owned SessionWorkspace", () => {
 		if (!harness) return [];
 		const path = join(harness.root, "daemon-session-workspace.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)

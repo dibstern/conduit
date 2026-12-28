@@ -21,6 +21,7 @@
 // 11. it is placed without its text, images or run, or a later sweep returns it again;
 // 12. a steer the view marks never reached is placed too;
 // 12a. a steer whose Run is still active is placed, never tried again in it (3.6).
+// 12b. a steer released unread after its runner's process_lost is read as it stood at the loss, so placed.
 // Row 207, commitAndSignal's sweep cancels a steer the view marks failed. How it could fail:
 // 13. it is requeued but not cancelled, or cancelled in a later batch a restart can split;
 // 14. a caller without `cancelFinal` cancels, or a steer the view does not mark failed is cancelled.
@@ -573,6 +574,37 @@ describe("Run Ledger 2.1 unit rows (25scs)", () => {
 						commandId: "u2",
 						transmission: 1,
 						reason: "NotSent",
+					},
+					{ provider: "claude", createdAt: 1010, metadata: { runId: "r2" } },
+				),
+			],
+			"runner_stopped",
+			runEnded("claude", "runner_stopped"),
+		],
+		[
+			"its dead runner's journal is read after the loss (F51)",
+			[
+				canonicalEvent(
+					"run.dispatched",
+					"s1",
+					{ runId: "r2", runnerId: "rn", commandId: "u2", transmission: 1 },
+					{ provider: "claude", createdAt: 1009, metadata: { runId: "r2" } },
+				),
+				canonicalEvent(
+					"evidence.process_lost",
+					"s1",
+					{ runnerId: "rn", retiredAt: 1010 },
+					{ provider: "claude", createdAt: 1010 },
+				),
+				canonicalEvent(
+					"run.released",
+					"s1",
+					{
+						runId: "r2",
+						runnerId: "rn",
+						commandId: "u2",
+						transmission: 1,
+						reason: "JournalAbsent",
 					},
 					{ provider: "claude", createdAt: 1010, metadata: { runId: "r2" } },
 				),

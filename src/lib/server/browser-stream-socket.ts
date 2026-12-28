@@ -34,19 +34,16 @@ import type { PairedAccess } from "./environment-access.js";
 
 // Pasted text is the largest thing a viewer sends.
 const MAX_UP_BYTES = 1024 * 1024;
-// Input waiting while the daemon applies earlier input; past this it is
-// dropped, and a dropped copy is answered empty so the viewer never waits on it.
+// Input waiting while the daemon applies earlier input; past this it is dropped.
 const MAX_WAITING_INPUT = 256;
-const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
+// A hung page holds up a copy, or the input before it. Past this, or once
+// dropped, a copy is answered empty so the viewer never waits on it.
+const COPY_WAIT_MS = 3_000;
 
 type ViewerInput = Exclude<
 	BrowserStreamUp,
 	{ _tag: "ack" | "drawn" | "keyframe" }
 >;
-
-const answerDropped = (ws: WebSocket, message: BrowserStreamUp) => {
-	if (message._tag === "copy") ws.send(NOTHING_COPIED);
-};
 
 const decodeAttach = Schema.decodeUnknownEffect(BrowserStreamAttach);
 const decodeUp = Schema.decodeUnknownOption(
@@ -126,17 +123,36 @@ export const mergeWheels = (waiting: ReadonlyArray<ViewerInput>) =>
 			: [...merged, message];
 	}, []);
 
+/** Answers each expected copy once: with its text, or empty after its wait. */
+const makeCopyAnswers = (ws: WebSocket) =>
+	Effect.gen(function* () {
+		const run = yield* FiberSet.makeRuntime<never>();
+		const unanswered = new Set<ViewerInput>();
+		const answer = (copy: ViewerInput, text: string) =>
+			Effect.suspend(() =>
+				unanswered.delete(copy)
+					? send(ws, { _tag: "copied", text })
+					: Effect.void,
+			);
+		const expect = (copy: ViewerInput, waitMs: number) => {
+			unanswered.add(copy);
+			run(Effect.delay(answer(copy, ""), waitMs));
+		};
+		return { answer, expect };
+	});
+
 /** Hands what a viewer sent to its tab; each copy gets its own answer, in order, not a slot a newer one replaces. */
 const receive = (
-	ws: WebSocket,
 	watching: BrowserTabViewer,
+	answer: (
+		copy: ViewerInput,
+		text: string,
+	) => Effect.Effect<void, StreamRefused>,
 	message: ViewerInput,
 ) =>
 	Match.value(message).pipe(
-		Match.tag("copy", () =>
-			Effect.flatMap(watching.copy, (text) =>
-				send(ws, { _tag: "copied", text }),
-			),
+		Match.tag("copy", (copy) =>
+			Effect.flatMap(watching.copy, (text) => answer(copy, text)),
 		),
 		Match.tag("wantStats", ({ on }) =>
 			Effect.sync(() => watching.wantStats(on)),
@@ -164,9 +180,8 @@ const serve = (
 		let keyframed = () => {};
 		// A wheel moves the page from when it comes, not from when that queue lets it through.
 		let scrolled = () => {};
-		const offer = (message: ViewerInput) => {
-			if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
-		};
+		const copies = yield* makeCopyAnswers(ws);
+		const offer = (message: ViewerInput) => Queue.offerUnsafe(inbox, message);
 		const queue = Match.type<BrowserStreamUp>().pipe(
 			Match.tag("ack", ({ seq }) => acked(seq)),
 			Match.tag("drawn", ({ seq, heldMs }) => drew(seq, heldMs)),
@@ -175,6 +190,9 @@ const serve = (
 				scrolled();
 				offer(wheel);
 			}),
+			Match.tag("copy", (copy) =>
+				copies.expect(copy, offer(copy) ? COPY_WAIT_MS : 0),
+			),
 			Match.orElse(offer),
 		);
 		ws.on("message", (data: RawData) =>
@@ -208,7 +226,7 @@ const serve = (
 				Stream.runForEachArray(Stream.fromQueue(inbox), (waiting) =>
 					Effect.forEach(
 						mergeWheels(waiting),
-						(message) => receive(ws, watching, message),
+						(message) => receive(watching, copies.answer, message),
 						{ discard: true },
 					),
 				).pipe(Effect.ignore),

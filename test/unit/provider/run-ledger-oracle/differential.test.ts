@@ -199,11 +199,18 @@ const compare = (
 		});
 	});
 
-/** A 2.1 row's difference, masked on both sides of a step (`recorded` is the step unmasked). */
+/**
+ * A 2.1 row's difference, masked on both sides of a step (`recorded` is the step unmasked, `before`
+ * the one it follows).
+ */
 interface Mask {
 	readonly row: (typeof landedUnitRows)[number]["row"] | 215 | 216;
 	readonly explains: string;
-	readonly mask: (step: StepSnapshot, recorded: StepSnapshot) => StepSnapshot;
+	readonly mask: (
+		step: StepSnapshot,
+		recorded: StepSnapshot,
+		before: StepSnapshot | undefined,
+	) => StepSnapshot;
 }
 
 /**
@@ -237,14 +244,22 @@ const masks: readonly Mask[] = [
 		row: 216,
 		explains:
 			"the ledger effects' outbox rows (main has no arm to insert them) and the stop call each cancel_request its executor sent makes",
-		mask: (step, recorded) => {
-			const sent = recorded.events.filter(
+		mask: (step, recorded, before) => {
+			// Counted by claim: a call that waits out a send in flight records its outcome later or never.
+			const claims = (at: StepSnapshot | undefined) =>
+				(at?.rows.provider_command_outbox ?? []).filter(
+					(row) =>
+						row["effect_type"] === "cancel_request" &&
+						Number(row["attempt_count"]) > 0,
+				).length;
+			const unsent = recorded.events.filter(
 				({ type, data }) =>
 					type === "evidence.effect_outcome" &&
 					typeof data === "string" &&
 					/"commandId":"ledger:[^:"]+:cancel_request:/.test(data) &&
-					!data.includes('"tag":"not_sent"'),
+					data.includes('"tag":"not_sent"'),
 			).length;
+			const sent = claims(recorded) - claims(before) - unsent;
 			const stops = step.calls.flatMap((call, index) =>
 				call.kind === "stop" ? [index] : [],
 			);
@@ -265,8 +280,8 @@ const masks: readonly Mask[] = [
 ];
 
 const masked = (snapshots: readonly StepSnapshot[], by: readonly Mask[]) =>
-	snapshots.map((step) =>
-		by.reduce((copy, { mask }) => mask(copy, step), step),
+	snapshots.map((step, index) =>
+		by.reduce((copy, { mask }) => mask(copy, step, snapshots[index - 1]), step),
 	);
 
 const scratch = mkdtempSync(join(tmpdir(), "conduit-main-units-"));

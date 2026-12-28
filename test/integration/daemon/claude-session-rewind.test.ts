@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import Database from "better-sqlite3";
@@ -21,6 +21,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 type DetailEnvelope = typeof SessionDetailEnvelopeSchema.Type;
 type HistoryMessage = typeof HistoryMessageSchema.Type;
@@ -68,13 +69,12 @@ const headLog = async (browser: ProcessBrowser, sessionId: string) =>
 	(await Effect.runPromise(browser.rpc.GetHeadLog({ sessionId }))).entries;
 
 function nativeTranscript(harness: ProcessHarness, nativeSessionId: string) {
-	return readFileSync(
+	return readAppendedText(
 		join(
 			harness.root,
 			"claude",
 			`conduit-test-transcript-${nativeSessionId}.ndjson`,
 		),
-		"utf8",
 	)
 		.split("\n")
 		.filter(Boolean)

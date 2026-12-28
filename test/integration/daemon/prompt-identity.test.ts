@@ -11,6 +11,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS } from "../../helpers/run-status.js";
 
 type Browser = Awaited<ReturnType<ProcessHarness["connect"]>>;
@@ -43,7 +44,7 @@ function rows(harness: ProcessHarness): PromptRow[] {
 function answers(harness: ProcessHarness) {
 	const filename = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(filename)) return [];
-	return readFileSync(filename, "utf8")
+	return readAppendedText(filename)
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>)

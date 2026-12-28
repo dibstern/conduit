@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 describe("send-path benchmark CLI aggregation", () => {
 	const roots: string[] = [];
@@ -89,7 +90,7 @@ describe("send-path benchmark CLI aggregation", () => {
 			forward: [20, 1, 1, 1, 1],
 		});
 		expect(child.status, child.stderr).toBe(0);
-		expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(
+		expect(readAppendedText(trace).trim().split("\n")).toEqual(
 			Array.from({ length: 5 }, () => ["baseline", "candidate"]).flat(),
 		);
 		const results = JSON.parse(readFileSync(output, "utf8")) as Record<

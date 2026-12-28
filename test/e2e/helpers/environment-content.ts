@@ -123,8 +123,11 @@ export const openTab = (
 			return { tabId, target };
 		}),
 	);
-export function checkouts(info: TestInfo) {
-	for (const name of ["A", "B"]) {
+export function checkouts(
+	info: Pick<TestInfo, "outputPath">,
+	names = ["A", "B"],
+) {
+	for (const name of names) {
 		const folder = info.outputPath(name, "project");
 		mkdirSync(folder, { recursive: true });
 		const git = (...args: string[]) =>
@@ -152,16 +155,21 @@ export function serveFiles(info: TestInfo, a: ReplayHarness, b: ReplayHarness) {
 		["A", a],
 		["B", b],
 	] as const) {
-		harness.mock.setExactResponse("GET", "/file", 200, [
-			{ name: "same.txt", type: "file" },
-			{ name: `${name}-only.txt`, type: "file" },
-		]);
-		harness.mock.setExactResponse("GET", "/file/content", 200, {
-			content: readFileSync(
-				info.outputPath(name, "project", "same.txt"),
-				"utf8",
-			),
-			type: "text",
-		});
+		serveCheckout(info, name, harness);
 	}
+}
+
+export function serveCheckout(
+	info: Pick<TestInfo, "outputPath">,
+	name: string,
+	harness: ReplayHarness,
+) {
+	harness.mock.setExactResponse("GET", "/file", 200, [
+		{ name: "same.txt", type: "file" },
+		{ name: `${name}-only.txt`, type: "file" },
+	]);
+	harness.mock.setExactResponse("GET", "/file/content", 200, {
+		content: readFileSync(info.outputPath(name, "project", "same.txt"), "utf8"),
+		type: "text",
+	});
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -11,6 +11,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 function persisted(harness: ProcessHarness, sessionId: string) {
@@ -62,7 +63,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 }
 
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.filter(Boolean)

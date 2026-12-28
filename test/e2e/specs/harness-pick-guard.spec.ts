@@ -1,10 +1,4 @@
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Locator, Page, TestInfo } from "@playwright/test";
@@ -32,6 +26,7 @@ import type {
 	ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { openPickerAccounts, openPickerRoot } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { closeSettings } from "../helpers/settings.js";
@@ -312,7 +307,7 @@ function enqueues(harness: ProcessHarness, durable: boolean) {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	const marks: readonly ProcessMark[] = durable
 		? existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line) as ProcessMark)

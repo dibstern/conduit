@@ -96,7 +96,28 @@ test("same-ID terminal switches without replay or cross-machine input", async ({
 		await expect(output).toContainText("HOST_B");
 		expect((await output.innerText()).split("HOST_B")).toHaveLength(2);
 		expect(log.count("A", "PtyInput")).toBe(localInputs);
-		await panel.getByTitle("Close terminal", { exact: true }).click();
+		await host.getByRole("button", { name: "Refresh devices" }).click();
+		await expect(
+			host.getByRole("button", { name: "Revoke device" }),
+		).toBeVisible();
+		await host
+			.getByText("Customize permissions", { exact: true })
+			.last()
+			.click();
+		const write = host
+			.getByRole("checkbox", { name: "Use terminals", exact: true })
+			.last();
+		await write.uncheck();
+		const close = panel.getByTitle("Close terminal", { exact: true });
+		await expect(close).toHaveCount(0);
+		await expect(output).toContainText("HOST_B");
+		const inputs = log.count("B", "PtyInput");
+		await input.focus({ timeout: 4000 });
+		await page.keyboard.insertText("blocked");
+		await write.check({ timeout: 4000 });
+		await expect(close).toBeVisible();
+		expect(log.count("B", "PtyInput")).toBe(inputs);
+		await close.click();
 		await expect.poll(() => log.count("B", "ClosePty")).toBe(1);
 		await here.click();
 		await expect

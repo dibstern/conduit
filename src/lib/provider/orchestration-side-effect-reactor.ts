@@ -3,6 +3,7 @@ import {
 	Clock,
 	Context,
 	Data,
+	Deferred,
 	Duration,
 	Effect,
 	Exit,
@@ -133,6 +134,17 @@ const REACTOR_COMPLETED_RESULT: TurnResult = {
 	durationMs: 0,
 	providerStateUpdates: [],
 };
+
+/**
+ * A refused prompt answer that main keeps and retries is accepted, so its
+ * request succeeds whichever executor met the refusal (CONTRACT.md 1015-1018).
+ */
+const isKeptAnswer = (
+	effectType: string | null,
+	status: string | null,
+): boolean =>
+	status === "retryable_failed" &&
+	(effectType === "resolve_permission" || effectType === "resolve_question");
 
 const controlErrorSchema = Schema.Struct({
 	_tag: Schema.Literal("ProviderInstanceFailure"),
@@ -396,7 +408,14 @@ export class ProviderSideEffectReactor {
 	private readonly executingControls = new Set<string>();
 	private readonly executingSends = new Map<string, ProviderCommandOutboxRow>();
 	/** A Stop's recall of a direct send by its Run, while its executor runs (82tn.32.51). */
-	private readonly sendRecalls = new Map<string, AbortController>();
+	private readonly sendRecalls = new Map<
+		string,
+		{
+			readonly sessionId: string;
+			readonly recall: AbortController;
+			readonly settled: Deferred.Deferred<void>;
+		}
+	>();
 	private recoveryPrepared = false;
 	/** 5dwwx.41: names every claim this executor takes. */
 	private readonly lease = randomUUID();
@@ -923,8 +942,6 @@ export class ProviderSideEffectReactor {
 										})
 								: undefined;
 						const kept = yield* this.recordControlOutcome(claimed, failure);
-						// A refused answer that main keeps and retries is accepted, so its
-						// request succeeds (CONTRACT.md 1015-1018).
 						if (kept) return REACTOR_COMPLETED_RESULT;
 						if (failure) return yield* failure;
 						return yield* this.durableOutcome(claimed.command_id);
@@ -942,11 +959,20 @@ export class ProviderSideEffectReactor {
 					? Effect.succeed(result)
 					: background
 						? Effect.succeed(REACTOR_COMPLETED_RESULT)
-						: Effect.sleep(
-								this.options.outcomePollInterval ?? defaultOutcomePollInterval,
-							).pipe(Effect.andThen(this.runCommand(row.command_id))),
+						: this.awaitUnclaimedControl(row),
 			),
 		);
+	}
+
+	/** Wait on a control another executor holds, or whose turn has not come. */
+	private awaitUnclaimedControl(
+		row: ProviderCommandOutboxRow,
+	): Effect.Effect<TurnResult, ProviderCommandExecutionError> {
+		return isKeptAnswer(row.effect_type, row.status)
+			? Effect.succeed(REACTOR_COMPLETED_RESULT)
+			: Effect.sleep(
+					this.options.outcomePollInterval ?? defaultOutcomePollInterval,
+				).pipe(Effect.andThen(this.runCommand(row.command_id)));
 	}
 
 	private executeRow(
@@ -960,7 +986,9 @@ export class ProviderSideEffectReactor {
 		},
 	): Effect.Effect<TurnResult | undefined, ProviderCommandExecutionError> {
 		let ownedSend: string | undefined;
-		let ownedRecall: string | undefined;
+		let ownedRecall:
+			| { readonly runId: string; readonly settled: Deferred.Deferred<void> }
+			| undefined;
 		return Effect.gen({ self: this }, function* () {
 			// H4: a row this executor runs reads the gate before its claim and,
 			// unless removed, writes nothing; the next drain tries it again.
@@ -999,8 +1027,13 @@ export class ProviderSideEffectReactor {
 				ownedSend = `${row.request_sequence}:${row.attempt_count}`;
 			const cancellation = new AbortController();
 			if (row.effect_type === "send_turn" && row.run_id) {
-				ownedRecall = row.run_id;
-				this.sendRecalls.set(ownedRecall, new AbortController());
+				const settled = Deferred.makeUnsafe<void>();
+				ownedRecall = { runId: row.run_id, settled };
+				this.sendRecalls.set(row.run_id, {
+					sessionId: row.session_id,
+					recall: new AbortController(),
+					settled,
+				});
 			}
 			// 2.1 row 212: a claim past the cap sends nothing and fails its input through main's path.
 			const delivery = claimed.exhausted
@@ -1222,7 +1255,9 @@ export class ProviderSideEffectReactor {
 			Effect.ensuring(
 				Effect.sync(() => {
 					if (ownedSend) this.executingSends.delete(ownedSend);
-					if (ownedRecall) this.sendRecalls.delete(ownedRecall);
+					if (!ownedRecall) return;
+					this.sendRecalls.delete(ownedRecall.runId);
+					Deferred.doneUnsafe(ownedRecall.settled, Effect.void);
 				}),
 			),
 		);
@@ -1499,7 +1534,7 @@ export class ProviderSideEffectReactor {
 				if (!receipt) {
 					return yield* this.commandNotExecutable(commandId, null);
 				}
-				if (receipt.status === "side_effect_completed") {
+				if (receipt.accepted) {
 					return REACTOR_COMPLETED_RESULT;
 				}
 				if (receipt.status === "side_effect_failed") {
@@ -1684,12 +1719,20 @@ export class ProviderSideEffectReactor {
 				// Gap: no other provider API reports native idle or busy, so its probe reads the
 				// native session and records no finding; an absent method never calls the provider.
 				const request:
-					| Effect.Effect<ProbeFinding | undefined, ProviderInstanceFailure>
+					| Effect.Effect<
+							ProbeFinding | undefined,
+							ProviderInstanceFailure | ProviderCommandStoreFailure
+					  >
 					| undefined =
 					effect.kind === "cancel_request"
-						? instance
-								.interruptTurnEffect(claimed.session_id, undefined, call)
-								.pipe(Effect.as(undefined))
+						? this.cancelNativeSession(
+								claimed.session_id,
+								instance.interruptTurnEffect(
+									claimed.session_id,
+									undefined,
+									call,
+								),
+							).pipe(Effect.as(undefined))
 						: effect.kind === "stop_task"
 							? instance
 									.stopTaskEffect?.(claimed.session_id, effect.key.taskId, call)
@@ -1780,6 +1823,34 @@ export class ProviderSideEffectReactor {
 					}),
 				)
 				.pipe(Effect.mapError(storeFailure("ledgerEffectOutcome")));
+		});
+	}
+
+	/**
+	 * OpenCode forgets an abort that finds nothing running, so a Stop that overtakes its prompt
+	 * would leave that prompt running. Abort now, and again once each send in flight has settled if
+	 * its Run is still open. An abort is session-wide: this call stays outstanding until then, which
+	 * fences the next message (9), and outside the session lane, so a send that never settles
+	 * cannot hold up the Stop's own rows (3.12).
+	 */
+	private cancelNativeSession<E>(
+		sessionId: string,
+		abort: Effect.Effect<void, E>,
+	): Effect.Effect<void, E | ProviderCommandStoreFailure> {
+		return Effect.gen({ self: this }, function* () {
+			const inFlight = [...this.sendRecalls].filter(
+				([, send]) => send.sessionId === sessionId,
+			);
+			yield* abort;
+			if (inFlight.length === 0) return;
+			for (const [, { settled }] of inFlight) yield* Deferred.await(settled);
+			const open = yield* this.options.sql`
+				SELECT 1 FROM provider_runs WHERE session_id = ${sessionId}
+					AND id IN ${this.options.sql.in(inFlight.map(([runId]) => runId))}
+					AND status IN ('pending', 'running')`.pipe(
+				Effect.mapError(storeFailure("cancelNativeSession")),
+			);
+			if (open.length > 0) yield* abort;
 		});
 	}
 
@@ -2248,7 +2319,7 @@ export class ProviderSideEffectReactor {
 							// ledger decides whether it was delivered (CONTRACT.md 664-666, 689-691).
 							if (driver?.runsOpenCodeServer)
 								for (const { runId } of stopOwners ?? [])
-									this.sendRecalls.get(runId)?.abort();
+									this.sendRecalls.get(runId)?.recall.abort();
 							yield* instance.interruptTurnEffect(
 								row.session_id,
 								// A Stop names its committed cohort's runs, never reusable input ids (4.6).
@@ -2564,7 +2635,7 @@ export class ProviderSideEffectReactor {
 							return yield* instance.sendTurnEffect(sendInput, prepareCall);
 						// Only a direct send takes a Stop's recall; a runner's payload is plain data.
 						const stopSignal = row.run_id
-							? this.sendRecalls.get(row.run_id)?.signal
+							? this.sendRecalls.get(row.run_id)?.recall.signal
 							: undefined;
 						return yield* instance.sendTurnEffect(
 							stopSignal ? { ...sendInput, stopSignal } : sendInput,
@@ -2777,6 +2848,7 @@ export class ProviderSideEffectReactor {
 				readonly run_status: string | null;
 				readonly effect_type: string | null;
 				readonly error: string | null;
+				readonly accepted: boolean;
 		  }
 		| undefined,
 		ProviderCommandStoreFailure
@@ -2786,8 +2858,9 @@ export class ProviderSideEffectReactor {
 			readonly error_code: string | null;
 			readonly run_status: string | null;
 			readonly effect_type: string | null;
+			readonly command_status: string | null;
 			readonly error: string | null;
-		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, run.status AS run_status FROM ${this.options.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
+		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, command.status AS command_status, run.status AS run_status FROM ${this.options.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
 			LEFT JOIN provider_command_outbox command ON command.command_id = receipt.command_id
 				AND command.project_key = receipt.project_key AND command.request_sequence = (
 					SELECT MAX(request_sequence) FROM provider_command_outbox WHERE command_id = receipt.command_id AND project_key = receipt.project_key)
@@ -2795,7 +2868,16 @@ export class ProviderSideEffectReactor {
 			LEFT JOIN provider_runs run ON run.id = COALESCE(reservation.joined_into, reservation.id) AND run.session_id = reservation.session_id
 			WHERE receipt.command_id = ${commandId}
 				AND (${this.options.projectId ?? null} IS NULL OR receipt.project_key = ${this.options.projectId ?? null})`.pipe(
-			Effect.map((rows) => rows[0]),
+			Effect.map(([row]) =>
+				row
+					? {
+							...row,
+							accepted:
+								row.status === "side_effect_completed" ||
+								isKeptAnswer(row.effect_type, row.command_status),
+						}
+					: undefined,
+			),
 			Effect.mapError(storeFailure("receiptOutcome")),
 		);
 	}

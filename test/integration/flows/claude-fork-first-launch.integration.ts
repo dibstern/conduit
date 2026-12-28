@@ -8,7 +8,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
-	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -45,6 +44,7 @@ import {
 	createDaemonProject,
 	type DaemonProject,
 } from "../../helpers/in-process-daemon.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import type { TestWsClient } from "../helpers/test-ws-client.js";
 
 type Launch = {
@@ -144,16 +144,15 @@ describe("Integration: Claude forks at first launch", () => {
 	});
 
 	function marks(): ProcessMark[] {
-		return readFileSync(join(root, "proof.ndjson"), "utf8")
+		return readAppendedText(join(root, "proof.ndjson"))
 			.split("\n")
 			.filter(Boolean)
 			.map((line) => JSON.parse(line) as ProcessMark);
 	}
 
 	function transcript(sdkId: string): TranscriptEntry[] {
-		return readFileSync(
+		return readAppendedText(
 			join(login, `conduit-test-transcript-${sdkId}.ndjson`),
-			"utf8",
 		)
 			.split("\n")
 			.filter(Boolean)

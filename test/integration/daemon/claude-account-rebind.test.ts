@@ -12,6 +12,7 @@ import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 const proofs: Record<string, unknown>[] = [];
@@ -245,7 +246,7 @@ it.each([
 		expect(questions.map(({ metadata }) => JSON.parse(metadata).runId)).toEqual(
 			legacy ? [] : [runs[4]?.id],
 		);
-		const sdk = readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		const sdk = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map(
@@ -473,7 +474,7 @@ it("holds an account switch while background work runs, then sends it on the new
 	expect(commandsWhileBusy).toHaveLength(1);
 	expect(launchesWhileBusy).toHaveLength(1);
 	const marks = () =>
-		readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map(
@@ -609,7 +610,7 @@ it("defers a same-account login change while background work runs, then rebinds 
 		}),
 	);
 	const marks = () =>
-		readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map(
@@ -755,7 +756,7 @@ it("delivers a send after a volatile shell recapture while background work runs"
 		}),
 	);
 	const marks = () =>
-		readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map(
@@ -876,10 +877,7 @@ it("cancels a login change held behind background work, then retries", async () 
 			timeout: 10_000,
 		});
 		await browser.send(sessionId, "retry-after-held-stop");
-		const requests = readFileSync(
-			join(fixture.root, "sdk-proof.ndjson"),
-			"utf8",
-		)
+		const requests = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as { kind: string; request?: string })
@@ -1007,10 +1005,7 @@ it.each([
 		await fixture.restart();
 		browser = await fixture.connect(sessionId);
 		await browser.send(sessionId, "retry-after-preparation-stop");
-		const requests = readFileSync(
-			join(fixture.root, "sdk-proof.ndjson"),
-			"utf8",
-		)
+		const requests = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as { kind: string; request?: string })
@@ -1178,10 +1173,7 @@ it.each([
 			});
 		if (action === "cancel" || action === "cancel-preparing")
 			await browser.send(sessionId, "retry-after-recovered-cancel");
-		const requests = readFileSync(
-			join(fixture.root, "sdk-proof.ndjson"),
-			"utf8",
-		)
+		const requests = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as { kind: string; request?: string })

@@ -34,6 +34,7 @@ import { renderForkDigest } from "../../../src/lib/provider/fork-digest.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { cursorAccountResourcesFixture } from "../../helpers/cursor-account-resources-fixture.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	kind?: string;
@@ -66,7 +67,7 @@ function inheritedDigest(fixture: ProcessHarness, sessionId: string) {
 
 function rows(path: string): TraceRow[] {
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as TraceRow)

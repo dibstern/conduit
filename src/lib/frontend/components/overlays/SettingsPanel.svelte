@@ -25,6 +25,7 @@
 	import TerminalSettingsTab from "./TerminalSettingsTab.svelte";
 	import VisibilitySettingsTab from "./VisibilitySettingsTab.svelte";
 	import ProvidersSettingsTab from "./ProvidersSettingsTab.svelte";
+	import MachineProjects from "../project/MachineProjects.svelte";
 	import ServerSettingsTab from "./ServerSettingsTab.svelte";
 	import DebugSettingsTab from "./DebugSettingsTab.svelte";
 	import SurfacingSettingsTab from "./SurfacingSettingsTab.svelte";
@@ -56,7 +57,6 @@
 	const unavailable = $derived(
 		target === null || (!!machine && (machines.get(machine.id) !== machine || machine.phase !== "Online")),
 	);
-	const canEdit = $derived(!unavailable && (!machine || machine.rights?.administrative));
 	const projectSelected = $derived(!unavailableEnvironment() && routeMachine() === target);
 	function choose(next: Machine | null | undefined) {
 		target = next;
@@ -65,6 +65,19 @@
 	}
 	let contentHeight = $state(548);
 	const shown = $derived(section ?? "general");
+	// Project management uses the shell's project list, without a server settings subscription.
+	const projectMachine = $derived(
+		shown === "server" && !unavailable && machine?.rights?.projects ? machine : undefined,
+	);
+	const canEdit = $derived.by(() => {
+		if (unavailable || !machine) return !unavailable;
+		const rights = machine.rights;
+		if (!rights) return false;
+		if (shown === "providers") return rights.providers;
+		if (shown === "usage") return rights.diagnostics;
+		if (shown === "server") return rights.administrative || rights.maintenance || rights.providers || rights.diagnostics;
+		return rights.administrative;
+	});
 	const listHidden = $derived(sessionViewState.compact && section !== null);
 	const sectionLabel = $derived(SETTINGS_TABS.find((tab) => tab.value === shown)?.label ?? "Settings");
 	const alert = $derived(usageAlert(orderedSettingsUsageAccounts(), usageState.limits.warnAt));
@@ -200,11 +213,14 @@
 						</div>
 					{/if}
 					<div class="flex flex-col">
+					{#if projectMachine}
+						{#key projectMachine.signal}
+							<MachineProjects machine={projectMachine}/>
+						{/key}
+					{/if}
 					{#if shown==="archived"}
 <ArchivedSettingsTab {onClose}/>
-{:else if !canEdit}
-<p role="status">{unavailable?"This machine is unavailable.":"Allow administrative access on this machine to edit its settings."}</p>
-{:else}
+{:else if canEdit}
 {#key machine?.signal}
 <SettingsScope {machine}>
 {#if shown === "general"}
@@ -234,6 +250,8 @@
 {/if}
 </SettingsScope>
 {/key}
+					{:else if !projectMachine}
+						<p role="status">{unavailable?"This machine is unavailable.":"Ask the host for access to this section."}</p>
 					{/if}
 					</div>
 				</div>

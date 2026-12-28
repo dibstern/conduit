@@ -52,6 +52,7 @@ import {
 import { Effect, FiberSet, Match, PubSub, type Scope } from "effect";
 import {
 	PAGE_PROXY_MAX_EARLY_BYTES,
+	PAGE_PROXY_MAX_KNOWN_REFUSALS,
 	PAGE_PROXY_MAX_PINNED_HOSTS,
 	PAGE_PROXY_MAX_QUEUED_REFUSALS,
 } from "../../../contracts/page-constants.js";
@@ -81,6 +82,26 @@ export type PublicProxyRefusal<
 	readonly via?: Ipv4Embedding;
 };
 
+type Endpoint = { readonly host: string; readonly port: number };
+
+/** The newest decision per endpoint, for the newest refused endpoints. */
+const newestRefusals = <Refusal>() => {
+	const refused = new Map<string, Refusal>();
+	const keyOf = ({ host, port }: Endpoint) => `${host}:${port}`;
+	return {
+		allow: (endpoint: Endpoint) => refused.delete(keyOf(endpoint)),
+		refuse: (endpoint: Endpoint, refusal: Refusal) => {
+			refused.delete(keyOf(endpoint));
+			refused.set(keyOf(endpoint), refusal);
+			for (const oldest of refused.keys()) {
+				if (refused.size <= PAGE_PROXY_MAX_KNOWN_REFUSALS) return;
+				refused.delete(oldest);
+			}
+		},
+		of: (endpoint: Endpoint) => refused.get(keyOf(endpoint)),
+	};
+};
+
 export type PublicProxy<Reason extends string = PublicProxyRefusalReason> = {
 	readonly port: number;
 	/** Refusals from the moment of subscribing, each with its named reason. */
@@ -89,6 +110,14 @@ export type PublicProxy<Reason extends string = PublicProxyRefusalReason> = {
 		never,
 		Scope.Scope
 	>;
+	/**
+	 * Why the newest connection to an endpoint was refused; undefined if it was
+	 * let through. Set before the browser hears of it, so the reason is there
+	 * once a load fails.
+	 */
+	readonly refusalOf: (
+		endpoint: Endpoint,
+	) => PublicProxyRefusal<Reason> | undefined;
 };
 
 /**
@@ -500,6 +529,8 @@ export const publicProxy = <Reason extends string = never>({
 			),
 			PubSub.shutdown,
 		);
+		const newest =
+			newestRefusals<PublicProxyRefusal<PublicProxyRefusalReason | Reason>>();
 		const decide = yield* FiberSet.makeRuntimePromise();
 		const pins = new Map<string, Promise<ReadonlyArray<LookupAddress>>>();
 
@@ -597,7 +628,11 @@ export const publicProxy = <Reason extends string = never>({
 			void route(host, port).then(
 				(next) => {
 					client.off("data", holdEarly);
-					if ("refusal" in next) return refuse(next.code, next.refusal);
+					if ("refusal" in next) {
+						newest.refuse(request, { host, port, ...next.refusal });
+						return refuse(next.code, next.refusal);
+					}
+					newest.allow(request);
 					if (client.destroyed) return;
 					const target = { host: next.host, port };
 					const { requests } = next;
@@ -676,5 +711,9 @@ export const publicProxy = <Reason extends string = never>({
 				}),
 		).pipe(Effect.map(({ port }) => port));
 
-		return { port, refusals: PubSub.subscribe(refusals) };
+		return {
+			port,
+			refusals: PubSub.subscribe(refusals),
+			refusalOf: newest.of,
+		};
 	});

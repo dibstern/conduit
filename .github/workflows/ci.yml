@@ -52,7 +52,8 @@ jobs:
           name: process-table-contract-linux
           path: test-results/process-table-contract.*.json
 
-  # The full suite takes 45 minutes on one runner, so four share it.
+  # Vitest splits by path hash, not by time: at four shards one drew twice the
+  # work and ran 27 of its 30 minutes. Five shares it more evenly.
   integration:
     needs: build
     runs-on: ubuntu-latest
@@ -60,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false # one red shard must not hide another
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       OPENCODE_SERVER_PASSWORD: ci-test-password
     steps:
@@ -75,7 +76,7 @@ jobs:
         with:
           name: dist
           path: dist/
-      - run: pnpm test:integration --shard=${{ matrix.shard }}/4
+      - run: pnpm test:integration --shard=${{ matrix.shard }}/5
 
   contract:
     needs: build

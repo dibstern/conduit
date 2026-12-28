@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const TIMEOUT = 90_000;
 const ROOTS = [".cursor", ".claude", ".codex", ".grok", ".agents"];
@@ -27,7 +28,7 @@ function skill(directory: string, frontmatter = "description: Test skill") {
 }
 
 function trace(path: string): { kind?: string; data?: unknown }[] {
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line));

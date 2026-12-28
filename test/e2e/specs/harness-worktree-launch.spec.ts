@@ -12,6 +12,7 @@ import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { claudeModels, pickClaudeModel } from "../helpers/draft-model.js";
 import { openCheckoutDetails } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
@@ -396,7 +397,7 @@ const bytes = Buffer.from(
 function providerImages(harness: ProcessHarness, inputId: string) {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line): Record<string, unknown> => JSON.parse(line))

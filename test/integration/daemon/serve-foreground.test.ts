@@ -30,6 +30,7 @@ import {
 	registerRunner,
 } from "../../../src/lib/provider/runner/runner-registry.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
+import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import { freePortPair } from "../../helpers/free-port-pair.js";
 import {
 	ProcessHarness,
@@ -47,19 +48,6 @@ const DIST = resolve(process.env["CONDUIT_TEST_DIST"] ?? "dist");
 const { PtyHostClient } = (await import(
 	pathToFileURL(join(DIST, "src/lib/terminal/pty-host-client.js")).href
 )) as typeof import("../../../src/lib/terminal/pty-host-client.js");
-
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (cause) {
-		if (cause instanceof Error && "code" in cause) {
-			if (cause.code === "ESRCH") return false;
-			if (cause.code === "EPERM") return true;
-		}
-		throw cause;
-	}
-}
 
 describe("foreground conduit serve", () => {
 	let harness: ProcessHarness | undefined;

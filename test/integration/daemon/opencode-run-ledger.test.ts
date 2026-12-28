@@ -48,6 +48,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { dieWithWorker } from "../../helpers/die-with-worker.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
@@ -88,7 +89,7 @@ describe("OpenCode on the Run Ledger", () => {
 	const spawned = (fixture: ProcessHarness) => {
 		const file = join(fixture.configDir, "fake-opencode-pids.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line) as { pid: number })
@@ -1990,6 +1991,40 @@ describe("OpenCode on the Run Ledger", () => {
 				model: calls,
 				wire: wire(fixture, sessionId),
 			});
+
+		it("a Stop whose abort reaches the real OpenCode before the prompt it stops still stops that prompt (rjr6l)", async () => {
+			const { fixture, browser, sessionId } = await startReal();
+			await browser.send(sessionId, "plain send");
+			const posted = (call: string) =>
+				wire(fixture, sessionId).filter(
+					({ method, path }) =>
+						method === "POST" && path === `/session/${sessionId}/${call}`,
+				).length;
+			const gate = join(
+				fixture.configDir,
+				"fake-opencode-abort-overtakes-prompt",
+			);
+			writeFileSync(gate, "hold");
+			const sent = browser.send(sessionId, `HOLD ${randomUUID()}`);
+			await until(() => expect(posted("prompt_async")).toBe(2));
+			rmSync(gate);
+			expect(
+				await Effect.runPromise(
+					browser.rpc.CancelSession({ sessionId, commandId: randomUUID() }),
+				),
+			).toMatchObject({ ok: true });
+			await sent;
+			await browser.send(sessionId, "after the stop");
+			const after = read(fixture, sessionId);
+			live("stop-before-prompt", fixture, sessionId, { after });
+			// The held Run ends and the next message runs. OpenCode reports the abort as a session error
+			// only once the model was called, so the held Run's reason depends on how early it lands.
+			expect(after.ends).toEqual([
+				{ runId: after.runs[0]?.id, reason: "completed" },
+				{ runId: after.runs[1]?.id, reason: expect.any(String) },
+				{ runId: after.runs[2]?.id, reason: "completed" },
+			]);
+		});
 
 		it("a send, a refused steer and a Stop go through the ledger, and the abort reaches the real OpenCode under the label's id", async () => {
 			const { fixture, browser, sessionId } = await startReal();

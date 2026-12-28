@@ -1,10 +1,4 @@
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
@@ -22,6 +16,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: one connection per project, cross-directory delivery, path
 // aliases missing events, malformed frames killing the stream, late subscribers
@@ -738,9 +733,8 @@ describe("daemon shared OpenCode global stream", () => {
 		const slugB = await addProject(fixture, directoryB);
 		const b = await fixture.connect(undefined, undefined, slugB);
 		await b.createSession("Idle B", "opencode", "opencode");
-		const pids = readFileSync(
+		const pids = readAppendedText(
 			join(fixture.configDir, "fake-opencode-pids.jsonl"),
-			"utf8",
 		)
 			.trim()
 			.split("\n")

@@ -1178,7 +1178,7 @@ describe("built-dist Claude runner lifecycle", () => {
 			responseChunks("after-interrupted-end").join(""),
 		);
 		expect(started(harness).pid).toBe(runner.pid);
-		expect(() => process.kill(ended.pid, 0)).toThrow();
+		expect(testRunnerAlive(ended.pid)).toBe(false);
 		expect(existsSync(ended.socketPath)).toBe(false);
 		expect(() => process.kill(runner.pid, 0)).not.toThrow();
 		await waitFor(harness, () => {

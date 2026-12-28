@@ -5,7 +5,6 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -23,6 +22,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const processTable = makeProductionProcessTable();
 const evidenceDirectory =
@@ -32,7 +32,7 @@ mkdirSync(evidenceDirectory, { recursive: true });
 
 function records(path: string): Array<Record<string, unknown>> {
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)

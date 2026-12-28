@@ -8,7 +8,7 @@
 // 11, 12. a send during a move is handed off before the move lands, or never after it;
 // 16. a browser that reconnects mid move loses the send, or its resubmit sends it twice;
 // 15. a daemon that dies mid move leaves the send queued forever, or sends it before the move lands.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -23,6 +23,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const MOVE_DELAY_MS = 4_000;
 
@@ -63,7 +64,7 @@ const openPrompts = (harness: ProcessHarness, sessionId: string) => {
 const enqueued = (harness: ProcessHarness, text: string) => {
 	const proof = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(proof)
-		? readFileSync(proof, "utf8")
+		? readAppendedText(proof)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as ProcessMark)

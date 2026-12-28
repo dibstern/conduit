@@ -13,6 +13,7 @@ import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 it.each([
 	"update",
@@ -34,7 +35,7 @@ it.each([
 	};
 	const rows = (path: string): Record<string, unknown>[] =>
 		existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line))

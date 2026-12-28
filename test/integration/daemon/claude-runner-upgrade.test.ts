@@ -15,12 +15,14 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
+import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { readNativeThread } from "../../helpers/native-thread.js";
 import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const OLD_BUILD = "85kb-13-before-rebuild";
@@ -37,7 +39,7 @@ const evidenceDirectory =
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.trim()
 		.split("\n")
 		.filter(Boolean)
@@ -1265,7 +1267,7 @@ describe("Claude runner upgrades at turn boundaries through built dist", () => {
 		writeFileSync(join(harness.root, "release-held-initialization"), "release");
 		await vi.waitFor(
 			() => {
-				expect(() => process.kill(candidate.pid, 0)).toThrow();
+				expect(testRunnerAlive(candidate.pid)).toBe(false);
 				expect(existsSync(abandoned.socketPath)).toBe(false);
 			},
 			{ timeout: 6000 },
@@ -1329,7 +1331,7 @@ describe("Claude runner upgrades at turn boundaries through built dist", () => {
 		expect((await browser.send(sessionId, after)).chunks.join("")).toBe(
 			responseChunks(after).join(""),
 		);
-		expect(() => process.kill(candidate.pid, 0)).toThrow();
+		expect(testRunnerAlive(candidate.pid)).toBe(false);
 		expect(existsSync(abandoned.socketPath)).toBe(false);
 		const enqueue = sdkProof(harness).find(
 			(mark) => mark.kind === "enqueue" && mark.prompt === after,

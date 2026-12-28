@@ -141,16 +141,26 @@ export type CastFrame = Pick<
 	"width" | "height" | "zoom" | "scrollX" | "scrollY"
 > & { readonly data: Uint8Array; readonly at: number };
 
-/** Acknowledges each frame as it arrives, so Chromium keeps casting. */
-export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
+// The latest seen on a loaded machine was half a second behind. Further back
+// than this, the clock was set back, and waiting for it would freeze the cast.
+const LATE_FRAME_MS = 2_000;
+
+/**
+ * Acknowledges each frame as it arrives, so Chromium keeps casting. Chromium
+ * encodes frames side by side, so a busy machine can finish an older one after
+ * newer ones; that one is dropped, or the page would jump back.
+ */
+export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) => {
+	let newest = 0;
 	cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
 		cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+		const at =
+			metadata.timestamp === undefined ? Date.now() : metadata.timestamp * 1000;
+		if (at < newest && newest - at < LATE_FRAME_MS) return;
+		newest = at;
 		emit({
 			data: Buffer.from(data, "base64"),
-			at:
-				metadata.timestamp === undefined
-					? Date.now()
-					: metadata.timestamp * 1000,
+			at,
 			width: Math.round(metadata.deviceWidth),
 			height: Math.round(metadata.deviceHeight),
 			zoom: metadata.pageScaleFactor,
@@ -158,6 +168,7 @@ export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
 			scrollY: metadata.scrollOffsetY,
 		});
 	});
+};
 
 /** Makes a world in the page's top frame that the page can't see into, to read its layout from. */
 export const unseenWorld = async (cdp: CDPSession) => {
@@ -874,86 +885,36 @@ const DEFAULT_PORT: Readonly<Record<string, number>> = {
 	"https:": 443,
 };
 
-/**
- * host:port -> the reason the session network policy refused it, and when, as
- * a count of refusals seen.
- */
-export interface RecentRefusals {
-	seen: number;
-	readonly byEndpoint: Map<string, { reason: string; at: number }>;
-}
-
-const RECENT_REFUSALS_MAX = 64;
-
-// The policy refuses these only for a page's own requests, never a navigation.
-const REQUEST_ONLY_REASONS = new Set([
-	"public-initiator",
-	"unsupported-request",
-]);
-
-/** Keeps each refused host's newest reason, forgetting the oldest past the cap. */
-export const rememberRefusals = (
-	recent: RecentRefusals,
-	refusals: Iterable<{ host: string; port: number; reason: string }>,
-) => {
-	const { byEndpoint } = recent;
-	for (const { host, port, reason } of refusals) {
-		if (REQUEST_ONLY_REASONS.has(reason)) continue;
-		const key = `${host}:${port}`;
-		recent.seen += 1;
-		byEndpoint.delete(key);
-		byEndpoint.set(key, { reason, at: recent.seen });
-	}
-	for (const key of [...byEndpoint.keys()].slice(
-		0,
-		Math.max(byEndpoint.size - RECENT_REFUSALS_MAX, 0),
-	))
-		byEndpoint.delete(key);
+/** The host and port a URL is fetched from, as the proxy is asked for them. */
+export const endpointOf = (url: string) => {
+	const parsed = new URL(url);
+	return {
+		host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
+		port: Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0),
+	};
 };
 
-/**
- * The refusal behind a failed navigation to `url`: one of its host that came
- * after the navigation started, when `recent.seen` stood at `since`.
- */
-export const refusalOf = (
-	url: string,
-	recent: RecentRefusals,
-	since: number,
-) => {
-	const parsed = URL.parse(url);
-	if (parsed === null) return undefined;
-	const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
-	const port = Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0);
-	const refusal = recent.byEndpoint.get(`${host}:${port}`);
-	return refusal === undefined || refusal.at <= since
-		? undefined
-		: { host, port, reason: refusal.reason };
-};
-
-interface NavigationRequest {
+interface FailedRequest {
 	readonly isNavigationRequest: () => boolean;
+	readonly failure: () => { readonly errorText: string } | null;
 	readonly frame: () => { readonly parentFrame: () => unknown };
 }
 
-/** A top-level navigation; a service worker's request has no frame to ask. */
-export const pageNavigation = (request: NavigationRequest) => {
+/**
+ * A top-level navigation that failed, not one a newer navigation cut short. A
+ * service worker's request has no frame to ask.
+ */
+export const failedPageNavigation = (request: FailedRequest) => {
 	try {
 		return (
-			request.isNavigationRequest() && request.frame().parentFrame() === null
+			request.isNavigationRequest() &&
+			request.frame().parentFrame() === null &&
+			request.failure()?.errorText !== "net::ERR_ABORTED"
 		);
 	} catch {
 		return false;
 	}
 };
-
-/** A top-level navigation that failed, not one a newer navigation cut short. */
-export const failedPageNavigation = (
-	request: NavigationRequest & {
-		readonly failure: () => { readonly errorText: string } | null;
-	},
-) =>
-	pageNavigation(request) &&
-	request.failure()?.errorText !== "net::ERR_ABORTED";
 
 /** A Chromium error page keeps the URL that failed in its place. */
 export const shownUrl = (url: string): { url?: string } =>

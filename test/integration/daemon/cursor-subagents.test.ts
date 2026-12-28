@@ -2,13 +2,14 @@
 // duplication, inherited parent model, early background completion, uncancelled
 // children, missing tool restrictions, and a resumable child input path.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS } from "../../helpers/run-status.js";
 
 interface TraceRow {
@@ -29,7 +30,7 @@ const CAPTURE = "subagent-foreground-default-fixed";
 
 function rows(path: string): TraceRow[] {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line) as TraceRow);

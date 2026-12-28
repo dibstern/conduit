@@ -27,6 +27,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: duplicate warm requests, premature readiness, a synthetic
@@ -78,7 +79,7 @@ function alive(pid: number): boolean {
 }
 
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.filter(Boolean)

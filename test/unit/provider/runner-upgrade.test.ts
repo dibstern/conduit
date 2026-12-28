@@ -178,3 +178,49 @@ it.live("warms at most four replacements at once and drains the rest", () =>
 		expect(committed.sort()).toEqual([1, 2, 3, 4, 5, 6]);
 	}),
 );
+
+it.effect("tries again when removing an account interrupts the warm-up", () =>
+	Effect.gen(function* () {
+		type Runner = { id: number; upgrade: RunnerUpgrade };
+		const pending: Effect.Effect<void>[] = [];
+		const committed: number[] = [];
+		const stopped: number[] = [];
+		const failures: unknown[] = [];
+		let created = 0;
+		const old: Runner = {
+			id: 0,
+			upgrade: { activity: 0, inFlight: false, failures: 0, retryAt: 0 },
+		};
+		const consider = makeRunnerUpgrade<Runner>({
+			eligible: () => true,
+			create: () =>
+				Effect.sync(() => ({
+					id: ++created,
+					upgrade: { activity: 0, inFlight: false, failures: 0, retryAt: 0 },
+				})),
+			warm: (_, __, replacement) =>
+				replacement.id === 1 ? Effect.interrupt : Effect.void,
+			commit: (_, __, replacement) =>
+				Effect.sync(() => {
+					committed.push(replacement.id);
+					return true;
+				}),
+			stop: (runner) => Effect.sync(() => stopped.push(runner.id)),
+			runFork: (effect) => pending.push(effect),
+			failed: (_, __, cause) => failures.push(cause),
+			cancelled: () => {},
+		});
+		consider("session", old);
+		const first = pending.shift();
+		if (!first) throw new Error("First upgrade was not scheduled");
+		yield* first;
+		expect(stopped).toEqual([1]);
+		const second = pending.shift();
+		if (!second) throw new Error("Interrupted upgrade was not tried again");
+		yield* second;
+		expect(committed).toEqual([2]);
+		expect(stopped).toEqual([1]);
+		expect(failures).toEqual([]);
+		expect(pending).toHaveLength(0);
+	}),
+);

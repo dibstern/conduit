@@ -341,12 +341,18 @@ and connection lifetime. Capture the originating connection's abort signal
 for delayed work. A changed selection never retargets an outstanding action.
 
 Pairing requires a PIN-protected Tailscale Serve origin. The host issues
-a one-use invitation for the exact app origin. The browser exchanges it
+a one-use invitation scoped to its tailnet or a preselected app origin.
+After confirmation, the exchange binds the grant to the exact requesting
+origin, including its port. The browser trades the invitation
 for a device credential and requests a fresh purpose-bound ticket for every
 RPC socket, Browser Tab stream, attachment read or Page navigation.
 `server/environment-access.ts` owns admission and per-method rights. Keep
 credentials out of links, logs and the server-side session store. Revocation
-retires the grant and closes its connections. The ordinary same-origin
+retires the grant and closes its connections. Delegating access requires
+an explicit Admin grant with all Standard permissions. Recheck the issuing
+grant after Serve verification. Changing or retiring it invalidates its
+unused invitations. Redeemed grants are independent. Paired Admins cannot
+edit their own grant or reset the host identity. The ordinary same-origin
 browser and CLI retain their existing authentication paths.
 
 `GET /api/projects` remains only as a liveness probe, used by

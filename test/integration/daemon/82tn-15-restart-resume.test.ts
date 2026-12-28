@@ -18,7 +18,6 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
 	mkdirSync,
-	readFileSync,
 	realpathSync,
 	renameSync,
 	rmSync,
@@ -37,6 +36,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 function git(directory: string, ...args: string[]) {
 	const env = { ...process.env };
@@ -50,7 +50,7 @@ function git(directory: string, ...args: string[]) {
 }
 
 function sdkProof(fixture: ProcessHarness) {
-	return readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.filter(Boolean)

@@ -48,6 +48,7 @@ import {
 	HEAVY_SESSION_ID,
 	seedSessionLoadFixture,
 } from "../../fixtures/session-load.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { savedTranscripts } from "../helpers/saved-transcripts.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -190,7 +191,7 @@ const serverMetrics = async (file: string): Promise<ServerMetrics> => {
 	return existsSync(statements)
 		? {
 				...metrics,
-				statements: readFileSync(statements, "utf8")
+				statements: readAppendedText(statements)
 					.split("\n")
 					.slice(0, -1)
 					.map(

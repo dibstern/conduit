@@ -9,7 +9,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -18,6 +18,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const gitOverrides = [
 	"GIT_DIR",
@@ -55,7 +56,7 @@ const startup = { startupTimeoutMs: 120_000, runnerStartupTimeoutMs: 90_000 };
 /** What the provider was told: one mark per answer it received. */
 function providerAnswers(fixture: ProcessHarness, prompt: string) {
 	const path = join(fixture.root, "sdk-proof.ndjson");
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>)

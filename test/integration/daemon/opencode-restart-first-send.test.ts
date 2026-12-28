@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
-	readFileSync,
 	realpathSync,
 	unlinkSync,
 	writeFileSync,
@@ -20,6 +19,7 @@ import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/account.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 let harness: ProcessHarness | undefined;
@@ -85,7 +85,7 @@ it("after a daemon restart, the first send to an existing OpenCode session compl
 	const pids = join(fixture.configDir, "fake-opencode-pids.jsonl");
 	const spawned = () =>
 		existsSync(pids)
-			? readFileSync(pids, "utf8")
+			? readAppendedText(pids)
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line) as { pid: number })

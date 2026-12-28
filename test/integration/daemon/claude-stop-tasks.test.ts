@@ -8,13 +8,7 @@
 // 10. one effect for several tasks, or several per task;
 // 11. Stop tasks interrupts or ends the foreground turn;
 // 17. stop_task rows wait behind the running turn's session lane.
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -27,6 +21,7 @@ import {
 	type ProcessBrowser as BrowserClient,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const foreground = "task-stop-foreground";
@@ -37,7 +32,7 @@ const allIds = taskStopFixture.map((task) => task.task_id).sort();
 const marks = (harness: ProcessHarness): Record<string, unknown>[] => {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as Record<string, unknown>)

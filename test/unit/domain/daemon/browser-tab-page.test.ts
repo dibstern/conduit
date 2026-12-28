@@ -12,21 +12,20 @@
 // takes no typing; reading the document selection instead of a field's, or
 // failing when nothing is selected; ignoring a dark viewer under "follow", or
 // overriding the page under "page"; sizing Fill before a full viewer reports;
-// letting remembered refusals grow without bound, or keeping a stale reason;
-// blaming a navigation on a refusal of a page's own request, or on one that
-// came before it started, or missing one because another tab started a
-// navigation to the same host;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
 // aborted or subframe navigation as refused; failing on a service worker's
 // frameless request; showing chrome-error: URLs; a crashed tab that doesn't
 // say so; and coarsening the cast for one slow viewer while another keeps up,
 // on a tick of too few frames to tell, or never sharpening it again; choosing
 // from a select's menu without firing input and change, or firing them for a
-// choice that changed nothing.
+// choice that changed nothing; and showing a frame drawn before the one already
+// shown, or showing none again once the clock steps back.
 
+import { EventEmitter } from "node:events";
 import { it as effectIt } from "@effect/vitest";
 import { Clock, Effect, Queue } from "effect";
 import { TestClock } from "effect/testing";
+import type { CDPSession } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import {
 	adaptQuality,
@@ -34,15 +33,13 @@ import {
 	type CastQuality,
 	chooseOptions,
 	colorSchemeFor,
+	endpointOf,
 	failedPageNavigation,
 	focusReport,
 	modifierMask,
 	navigationReport,
-	pageNavigation,
+	onFrames,
 	pressKey,
-	type RecentRefusals,
-	refusalOf,
-	rememberRefusals,
 	screencastFor,
 	selectionIn,
 	shownUrl,
@@ -337,74 +334,17 @@ describe("viewportSize", () => {
 	});
 });
 
-describe("refusals", () => {
-	const fresh = (): RecentRefusals => ({ seen: 0, byEndpoint: new Map() });
-
-	it("keeps each host's newest reason and forgets the oldest past the cap", () => {
-		const recent = fresh();
-		rememberRefusals(recent, [
-			{ host: "a.test", port: 80, reason: "old" },
-			{ host: "a.test", port: 80, reason: "new" },
-		]);
-		expect(recent.byEndpoint.get("a.test:80")?.reason).toBe("new");
-		rememberRefusals(
-			recent,
-			Array.from({ length: 64 }, (_, i) => ({
-				host: `h${i}.test`,
-				port: 443,
-				reason: "r",
-			})),
-		);
-		expect(recent.byEndpoint.size).toBe(64);
-		expect(recent.byEndpoint.has("a.test:80")).toBe(false);
-	});
-
-	it("forgets refusals only a page's own requests get", () => {
-		const recent = fresh();
-		rememberRefusals(recent, [
-			{ host: "a.test", port: 80, reason: "public-initiator" },
-			{ host: "b.test", port: 80, reason: "unsupported-request" },
-		]);
-		expect(recent.byEndpoint.size).toBe(0);
-	});
-
-	it("matches a failed URL on host and effective port", () => {
-		const recent = fresh();
-		rememberRefusals(recent, [
-			{ host: "169.254.169.254", port: 80, reason: "link-local" },
-			{ host: "::1", port: 8080, reason: "loopback" },
-			{ host: "x.test", port: 443, reason: "blocked" },
-		]);
-		expect(refusalOf("http://169.254.169.254/latest", recent, 0)).toEqual({
+describe("endpointOf", () => {
+	it("reads a URL's host and effective port, as the proxy names them", () => {
+		expect(endpointOf("http://169.254.169.254/latest")).toEqual({
 			host: "169.254.169.254",
 			port: 80,
-			reason: "link-local",
 		});
-		expect(refusalOf("http://[::1]:8080/", recent, 0)?.reason).toBe("loopback");
-		expect(refusalOf("https://x.test/", recent, 0)?.port).toBe(443);
-		expect(refusalOf("http://x.test/", recent, 0)).toBeUndefined();
-		expect(refusalOf("not a url", recent, 0)).toBeUndefined();
-		expect(refusalOf("about:blank", recent, 0)).toBeUndefined();
-	});
-
-	it("matches only refusals that came after the navigation started", () => {
-		const recent = fresh();
-		rememberRefusals(recent, [
-			{ host: "::1", port: 8080, reason: "not-session-server" },
-		]);
-		const laterStart = recent.seen;
-		expect(refusalOf("http://[::1]:8080/", recent, laterStart)).toBeUndefined();
-
-		// Tab A started before the refusal, tab B after it; A still matches.
-		const aStart = recent.seen;
-		rememberRefusals(recent, [
-			{ host: "a.test", port: 80, reason: "dns-failed" },
-		]);
-		const bStart = recent.seen;
-		expect(refusalOf("http://a.test/", recent, aStart)?.reason).toBe(
-			"dns-failed",
-		);
-		expect(refusalOf("http://a.test/", recent, bStart)).toBeUndefined();
+		expect(endpointOf("http://[::1]:8080/")).toEqual({
+			host: "::1",
+			port: 8080,
+		});
+		expect(endpointOf("https://x.test/").port).toBe(443);
 	});
 });
 
@@ -441,9 +381,9 @@ describe("failedPageNavigation", () => {
 			frame: () => {
 				throw new Error("Service Worker requests do not have a frame");
 			},
+			failure: () => ({ errorText: "net::ERR_FAILED" }),
 		};
-		expect(pageNavigation(frameless)).toBe(false);
-		expect(pageNavigation(request(true, null, undefined))).toBe(true);
+		expect(failedPageNavigation(frameless)).toBe(false);
 	});
 });
 
@@ -469,6 +409,37 @@ describe("navigationReport", () => {
 		expect(
 			navigationReport({ ...at, crashed: true }, moves, undefined),
 		).toEqual({ _tag: "navigation", ...at, ...moves, crashed: true });
+	});
+});
+
+describe("onFrames", () => {
+	it("drops every frame drawn before the newest, and acknowledges every frame", () => {
+		const acked: unknown[] = [];
+		const cdp = Object.assign(new EventEmitter(), {
+			send: async (_method: string, params: unknown) => acked.push(params),
+		});
+		const shown: number[] = [];
+		onFrames(cdp as unknown as CDPSession, ({ scrollY }) =>
+			shown.push(scrollY),
+		);
+		// Chromium encodes frames side by side, so older ones can finish later.
+		// The last two come after the clock stepped back.
+		const drawn = [10, 10.4, 10.1, 10.2, 10.5, 1, 1.1];
+		for (const timestamp of drawn)
+			cdp.emit("Page.screencastFrame", {
+				data: "",
+				sessionId: 1,
+				metadata: {
+					timestamp,
+					deviceWidth: 1,
+					deviceHeight: 1,
+					pageScaleFactor: 1,
+					scrollOffsetX: 0,
+					scrollOffsetY: timestamp,
+				},
+			});
+		expect(shown).toEqual([10, 10.4, 10.5, 1, 1.1]);
+		expect(acked).toHaveLength(drawn.length);
 	});
 });
 

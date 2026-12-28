@@ -137,6 +137,7 @@
 
 	const tabs = $derived(getTabList());
 	const pendingTitle = $derived(getPendingTabTitle());
+	const writable = $derived(terminalState.writable);
 	const canCreate = $derived(getCanCreateTab());
 	const activeTabId = $derived(terminalState.activeTabId);
 	const statusMessage = $derived(terminalState.statusMessage);
@@ -254,7 +255,7 @@
 	}
 
 	function handleFontSizeResize(size: { cols: number; rows: number }) {
-		if (source === terminalState.view && activeTabId && projectSlug) {
+		if (writable && source === terminalState.view && activeTabId && projectSlug) {
 			void rpc("ResizePty", {
 				projectSlug,
 				ptyId: activeTabId,
@@ -268,7 +269,7 @@
 	function handleNewTab(root?: string) {
 		const sessionId = getCurrentSessionId();
 		const accountId = terminalAccountId();
-		if (source !== terminalState.view || !projectSlug || !beginCreateTab()) return;
+		if (!writable || source !== terminalState.view || !projectSlug || !beginCreateTab()) return;
 		void rpc("CreatePty", {
 			...(sessionId ? { sessionId } : { projectSlug }),
 			originId: getBrowserClientId(),
@@ -280,6 +281,7 @@
 	}
 
 	function handleCloseTab(ptyId: string) {
+		if (!writable) return;
 		if (source !== terminalState.view) return;
 		if (projectSlug) {
 			void rpc("ClosePty", { projectSlug, ptyId }).catch(() => undefined);
@@ -443,7 +445,7 @@
 							</span>
 						{/if}
 
-						<!-- Close affordance: see handleTabClick -->
+						{#if writable}
 						<span
 							class="term-tab-close shrink-0 w-[18px] h-[18px] border-none rounded bg-transparent text-text-muted text-sm leading-none cursor-pointer flex items-center justify-center transition-[color] duration-100 hover:text-error hover:bg-error/[0.08]"
 							title="Close terminal"
@@ -451,6 +453,7 @@
 						>
 							&times;
 						</span>
+						{/if}
 					</div>
 				{/each}
 				{#if pendingTitle}
@@ -734,6 +737,9 @@
 					</span>
 				</div>
 			{/if}
+			{#if !writable && tabs.length === 0}
+				<p class="p-2 text-xs text-text-dimmer" role="status">No terminals are running on this machine.</p>
+			{/if}
 			{#if pendingTitle && activeTabId === null}
 				<p class="term-starting p-2 font-mono text-xs text-text-dimmer" role="status">
 					Starting terminal…
@@ -752,7 +758,7 @@
 				{/each}
 			{/await}
 		</div>
-		{#if !finePointer.current && tabs.length > 0 && projectState.terminalKeys.row.show}
+		{#if writable && !finePointer.current && tabs.length > 0 && projectState.terminalKeys.row.show}
 			<TerminalKeyRow {keys} />
 		{/if}
 

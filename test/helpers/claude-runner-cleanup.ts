@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -13,13 +14,19 @@ import {
 } from "../../src/lib/provider/runner/runner-registry.js";
 import { isRecord } from "../../src/lib/utils.js";
 
+/** An ended process keeps answering signal 0 until its parent collects it. */
 export function testRunnerAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
-		return true;
 	} catch (cause) {
 		return isRecord(cause) && cause["code"] === "EPERM";
 	}
+	// `ps` prints nothing once the process is collected.
+	const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+		encoding: "utf8",
+	});
+	if (state.error) throw state.error;
+	return !/^(Z|$)/.test(state.stdout.trim());
 }
 
 function registrations(

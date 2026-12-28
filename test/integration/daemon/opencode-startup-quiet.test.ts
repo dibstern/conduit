@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: daemon startup, project opening or browser attach spawning or probing
@@ -43,7 +44,7 @@ describe("Managed OpenCode starts on first use", () => {
 	function fakeLog<T>(configDir: string, name: string): T[] {
 		const file = join(configDir, `fake-opencode-${name}.jsonl`);
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line) as T)

@@ -4422,10 +4422,9 @@ export function inputPlacement(
 		place:
 			input.failed !== undefined
 				? "failed"
-				: sends.some(
-							(send) =>
-								sendValue(send) === "reached" ||
-								(sendValue(send) === "possibly" && !sendUnconsumed(send)),
+				: // D52, D53: the current value, not the sealed one, so a release after process_lost counts.
+					sends.some((send) =>
+							send.txs.some((tx) => value(tx) !== "never" && !unconsumed(tx)),
 						)
 					? "sent"
 					: "unplaced",

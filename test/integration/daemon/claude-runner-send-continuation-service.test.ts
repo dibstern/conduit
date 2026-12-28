@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -15,6 +9,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface RunRow {
 	id: string;
@@ -64,7 +59,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 function proof(harness: ProcessHarness): Array<Record<string, unknown>> {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -351,6 +346,17 @@ describe("Send continuation through the provider service and engine", () => {
 				)?.request_sequence,
 			).toBeGreaterThan(control.request_sequence);
 		}
+		// A Stop whose messages all settled first ends no runner. Hold the message
+		// until this Stop has ended the runner, so the later message needs a new one.
+		if (mode === "23-after-stop")
+			// test-waits-allow polling: the fake SDK reports this mark through a file
+			await vi.waitFor(
+				() =>
+					expect(
+						proof(harness).some((mark) => mark["kind"] === "query-closed"),
+					).toBe(true),
+				{ timeout: 10_000 },
+			);
 		rmSync(sendGate(harness));
 		await stoppedBeforeDelivery(harness, sessionId, send);
 		await stopping;

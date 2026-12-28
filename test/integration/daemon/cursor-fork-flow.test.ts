@@ -52,6 +52,7 @@ import {
 	makeOpenCodeInstancesStub,
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import {
 	admitRunnerCommand,
 	makeRunnerAdmission,
@@ -281,7 +282,7 @@ it("creates Cursor forks and Side Threads locally and seeds their current inheri
 								Effect.timeout("5 seconds"),
 							);
 							expect(ended).toEqual([{ run: "completed", turn: "completed" }]);
-							const calls = readFileSync(capture, "utf8")
+							const calls = readAppendedText(capture)
 								.trim()
 								.split("\n")
 								.map(

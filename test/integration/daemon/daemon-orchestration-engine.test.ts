@@ -19,6 +19,7 @@ import { DurableCommandCommitRepository } from "../../../src/lib/provider/orches
 import { decideDurableSendTurnCommand } from "../../../src/lib/provider/orchestration-decider.js";
 import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { recordReceiptReadings } from "../../helpers/receipt-readings.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
@@ -58,7 +59,7 @@ describe("one daemon orchestration engine", () => {
 	const observations = (fixture: ProcessHarness): Observation[] => {
 		const path = join(fixture.root, "daemon-engine.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -68,7 +69,7 @@ describe("one daemon orchestration engine", () => {
 	const sdkRows = (fixture: ProcessHarness) => {
 		const path = join(fixture.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)

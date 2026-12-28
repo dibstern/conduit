@@ -207,6 +207,8 @@ export const PAGE_PROXY_MAX_EARLY_BYTES = 64 * KiB;
 export const PAGE_PROXY_MAX_PINNED_HOSTS = 1024;
 /** Refusals queued for a subscriber that has not taken them; newer ones drop. */
 export const PAGE_PROXY_MAX_QUEUED_REFUSALS = 1024;
+/** Refused endpoints a proxy can still name the reason for. */
+export const PAGE_PROXY_MAX_KNOWN_REFUSALS = 64;
 
 /**
  * The page route's policy, which html_preview also applies in the daemon's

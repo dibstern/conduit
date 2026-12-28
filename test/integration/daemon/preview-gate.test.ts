@@ -10,6 +10,7 @@
 // L7 a crashed daemon's recorded handler survives a restart, or one the user replaced is removed;
 // L8 a foreign '/' handler on a server's port is replaced.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import {
 	chmodSync,
@@ -29,11 +30,14 @@ import { afterEach, expect, it } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const DNS = "gate-test.example.ts.net";
 const LINGER_MS = 1500;
 const ARTIFACT_DIR = "test/integration/daemon/artifacts";
-// Serve status and edits as tailscale applies them; any other command fails the run.
+// Serve status and edits as tailscale applies them; any other command fails the run. Like the real
+// one, it refuses an edit when another landed since it read the config. A removal reads late and an
+// addition writes late, so two started together always overlap.
 const FAKE_TAILSCALE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -44,7 +48,12 @@ const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
 if (args.join(" ") === "status --json") process.stdout.write(read("status.json"));
 else if (args.join(" ") === "serve status --json") process.stdout.write(read("serve.json"));
 else {
-  const config = JSON.parse(read("serve.json"));
+  const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  if (!args.includes("--bg")) pause(100);
+  const before = read("serve.json");
+  const config = JSON.parse(before);
+  if (args.includes("--bg")) pause(300);
+  if (read("serve.json") !== before) { process.stderr.write("Another client is changing the serve config; please try again."); process.exit(1); }
   const https = args.find((arg) => arg.startsWith("--https="));
   const key = "${DNS}:" + https.slice("--https=".length);
   const server = ((config.Web ??= {})[key] ??= { Handlers: {} });
@@ -103,19 +112,29 @@ const startServer = async (
 		detached: true,
 	});
 	children.push(child);
-	const [line] = (await once(
-		createInterface({ input: child.stdout ?? process.stdin }),
-		"line",
-	)) as [string];
+	const [line] = (await Promise.race([
+		once(createInterface({ input: child.stdout ?? process.stdin }), "line"),
+		once(child, "exit").then(([code]) => {
+			throw new Error(`The ${name} server exited with ${code}`);
+		}),
+	])) as [string];
 	return JSON.parse(line) as { pid: number; port: number };
 };
 
-const freePort = async () => {
+/**
+ * A free port that stays free until a server takes it, now or again later: it
+ * lies below the ports a system hands to whoever asks for any port.
+ */
+const freePort = async (): Promise<number> => {
+	const port = randomInt(20_000, 32_000);
 	const probe = createServer();
-	await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-	const address = probe.address();
+	const free = await new Promise<boolean>((done) => {
+		probe.once("error", () => done(false));
+		probe.listen(port, "127.0.0.1", () => done(true));
+	});
+	if (!free) return freePort();
 	await new Promise((done) => probe.close(done));
-	return typeof address === "object" && address !== null ? address.port : 0;
+	return port;
 };
 
 interface Reply {
@@ -209,7 +228,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 	const proxyOf = (port: number) =>
 		serve()[`${DNS}:${port}`]?.Handlers["/"]?.Proxy;
 	const invocations = (): string[][] =>
-		readFileSync(join(root, "argv.jsonl"), "utf8")
+		readAppendedText(join(root, "argv.jsonl"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line));
@@ -258,7 +277,11 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 			CONDUIT_PREVIEW_GATE_LINGER_MS: String(LINGER_MS),
 		},
 	});
-	await serveSettles(() => proxyOf(4999) === undefined);
+	// The daemon turns its own address on and removes the crashed daemon's handler at once.
+	const ownPort = Number(new URL(harness.baseUrl).port);
+	await serveSettles(
+		() => proxyOf(4999) === undefined && proxyOf(ownPort) !== undefined,
+	);
 	expect(proxyOf(4998)).toBe("http://127.0.0.1:7777");
 
 	const browser = await harness.connect();
@@ -278,7 +301,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 	);
 	const outside = await startServer("outside", undefined);
 	const app = await startServer("app", sessionId);
-	const doomed = await startServer("doomed", sessionId);
+	const doomed = await startServer("doomed", sessionId, await freePort());
 	await serveSettles(
 		() => proxyOf(app.port) !== undefined && proxyOf(doomed.port) !== undefined,
 	);
@@ -397,7 +420,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 
 	// L9: the gate reaches the listener it checked at that listener's address: an IPv6-only server
 	// is served, and an unrelated IPv4 server later bound to the same port is not.
-	const six = await startServer("six", sessionId, 0, "::1");
+	const six = await startServer("six", sessionId, await freePort(), "::1");
 	await serveSettles(() => proxyOf(six.port) !== undefined);
 	const sixGate = gateOf(six.port);
 	const sixOnly = await send(sixGate, "/", signedIn);

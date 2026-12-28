@@ -1,7 +1,11 @@
 // A paired installation owns its connections and projections until removed.
 // The map is shared by settings and every sidebar. Views never acquire feeds.
 import { Effect, Schema, Stream } from "effect";
-import type { EnvironmentRights } from "../../contracts/environment.js";
+import {
+	devicePermissions,
+	type EnvironmentRights,
+	instanceReaders,
+} from "../../contracts/environment.js";
 import type {
 	DraftListItem,
 	InstanceListResponse,
@@ -169,7 +173,7 @@ export class Machine {
 	readonly clock = new HostClock();
 	readonly lifetime = new AbortController();
 	phase = $state<Phase>("Connecting");
-	rights = $state.raw<EnvironmentRights>();
+	rights = $state.raw<Required<EnvironmentRights>>();
 	projects = $state.raw<Projects>([]);
 	projectOrder = $state.raw<readonly string[]>([]);
 	private applied = $state.raw(emptySubscription<SessionInfo>());
@@ -293,7 +297,7 @@ export class Machine {
 		if (reply.version < this.version)
 			throw new DOMException("Grant superseded", "AbortError");
 		this.version = reply.version;
-		if (traffic === "control") this.rights = reply.rights;
+		if (traffic === "control") this.rights = devicePermissions(reply.rights);
 		return reply.ticket;
 	}
 	private async dial(signal: AbortSignal, traffic: TrafficClass) {
@@ -360,29 +364,34 @@ export class Machine {
 			if (this.connection) return;
 			this.connection = new AbortController();
 			this.phase = "Online";
-			const { interactive, administrative } = this.rights;
+			const rights = this.rights;
 			void this.observe(this.connection.signal, (subscriptions, follow) => {
 				const alerts = follow(subscriptions.alerts(), (event) => {
 					if (event._tag === "alert") applyAlert(event, this);
 				});
-				if (!interactive && !administrative) return [alerts];
-				const accounts = follow(subscriptions.instances(), (frame) => {
-					this.accounts = frame;
-				});
-				if (!interactive) return [alerts, accounts];
-				return [
-					alerts,
-					accounts,
-					follow(subscriptions.drafts(), (rows) => {
-						this.drafts = rows;
-					}),
-					follow(subscriptions.browserTabs(), ({ tabs }) =>
-						receiveBrowserTabs(tabs, this.profile),
-					),
-					follow(subscriptions.approvals(), (change) => {
-						this.approvals = reduce(this.approvals, change, approvalId);
-					}),
-				];
+				const feeds = [alerts];
+				if (instanceReaders.some((scope) => rights[scope]))
+					feeds.push(
+						follow(subscriptions.instances(), (frame) => {
+							this.accounts = frame;
+						}),
+					);
+				if (rights.previews)
+					feeds.push(
+						follow(subscriptions.browserTabs(), ({ tabs }) =>
+							receiveBrowserTabs(tabs, this.profile),
+						),
+					);
+				if (rights.interactive)
+					feeds.push(
+						follow(subscriptions.drafts(), (rows) => {
+							this.drafts = rows;
+						}),
+						follow(subscriptions.approvals(), (change) => {
+							this.approvals = reduce(this.approvals, change, approvalId);
+						}),
+					);
+				return feeds;
 			});
 		}
 	}

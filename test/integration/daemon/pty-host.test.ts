@@ -19,6 +19,7 @@ import * as nodePty from "node-pty";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { PtyHostClient as HostClient } from "../../../src/lib/terminal/pty-host-client.js";
 import { isRecord } from "../../../src/lib/utils.js";
+import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -35,15 +36,6 @@ const { PTY_SCROLLBACK_BYTES, ptyHostSocketPath } = (await import(
 const { BUILD_ID } = (await import(
 	pathToFileURL(join(DIST, "src/lib/build-id.js")).href
 )) as typeof import("../../../src/lib/build-id.js");
-
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 function shellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;

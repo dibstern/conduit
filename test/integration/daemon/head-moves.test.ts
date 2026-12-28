@@ -28,6 +28,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 /** The session's head moves and admissions, in store order. */
 const journal = (harness: ProcessHarness, sessionId: string) => {
@@ -52,7 +53,7 @@ const journal = (harness: ProcessHarness, sessionId: string) => {
 const sdkMarks = (harness: ProcessHarness) => {
 	const proof = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(proof)
-		? readFileSync(proof, "utf8")
+		? readAppendedText(proof)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as ProcessMark)

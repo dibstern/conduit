@@ -2,7 +2,7 @@
 // restart loses an ask, interrupt leaves a callback alive, or a child's parent
 // context sessionId hides the asking subagent.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -13,6 +13,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	kind?: string;
@@ -34,7 +35,7 @@ const QUESTION = {
 
 function traceRows(path: string): TraceRow[] {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line) as TraceRow);

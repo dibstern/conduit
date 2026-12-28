@@ -1,7 +1,7 @@
 // Failures: ordinary runner startup is refused, or the original send needs a
 // resend or enters twice.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -11,6 +11,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 it("waits through runner startup beyond the busy admission grace without refusing", async () => {
 	const harness = ProcessHarness.create({
@@ -98,7 +99,7 @@ it("waits through runner startup beyond the busy admission grace without refusin
 			}),
 		);
 		observations["completed"] = completed.get(inputId);
-		const marks = readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+		const marks = readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 			.split("\n")
 			.filter(Boolean)
 			.map((line) => JSON.parse(line) as ProcessMark);

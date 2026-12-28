@@ -1,7 +1,7 @@
 // Failures: unbounded Wait, missing failed transcript placement, duplicate timeout
 // logging, background teardown, missing draft, or duplicate resend intake.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect, Fiber, Stream } from "effect";
@@ -15,6 +15,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 it.each([
 	{ withNewerDraft: false, restart: false },
@@ -39,7 +40,7 @@ it.each([
 	const sdkMarks = (): ProcessMark[] => {
 		const path = join(harness.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line) as ProcessMark)

@@ -61,6 +61,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { createMockEventSink } from "../../helpers/mock-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface OutboxState {
 	status: string;
@@ -2322,6 +2323,94 @@ describe("durable control outbox scheduling", () => {
 		);
 	});
 
+	// Failure modes (rmjv): publication can drain a new answer before its own
+	// request looks at the row, so the request finds the refusal already recorded,
+	// or finds the drain's delivery still running and then refused. Either way the
+	// answer is kept, and the request must not wait out the retry.
+	it.each([
+		"already refused",
+		"refused while the request waits",
+	] as const)("accepts an answer the background drain delivered first: %s", async (timing) => {
+		await Effect.runPromise(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				let now = 1000;
+				let attempts = 0;
+				const delivering = yield* Deferred.make<void>();
+				const refuse = yield* Deferred.make<void>();
+				const instance = {
+					...provider(() => Effect.die("No turn expected")),
+					getControlProcessIdEffect: () => Effect.succeed("answer-process"),
+					resolvePermissionEffect: () =>
+						Effect.gen(function* () {
+							if (++attempts > 1) return;
+							yield* Deferred.succeed(delivering, undefined);
+							yield* Deferred.await(refuse);
+							return yield* new ProviderInstanceFailure({
+								providerId: "opencode",
+								operation: "resolve_permission",
+								cause: new OpenCodeConnectionError({
+									message: "connection reset before delivery",
+								}),
+							});
+						}),
+				};
+				let accepting: OrchestrationEngine;
+				accepting = yield* engine(
+					instance,
+					() => now,
+					undefined,
+					undefined,
+					(write) => (body, options) =>
+						write(body, options).pipe(
+							Effect.tap((result) => {
+								if (
+									!result ||
+									typeof result !== "object" ||
+									!("newlyAccepted" in result)
+								)
+									return Effect.void;
+								const drain = accepting.drainSideEffects().pipe(Effect.orDie);
+								return timing === "already refused"
+									? Deferred.succeed(refuse, undefined).pipe(
+											Effect.andThen(drain),
+										)
+									: Effect.forkDetach(drain).pipe(
+											Effect.andThen(Deferred.await(delivering)),
+										);
+							}),
+						),
+				);
+				yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, provider_process_id, provider_request_id, created_at) VALUES ('answer-card', 'control-session', 'permission', 'pending', 'answer-process', 'native-answer', 1)`;
+				const request = yield* Effect.forkChild(
+					accepting
+						.dispatchEffect({
+							type: "resolve_permission",
+							sessionId: "control-session",
+							commandId: "drained-answer",
+							requestId: "answer-card",
+							providerProcessId: "answer-process",
+							decision: "once",
+						})
+						.pipe(Effect.timeout("1 second"), Effect.result),
+				);
+				yield* Deferred.await(delivering);
+				yield* Effect.sleep("20 millis");
+				yield* Deferred.succeed(refuse, undefined);
+				expect(yield* Fiber.join(request)).toMatchObject({ _tag: "Success" });
+				expect(
+					yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
+				).toEqual([{ status: "retryable_failed", attempt_count: 1 }]);
+				now = 2000;
+				yield* accepting.drainSideEffects();
+				expect(
+					yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
+				).toEqual([{ status: "completed", attempt_count: 2 }]);
+				expect(attempts).toBe(2);
+			}).pipe(Effect.provide(fixture())),
+		);
+	});
+
 	it.each([
 		false,
 		true,
@@ -3098,7 +3187,7 @@ describe("provider command outbox drain", () => {
 	function dispatches(fixture: ProcessHarness, prompt: string) {
 		const path = join(fixture.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -3445,7 +3534,7 @@ describe("provider command outbox drain", () => {
 		expect(proof.dispatches).toBe(1);
 		expect(dispatches(fixture, `later-${later}`)).toBe(1);
 		expect(
-			readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as { kind: string; request?: string })

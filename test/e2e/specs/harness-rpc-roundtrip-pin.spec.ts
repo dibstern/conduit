@@ -22,13 +22,7 @@
 //   the managed instance must report stopped and its process must exit.
 // The artifact records each case's outcome and latency. Latency is evidence,
 // never a threshold; bounded waits only turn hangs into failures.
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page, TestInfo, WebSocket } from "@playwright/test";
 import { Effect } from "effect";
@@ -38,6 +32,7 @@ import type {
 	ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { openPickerRoot } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -227,7 +222,7 @@ type ProofMark = Record<string, unknown>;
 function marks(harness: ProcessHarness): ProofMark[] {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(file)) return [];
-	return readFileSync(file, "utf8")
+	return readAppendedText(file)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => {

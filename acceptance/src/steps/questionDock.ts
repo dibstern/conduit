@@ -23,6 +23,37 @@ const database: Question = {
 	custom: true,
 };
 
+/** Taller than a phone, in paragraphs, steps and a command, with a tag to keep as text. */
+const long: Question = {
+	question: [
+		"Native pages are on main. The last thing I can't do is check the stream on your real iPhone, and the epic waits on that.",
+		"1. Update the server. This restarts conduit and interrupts running sessions, including this one. Run in a terminal:",
+		"```\nnode ~/conduit/cli.js service install --port 2633 --host 127.0.0.1 --config ~/.conduit\n```",
+		"2. On the iPhone, reload conduit and open <session>'s Browser tab.\nTurn on Stream stats in the tab menu.",
+		"3. Send me the frames per second and the lag, on Wi-Fi and on cellular if you can.",
+		"On a simulated slow link the lag was about 123 to 168ms, which misses the 100ms target.",
+		"What do you want to do about the iPhone check?",
+	].join("\n\n"),
+	header: "iPhone check",
+	options: [
+		{
+			label: "I'll test it",
+			description: "Best sent as a custom answer with your numbers.",
+		},
+		{
+			label: "Close without it",
+			description:
+				"I close the tickets and record that no real iPhone was checked.",
+		},
+		{
+			label: "Leave it open",
+			description: "Everything stays shipped. The epic stays open.",
+		},
+	],
+	multiSelect: false,
+	custom: true,
+};
+
 const shapes: Record<string, Question> = {
 	"": database,
 	" secret": {
@@ -45,6 +76,7 @@ const shapes: Record<string, Question> = {
 		custom: true,
 	},
 	" options-only": { ...database, custom: false },
+	" long": long,
 };
 
 /** A set: Database, Migrations, then Seed data, each with options and typed text. */
@@ -99,6 +131,7 @@ function ask(
 }
 
 const dock = (page: Page) => page.getByTestId("question-dock");
+const dockBody = (page: Page) => page.getByTestId("question-dock-body");
 const primary = (page: Page) => page.getByTestId("answer-primary");
 
 export const questionDockHandlers: StepHandler[] = [
@@ -120,7 +153,7 @@ export const questionDockHandlers: StepHandler[] = [
 	{
 		name: "ask a blocking question",
 		match:
-			/^(Claude|OpenCode) asks a blocking( secret| multi-select| options-only)? question(?: that is not in the transcript)?$/,
+			/^(Claude|OpenCode) asks a blocking( secret| multi-select| options-only| long)? question(?: that is not in the transcript)?$/,
 		run: ({ world, match }) => {
 			const shape = shapes[match[2] ?? ""];
 			if (!shape) throw new Error(`Unknown question shape: ${match[2]}`);
@@ -142,6 +175,13 @@ export const questionDockHandlers: StepHandler[] = [
 		match: /^Claude asks a blocking set of three questions$/,
 		run: ({ world }) => {
 			ask(world.page, "claude", [questionSet]);
+		},
+	},
+	{
+		name: "ask a blocking set of two long questions",
+		match: /^Claude asks a blocking set of two long questions$/,
+		run: ({ world }) => {
+			ask(world.page, "claude", [[long, { ...long, header: "Again" }]]);
 		},
 	},
 	{
@@ -678,6 +718,115 @@ export const questionDockHandlers: StepHandler[] = [
 			await expect(dock(page).getByRole("radio")).toHaveCount(2);
 			await expect(page.locator("#answer-input")).toBeVisible();
 			await expect(page.locator("#input")).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the long question's formatting",
+		match: /^the question reads as paragraphs, numbered steps and a command$/,
+		run: async ({ world }) => {
+			const question = world.page.getByTestId("question-dock-question");
+			await expect(question.locator("ol")).not.toHaveCount(0);
+			await expect(question.locator("pre code")).toContainText(
+				"service install",
+			);
+			await expect(question.locator("br")).toHaveCount(1);
+			// A tag in the text is text, not HTML to drop.
+			await expect(question).toContainText("open <session>'s Browser tab");
+		},
+	},
+	{
+		name: "assert the dock's controls on screen",
+		match: /^the dock's controls and the Answer box are on screen$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			for (const shown of [
+				page.getByTestId("question-dock-asker"),
+				page.getByTestId("question-dock-toggle"),
+				page.locator("#answer-input"),
+				primary(page),
+			]) {
+				await expect(shown).toBeInViewport({ ratio: 1 });
+			}
+		},
+	},
+	{
+		name: "scroll the dock to its end",
+		match: /^I scroll the dock to its end$/,
+		run: async ({ world }) => {
+			const body = dockBody(world.page);
+			await body.hover();
+			await world.page.mouse.wheel(0, 5000);
+			await expect
+				.poll(() =>
+					body.evaluate(
+						(el) =>
+							el.scrollTop > 0 &&
+							el.scrollHeight - el.clientHeight - el.scrollTop <= 1,
+					),
+				)
+				.toBe(true);
+		},
+	},
+	{
+		name: "assert a dock option in view",
+		match: /^the option (.+) is in view$/,
+		run: async ({ world, match }) => {
+			await expect(
+				dock(world.page).getByRole("radio", { name: match[1] ?? "" }),
+			).toBeInViewport({ ratio: 1 });
+		},
+	},
+	{
+		// Chromium has no on-screen keyboard; iOS shrinks only the visual viewport.
+		name: "shrink the visual viewport",
+		match: /^the keyboard leaves (\d+)px of the screen in view$/,
+		run: async ({ world, match }) => {
+			await world.page.evaluate((height) => {
+				const viewport = window.visualViewport;
+				if (!viewport) throw new Error("No visual viewport");
+				Object.defineProperty(viewport, "height", { value: height });
+				viewport.dispatchEvent(new Event("resize"));
+			}, Number(match[1]));
+		},
+	},
+	{
+		// iOS pans the page to its bottom above the keyboard, so what stays in view is
+		// whatever sits within the visible height of the page's bottom edge.
+		name: "assert the dock is above the keyboard",
+		match:
+			/^the dock and the Answer box fit in the bottom (\d+)px of the page$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await expect
+				.poll(async () => {
+					const top = (await dock(page).boundingBox())?.y ?? Number.NaN;
+					return (page.viewportSize()?.height ?? Number.NaN) - top;
+				})
+				.toBeLessThanOrEqual(Number(match[1]));
+			await expect(primary(page)).toBeInViewport({ ratio: 1 });
+			// Still room to read, not squeezed away.
+			expect((await dockBody(page).boundingBox())?.height).toBeGreaterThan(100);
+		},
+	},
+	{
+		name: "assert the next question starts at its top",
+		match: /^the next question starts at its top$/,
+		run: async ({ world }) => {
+			await expect(
+				dock(world.page).getByRole("tab", { name: "Again" }),
+			).toHaveAttribute("aria-selected", "true");
+			await expect
+				.poll(() => dockBody(world.page).evaluate((el) => el.scrollTop))
+				.toBe(0);
+		},
+	},
+	{
+		name: "assert a dock option holds focus",
+		match: /^the option (.+) keeps the keyboard focus$/,
+		run: async ({ world, match }) => {
+			await expect(
+				dock(world.page).getByRole("radio", { name: match[1] ?? "" }),
+			).toBeFocused();
 		},
 	},
 ];

@@ -3,6 +3,7 @@
 	import type { SessionDiffBase } from "../../../contracts/session-diff.js";
 	import { getDiffReveal, getDiffScopeKind } from "../../stores/diff-selection.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
+	import { allowsTool } from "../../stores/environment-session.svelte.js";
 	import { SessionDiffView } from "../../stores/session-diff.svelte.js";
 	import { findSession } from "../../stores/session.svelte.js";
 	import ConduitMark from "../ui/ConduitMark.svelte";
@@ -45,7 +46,7 @@
 {/snippet}
 
 <div data-testid="session-diff" class="flex flex-1 min-h-0 flex-col overflow-y-auto">
-	{#if sessionId}
+	{#if sessionId && allowsTool(sessionId, "sourceControl")}
 		<DiffBasePicker {sessionId} {base} />
 	{/if}
 	{#if !view}

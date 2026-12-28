@@ -25,6 +25,7 @@
 	// ChatLayout keys the renderer by the attachment. Queued input and
 	// resize callbacks must never adopt a later view, even on the same PTY id.
 	const source = terminalState.view;
+	const writable = $derived(terminalState.writable);
 	const projectSlug = source?.project;
 	let {
 		ptyId,
@@ -50,7 +51,7 @@
 	}
 
 	function sendResize(size: { cols: number; rows: number }) {
-		if (!projectSlug || source !== terminalState.view || !mounted) return;
+		if (!writable || !projectSlug || source !== terminalState.view || !mounted) return;
 		void rpc("ResizePty", {
 			projectSlug,
 			ptyId,
@@ -67,6 +68,7 @@
 	let sendingInput = false;
 
 	async function sendInput(data: string) {
+		if (!writable) return;
 		unsentInput += data;
 		if (sendingInput) return;
 		sendingInput = true;
@@ -86,6 +88,7 @@
 
 	function initializeTerminal(): () => void {
 		const terminal = new Terminal({
+			disableStdin: !writable,
 			// The resolved theme goes in before any data is written.
 			theme: XTERM_THEMES[themeState.resolved],
 			fontFamily:

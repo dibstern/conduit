@@ -16,7 +16,7 @@
 // 25-27. a send on a switched account is refused, or on confirm the old process closes twice, not
 // at all, or the message is lost, doubled, or sent on the old account.
 // 28, 29. an agent change, or a send after a rewind, replaces the query with tasks live, unasked.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
@@ -28,6 +28,7 @@ import {
 	type ProcessBrowser as BrowserClient,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const deaf = "task-stop-foreground-deaf";
 const allIds = taskStopFixture.map((task) => task.task_id).sort();
@@ -37,7 +38,7 @@ const STOP_WAIT_MS = 3_000;
 const marks = (harness: ProcessHarness): Record<string, unknown>[] => {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as Record<string, unknown>)

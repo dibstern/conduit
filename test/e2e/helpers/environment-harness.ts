@@ -121,11 +121,27 @@ async function serve(harness: ReplayHarness, tls: ReturnType<typeof tailnet>) {
 		},
 	};
 }
-export async function signIn(page: Page) {
+export async function signIn(page: Page, code = pin) {
 	const input = page.getByPlaceholder("PIN (4-8 digits)");
-	await input.fill(pin);
-	await input.press("Enter");
+	await input.fill(code);
+	if (code.length < 8) await input.press("Enter");
 	await expect(input).toBeHidden();
+}
+export async function targetedInvite(host: Page, app: string) {
+	await host.getByRole("checkbox", { name: "Restrict to one app" }).check();
+	await expect(host.getByLabel("App origin")).toBeVisible();
+	await host.getByLabel("App origin").fill(app);
+	return createInvitation(host, app);
+}
+
+export async function createInvitation(host: Page, app: string) {
+	await host.getByRole("button", { name: "Create invitation" }).click();
+	const link = host.getByLabel("Invitation link");
+	await expect(link).toHaveValue(/^https:.*#.*invitation=/);
+	const url = new URL(await link.inputValue());
+	if (url.origin !== app || url.search)
+		throw new Error("Unexpected pairing destination");
+	return url.href;
 }
 export async function settings(page: Page) {
 	await page.getByRole("button", { name: "More actions", exact: true }).click();
@@ -232,17 +248,7 @@ export const environmentTest = test.extend<{
 			disposers.push(local.stop);
 			const remote = await serve(b, tls);
 			disposers.push(remote.stop);
-			const invite = async () => {
-				await expect(host.getByLabel("App origin")).toBeVisible();
-				await host.getByLabel("App origin").fill(local.origin);
-				await host.getByRole("button", { name: "Create invitation" }).click();
-				const link = host.getByLabel("Invitation link");
-				await expect(link).toHaveValue(/^https:.*#.*invitation=/);
-				const url = new URL(await link.inputValue());
-				expect(url.origin).toBe(local.origin);
-				expect(url.search).toBe("");
-				return url.href;
-			};
+			const invite = () => targetedInvite(host, local.origin);
 
 			await use({
 				a,

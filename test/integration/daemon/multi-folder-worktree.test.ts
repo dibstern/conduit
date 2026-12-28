@@ -18,6 +18,7 @@ import {
 	ProcessHarness,
 	ptyEnvelope,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure modes, before the feature: a second Git add fails after both branches
 // exist; only one repository receives the turn or the branch; a consumer reads
@@ -479,10 +480,7 @@ process.exit(result.status ?? 1);
 		} finally {
 			db.close();
 		}
-		const created = readFileSync(
-			join(fixture.root, "git-created.jsonl"),
-			"utf8",
-		)
+		const created = readAppendedText(join(fixture.root, "git-created.jsonl"))
 			.trim()
 			.split("\n")
 			.map(

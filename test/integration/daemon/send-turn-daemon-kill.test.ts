@@ -16,6 +16,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const cases = [
@@ -131,7 +132,7 @@ function snapshot(fixture: ProcessHarness, sessionId: string, prompt: string) {
 								path === `/session/${sessionId}/prompt_async` &&
 								body.includes(prompt),
 						).length
-				: readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+				: readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 						.trim()
 						.split("\n")
 						.map(
@@ -885,7 +886,7 @@ describe("a send claimed before daemon SIGKILL", () => {
 	it("settles an unechoed send when its managed OpenCode process died too", async () => {
 		const { fixture, sessionId, prompt } = await startOpenCodeTurn(false);
 		const pidsFile = join(fixture.configDir, "fake-opencode-pids.jsonl");
-		const processes = readFileSync(pidsFile, "utf8").trim().split("\n");
+		const processes = readAppendedText(pidsFile).trim().split("\n");
 		const { groupPid } = JSON.parse(processes.at(-1) ?? "{}") as {
 			groupPid: number;
 		};

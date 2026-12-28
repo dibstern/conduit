@@ -1,4 +1,12 @@
-import { Context, Data, Effect, Layer, Result, Schema } from "effect";
+import {
+	Context,
+	Data,
+	Effect,
+	Layer,
+	Result,
+	Schema,
+	Semaphore,
+} from "effect";
 import { formatErrorDetail } from "../../../errors.js";
 import {
 	DaemonSettings,
@@ -28,50 +36,62 @@ export class TailscaleCliTag extends Context.Service<
 const isMissingBinary = (cause: unknown) =>
 	cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
-export const TailscaleCliLive = Layer.succeed(TailscaleCliTag, {
-	exec: (args) =>
-		Effect.tryPromise({
-			try: async (signal) => {
-				const run = makeSubprocessRunner();
-				const override = process.env["CONDUIT_TAILSCALE_BIN"];
-				const exec = (command: string) =>
-					run(command, args, { timeoutMs: 10_000 }, signal).then(
-						({ stdout, stderr, exitCode }) => {
-							if (exitCode !== 0)
-								throw new TailscaleServeError({
-									message: `Command failed: ${command} ${args.join(" ")}\n${stderr}`,
-								});
-							return stdout;
-						},
-						// Surface the spawn error itself so a missing binary reads as ENOENT.
-						(cause: unknown) => {
-							throw cause instanceof SubprocessError &&
-								cause.cause instanceof Error
-								? cause.cause
-								: cause;
-						},
-					);
-				try {
-					return await exec(override ?? "tailscale");
-				} catch (cause) {
-					if (
-						override !== undefined ||
-						process.platform !== "darwin" ||
-						!isMissingBinary(cause)
-					) {
-						throw cause;
+/**
+ * One edit at a time: the CLI reads Serve's whole config and writes it back, and tailscaled refuses
+ * the write when another landed in between. The daemon's own address and the Preview Gate's
+ * handlers both change at startup.
+ */
+export const TailscaleCliLive = Layer.effect(
+	TailscaleCliTag,
+	Effect.map(Semaphore.make(1), (editing) => ({
+		exec: (args) => {
+			const command = Effect.tryPromise({
+				try: async (signal) => {
+					const run = makeSubprocessRunner();
+					const override = process.env["CONDUIT_TAILSCALE_BIN"];
+					const exec = (command: string) =>
+						run(command, args, { timeoutMs: 10_000 }, signal).then(
+							({ stdout, stderr, exitCode }) => {
+								if (exitCode !== 0)
+									throw new TailscaleServeError({
+										message: `Command failed: ${command} ${args.join(" ")}\n${stderr}`,
+									});
+								return stdout;
+							},
+							// Surface the spawn error itself so a missing binary reads as ENOENT.
+							(cause: unknown) => {
+								throw cause instanceof SubprocessError &&
+									cause.cause instanceof Error
+									? cause.cause
+									: cause;
+							},
+						);
+					try {
+						return await exec(override ?? "tailscale");
+					} catch (cause) {
+						if (
+							override !== undefined ||
+							process.platform !== "darwin" ||
+							!isMissingBinary(cause)
+						) {
+							throw cause;
+						}
+						return exec("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
 					}
-					return exec("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-				}
-			},
-			catch: (cause) =>
-				new TailscaleServeError({
-					message: isMissingBinary(cause)
-						? "Tailscale CLI not found. Install Tailscale and put it on PATH or set CONDUIT_TAILSCALE_BIN."
-						: `Tailscale ${args.join(" ")} failed: ${formatErrorDetail(cause)}. Check that Tailscale is running and your user can manage Serve.`,
-				}),
-		}),
-});
+				},
+				catch: (cause) =>
+					new TailscaleServeError({
+						message: isMissingBinary(cause)
+							? "Tailscale CLI not found. Install Tailscale and put it on PATH or set CONDUIT_TAILSCALE_BIN."
+							: `Tailscale ${args.join(" ")} failed: ${formatErrorDetail(cause)}. Check that Tailscale is running and your user can manage Serve.`,
+					}),
+			});
+			return args.includes("--json")
+				? command
+				: editing.withPermits(1)(command);
+		},
+	})),
+);
 
 const TailscaleStatusSchema = Schema.Struct({
 	BackendState: Schema.String,

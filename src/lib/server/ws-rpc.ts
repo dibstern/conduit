@@ -340,7 +340,7 @@ export class RpcCaller extends Context.Service<
 			readonly ip: string;
 			readonly secure?: boolean;
 			readonly servedOrigin?: Effect.Effect<string | undefined> | undefined;
-			readonly paired?: boolean;
+			readonly paired?: PairedAccess | undefined;
 	  }
 	| { readonly kind: "cli" }
 >()("RpcCaller") {}

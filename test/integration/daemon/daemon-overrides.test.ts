@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface Observation {
 	kind: "state";
@@ -20,7 +21,7 @@ describe("daemon overrides ownership", () => {
 	const scenarios: Record<string, unknown>[] = [];
 	const observations = (): Observation[] =>
 		harness && existsSync(join(harness.root, "daemon-overrides.ndjson"))
-			? readFileSync(join(harness.root, "daemon-overrides.ndjson"), "utf8")
+			? readAppendedText(join(harness.root, "daemon-overrides.ndjson"))
 					.trim()
 					.split("\n")
 					.filter(Boolean)

@@ -32,6 +32,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 /**
  * A folder edit refuses a send while the runner is busy, and a finished turn reaches the browser
@@ -60,7 +61,7 @@ describe("Account folder changes without daemon restart", () => {
 		if (!harness) throw new Error("Missing process harness");
 		const file = join(harness.root, "claude-options.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.filter(Boolean)

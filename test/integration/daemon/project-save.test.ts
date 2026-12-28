@@ -21,6 +21,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const socket = (harness: ProcessHarness) =>
@@ -548,7 +549,7 @@ describe("SaveProject through the built daemon", () => {
 			expect(history[1]?.parts?.map((part) => part.text ?? "").join("")).toBe(
 				responseChunks(prompt).join(""),
 			);
-			const sdk = readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			const sdk = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as Record<string, unknown>);

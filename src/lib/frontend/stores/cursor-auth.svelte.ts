@@ -120,7 +120,7 @@ export function pairedCursor(machine: Machine) {
 export function viewedCursor() {
 	const machine = routeMachine();
 	if (!machine) return localCursor;
-	if (machine.phase === "Online" && machine.rights?.administrative)
+	if (machine.phase === "Online" && machine.rights?.providers)
 		return pairedCursor(machine);
 	return;
 }

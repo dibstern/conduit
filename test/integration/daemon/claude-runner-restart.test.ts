@@ -21,6 +21,7 @@ import {
 	makeProductionProcessTable,
 	sameProcess,
 } from "../../../src/lib/provider/runner/process-table.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const cleanupProcesses = makeProductionProcessTable();
@@ -153,7 +154,7 @@ function comparable(
 }
 
 function sdkProof(harness: ProcessHarness): Array<Record<string, unknown>> {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -783,7 +784,7 @@ describe("Claude runners survive server replacement through built dist", () => {
 			// runner alive and wait for its native result to reach the replay spool.
 			await vi.waitFor(() =>
 				expect(
-					readFileSync(`${runner.socketPath}.spool`, "utf8")
+					readAppendedText(`${runner.socketPath}.spool`)
 						.split("\n")
 						.filter(Boolean)
 						.some((line) => {
@@ -1590,7 +1591,7 @@ describe("Claude runners survive server replacement through built dist", () => {
 		const proofPath = join(harness.root, "reaper-adoption.jsonl");
 		const readProof = () =>
 			existsSync(proofPath)
-				? readFileSync(proofPath, "utf8")
+				? readAppendedText(proofPath)
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line) as Record<string, unknown>)

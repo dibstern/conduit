@@ -52,7 +52,11 @@ import type {
 	VapidKeyResponse,
 } from "../shared-types.js";
 import { getVersion } from "../version.js";
-import { type PairedAccess, parseResource } from "./environment-access.js";
+import {
+	type PairedAccess,
+	pairingPaths,
+	parseResource,
+} from "./environment-access.js";
 import { isOwnOrigin } from "./http-utils.js";
 import { mcpHandler } from "./mcp-route.js";
 
@@ -580,11 +584,7 @@ const readTicket = (req: HttpServerRequest.HttpServerRequest) =>
 	);
 
 /** Paired routes handle their own exact-origin check. All other requests retain the ordinary origin policy. */
-const environmentPaths = new Set([
-	"/environment/descriptor",
-	"/environment/exchange",
-	"/environment/ticket",
-]);
+const environmentPaths = new Set([...pairingPaths, "/environment/ticket"]);
 const pairingBody = (req: HttpServerRequest.HttpServerRequest) =>
 	req.method === "POST"
 		? req.json.pipe(
@@ -603,7 +603,8 @@ const pairedRequest = (req: HttpServerRequest.HttpServerRequest) =>
 			req.headers,
 			Option.getOrUndefined(req.remoteAddress),
 		);
-		if (!host || !origin || Option.isNone(access)) return rejected;
+		if (!host || !origin || origin === host || Option.isNone(access))
+			return rejected;
 		const resource = parseResource(req.url);
 		if (resource) {
 			const ticket = yield* readTicket(req);

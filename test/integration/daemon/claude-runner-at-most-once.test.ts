@@ -10,12 +10,13 @@ import { currentSendToken } from "../../../src/lib/provider/runner/runner-protoc
 import type { SessionTurn } from "../../../src/lib/provider/runner/session-runner.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const TIMEOUT = 120_000;
 
 function sdkProof(harness: ProcessHarness) {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>);

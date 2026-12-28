@@ -9,11 +9,13 @@ import {
 	BrowserStreamAttach,
 } from "../contracts/browser.js";
 import {
+	devicePermissions,
 	type EnvironmentAction,
 	EnvironmentExchange,
 	EnvironmentGrant,
 	type EnvironmentManagement,
 	type EnvironmentRights,
+	instanceReaders,
 	TicketRequest,
 } from "../contracts/environment.js";
 import type { WsRpcGroup } from "../contracts/ws-rpc.js";
@@ -21,26 +23,33 @@ import { WS_PROTOCOL_VERSION } from "../shared-types.js";
 
 // An added RPC cannot acquire a remote permission without an explicit decision.
 type Method = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
-type Permission = "host" | "read" | keyof EnvironmentRights;
+type Scope = keyof EnvironmentRights;
+type Permission = "host" | "read" | Scope | readonly Scope[];
+const settingsReaders = [
+	"administrative",
+	"maintenance",
+	"providers",
+	"diagnostics",
+] as const;
 export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	AddDraftAttachment: "interactive",
 	AddDraftReview: "interactive",
-	AddInstance: "administrative",
+	AddInstance: "providers",
 	AnswerQuestion: "interactive",
-	CancelCodexLogin: "administrative",
+	CancelCodexLogin: "providers",
 	CancelContinuation: "host",
-	CancelCursorLogin: "administrative",
+	CancelCursorLogin: "providers",
 	CancelSession: "interactive",
-	CleanUpWorktreesNow: "administrative",
+	CleanUpWorktreesNow: "maintenance",
 	ClearGoal: "host",
-	CloseBrowserTab: "interactive",
-	ClosePty: "interactive",
+	CloseBrowserTab: "previews",
+	ClosePty: "terminalWrite",
 	CommitHeadMove: "host",
 	ConfirmEscalation: "host",
 	ContinueSession: "host",
 	CountSessionCategories: "administrative",
 	CreateMcpToken: "host",
-	CreatePty: "interactive",
+	CreatePty: "terminalWrite",
 	CreateSession: "interactive",
 	DeleteSession: "interactive",
 	DetectProxy: "administrative",
@@ -48,7 +57,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	DismissEscalation: "host",
 	DismissWorkspaceHint: "host",
 	ExplainAsk: "host",
-	FindFolders: "administrative",
+	FindFolders: "projects",
 	ForkSession: "host",
 	GenerateGoalSummary: "host",
 	GenerateRecap: "interactive",
@@ -59,18 +68,18 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	GetAvatar: "host",
 	GetCategorySet: "administrative",
 	GetClaudeSettings: "administrative",
-	GetCodexAuth: "administrative",
+	GetCodexAuth: "providers",
 	GetCommands: "read",
 	GetContinuationHandoff: "host",
-	GetCursorAuth: "administrative",
-	GetFileContent: "interactive",
-	GetFileList: "interactive",
-	GetFileTree: "interactive",
+	GetCursorAuth: "providers",
+	GetFileContent: "files",
+	GetFileList: "files",
+	GetFileTree: "files",
 	GetGoalDetails: "host",
 	GetHeadBranches: "read",
 	GetHeadLog: "host",
 	GetInstanceStatus: "host",
-	GetInstances: "administrative",
+	GetInstances: "providers",
 	GetMessageSurfacing: "administrative",
 	GetModels: "read",
 	GetProjects: "host",
@@ -80,7 +89,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	GetSessionSkills: "read",
 	GetSkillContent: "host",
 	GetSnapshotBudgetSetting: "host",
-	GetStatus: "administrative",
+	GetStatus: settingsReaders,
 	GetSurfacingFeedback: "administrative",
 	GetSurfacingLedger: "administrative",
 	GetTerminalKeys: "administrative",
@@ -88,25 +97,25 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	GetToolDetails: "read",
 	GetUsageLimitsSetting: "host",
 	GetWorktreeCleanupSetting: "administrative",
-	InspectSessionWorktrees: "interactive",
+	InspectSessionWorktrees: "files",
 	ListArchivedSessions: "read",
-	ListBranches: "interactive",
+	ListBranches: "files",
 	ListDaemonSessions: "read",
 	ListMcpTokens: "host",
-	ListPtys: "interactive",
+	ListPtys: "terminalRead",
 	ListRecaps: "read",
-	ListWorktrees: "interactive",
+	ListWorktrees: "files",
 	LoadMoreHistory: "read",
-	LogoutCodex: "administrative",
-	LogoutCursor: "administrative",
-	ManageEnvironment: "host",
+	LogoutCodex: "providers",
+	LogoutCursor: "providers",
+	ManageEnvironment: "manageAccess",
 	MarkServer: "host",
 	MarkSessionRead: "interactive",
 	MarkSessionSeen: "interactive",
 	MarkSessionUnread: "interactive",
 	MoveSessionWorkspace: "host",
-	NavigateBrowserTab: "interactive",
-	OpenBrowserTab: "interactive",
+	NavigateBrowserTab: "previews",
+	OpenBrowserTab: "previews",
 	OpenCodePageTool: "host",
 	OpenCodeUseWorktree: "host",
 	PauseGoal: "host",
@@ -115,45 +124,45 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	PreviewContinuation: "host",
 	PreviewHeadMove: "host",
 	ProposeCategoryTuning: "administrative",
-	PtyInput: "interactive",
-	QuotaForAccounts: "administrative",
+	PtyInput: "terminalWrite",
+	QuotaForAccounts: "diagnostics",
 	RejectQuestion: "interactive",
-	ReloadProviderSession: "administrative",
+	ReloadProviderSession: "providers",
 	RemoveDraftAttachment: "interactive",
-	RemoveInstance: "administrative",
-	RemoveProject: "administrative",
-	RenameInstance: "administrative",
+	RemoveInstance: "providers",
+	RemoveProject: "projects",
+	RenameInstance: "providers",
 	RenameSession: "host",
 	RenameSessionBranch: "host",
 	ReplaceCategorySet: "administrative",
 	RequestNewWorktree: "host",
-	ResizePty: "interactive",
+	ResizePty: "terminalWrite",
 	ResolveClaudeSettings: "administrative",
 	ResolveSession: "read",
 	ResolveSessionMode: "interactive",
 	RespondPermission: "interactive",
-	RestartWithConfig: "administrative",
+	RestartWithConfig: "maintenance",
 	ResumeGoal: "host",
-	RetryPageBrowserInstall: "administrative",
+	RetryPageBrowserInstall: "maintenance",
 	RevokeMcpToken: "host",
-	SaveProject: "administrative",
-	ScanNow: "administrative",
+	SaveProject: "projects",
+	ScanNow: "providers",
 	ScoreCategorySet: "administrative",
-	SessionDiffDiscard: "interactive",
-	SessionDiffFile: "interactive",
-	SessionDiffList: "interactive",
-	SessionDiffStage: "interactive",
+	SessionDiffDiscard: "sourceControl",
+	SessionDiffFile: "files",
+	SessionDiffList: "files",
+	SessionDiffStage: "sourceControl",
 	SetAgent: "interactive",
 	SetAutoArchiveSetting: "administrative",
 	SetAutoDeleteArchivedSetting: "administrative",
 	SetAutoSettleSetting: "administrative",
 	SetAvatar: "host",
-	SetBrowserDriver: "interactive",
-	SetBrowserTabAppearance: "interactive",
+	SetBrowserDriver: "previews",
+	SetBrowserTabAppearance: "previews",
 	SetBrowserTools: "administrative",
-	SetBrowserViewport: "interactive",
+	SetBrowserViewport: "previews",
 	SetClaudeSettings: "administrative",
-	SetCursorUsageKeychain: "administrative",
+	SetCursorUsageKeychain: "providers",
 	SetDefault: "administrative",
 	SetDefaultModel: "administrative",
 	SetDefaultPermissionMode: "administrative",
@@ -161,57 +170,57 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SetGoal: "host",
 	SetHarnessDefault: "administrative",
 	SetHiddenEntries: "administrative",
-	SetKeepAwake: "administrative",
-	SetKeepAwakeCommand: "administrative",
+	SetKeepAwake: "maintenance",
+	SetKeepAwakeCommand: "maintenance",
 	SetLogLevel: "administrative",
 	SetMessagesRead: "host",
-	SetPageBrowserPath: "administrative",
+	SetPageBrowserPath: "maintenance",
 	SetPageTools: "administrative",
-	SetPin: "administrative",
-	SetProjectOrder: "administrative",
+	SetPin: "maintenance",
+	SetProjectOrder: "projects",
 	SetSessionArchived: "interactive",
 	SetSessionAutoSettle: "host",
-	SetSessionDiffBase: "interactive",
+	SetSessionDiffBase: "sourceControl",
 	SetSessionJev: "host",
 	SetSessionPinned: "interactive",
 	SetSessionSettled: "interactive",
 	SetSessionTools: "administrative",
 	SetSnapshotBudgetSetting: "host",
 	SetSurfacingMark: "administrative",
-	SetTailscaleServe: "administrative",
+	SetTailscaleServe: "maintenance",
 	SetTerminalKeys: "administrative",
 	SetTitleGeneration: "host",
 	SetUsageLimitsSetting: "administrative",
 	SetWorktreeCleanupSetting: "administrative",
-	Shutdown: "administrative",
+	Shutdown: "maintenance",
 	SnoozeSession: "interactive",
-	StartCodexLogin: "administrative",
-	StartCursorLogin: "administrative",
-	StartInstance: "administrative",
+	StartCodexLogin: "providers",
+	StartCursorLogin: "providers",
+	StartInstance: "providers",
 	StartSideThread: "host",
-	StopInstance: "administrative",
-	StopServer: "interactive",
+	StopInstance: "providers",
+	StopServer: "previews",
 	StopTasks: "host",
 	SubscribeAlerts: "read",
 	SubscribeApprovals: "interactive",
-	SubscribeBrowserTabs: "interactive",
-	SubscribeDaemonSettings: "administrative",
+	SubscribeBrowserTabs: "previews",
+	SubscribeDaemonSettings: settingsReaders,
 	SubscribeDraftModels: "interactive",
 	SubscribeDrafts: "interactive",
 	SubscribeInputDraft: "interactive",
-	SubscribeInstances: "interactive",
-	SubscribePageTools: "administrative",
-	SubscribeProjectSettings: "interactive",
-	SubscribePtys: "interactive",
+	SubscribeInstances: instanceReaders,
+	SubscribePageTools: settingsReaders,
+	SubscribeProjectSettings: ["interactive", "administrative"],
+	SubscribePtys: "terminalRead",
 	SubscribeRecaps: "read",
 	SubscribeServerStatus: "read",
 	SubscribeSessionDetail: "read",
-	SubscribeSessionDiff: "interactive",
+	SubscribeSessionDiff: "files",
 	SubscribeSessionFamily: "read",
 	SubscribeSessionPromptIndex: "read",
 	SubscribeSessionTodos: "read",
 	SubscribeShell: "read",
-	SubscribeUsage: "administrative",
+	SubscribeUsage: "diagnostics",
 	SwitchAgent: "host",
 	SwitchContextWindow: "interactive",
 	SwitchModel: "interactive",
@@ -219,7 +228,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SwitchVariant: "interactive",
 	SyncInputDraft: "interactive",
 	UnsnoozeSession: "interactive",
-	UpdateInstance: "administrative",
+	UpdateInstance: "providers",
 	UpdateMessageSurfacing: "administrative",
 	ViewSession: "interactive",
 	"input.cancel": "interactive",
@@ -244,7 +253,8 @@ const Stored = Schema.Struct({
 });
 type Stored = typeof Stored.Type;
 type Invitation = {
-	origin: string;
+	issuer: Device | undefined;
+	audience: { origin: string } | { tailnet: string };
 	rights: EnvironmentRights;
 	expiresAt: number;
 };
@@ -273,9 +283,10 @@ function viewerPath(path: string) {
 }
 function canIssue(purpose: string, rights: EnvironmentRights) {
 	if (purpose === "rpc" || parseResource(purpose)) return true;
-	return rights.interactive && viewerPath(purpose);
+	return devicePermissions(rights).previews && viewerPath(purpose);
 }
 export interface PairedAccess {
+	readonly grantId: string;
 	readonly current: () => boolean;
 	readonly allows: (name: string) => boolean;
 	readonly administrative: boolean;
@@ -297,6 +308,20 @@ const isServeOrigin = (value: string) =>
 	value === new URL(value).origin &&
 	value.startsWith("https://") &&
 	new URL(value).hostname.endsWith(".ts.net");
+function tailnet(origin: string) {
+	if (!isServeOrigin(origin)) return;
+	const parts = new URL(origin).hostname.split(".");
+	return parts.length === 4 ? parts.slice(1).join(".") : undefined;
+}
+export const pairingPaths: ReadonlySet<string> = new Set([
+	"/environment/descriptor",
+	"/environment/exchange",
+]);
+function matchesAudience(audience: Invitation["audience"], origin: string) {
+	return "origin" in audience
+		? origin === audience.origin
+		: tailnet(origin) === audience.tailnet;
+}
 function purgeExpired(map: Map<string, { expiresAt: number }>) {
 	for (const [key, item] of map)
 		if (item.expiresAt <= Date.now()) map.delete(key);
@@ -369,6 +394,8 @@ export class EnvironmentAccess {
 	expire() {
 		purgeExpired(this.pending);
 		purgeExpired(this.invitations);
+		for (const [key, { issuer }] of this.invitations)
+			if (issuer && !this.current(issuer)) this.invitations.delete(key);
 		for (const [close, device] of this.clients)
 			if (!this.current(device)) {
 				this.clients.delete(close);
@@ -399,63 +426,96 @@ export class EnvironmentAccess {
 	private invite(
 		action: Extract<EnvironmentAction, { kind: "invite" }>,
 		host: string,
+		issuer: Device | undefined,
 	) {
-		if (
-			!isServeOrigin(action.origin) ||
-			action.origin === host ||
-			this.invitations.size >= 64
-		)
-			return;
+		if (action.origin === host || this.invitations.size >= 64) return;
+		const network = tailnet(host);
+		let audience: Invitation["audience"];
+		if (action.origin === undefined) {
+			if (!network) return;
+			audience = { tailnet: network };
+		} else {
+			if (!isServeOrigin(action.origin)) return;
+			audience = { origin: action.origin };
+		}
 		const invitation = secret();
 		this.invitations.set(digest(invitation), {
-			origin: action.origin,
+			audience,
+			issuer,
 			rights: action.rights,
 			expiresAt: Date.now() + 300_000,
 		});
 		return invitation;
 	}
+	/** Undefined when the action is refused. */
+	private apply(
+		state: Stored,
+		action: EnvironmentAction,
+		host: string,
+		issuer: Device | undefined,
+	): { invitation?: string } | undefined {
+		switch (action.kind) {
+			case "invite": {
+				const invitation = this.invite(action, host, issuer);
+				return invitation ? { invitation } : undefined;
+			}
+			case "change":
+			case "revoke":
+				return this.updateGrant(state, action) ? {} : undefined;
+			case "reset":
+				this.save({ ...state, environmentId: randomUUID(), devices: [] });
+				this.disconnect();
+				return {};
+			case "list":
+				return {};
+		}
+	}
 	manage(
 		action: EnvironmentAction,
 		host: string,
+		caller?: PairedAccess,
 	): EnvironmentManagement | undefined {
 		if (!this.state) return;
 		this.expire();
-		let invitation: string | undefined;
-		switch (action.kind) {
-			case "invite": {
-				invitation = this.invite(action, host);
-				if (!invitation) return;
-				break;
-			}
-			case "change":
-			case "revoke": {
-				if (!this.updateGrant(this.state, action)) return;
-				break;
-			}
-			case "reset":
-				this.save({ ...this.state, environmentId: randomUUID(), devices: [] });
-				this.disconnect();
-				break;
-			case "list":
-				break;
+		let issuer: Device | undefined;
+		if (caller) {
+			// Serve verification can yield between RPC admission and this mutation.
+			if (!caller.allows("ManageEnvironment") || action.kind === "reset")
+				return;
+			issuer = this.state.devices.find((d) => d.grantId === caller.grantId);
+			if (!issuer || ("grantId" in action && action.grantId === issuer.grantId))
+				return;
 		}
+		const applied = this.apply(this.state, action, host, issuer);
+		if (!applied) return;
 		return {
 			environmentId: this.state.environmentId,
 			origin: host,
 			grants: this.state.devices.filter((x) => this.current(x)).map(visible),
-			invitation,
+			invitation: applied.invitation,
 		};
 	}
 	private retiredOrigins() {
 		return this.state?.retired?.filter((x) => x.until > Date.now()) ?? [];
 	}
-	private approved(origin: string) {
-		return (
-			[...this.invitations.values()].some((x) => x.origin === origin) ||
-			this.state?.devices.some((x) => x.origin === origin && this.current(x))
-		);
+	private admission(
+		state: Stored,
+		origin: string,
+		path: string,
+		method: string,
+	) {
+		const pairing = pairingPaths.has(path);
+		if (pairing && method === "POST") return "proof";
+		const pairingPreflight = method === "OPTIONS" && pairing;
+		const approved =
+			[...this.invitations.values()].some(
+				({ audience }) =>
+					("origin" in audience || pairingPreflight) &&
+					matchesAudience(audience, origin),
+			) || state.devices.some((x) => x.origin === origin && this.current(x));
+		return approved ? "approved" : "denied";
 	}
-	private exchange(state: Stored, origin: string, data: unknown) {
+	private pair(state: Stored, origin: string, data: unknown, path: string) {
 		if (
 			!Schema.is(EnvironmentExchange)(data) ||
 			data.environmentId !== state.environmentId
@@ -463,7 +523,9 @@ export class EnvironmentAccess {
 			return;
 		const key = digest(data.invitation),
 			invite = this.invitations.get(key);
-		if (!invite || invite.origin !== origin) return;
+		if (!invite || !matchesAudience(invite.audience, origin)) return;
+		// Validate the invitation before disclosing the protocol. Only exchange consumes it.
+		if (path === "/environment/descriptor") return {};
 		this.invitations.delete(key);
 		const credential = secret();
 		const device = {
@@ -508,19 +570,20 @@ export class EnvironmentAccess {
 		this.expire();
 		const state = this.state;
 		if (!state) return;
-		if (!this.approved(origin)) return this.denial(origin, method);
+
 		const descriptor = {
 			environmentId: state.environmentId,
 			protocolVersion: WS_PROTOCOL_VERSION,
 		};
+		const admission = this.admission(state, origin, path, method);
+		if (admission === "denied") return this.denial(origin, method);
 		if (method === "OPTIONS") return {};
 		if (method === "GET" && path === "/environment/descriptor")
 			return descriptor;
 		if (method !== "POST") return;
-
 		const response =
-			path === "/environment/exchange"
-				? this.exchange(state, origin, data)
+			admission === "proof"
+				? this.pair(state, origin, data, path)
 				: this.issueTicket(state, origin, data);
 		return response ? { ...descriptor, ...response } : response;
 	}
@@ -551,6 +614,7 @@ export class EnvironmentAccess {
 		const current = () => this.current(device) && expiresAt > Date.now();
 		return {
 			current,
+			grantId: device.grantId,
 			administrative: device.rights.administrative,
 			register: (close) => {
 				if (!current() || invalidate) return false;
@@ -577,10 +641,9 @@ export class EnvironmentAccess {
 function permitted(rights: EnvironmentRights, name: string) {
 	if (!Object.hasOwn(environmentPermissions, name)) return false;
 	const required = environmentPermissions[name as Method];
-	if (
-		(name === "SubscribeInstances" || name === "SubscribeProjectSettings") &&
-		rights.administrative
-	)
-		return true;
-	return required === "read" || (required !== "host" && rights[required]);
+	if (required === "host" || required === "read") return required === "read";
+	const resolved = devicePermissions(rights);
+	return typeof required === "string"
+		? resolved[required]
+		: required.some((scope) => resolved[scope]);
 }

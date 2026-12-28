@@ -33,11 +33,18 @@ const Invitation = Schema.Struct({
 	...Target.fields,
 	invitation: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/)),
 });
-export type Invitation = typeof Invitation.Type;
+export type Invitation = typeof Invitation.Type & { readonly portable?: true };
 
-export function invitationLink(app: string, invitation: Invitation) {
-	const url = new URL(app);
-	url.hash = new URLSearchParams({ ...invitation }).toString();
+export function invitationLink(
+	app: string | undefined,
+	{ origin, environmentId, invitation }: Invitation,
+) {
+	const url = new URL(app ?? origin);
+	url.hash = new URLSearchParams({
+		...(app ? { origin } : {}),
+		environmentId,
+		invitation,
+	}).toString();
 	return url.href;
 }
 export function parseInvitation(
@@ -46,12 +53,28 @@ export function parseInvitation(
 ): Invitation | undefined {
 	if (!URL.canParse(value) || !serveOrigin(app)) return;
 	const url = new URL(value);
-	if (url.origin !== app || url.search || url.username || url.password) return;
+	if (url.search || url.username || url.password) return;
 	const params = new URLSearchParams(url.hash.slice(1));
+	if (url.origin !== app) return portableInvitation(url, params);
 	if (params.size !== 3) return;
 	const candidate = Object.fromEntries(params);
 	return Schema.is(Invitation)(candidate) && candidate.origin !== app
 		? candidate
+		: undefined;
+}
+
+function portableInvitation(
+	url: URL,
+	params: URLSearchParams,
+): Invitation | undefined {
+	if (url.pathname !== "/" || params.size !== 2) return;
+	const target = {
+		origin: url.origin,
+		environmentId: params.get("environmentId"),
+		invitation: params.get("invitation"),
+	};
+	return Schema.is(Invitation)(target)
+		? { ...target, portable: true }
 		: undefined;
 }
 
@@ -106,8 +129,13 @@ export async function redeem(
 	signal: AbortSignal,
 	previousCredential?: string | null,
 ) {
-	await request(invite, "descriptor", signal);
 	const { environmentId, invitation } = invite;
+	await request(
+		invite,
+		"descriptor",
+		signal,
+		invite.portable ? { environmentId, invitation } : undefined,
+	);
 	const device = Schema.decodeUnknownSync(PairedDevice)(
 		await request(invite, "exchange", signal, {
 			environmentId,

@@ -658,7 +658,7 @@
 			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
-			"lib.frontend.stores.selection.svelte.watchSelection": 65
+			"lib.frontend.stores.selection.svelte.watchSelection": 63
 		},
 		"src/lib/frontend/stores/session-family-feed.ts": {
 			"lib.frontend.stores.session-family-feed.viewFamily": 19
@@ -1560,7 +1560,7 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.armRetryWake": 14,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.drain": 23,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.durableOutcome": 18,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 19,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 18,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeRow": 89,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.makeReactorEventSink": 34,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,
@@ -1608,7 +1608,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.decide": 10,
 			"lib.provider.run-ledger.run-ledger-decider.dispatched": 32,
 			"lib.provider.run-ledger.run-ledger-decider.effectOutcome": 26,
-			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 13,
+			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 12,
 			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
 			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
 			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,

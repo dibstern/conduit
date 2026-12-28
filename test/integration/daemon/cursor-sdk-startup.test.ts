@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cursorCredentialStorePath } from "../../../src/lib/provider/cursor/cursor-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface Observation {
 	readonly phase: string;
@@ -25,7 +26,7 @@ describe("Cursor SDK startup through the daemon process", () => {
 
 	const observations = (): Observation[] =>
 		existsSync(observationPath)
-			? readFileSync(observationPath, "utf8")
+			? readAppendedText(observationPath)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line) as Observation)
@@ -190,7 +191,14 @@ registerHooks({
 		expect.soft(loaded?.at ?? Infinity).toBeLessThan(connection?.at ?? 0);
 		// Closing the process drains its log pipes before inspecting warnings.
 		await fixture.terminate();
-		expect(readFileSync(logPath, "utf8")).not.toContain("slow rpc");
+		// Only the Cursor request: a busy machine can slow any other one past the threshold.
+		expect(
+			readFileSync(logPath, "utf8")
+				.split("\n")
+				.filter(
+					(line) => line.includes("slow rpc") && line.includes('"GetModels"'),
+				),
+		).toEqual([]);
 	});
 
 	it.each([

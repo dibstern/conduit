@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const gitVariables = [
 	"GIT_DIR",
@@ -58,7 +59,7 @@ function providerQuery(harness: ProcessHarness, sessionId: string) {
 	);
 	// Runners report SDK calls in the proof file; lifecycle marks arrive over
 	// daemon IPC. Join them by the runner PID, as the workspace harness does.
-	const marks = readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	const marks = readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.split("\n")
 		.filter(Boolean)
 		.map((line): ProcessMark => JSON.parse(line));

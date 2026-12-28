@@ -1,12 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -32,6 +26,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Run after building: CONDUIT_TEST_DIST=dist npx --no-install vitest run
 // --config vitest.integration.config.ts test/integration/daemon/server-update.test.ts
@@ -546,7 +541,7 @@ describe("supervised server build updates", () => {
 		expect(testRunnerAlive(replaced.previous)).toBe(false);
 		expect(testRunnerAlive(runner.pid)).toBe(true);
 		const readProof = () =>
-			readFileSync(join(owned.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(owned.root, "sdk-proof.ndjson"))
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as Record<string, unknown>);

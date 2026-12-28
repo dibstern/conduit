@@ -18,6 +18,8 @@
 <script lang="ts">
 	import { useSettings } from "../../stores/settings-target.svelte.js";
 	const target = useSettings();
+	const canEdit = $derived(!target.machine || target.machine.rights?.administrative);
+	const canManageProviders = $derived(!target.machine || target.machine.rights?.providers);
 	const {
 		getCachedInstances,
 		getDriverTraits,
@@ -307,7 +309,7 @@
 			{/if}
 		{/snippet}
 	{#if several}
-		<SortableList items={accounts} key={(account) => account.accountId} label={nameOf} ariaLabel="Auto-switch account order" variant="settings" disabled={setting === null} handles={!sessionViewState.compact || reordering} onreorder={(next) => {
+		<SortableList items={accounts} key={(account) => account.accountId} label={nameOf} ariaLabel="Auto-switch account order" variant="settings" disabled={!canEdit || setting === null} handles={canEdit && (!sessionViewState.compact || reordering)} onreorder={(next) => {
 			if (setting) void save({ ...setting, order: next.map((account) => account.accountId) });
 		}}>
 			{#snippet row(account, index)}
@@ -366,14 +368,14 @@
 	{#if several}
 		<div class="mx-[4px] mt-[8px] flex flex-wrap items-center gap-x-[12px] gap-y-[2px] text-[12px] text-text-dimmer">
 			<!-- Phones hide the handles until asked, as the Final drawing shows them without grips. -->
-			{#if !sessionViewState.compact || reordering}<p data-testid="usage-settings-order-hint" class="max-md:basis-full">Drag ⠿ to set the auto-switch order.</p>{/if}
+			{#if canEdit && (!sessionViewState.compact || reordering)}<p data-testid="usage-settings-order-hint" class="max-md:basis-full">Drag ⠿ to set the auto-switch order.</p>{/if}
 			{@render subheader()}
-			{#if sessionViewState.compact}
+			{#if canEdit && sessionViewState.compact}
 				<TextButton class="min-h-[44px] min-w-[44px]" tone="dimmer" underline="always" data-testid="usage-settings-reorder" aria-pressed={reordering} disabled={setting === null} onclick={() => { reordering = !reordering; }}>{reordering ? "Done" : "Edit order"}</TextButton>
 			{/if}
 		</div>
 	{/if}
-	<UsageLimitsSettings {setting} {several} onsave={save} />
+	{#if canEdit}<UsageLimitsSettings {setting} {several} onsave={save} />{/if}
 </section>
 
 {#if cursorAccounts.length > 0}
@@ -388,7 +390,7 @@
 					<div class="mb-[8px] flex items-center gap-[6px] text-[13.5px] max-md:text-[15px]">
 						<HarnessLogo driver={getInstanceById(account.id)?.driver ?? "cursor"} instanceId={account.id} size={18} aligned data-testid="account-logo" />
 						<span class="min-w-0 flex-1 truncate font-semibold text-text">{account.name}</span>
-						{#if account.cursorUsageSource === "keychain"}
+						{#if canManageProviders && account.cursorUsageSource === "keychain"}
 							<TextButton class="max-md:min-h-[44px] max-md:min-w-[44px]" tone="dimmer" underline="always" data-testid="cursor-usage-disable-{account.id}" disabled={keychainPending !== null} aria-busy={keychainPending === account.id} onclick={() => void setCursorKeychain(account.id, false)}>Disable</TextButton>
 						{/if}
 					</div>
@@ -400,7 +402,7 @@
 					{:else}
 						<p data-testid="cursor-usage-reason-{account.id}" class="text-[11px] leading-[1.5] text-text-dimmer">{reading?.reason ?? (account.cursorUsageSource === "unsupported" ? "Set CURSOR_AUTH_TOKEN in Accounts to read usage on this computer." : account.cursorUsageSource === "can_enable" ? "Usage isn't enabled." : "Usage hasn't been read yet.")}</p>
 					{/if}
-					{#if account.cursorUsageSource === "can_enable"}
+					{#if canManageProviders && account.cursorUsageSource === "can_enable"}
 						<p class="mt-[7px] text-[11px] leading-[1.5] text-text-dimmer">Reads the Cursor CLI login from this Mac's Keychain. macOS asks first; "Always Allow" stops future prompts. Or set CURSOR_AUTH_TOKEN in Accounts.</p>
 						<Button touchTarget variant="secondary" size="sm" data-testid="cursor-usage-enable-{account.id}" class="mt-[8px]" disabled={keychainPending !== null} onclick={() => void setCursorKeychain(account.id, true)}>{keychainPending === account.id ? "Enabling..." : "Enable"}</Button>
 					{/if}

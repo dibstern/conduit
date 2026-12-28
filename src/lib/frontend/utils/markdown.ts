@@ -2,7 +2,7 @@
 // highlight.js and diagrams are handled post-render by components.
 
 import DOMPurify from "dompurify";
-import { marked, Renderer } from "marked";
+import { Marked, marked, Renderer } from "marked";
 
 // Configure marked: GFM enabled, no automatic line breaks.
 // Custom table renderer wraps tables in a scroll container with shadow
@@ -38,4 +38,27 @@ marked.use({
 export function renderMarkdown(text: string): string {
 	const html = marked.parse(text, { async: false }) as string;
 	return DOMPurify.sanitize(html);
+}
+
+/** Questions are written as plain text as often as markdown: a line break stays
+ *  one, and a tag such as `<session>` is text rather than HTML. */
+const questionMarked = new Marked({
+	gfm: true,
+	breaks: true,
+	// undefined finds no token; false would fall back to marked's own rule.
+	tokenizer: { html: () => undefined, tag: () => undefined },
+	renderer: {
+		// Following a link in place would leave the question unanswered.
+		link(token) {
+			return Renderer.prototype.link
+				.call(this, token)
+				.replace(/^<a /, '<a target="_blank" rel="noopener noreferrer" ');
+		},
+	},
+});
+
+/** Render an agent's question to sanitized HTML. */
+export function renderQuestion(text: string): string {
+	const html = questionMarked.parse(text, { async: false });
+	return DOMPurify.sanitize(html, { ADD_ATTR: ["target"] }).trim();
 }

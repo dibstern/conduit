@@ -89,7 +89,19 @@ exits non-zero.
 
 The release job waits for every verification job. The existing release-only
 build-output tests also run in `lint-and-build`, after the `build` group.
-Normal CI (`ci.yml`) runs a narrower set of checks.
+Normal CI (`ci.yml`) runs the static, build, unit, integration (in five shards)
+and contract groups in full, and a smoke of each E2E harness.
+
+### A red main
+
+The pre-push hook refuses a push to `main` while the latest finished CI run on
+`main` is red, so failures cannot pile up unseen. Push the fix with
+`ALLOW_RED_CI=<bead id>`; the bead is the one that fixes the red.
+
+Fix a flaky test; do not re-run it until it passes. If its fix cannot land
+today, quarantine it: `it.skip` with a comment naming an open bead, and give
+that bead a due date (`bd update <id> --due=+7d`). A quarantined test past its
+due date is fixed or deleted.
 
 Run one or more groups locally:
 
@@ -274,6 +286,46 @@ pnpm test:e2e:ios
 Needs Xcode with an iOS simulator runtime. `safaridriver` boots a simulator itself. Verified on iPhone 17e, iOS 26.5, with no extra setup. An iOS 27.0 simulator refused automation sessions ("Could not find any session hosts"), so pin a working device with `IOS_SIMULATOR_UDID=<udid>` from `xcrun simctl list devices`. Evidence goes to `test-results/ios-long-press/`: `result.json` and a screenshot after each hold. The script also builds Storybook and drives `UI/HoldMenu` (Device Probe) through tap, dim-tap, hold-slide-release on and off the list, and hold-release in place; its `result.json` and twelve step screenshots go to `test-results/ios-hold-menu/`. A swipe that turns into a native scroll hangs safaridriver, so swipe cases live in the Chromium touch spec (`test/visual/hold-menu.spec.ts`). If a run hangs or reports "already paired with a different session", stop the stale `safaridriver` you started, then `xcrun simctl terminate <udid> com.apple.mobilesafari`.
 
 WebDriver lifts the finger at (0,0), which drags any live selection toward the top-left, so a screenshot can show a bigger highlight than a person would get. The assertions count only selections made while the finger is still down.
+
+### Private Tailscale Serve verification
+
+Run `pnpm build` and `pnpm verify:tailnet` on a Mac with the Tailscale CLI,
+MagicDNS, HTTPS and Serve enabled, and Playwright Chromium and WebKit installed.
+This opt-in test starts two disposable PIN-protected daemons with replay providers
+and private HTTPS listeners. It checks each mapping before removing it. It never
+needs Funnel, a production PIN or provider accounts.
+
+By default both processes run on one Mac. Desktop Chromium exercises the
+single-tab workspace, including pairing, remote tools, restart, revocation and
+re-pairing via a portable link. Phone-sized WebKit checks messaging, delivery to
+B exactly once, and revocation. Neither run counts as physical-device evidence.
+
+For two hosts, use a trusted, noninteractive SSH alias for a second Mac on
+the same tailnet. Install dependencies and build the same checkout there,
+including these test helpers. Node and Tailscale must be on the noninteractive
+SSH path. The runner checks the builds, host names and tailnet, then controls B
+over SSH. Run on A, substituting the alias and absolute path without spaces.
+
+```sh
+export CONDUIT_TEST_SSH=second-mac
+export CONDUIT_TEST_REMOTE_DIR=/absolute/path/to/conduit
+pnpm verify:tailnet
+CONDUIT_TEST_IPHONE=Duo pnpm verify:tailnet
+```
+
+The last command selects physical Safari only. Install Xcode, enable Safari
+WebDriver on the Mac (`safaridriver --enable` if needed), and enable Remote
+Automation in the iPhone's advanced Safari settings. Connect the trusted,
+unlocked iPhone by USB, turn on Tailscale and cellular data, and turn off Wi-Fi.
+Use a unique device name or substring. The runner refuses network-only devices
+and simulators. Record the cellular check separately since WebDriver cannot
+attest to the network path.
+
+Each run replaces its own `test-results/tailnet/{single,dual}-{playwright,safari}/`
+directory. Check the command exit status and each project's `proof.json`, plus
+desktop `operations.json` or mobile `admissions.json`. A release needs both
+physical hosts and off-LAN Safari. Keep raw failure output private as it can
+include test addresses or invitation links.
 
 ### Live E2E
 

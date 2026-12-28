@@ -26,6 +26,8 @@ import {
 	createReplayHarness,
 	type ReplayHarness,
 } from "../../e2e/helpers/e2e-harness.js";
+import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { TestWsClient } from "../helpers/test-ws-client.js";
 
 const ARTIFACT_DIR = resolve("test-results/85kb-11/second-pass");
@@ -33,13 +35,7 @@ const THIRD_PASS_DIR = resolve("test-results/85kb-11/third-pass");
 const requireFromHere = createRequire(import.meta.url);
 
 function alive(pid: number | undefined): boolean {
-	if (pid === undefined) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
+	return pid !== undefined && testRunnerAlive(pid);
 }
 
 describe("E2E harness PTY teardown", () => {
@@ -208,7 +204,7 @@ test.afterAll(()=>writeFileSync(${JSON.stringify(releasePath)},'worker fixtures 
 			index?: number;
 		}> =>
 			existsSync(eventsPath)
-				? readFileSync(eventsPath, "utf8")
+				? readAppendedText(eventsPath)
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line))

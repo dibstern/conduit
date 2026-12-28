@@ -20,6 +20,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 function answer(
 	browser: ProcessBrowser,
@@ -43,7 +44,7 @@ function answer(
 function runnerCommands(harness: ProcessHarness) {
 	const path = join(harness.root, "historical-runner-commands.ndjson");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -61,7 +62,7 @@ function runnerCommands(harness: ProcessHarness) {
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)

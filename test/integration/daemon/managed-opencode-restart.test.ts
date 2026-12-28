@@ -24,7 +24,9 @@ import {
 
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { stopManagedOpenCode } from "../../../src/lib/instance/managed-opencode-process.js";
+import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: coupled process groups/pipes, lost credentials or dynamic port,
 // stale/reused PID, dead server during downtime, permissive/wrong-auth health,
@@ -32,14 +34,6 @@ import { ProcessHarness } from "../../helpers/process-harness.js";
 describe("managed OpenCode survives server replacement", () => {
 	let harness: ProcessHarness | undefined;
 	const results: Array<Record<string, unknown>> = [];
-	const alive = (pid: number) => {
-		try {
-			process.kill(pid, 0);
-			return true;
-		} catch {
-			return false;
-		}
-	};
 	const recorded = () => {
 		if (!harness) throw new Error("No process harness");
 		const instance = Either.getOrThrowWith(
@@ -112,13 +106,26 @@ describe("managed OpenCode survives server replacement", () => {
 			JSON.stringify(
 				{
 					ticket: "conduit-test-85kb.12",
-					passed: results.length === 23,
+					passed: results.length === 24,
 					scenarios: results,
 				},
 				null,
 				2,
 			),
 		);
+	});
+
+	it("waits for an OpenCode that is slow to start listening", async () => {
+		harness = ProcessHarness.create({
+			managedOpenCode: true,
+			managedOpenCodeStopGraceMs: 100,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_TEST_OPENCODE_LISTEN_DELAY_MS: "6000" },
+		});
+		await firstUse();
+		expect(recorded().pid).toBe((await health()).pid);
+		results.push({ scenario: "slow-start", pid: recorded().pid });
 	});
 
 	it("reuses the authenticated PID and dynamic port after a server crash", async () => {
@@ -660,10 +667,13 @@ describe("managed OpenCode survives server replacement", () => {
 	});
 
 	it("retains fixture cleanup ownership when its supervisor cannot authenticate and retries", async () => {
-		harness = await ProcessHarness.start({
+		harness = ProcessHarness.create({
 			managedOpenCode: true,
 			managedOpenCodeStopGraceMs: 100,
 			pauseOpenCodeSupervisor: true,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_OPENCODE_START_TIMEOUT_MS: "3000" },
 		});
 		await expect(firstUse()).rejects.toThrow();
 		const instance = recorded();
@@ -937,9 +947,8 @@ process.kill(process.pid, "SIGKILL");`,
 					driver.once("exit", () => reject(new Error(driverErrors)));
 				},
 			);
-			const ledger = readFileSync(
+			const ledger = readAppendedText(
 				join(harness.root, "config", "fake-opencode-pids.jsonl"),
-				"utf8",
 			)
 				.trim()
 				.split("\n")
@@ -967,10 +976,13 @@ process.kill(process.pid, "SIGKILL");`,
 	});
 
 	it("retries cleanup on explicit shutdown after failed startup control recovers", async () => {
-		harness = await ProcessHarness.start({
+		harness = ProcessHarness.create({
 			managedOpenCode: true,
 			managedOpenCodeStopGraceMs: 100,
 			pauseOpenCodeSupervisor: true,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_OPENCODE_START_TIMEOUT_MS: "3000" },
 		});
 		await expect(firstUse()).rejects.toThrow();
 		const instance = recorded();

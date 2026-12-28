@@ -5,10 +5,11 @@
 // row, or arrives only as metadata the projector has to judge.
 // conduit-test-819ve.30 (ADR-0017 3): a launched row is not marked background, or an event still
 // carries the legacy `metadata.backgrounded` key.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const RESULTS = "test-results/tool-outcome";
 
@@ -69,7 +70,7 @@ const proof = (name: string, value: unknown) => {
 it("ends each main-chain Claude tool with the outcome its tool_result reported", async () => {
 	const fixture = "test/fixtures/claude-sdk-traces/browser-tools-turn.jsonl";
 	// Every main-chain tool_result in the recording, as the status its row should end with.
-	const recorded = readFileSync(fixture, "utf8")
+	const recorded = readAppendedText(fixture)
 		.split("\n")
 		.filter((line) => line.trim() !== "")
 		.flatMap((line) => {

@@ -18,6 +18,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
 describe("OpenCode sessions keep their effective working directories", () => {
@@ -531,7 +532,7 @@ describe("OpenCode sessions keep their effective working directories", () => {
 			"real-opencode-session-creations.jsonl",
 		);
 		const creations = existsSync(creationFile)
-			? readFileSync(creationFile, "utf8")
+			? readAppendedText(creationFile)
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line) as { id: string; directory: string })

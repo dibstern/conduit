@@ -32,6 +32,7 @@ import {
 } from "../../helpers/daemon-turns.js";
 import { makeMockConfig } from "../../helpers/mock-factories.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { testProcess } from "../../helpers/runner-process-table.js";
 
 let harness: ProcessHarness | undefined;
@@ -109,7 +110,7 @@ it.each([
 	);
 	await vi.waitFor(
 		() => {
-			const held = readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			const held = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as Record<string, unknown>)

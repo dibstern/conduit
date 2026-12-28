@@ -585,6 +585,7 @@ export const makePageBrowserLive = (
 						context,
 						crashed: Deferred.await(crash),
 						refusals: proxy.refusals,
+						refusalOf: proxy.refusalOf,
 					};
 				});
 

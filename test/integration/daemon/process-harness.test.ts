@@ -11,6 +11,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 async function sessionBackground(browser: ProcessBrowser, sessionId: string) {
 	const envelopes = await Effect.runPromise(
@@ -190,10 +191,7 @@ describe("foreground daemon process harness", () => {
 					harness.marks.filter((mark) => mark.kind === "runner-started").at(-1),
 				).toMatchObject({ pid: runner.pid, socketPath: runner.socketPath });
 			}
-			const sdkMarks = readFileSync(
-				join(harness.root, "sdk-proof.ndjson"),
-				"utf8",
-			)
+			const sdkMarks = readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as { kind: string });
@@ -441,7 +439,7 @@ describe("foreground daemon process harness", () => {
 			let sequences: (number | undefined)[] = [];
 			await vi.waitFor(
 				() => {
-					const retained = readFileSync(`${runner.socketPath}.spool`, "utf8")
+					const retained = readAppendedText(`${runner.socketPath}.spool`)
 						.trim()
 						.split("\n")
 						.filter(Boolean)
@@ -511,7 +509,7 @@ describe("foreground daemon process harness", () => {
 			writeFileSync(join(harness.root, "restart-background-change"), change);
 			await vi.waitFor(
 				() => {
-					const frames = readFileSync(`${runner.socketPath}.spool`, "utf8")
+					const frames = readAppendedText(`${runner.socketPath}.spool`)
 						.trim()
 						.split("\n")
 						.filter(Boolean)

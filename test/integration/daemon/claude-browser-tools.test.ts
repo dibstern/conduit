@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { CONDUIT_TOOLS } from "../../../src/lib/provider/conduit-tools.js";
 import { installPageBrowser } from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure modes: Browser Tools are stored under Claude's qualified MCP names; a
 // reply's tab or Page Visit id stays in the result text instead of typed on
@@ -30,7 +31,7 @@ it("stores Claude's Browser Tool calls under their canonical names with typed ta
 		is_error?: boolean;
 		content?: unknown;
 	};
-	const blocks = readFileSync(FIXTURE, "utf8")
+	const blocks = readAppendedText(FIXTURE)
 		.split("\n")
 		.filter((line) => line.trim() !== "")
 		.flatMap((line) => {

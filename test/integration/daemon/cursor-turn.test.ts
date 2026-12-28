@@ -15,6 +15,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	kind?: string;
@@ -36,7 +37,7 @@ const TIMEOUT = 90_000;
 
 function traceRows(path: string): TraceRow[] {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line) as TraceRow);

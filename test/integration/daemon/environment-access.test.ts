@@ -18,14 +18,18 @@ const dns = "b.example.ts.net";
 const origin = "https://a.example.ts.net:4242";
 const protocol = "conduit.paired.v1";
 const rights = { interactive: false, administrative: false };
-const fake = `#!/usr/bin/env node
-const fs=require("node:fs"), file=__dirname+"/serve.json";
-if(process.argv[2]==="status") console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"${dns}."},CertDomains:["${dns}"]}));
-else if(process.argv[3]==="status") process.stdout.write(fs.readFileSync(file));
-else {
- const proxy = process.argv.at(-1), port = new URL(proxy).port;
- fs.writeFileSync(file,JSON.stringify({TCP:{[port]:{HTTPS:true}},Web:{["${dns}:"+port]:{Handlers:{"/":{Proxy:proxy}}}}}));
-}`;
+// A shell script, because the daemon runs it twice per paired request and starting Node each time took most of this test.
+const fake = `#!/bin/sh
+file="\${0%/*}/serve.json"
+if [ "$1" = status ]; then
+	echo '{"BackendState":"Running","Self":{"DNSName":"${dns}."},"CertDomains":["${dns}"]}'
+elif [ "$2" = status ]; then
+	cat "$file"
+else
+	for proxy; do :; done
+	port="\${proxy##*:}"
+	echo '{"TCP":{"'"$port"'":{"HTTPS":true}},"Web":{"${dns}:'"$port"'":{"Handlers":{"/":{"Proxy":"'"$proxy"'"}}}}}' >"$file"
+fi`;
 
 let nextId = 0;
 async function rpc(
@@ -53,7 +57,7 @@ async function rpc(
 it("admits only the paired origin, consumes secrets once and invalidates the live grant", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "conduit-pair-"));
 	const file = join(dir, "serve.json");
-	const bin = join(dir, "tailscale.cjs");
+	const bin = join(dir, "tailscale");
 	writeFileSync(file, "{}");
 	writeFileSync(bin, fake, { mode: 0o755 });
 	vi.stubEnv("CONDUIT_TAILSCALE_BIN", bin);
@@ -163,6 +167,59 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 			});
 			expect(rejected.exit._tag).toBe("Failure");
 		}
+		// A portable invitation authorizes only a matching redemption. No public descriptor.
+		const portable = await manage({
+			kind: "invite",
+			rights: { ...rights, terminalRead: true, files: true },
+		});
+		const proof = {
+			environmentId: portable.environmentId,
+			invitation: portable.invitation,
+		};
+		const otherApp = "https://new.example.ts.net:9876";
+		for (const invalid of [
+			own,
+			"https://new.other.ts.net",
+			"null",
+			"http://new.example.ts.net",
+			"https://new.example.ts.net.evil.test",
+		]) {
+			expect((await http(exchange, proof, invalid)).status).toBe(403);
+		}
+		expect((await http(descriptor, undefined, otherApp)).status).toBe(403);
+		expect((await http(tickets, undefined, otherApp, "OPTIONS")).status).toBe(
+			403,
+		);
+		expect((await http(exchange, undefined, otherApp, "OPTIONS")).allow).toBe(
+			otherApp,
+		);
+		expect((await http(descriptor, proof, otherApp)).allow).toBe(otherApp);
+		expect(
+			(await http(descriptor, { ...proof, invitation: "incorrect" }, otherApp))
+				.status,
+		).toBe(403);
+		const device = JSON.parse((await http(exchange, proof, otherApp)).text);
+		expect(device).toMatchObject({
+			origin: otherApp,
+			rights: { terminalRead: true, files: true },
+		});
+		expect((await http(exchange, proof, origin)).status).toBe(403);
+		const access = {
+			environmentId: proof.environmentId,
+			credential: device.credential,
+			purpose: "rpc",
+		};
+		expect(
+			(await http(tickets, access, otherApp.replace("9876", "9877"))).status,
+		).toBe(403);
+		const allowed = JSON.parse((await http(tickets, access, otherApp)).text);
+		const limited = await connect(otherApp, [protocol, allowed.ticket]);
+		const failure = await rpc(limited, "SetPin", {
+			_tag: "SetPin",
+			pin: "8787",
+		});
+		expect(JSON.stringify(failure)).toContain("environment-forbidden");
+		await manage({ kind: "revoke", grantId: device.grantId });
 		const invite = await manage({ kind: "invite", origin, rights });
 		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301000);
 		try {
@@ -434,9 +491,63 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 				await rpc(admin, "ListMcpTokens", { _tag: "ListMcpTokens" }),
 			),
 		).toContain("environment-forbidden");
-		const demoted = once(admin, "close");
+		// A full legacy grant, or a restricted grant with the Admin flag, cannot delegate.
+		const standard = { interactive: true, administrative: true };
+		const delegate = (socket: WebSocket, action: object) =>
+			rpc(socket, "ManageEnvironment", { _tag: "ManageEnvironment", action });
+		const issueInvite = { kind: "invite", rights };
+		for (const access of [
+			standard,
+			{ ...standard, manageAccess: true, files: false },
+		]) {
+			await manage({ kind: "change", grantId, rights: access });
+			const client = await dial();
+			expect(JSON.stringify(await delegate(client, issueInvite))).toContain(
+				"environment-forbidden",
+			);
+		}
+		await manage({
+			kind: "change",
+			grantId,
+			rights: { ...standard, manageAccess: true },
+		});
+		const manager = await dial();
+		for (const action of [
+			{ kind: "reset" },
+			{ kind: "change", grantId, rights },
+			{ kind: "revoke", grantId },
+		])
+			expect((await delegate(manager, action)).exit._tag).toBe("Failure");
+		const delegated = (await delegate(manager, issueInvite)).exit.value;
+		expect(delegated.origin).toBe(own);
+		const child = await http(
+			exchange,
+			{
+				environmentId,
+				invitation: delegated.invitation,
+			},
+			otherApp,
+		);
+		expect(child.status).toBe(200);
+		const childId = JSON.parse(child.text).grantId;
+		for (const action of [
+			{ kind: "change", grantId: childId, rights: standard },
+			{ kind: "revoke", grantId: childId },
+		])
+			expect((await delegate(manager, action)).exit._tag).toBe("Success");
+		const unused = (await delegate(manager, issueInvite)).exit.value;
+		const demoted = once(manager, "close");
 		await manage({ kind: "change", grantId, rights });
 		await demoted;
+		expect(
+			(
+				await http(
+					exchange,
+					{ environmentId, invitation: unused.invitation },
+					otherApp,
+				)
+			).status,
+		).toBe(403);
 		await expect(
 			connect(origin, [protocol, oldViewer], undefined, viewer),
 		).rejects.toThrow();
@@ -575,6 +686,75 @@ it("admits only the paired origin, consumes secrets once and invalidates the liv
 	}
 });
 
+it("enforces individual capabilities even when the old broad switches disagree", async () => {
+	const { EnvironmentAccess } = await import(
+		"../../../src/lib/server/environment-access.js"
+	);
+	const dir = mkdtempSync(join(tmpdir(), "conduit-rights-"));
+	try {
+		const store = new EnvironmentAccess(dir);
+		const host = "https://b.example.ts.net";
+		store.bind(host, "test");
+		const grant = store.manage(
+			{
+				kind: "invite",
+				origin,
+				rights: {
+					interactive: true,
+					administrative: false,
+					terminalRead: true,
+					terminalWrite: false,
+					files: true,
+					sourceControl: false,
+					previews: false,
+					providers: true,
+				},
+			},
+			host,
+		);
+		const device = store.request(
+			origin,
+			"/environment/exchange",
+			"POST",
+			grant,
+		);
+		if (!device || !("credential" in device)) throw Error("Missing device");
+		const get = (purpose: string) =>
+			store.request(origin, "/environment/ticket", "POST", {
+				...device,
+				purpose,
+			});
+		const token = get("rpc");
+		if (!token || !("ticket" in token) || typeof token.ticket !== "string")
+			throw Error("Missing ticket");
+		const access = store.consume(origin, token.ticket, "rpc");
+		expect(access?.register(() => {})).toBe(true);
+		for (const name of [
+			"SubscribePtys",
+			"GetFileContent",
+			"SessionDiffFile",
+			"AddInstance",
+			"input.submit",
+		])
+			expect(access?.allows(name), name).toBe(true);
+		for (const name of [
+			"CreatePty",
+			"PtyInput",
+			"ResizePty",
+			"SessionDiffStage",
+			"OpenBrowserTab",
+			"SetPin",
+			"Shutdown",
+			"ManageEnvironment",
+		])
+			expect(access?.allows(name), name).toBe(false);
+		expect(
+			get("/browser-stream?tabId=tab-one&viewer=full&format=5"),
+		).toBeUndefined();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 it("classifies every RPC, including streams, before project resolution", async () => {
 	const { environmentPermissions } = await import(
 		"../../../src/lib/server/environment-access.js"

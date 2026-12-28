@@ -12,6 +12,7 @@ import { setTimeout } from "node:timers/promises";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface Send {
 	pid: number;
@@ -37,7 +38,7 @@ const build = currentDist ? { dist: currentDist } : {};
 function sends(fixture: ProcessHarness): Send[] {
 	const path = join(fixture.root, "policy-wire.ndjson");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -109,7 +110,7 @@ afterEach(async ({ task }) => {
 	const configReads: ConfigRead[] = existsSync(
 		join(fixture.root, "config-reads.ndjson"),
 	)
-		? readFileSync(join(fixture.root, "config-reads.ndjson"), "utf8")
+		? readAppendedText(join(fixture.root, "config-reads.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as ConfigRead)

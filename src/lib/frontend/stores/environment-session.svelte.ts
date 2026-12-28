@@ -3,6 +3,7 @@
 // stay local to a daemon. Re-pairing cannot retarget an old callback.
 import { Effect } from "effect";
 import { SvelteMap } from "svelte/reactivity";
+import type { EnvironmentRights } from "../../contracts/environment.js";
 import type { InputDraftKey } from "../../contracts/ws-rpc.js";
 import type { Machine } from "../transport/environments.svelte.js";
 import type { Profile } from "../transport/pairing.js";
@@ -29,6 +30,14 @@ export const localId = (key: string) => sessionRef(key)?.id ?? key;
 export function machineFor(ref: Owner) {
 	const machine = machines.get(ref.environmentId);
 	return machine?.profile.grantId === ref.grantId ? machine : undefined;
+}
+export function allowsTool(
+	key: string | undefined,
+	permission: keyof EnvironmentRights,
+) {
+	const ref = key && sessionRef(key);
+	if (!ref) return true;
+	return machineFor(ref)?.rights?.[permission] === true;
 }
 export function ownerOf(key: string): Machine | undefined {
 	const ref = sessionRef(key);

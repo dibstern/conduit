@@ -61,6 +61,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
 
@@ -805,7 +806,7 @@ describe("Claude on the Run Ledger", () => {
 			}
 		});
 		const marks = () =>
-			readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -1510,9 +1511,8 @@ describe("Claude on the Run Ledger", () => {
 			import.meta.dirname,
 			"../../fixtures/claude-sdk-traces",
 		);
-		const variant = readFileSync(
+		const variant = readAppendedText(
 			join(traces, "background-shell-turn.jsonl"),
-			"utf8",
 		)
 			.trimEnd()
 			.split("\n")
@@ -2207,7 +2207,7 @@ const interactionsOf = (harness: ProcessHarness, sessionId: string) => {
 };
 
 const sdkMarks = (harness: ProcessHarness) =>
-	readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>);

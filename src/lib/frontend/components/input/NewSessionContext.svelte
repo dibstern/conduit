@@ -206,7 +206,7 @@
 			</MenuGroup>
 		{/if}
 		<MenuSeparator />
-		{#if !machine || machine.rights?.administrative}
+		{#if !machine || machine.rights?.projects}
 			<MenuItem class={rowClass} data-testid="draft-new-project" onselect={() => { adding = {owner:machine}; }}>Add a project…</MenuItem>
 		{/if}
 	</Menu>
@@ -299,7 +299,7 @@
 	<p id={explanationId} role="status" data-testid="draft-provider-explanation" class="px-1 pt-1 text-[11px] text-text-secondary">{providerName} works in the main folder only. Pick another provider to use every folder.</p>
 {/if}
 
-{#if adding && adding.owner === machine && (!machine || machine.rights?.administrative)}
+{#if adding && adding.owner === machine && (!machine || machine.rights?.projects)}
 	{#await import("../project/ProjectDialog.svelte") then { default: ProjectDialog }}
 		<ProjectDialog
 			open

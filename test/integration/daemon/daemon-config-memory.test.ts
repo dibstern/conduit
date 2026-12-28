@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface ConfigRead {
 	pid: number;
@@ -19,7 +20,7 @@ describe("daemon config memory", () => {
 	let probePath: string | undefined;
 	const reads = (): ConfigRead[] =>
 		probePath && existsSync(probePath)
-			? readFileSync(probePath, "utf8")
+			? readAppendedText(probePath)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line) as ConfigRead)
