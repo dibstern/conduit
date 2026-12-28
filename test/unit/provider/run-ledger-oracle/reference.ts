@@ -1473,7 +1473,7 @@ function listedRuns(
 	world: World,
 	step: Step,
 	runnerId: string,
-	listed: TaskList["tasks"],
+	{ tasks: listed, receivedAt }: TaskList,
 	fresh: boolean,
 ): Task[] {
 	const named = new Set<TaskRunRec>();
@@ -1511,12 +1511,13 @@ function listedRuns(
 			!named.has(run) &&
 			(run.checking === undefined || fresh)
 		)
-			run.checking = offListCheck(world, step);
+			run.checking = offListCheck(world, step, receivedAt);
 	}
 	return set;
 }
-const offListCheck = (world: World, step: Step) => ({
-	at: step.now + OFF_LIST_MS,
+/** The 60 s are the daemon's own, from when it had the list or confirmation in hand. */
+const offListCheck = (world: World, step: Step, receivedAt = step.now) => ({
+	at: receivedAt + OFF_LIST_MS,
 	opened: world.step,
 });
 const listFact = (step: Step, entry: TaskList["tasks"][number]): RunFact => ({
@@ -1531,15 +1532,16 @@ function taskList(
 	step: Step,
 	runner: Runner,
 	label: Label,
-	{ tasks: listed }: TaskList,
+	list: TaskList,
 ): Outcome {
+	const { tasks: listed } = list;
 	const { runnerId } = splitLabel(label);
 	// conduit-test-819ve.4: tasks leave only between two Known lists of one label; an Unknown (a
 	// raise sets one) makes the next Known a fresh baseline.
 	const prior = runner.tasks;
 	const fresh = prior.tag !== "Known" || prior.label !== label;
 	const before = recorded(world);
-	const tasks = listedRuns(world, step, runnerId, listed, fresh);
+	const tasks = listedRuns(world, step, runnerId, list, fresh);
 	if (!fresh)
 		for (const { key } of prior.tasks)
 			if (
@@ -1565,7 +1567,7 @@ function earlierList(
 	world: World,
 	step: Step,
 	runner: Runner,
-	{ label, tasks: listed }: TaskList & { readonly label: Label },
+	list: TaskList & { readonly label: Label },
 ): Outcome {
 	if (runner.tasks.tag === "Known")
 		return noop("the newer query's tasks are known already (8.3)");
@@ -1574,8 +1576,8 @@ function earlierList(
 	const tasks = listedRuns(
 		world,
 		step,
-		splitLabel(label).runnerId,
-		listed,
+		splitLabel(list.label).runnerId,
+		list,
 		false,
 	);
 	runner.tasks = tasks.length > 0 ? { ...unknown, stale: tasks } : unknown;
@@ -1589,7 +1591,12 @@ function earlierList(
  * hyx7k.16: the runner has nothing left to report, so what it last listed stands. It ends an
  * Unknown at the runner's latest label; the runs being checked wait their 60 s afresh.
  */
-function tasksConfirmed(world: World, step: Step, label: Label): Outcome {
+function tasksConfirmed(
+	world: World,
+	step: Step,
+	label: Label,
+	receivedAt: number | undefined,
+): Outcome {
 	const { runnerId } = splitLabel(label);
 	const runner = world.runners.get(runnerId);
 	if (runner === undefined || runner.retired || knownList(world, runnerId))
@@ -1597,7 +1604,7 @@ function tasksConfirmed(world: World, step: Step, label: Label): Outcome {
 	runner.tasks = { tag: "Known", label, tasks: lastKnown(runner.tasks) };
 	for (const run of world.taskRuns)
 		if (run.runnerId === runnerId && run.checking !== undefined)
-			run.checking = offListCheck(world, step);
+			run.checking = offListCheck(world, step, receivedAt);
 	relist(world);
 	return changed;
 }
@@ -1726,7 +1733,7 @@ function unsolicited(
 		}
 		case "tasks_confirmed":
 			if (place === "older") return noop("older-label confirmation (L1.4)");
-			return tasksConfirmed(world, step, label);
+			return tasksConfirmed(world, step, label, observation.receivedAt);
 		case "task_event":
 			return runEvidence(world, step, label, observation);
 		case "turn_started": {

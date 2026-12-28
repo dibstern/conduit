@@ -2984,8 +2984,11 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   final; a lost run yields to it. The ledger alone decides a Task Run's state, outcome and reason. An
   open Task Run its label's `Known` list omits, with no outcome yet, is **checking**, not gone: it
   still counts as open work, and ends lost, reason "off list", only when its 60 s alarm fires with
-  no outcome. A paused run has no off-list alarm, because Claude delists a task when it pauses; it
-  waits for its resume, its outcome or its query's end. Task evidence skips the message ownership hold. Entries with no run id
+  no outcome. The 60 s count from when the daemon received the list or confirmation, which it stamps
+  on them as `receivedAt` beside their label: one can wait at the runner for longer than that while the
+  daemon is away. Every other time stays the provider's. A paused run has no off-list alarm, because
+  Claude delists a task when it pauses; it waits for its resume, its outcome or its query's end. Task
+  evidence skips the message ownership hold. Entries with no run id
   (Codex, older runner builds) stay on the per-label snapshot set, so each label's tasks live in
   exactly one place; for them per-task events only name lost work, show outcomes and identify the
   waking task, and a task is gone only when a later snapshot omits it.

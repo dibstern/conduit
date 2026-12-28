@@ -7,7 +7,8 @@
 // 3. the confirmation lands ahead of facts the runner had yet to deliver, or never;
 // 4. a daemon restart leaves the runner's tasks Unknown, or an off-list alarm it waited for fires;
 // 5. a connection dropped before the confirmation's receipt holds up the backlog behind it;
-// 6. a query replaced behind the backlog makes the facts before it read as out of date.
+// 6. a query replaced behind the backlog makes the facts before it read as out of date;
+// 7. a list that waited over 60 s for the daemon arms an off-list deadline that has passed.
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,16 +188,23 @@ const stored = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const events = yield* sql<{ type: string; data: string }>`
 		SELECT type, data FROM events WHERE session_id = ${SESSION} ORDER BY sequence`;
+	const [ledger] = yield* sql<{ alarm_at: number | null }>`
+		SELECT alarm_at FROM run_ledger_sessions WHERE session_id = ${SESSION}`;
 	const view = yield* loadLedgerView(SESSION);
 	return {
 		facts: events
 			.filter(({ type }) =>
 				["evidence.task_event", "evidence.tasks_snapshot"].includes(type),
 			)
-			.map(({ type, data }) => ({ type, data: JSON.parse(data) as unknown })),
+			.map(({ type, data }) => {
+				// When the daemon received it differs from one delivery to the next.
+				const { receivedAt: _, ...said } = JSON.parse(data);
+				return { type, data: said as unknown };
+			}),
 		types: events.map(({ type }) => type),
 		runs: view?.taskRuns,
 		tasks: view?.tasks,
+		alarmAt: ledger?.alarm_at,
 	};
 });
 
@@ -229,7 +237,7 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 
 	/**
 	 * One recorded run delivered whole, cut once on the way or never. A query starts at each index.
-	 * The facts date from `start`: 60 s after it, the real scheduler ends the runs off the list.
+	 * The facts date from `start`. The real scheduler is running: it ends a run 60 s off the list.
 	 */
 	const deliver = (
 		run: readonly Fact[],
@@ -313,21 +321,19 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 		queries?: number[],
 	) => {
 		const start = Date.now();
-		const { types: _, ...whole } = await deliver(
-			run,
-			start,
-			undefined,
-			queries,
-		);
+		const {
+			types: _,
+			alarmAt: _alarm,
+			...whole
+		} = await deliver(run, start, undefined, queries);
 		expect(whole.facts).toHaveLength(run.length);
 		expect(whole.runs?.length).toBeGreaterThan(0);
 		for (let at = 1; at <= run.length + 1; at++) {
-			const { types: _, ...cut } = await deliver(
-				run,
-				start,
-				{ at, ...how },
-				queries,
-			);
+			const {
+				types: _,
+				alarmAt: _alarm,
+				...cut
+			} = await deliver(run, start, { at, ...how }, queries);
 			expect(cut, `cut at output ${at}`).toEqual(whole);
 		}
 		return whole;
@@ -389,6 +395,36 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 			back: "after the rest",
 		});
 		expect(tasks).toEqual({ tag: "none" });
+	});
+
+	it("gives a run 60 s from when its list arrives, after a daemon away for longer", async () => {
+		const label = "";
+		const run: readonly Fact[] = [
+			{
+				type: "evidence.task_event",
+				data: {
+					label,
+					key: { taskId: "a", runId: "r1" },
+					event: {
+						tag: "started",
+						taskType: "local_agent",
+						description: "long work",
+						backgrounded: true,
+						ambient: false,
+					},
+				},
+			},
+			{ type: "evidence.tasks_snapshot", data: { label, tasks: [] } },
+		];
+		const now = Date.now();
+		const { runs, alarmAt } = await deliver(run, now - 180_000, {
+			at: 2,
+			when: "stored",
+			drops: "daemon",
+			back: "after the rest",
+		});
+		expect(runs).toMatchObject([{ state: "open", checking: true }]);
+		expect(alarmAt).toBeGreaterThanOrEqual(now + 60_000);
 	});
 
 	it("reads a session that never used a task idle once its restarted daemon hears from it", async () => {

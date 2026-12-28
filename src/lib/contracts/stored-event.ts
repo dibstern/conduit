@@ -1485,11 +1485,13 @@ export const CanonicalEvents = {
 	),
 	/**
 	 * A runner's background task set (8.2, 8.3), replacing its last. The ledger folds the 8.2
-	 * fields; detail onward are only the task list's display.
+	 * fields; detail onward are only the task list's display. The daemon stamps its label and when
+	 * it received the list, which one stored by an older build lacks.
 	 */
 	"evidence.tasks_snapshot": live(
 		Schema.Struct({
 			label: Schema.String,
+			receivedAt: Schema.optionalKey(Schema.Number),
 			tasks: Schema.Array(
 				Schema.Struct({
 					key: Schema.Struct({
@@ -1515,9 +1517,14 @@ export const CanonicalEvents = {
 	),
 	/**
 	 * A runner's confirmation (8.3, hyx7k.16): on this connection, everything it had to report has
-	 * gone out, so its last list stands. The daemon stamps its label.
+	 * gone out, so its last list stands. The daemon stamps its label and when it received it.
 	 */
-	"evidence.tasks_confirmed": live(Schema.Struct({ label: Schema.String })),
+	"evidence.tasks_confirmed": live(
+		Schema.Struct({
+			label: Schema.String,
+			receivedAt: Schema.optionalKey(Schema.Number),
+		}),
+	),
 	/**
 	 * One Task Run's evidence (8.3, hyx7k.4), by task id and the provider's run id; the daemon
 	 * stamps its label. A runner's list stays evidence.tasks_snapshot.
@@ -1645,6 +1652,8 @@ export const SessionUsageLimitedPayloadSchema =
 	CanonicalEvents["session.usage_limited"].payload;
 export const TurnStartedPayloadSchema =
 	CanonicalEvents["evidence.turn_started"].payload;
+export const TasksConfirmedPayloadSchema =
+	CanonicalEvents["evidence.tasks_confirmed"].payload;
 export const TasksSnapshotPayloadSchema =
 	CanonicalEvents["evidence.tasks_snapshot"].payload;
 export const TaskEventPayloadSchema =

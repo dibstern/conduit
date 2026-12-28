@@ -1638,7 +1638,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 151
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 150
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20

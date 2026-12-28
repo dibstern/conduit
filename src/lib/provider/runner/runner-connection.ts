@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { Deferred, Effect, Semaphore } from "effect";
+import { Clock, Deferred, Effect, Semaphore } from "effect";
+import type { ProviderRuntimeEvent } from "../../contracts/providers/provider-runtime-event.js";
 import { DEFAULT_AUTO_SETTLE_AFTER_DAYS } from "../../daemon/config-persistence.js";
 import { observeTurnTimelineFrame } from "../../domain/daemon/Services/turn-timeline.js";
 import * as Failure from "../../effect/failure-classification.js";
@@ -55,14 +56,29 @@ const declares = (
  * 2.1 row 215, 8.2, 8.3, 8.5: wake, task and native command evidence is labelled by its runner and
  * the querySeq the host stamped on its frame (6.1).
  */
-const labelEvidence = (output: SessionOutput, label: string): SessionOutput =>
-	output.type === "event" &&
-	(output.event.type === "evidence.turn_started" ||
-		output.event.type === "evidence.turn_ended" ||
-		output.event.type === "evidence.tasks_snapshot" ||
-		output.event.type === "evidence.tasks_confirmed" ||
-		output.event.type === "evidence.task_event" ||
-		output.event.type === "evidence.command_receipt")
+const labelled = [
+	"evidence.turn_started",
+	"evidence.turn_ended",
+	"evidence.tasks_snapshot",
+	"evidence.tasks_confirmed",
+	"evidence.task_event",
+	"evidence.command_receipt",
+] as const;
+type LabelledEvent = ProviderRuntimeEvent & {
+	readonly type: (typeof labelled)[number];
+};
+const isLabelled = (event: ProviderRuntimeEvent): event is LabelledEvent =>
+	labelled.some((type) => type === event.type);
+/** 8.3: what settles a runner's tasks says when it came, since it may have waited at the runner. */
+const settlesTasks = ({ type }: LabelledEvent) =>
+	type === "evidence.tasks_snapshot" || type === "evidence.tasks_confirmed";
+
+const labelEvidence = (
+	output: SessionOutput,
+	label: string,
+	receivedAt: number,
+): SessionOutput =>
+	output.type === "event" && isLabelled(output.event)
 		? {
 				...output,
 				event: {
@@ -70,6 +86,7 @@ const labelEvidence = (output: SessionOutput, label: string): SessionOutput =>
 					data: {
 						...(isRecord(output.event.data) ? output.event.data : {}),
 						label,
+						...(settlesTasks(output.event) ? { receivedAt } : {}),
 					},
 				},
 			}
@@ -555,6 +572,7 @@ export const connectRunner = (options: {
 										const output = labelEvidence(
 											message.output,
 											`${options.runnerId}:${message.querySeq ?? 0}`,
+											yield* Clock.currentTimeMillis,
 										);
 										const result = yield* options
 											.emit(output, options.sessionId)

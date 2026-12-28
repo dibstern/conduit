@@ -75,6 +75,11 @@
  *       omitted one keeps a stale deadline instead of a fresh 60 s.
  * - S4  a start with no off-list alarm writes events, or moves another deadline.
  * - S5  a runner that never returns keeps its runs open after its process_lost.
+ *
+ * A list or confirmation can wait at the runner while the daemon is away. Written before the code:
+ * - R1  its 60 s count from when the runner made it, so one that waited longer arms a deadline that
+ *       has passed, and the scheduler ends a run the next waiting list still names.
+ * - R2  a run such a list names, or ends, is dated by when the daemon received it.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -216,12 +221,22 @@ const listed = (keys: readonly TaskKey[]): Listed =>
 		description: `${key.taskId} ${key.runId ?? ""}`,
 		ambient: false,
 	}));
-const snapshot = (p: Pair, label: string, tasks: Listed) =>
-	p.observe(label, { kind: "tasks_snapshot", tasks });
-const list = (p: Pair, label: string, keys: readonly TaskKey[]) =>
-	snapshot(p, label, listed(keys));
-const confirm = (p: Pair, label: string) =>
-	p.observe(label, { kind: "tasks_confirmed" });
+/** When the daemon received what the runner said: the same moment, unless it waited to be sent. */
+type Received = { readonly receivedAt?: number };
+const snapshot = (
+	p: Pair,
+	label: string,
+	tasks: Listed,
+	received: Received = {},
+) => p.observe(label, { kind: "tasks_snapshot", tasks, ...received });
+const list = (
+	p: Pair,
+	label: string,
+	keys: readonly TaskKey[],
+	received?: Received,
+) => snapshot(p, label, listed(keys), received);
+const confirm = (p: Pair, label: string, received: Received = {}) =>
+	p.observe(label, { kind: "tasks_confirmed", ...received });
 const shown = (view: LedgerView) => {
 	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
 	return view.tasks.tag === "live"
@@ -667,6 +682,51 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(p.alarmAt).toBeUndefined();
 	});
 
+	it.each([
+		"list",
+		"confirmation",
+	])("R1: a %s that waited while the daemon was away starts the 60 s when it is received", (what) => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", []);
+		p.restart();
+		p.started("r1:1", true);
+		const received = { receivedAt: p.now + offList * 3 };
+		if (what === "list") list(p, "r1:1", [], received);
+		else confirm(p, "r1:1", received);
+		expect(p.alarmAt).toBe(received.receivedAt + offList);
+		p.advance(offList * 4 - 1);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "open",
+			checking: true,
+		});
+		p.advance(1);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			outcome: "lost",
+			reason: "off list",
+		});
+	});
+
+	it("R1: a run first missing from a list that waited has its 60 s from when it is received", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		const receivedAt = p.now + offList * 3;
+		list(p, "r1:1", [], { receivedAt });
+		expect(p.alarmAt).toBe(receivedAt + offList);
+		list(p, "r1:1", [keyOf("a", "r1")], { receivedAt });
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "open",
+			checking: false,
+		});
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it("R2: a run opened by a list that waited keeps the runner's time", () => {
+		const p = pair();
+		list(p, "r1:1", [keyOf("a", "r1")], { receivedAt: p.now + offList });
+		expect(runs(p.view()).get("a/r1")?.openedAt).toBe(p.now);
+	});
+
 	it("A: a runless list entry is its task's open run, whether the list or the start came first", () => {
 		for (const startFirst of [true, false]) {
 			const p = pair();
@@ -850,6 +910,8 @@ type Frame =
 			readonly keys: readonly TaskKey[];
 			readonly named?: string;
 			readonly ambient?: (key: TaskKey) => boolean;
+			/** How long it waited at the runner before the daemon received it. */
+			readonly waited?: number;
 	  };
 type Action =
 	| Frame
@@ -934,6 +996,7 @@ const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 				]),
 				named: nameArb,
 				ambient: fc.func(fc.boolean()),
+				waited: fc.constantFrom(1_000, offList * 3),
 			},
 			{ requiredKeys: ["t", "keys"] },
 		),
@@ -981,7 +1044,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 	},
 );
 
-const evidenceOf = (frame: Frame): Unsolicited => {
+const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 	switch (frame.t) {
 		case "start": {
 			const [key, event] = start(frame.task, frame.run, {
@@ -1012,6 +1075,9 @@ const evidenceOf = (frame: Frame): Unsolicited => {
 					description: frame.named ?? entry.description,
 					ambient: frame.ambient?.(entry.key) ?? entry.ambient,
 				})),
+				...(frame.waited === undefined
+					? {}
+					: { receivedAt: now + frame.waited }),
 			};
 	}
 };
@@ -1117,7 +1183,7 @@ function runTrace(actions: readonly Action[]) {
 				? "r1:1"
 				: undefined;
 	const deliver = (label: string, frame: Frame) => {
-		p.observe(label, evidenceOf(frame));
+		p.observe(label, evidenceOf(frame, p.now));
 		said.push(frame);
 	};
 	/** The step just taken, again: it writes and changes nothing. */
@@ -1169,7 +1235,7 @@ function runTrace(actions: readonly Action[]) {
 			case "repeat": {
 				frame = said.at(-1 - (action.back % said.length));
 				if (frame === undefined) continue;
-				const again = evidenceOf(frame);
+				const again = evidenceOf(frame, p.now);
 				p.observe(labelNow(), again);
 				if (frame.t === "list") unknown = false;
 				silent(() => p.observe(labelNow(), again), "F4, F5: a repeat");
@@ -1375,6 +1441,7 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 				"r1:1",
 				evidenceOf(
 					bare && frame.t !== "list" ? { ...frame, run: undefined } : frame,
+					p.now,
 				),
 			);
 		}

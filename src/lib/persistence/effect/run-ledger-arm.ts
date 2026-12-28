@@ -488,7 +488,9 @@ const silenceNote = (
 /** 8.2: the decider folds only a snapshot's 8.2 fields; the rest is display. */
 const snapshotFacts = ({
 	tasks,
+	receivedAt,
 }: EventPayloadMap["evidence.tasks_snapshot"]) => ({
+	...(receivedAt === undefined ? {} : { receivedAt }),
 	tasks: tasks.map(({ key, taskType, subagentType, description, ambient }) => ({
 		key,
 		taskType,
@@ -908,9 +910,9 @@ export const commandFor = (
 					verb: "observe",
 					observation: {
 						tag: "Unsolicited",
-						label: event.data.label,
 						eventId: event.eventId,
 						kind: "tasks_confirmed",
+						...event.data,
 					},
 				};
 			case "evidence.task_event":

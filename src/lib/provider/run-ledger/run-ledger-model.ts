@@ -260,9 +260,14 @@ export const Evidence = Schema.Union([
 	Schema.Struct({
 		kind: kind("tasks_snapshot"),
 		tasks: Schema.Array(SnapshotTask),
+		/** When the daemon received it, by the clock its alarms use. Absent: when it was made. */
+		receivedAt: Schema.optionalKey(Schema.Number),
 	}),
 	/** hyx7k.16: a connection's backlog has landed, so its runner's last list stands. */
-	Schema.Struct({ kind: kind("tasks_confirmed") }),
+	Schema.Struct({
+		kind: kind("tasks_confirmed"),
+		receivedAt: Schema.optionalKey(Schema.Number),
+	}),
 	/**
 	 * 8.3 (hyx7k.4): one Task Run's provider evidence, by task id and the provider's run id. A
 	 * runner's list is tasks_snapshot; the ledger alone decides what each fact does to the run.

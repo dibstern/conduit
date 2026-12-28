@@ -25,6 +25,7 @@ import {
 	type SessionStatusValue,
 	SessionUsageLimitedPayloadSchema,
 	TaskEventPayloadSchema,
+	TasksConfirmedPayloadSchema,
 	TasksSnapshotPayloadSchema,
 	ToolFileChangeSchema,
 	ToolOutcomeSchema,
@@ -687,9 +688,16 @@ export function translateProviderRuntimeEventToDomain(
 			);
 
 		case "evidence.tasks_confirmed":
-			return singleEvent(event, state, "evidence.tasks_confirmed", {
-				label: stringField(data["label"]) ?? "",
-			});
+			return singleEvent(
+				event,
+				state,
+				"evidence.tasks_confirmed",
+				decodeEvidence(
+					TasksConfirmedPayloadSchema,
+					event.data,
+					"Invalid task confirmation",
+				),
+			);
 
 		case "evidence.task_event":
 			return singleEvent(

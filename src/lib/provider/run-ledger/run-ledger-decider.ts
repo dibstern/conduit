@@ -350,10 +350,13 @@ export function endSessionStep(
 // the runner that started it. A runner's tasks live in one place: entries with a run id are Task
 // Runs, entries without one (Codex, older CLIs) stay in its snapshot set until .12/.14.
 
-/** 8.3: an off-list run's grace before it ends lost. */
+/**
+ * 8.3: an off-list run's grace before it ends lost, from when the daemon received what started it:
+ * a list can wait at its runner for longer than the grace while the daemon is away.
+ */
 const offListMs = 60_000;
-const offListCheck = (book: Book, now: number) => ({
-	at: now + offListMs,
+const offListCheck = (book: Book, receivedAt: number) => ({
+	at: receivedAt + offListMs,
 	opened: book.entry,
 });
 const heldRun = (book: Book, key: TaskKey) =>
@@ -2280,10 +2283,8 @@ function dispatched(
 	return changed;
 }
 
-type ListedTask = Extract<
-	Evidence,
-	{ readonly kind: "tasks_snapshot" }
->["tasks"][number];
+type TaskList = Extract<Evidence, { readonly kind: "tasks_snapshot" }>;
+type ListedTask = TaskList["tasks"][number];
 
 /**
  * 8.3: a snapshot replaces its label's set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
@@ -2299,7 +2300,7 @@ function replaceTasks(
 	runner: { tasks: TaskState },
 	label: Label,
 	older: boolean,
-	listed: readonly ListedTask[],
+	{ tasks: listed, receivedAt = fact.now }: TaskList,
 	unchanged: (diagnostic: string) => Outcome,
 ): Outcome {
 	const prior = runner.tasks;
@@ -2308,9 +2309,13 @@ function replaceTasks(
 	const fresh = !older && (prior.tag !== "Known" || prior.label !== label);
 	const before = JSON.stringify([book.taskRuns, prior]);
 	const { runnerId } = splitLabel(label);
-	const tasks = listRuns(book, fact.now, runnerId, listed, fresh).map(
-		ledgerTask,
-	);
+	const tasks = listRuns(
+		book,
+		{ now: fact.now, receivedAt },
+		runnerId,
+		listed,
+		fresh,
+	).map(ledgerTask);
 	step.delisted.push(...delisted(prior, label, listed));
 	const known: TaskState = { tag: "Known", label, tasks };
 	runner.tasks = older ? unknownTasks(prior.label, known) : known;
@@ -2327,6 +2332,9 @@ function confirmTasks(
 	fact: Fact,
 	label: Label,
 	older: boolean,
+	{
+		receivedAt = fact.now,
+	}: Extract<Evidence, { readonly kind: "tasks_confirmed" }>,
 	unchanged: (diagnostic: string) => Outcome,
 ): Outcome {
 	const { runnerId } = splitLabel(label);
@@ -2334,16 +2342,17 @@ function confirmTasks(
 	if (runner?.retired !== false || older || listKnown(book, runnerId))
 		return unchanged("a confirmation settles only an Unknown list (8.3)");
 	runner.tasks = { tag: "Known", label, tasks: lastKnown(runner.tasks) };
-	restartChecks(book, runnerId, fact.now);
+	restartChecks(book, runnerId, receivedAt);
 	book.snapshotEntry++;
 	openRetireGate(book);
 	return changed;
 }
 
 /** What settles an Unknown list restarts the 60 s its runner's checking runs wait off-list. */
-function restartChecks(book: Book, runnerId: string, now: number): void {
+function restartChecks(book: Book, runnerId: string, receivedAt: number): void {
 	for (const run of runnerRuns(book, runnerId))
-		if (run.checking !== undefined) run.checking = offListCheck(book, now);
+		if (run.checking !== undefined)
+			run.checking = offListCheck(book, receivedAt);
 }
 
 /** Run ids first, in open order, so a list's own runs open before its bare task ids resolve. */
@@ -2356,7 +2365,7 @@ const listOrder = (entry: ListedTask) => entry.key.runId ?? "\uffff";
  */
 function listRuns(
 	book: Book,
-	now: number,
+	{ now, receivedAt }: { readonly now: number; readonly receivedAt: number },
 	runnerId: string,
 	listed: readonly ListedTask[],
 	fresh: boolean,
@@ -2379,10 +2388,10 @@ function listRuns(
 		mergeListed(run, entry);
 		run.checking = undefined;
 	}
-	if (fresh) restartChecks(book, runnerId, now);
+	if (fresh) restartChecks(book, runnerId, receivedAt);
 	for (const run of runnerRuns(book, runnerId))
 		if (!named.has(run) && run.backgrounded && run.pausedAt === undefined)
-			run.checking ??= offListCheck(book, now);
+			run.checking ??= offListCheck(book, receivedAt);
 	return plain;
 }
 
@@ -2627,11 +2636,11 @@ function unsolicited(
 				runner,
 				label,
 				older,
-				observation.tasks,
+				observation,
 				unchanged,
 			);
 		case "tasks_confirmed":
-			return confirmTasks(book, fact, label, older, unchanged);
+			return confirmTasks(book, fact, label, older, observation, unchanged);
 		case "task_event":
 			return taskEvent(
 				book,
