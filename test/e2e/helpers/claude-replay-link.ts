@@ -50,7 +50,10 @@ function link(
 			send({ id, error: cause instanceof Error ? cause.message : `${cause}` });
 		}
 	};
-	createInterface({ input: socket }).on("line", (line) => {
+	const lines = createInterface({ input: socket });
+	// Readline raises its input's errors again; "close" below settles the calls.
+	for (const source of [socket, lines]) source.on("error", () => {});
+	lines.on("line", (line) => {
 		let frame: Frame;
 		try {
 			frame = JSON.parse(line);
@@ -65,7 +68,6 @@ function link(
 		if (frame.error === undefined) call?.resolve(frame.value);
 		else call?.reject(new Error(frame.error));
 	});
-	socket.on("error", () => {});
 	socket.on("close", () => {
 		for (const { reject } of waiting.values()) reject(closed());
 		waiting.clear();
@@ -201,7 +203,7 @@ export const claudeSdk: ClaudeSdkSeam = {
 			});
 		});
 		// What the replayer reads of the options; the rest need not travel.
-		call(
+		const opened = call(
 			"query",
 			{
 				cwd: options?.cwd,
@@ -214,7 +216,10 @@ export const claudeSdk: ClaudeSdkSeam = {
 			},
 			configDir,
 			options?.canUseTool !== undefined,
-		).catch((cause) => socket.destroy(cause));
+		);
+		// An open socket would keep a runner alive after its last query.
+		const hangUp = () => socket.end();
+		opened.catch(hangUp);
 		// Every other method of the SDK's Query is the replayer's to answer.
 		const query: Query = new Proxy({} as Query, {
 			get: (_, method) =>
@@ -222,13 +227,9 @@ export const claudeSdk: ClaudeSdkSeam = {
 					? () => query
 					: typeof method === "string" && method !== "then"
 						? (...args: readonly unknown[]) => {
-								const reply = call(method, ...args);
-								// An open socket would keep a runner alive after its last query.
-								if (method === "close")
-									reply.then(
-										() => socket.end(),
-										() => {},
-									);
+								// A query the replayer refused fails every call with its cause.
+								const reply = opened.then(() => call(method, ...args));
+								reply.then(method === "close" ? hangUp : undefined, () => {});
 								return reply;
 							}
 						: undefined,
