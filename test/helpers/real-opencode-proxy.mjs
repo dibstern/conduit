@@ -6,7 +6,7 @@
 // ledgers as the fake. Both processes stay in the supervisor's process group,
 // so an idle stop signals the real binary directly.
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer, request as forward } from "node:http";
 import { join } from "node:path";
 
@@ -87,6 +87,8 @@ real.stdout.on("data", (chunk) => {
 	if (match) upstream = Number(match[1]);
 });
 
+let releasePrompt;
+let overtakingAborts = 0;
 let connections = 0;
 const streams = new Map();
 const closeStream = (connectionId, reason) => {
@@ -100,7 +102,7 @@ const closeStream = (connectionId, reason) => {
 	});
 };
 
-createServer((request, response) => {
+createServer(async (request, response) => {
 	const path = request.url?.split("?")[0];
 	log("fake-opencode-requests.jsonl", {
 		method: request.method,
@@ -112,6 +114,16 @@ createServer((request, response) => {
 		response.writeHead(503).end();
 		return;
 	}
+	// A test lets a Stop overtake the prompt: OpenCode answers both of its aborts, the control's and
+	// the ledger's, before it sees the prompt.
+	if (
+		path?.endsWith("/prompt_async") &&
+		existsSync(join(configDir, "fake-opencode-abort-overtakes-prompt"))
+	)
+		await new Promise((resolve) => {
+			overtakingAborts = 0;
+			releasePrompt = resolve;
+		});
 	let upstreamEnded = false;
 	const proxied = forward(
 		{
@@ -145,6 +157,8 @@ createServer((request, response) => {
 			response.flushHeaders();
 			answer.once("end", () => {
 				upstreamEnded = true;
+				if (path?.endsWith("/abort") && ++overtakingAborts === 2)
+					releasePrompt?.();
 			});
 			answer.pipe(response);
 		},
