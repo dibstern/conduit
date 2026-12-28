@@ -131,13 +131,7 @@ describe("Head moves keep each returned turn linked to its messages", () => {
 			const cursor = browser.frames.length;
 			const sending = browser.send(sessionId, name);
 			void sending.catch(() => {});
-			await browser.waitFor(
-				(frame) =>
-					frame["type"] === "transcript_message" &&
-					frame["sessionId"] === sessionId &&
-					frame["role"] === "assistant",
-				cursor,
-			);
+			await browser.waitForReply(sessionId, cursor);
 			writeFileSync(join(repo, name), `${name}\n`);
 			writeFileSync(release, "release\n");
 			await sending;

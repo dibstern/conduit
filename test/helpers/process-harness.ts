@@ -3390,6 +3390,27 @@ export class ProcessBrowser {
 		);
 	}
 
+	/**
+	 * Waits for a turn sent after `cursor` to reply, which shows its start snapshot is taken. The
+	 * previous turn's last rows can land after the cursor on a slow machine, so they don't count.
+	 */
+	waitForReply(
+		sessionId: string,
+		cursor: number,
+	): Promise<Record<string, unknown>> {
+		const earlier = new Set(
+			this.frames.slice(0, cursor).map(({ message }) => message["turnId"]),
+		);
+		return this.waitFor(
+			(message) =>
+				message["type"] === "transcript_message" &&
+				message["sessionId"] === sessionId &&
+				message["role"] === "assistant" &&
+				!earlier.has(message["turnId"]),
+			cursor,
+		);
+	}
+
 	/** An ask's answer names its session; a bare id falls back to this tab's project. */
 	private answerRoute(request: Record<string, unknown>) {
 		const sessionId = request["sessionId"];

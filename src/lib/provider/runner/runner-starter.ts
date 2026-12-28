@@ -1522,15 +1522,16 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 						)
 							return;
 						if (
-							state.snapshot &&
 							process.env["NODE_ENV"] === "test" &&
 							process.env["CONDUIT_TEST_UPGRADE_SINK_PROOF"] === "1" &&
 							process.connected
 						)
 							process.send?.({
 								channel: "conduit-process-test",
-								kind: "runner-snapshot-observed",
+								kind: "runner-state-observed",
 								sessionId,
+								snapshot: state.snapshot !== undefined,
+								quiescent: state.quiescent,
 							});
 						upgrade(sessionId, entry);
 					},
