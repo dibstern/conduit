@@ -596,7 +596,9 @@ it.each([
 	}
 	const [code] = await within(bound, run.closed);
 	expect(code).toBe(exitCode);
-	expect(isGone(old)).toBe(true);
+	// A second Ctrl-C force-kills the server and exits at once, before the system clears it.
+	// test-waits-allow polling: nothing announces the end of a process whose parent is gone.
+	await expect.poll(() => isGone(old)).toBe(true);
 });
 
 // Each run replaces the runs that took the lock before it. Two runs started
