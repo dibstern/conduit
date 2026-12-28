@@ -2654,6 +2654,16 @@ export const effectMigrationEntries = {
 				yield* sql`UPDATE sessions SET new_worktree = ${JSON.stringify(state)} WHERE id = ${id}`;
 		}
 	}),
+	// conduit-test-mwj0q: a session's ledger goes with it, as its provider_runs do. A deleted session
+	// left its rows, and every restart loaded the Open ones again. The log goes too: a session created
+	// again under the same id numbers its entries from 1.
+	"0128_run_ledger_session_delete": executeSqlStatements(`
+		CREATE TRIGGER IF NOT EXISTS delete_session_run_ledger AFTER DELETE ON sessions
+		BEGIN DELETE FROM run_ledger_sessions WHERE session_id = OLD.id; DELETE FROM run_ledger_records WHERE session_id = OLD.id; DELETE FROM run_ledger_entries WHERE session_id = OLD.id; END;
+		DELETE FROM run_ledger_sessions WHERE session_id NOT IN (SELECT id FROM sessions);
+		DELETE FROM run_ledger_records WHERE session_id NOT IN (SELECT id FROM sessions);
+		DELETE FROM run_ledger_entries WHERE session_id NOT IN (SELECT id FROM sessions);
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

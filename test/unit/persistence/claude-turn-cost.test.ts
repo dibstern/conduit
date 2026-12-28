@@ -649,6 +649,7 @@ describe("Claude turn economics through SQLite persistence", () => {
 					[125, "outbox_command_latest"],
 					[126, "sessions_worktree_markers"],
 					[127, "sessions_new_worktree"],
+					[128, "run_ledger_session_delete"],
 				]);
 				expect(yield* makeEffectSqlMigrator()).toEqual([]);
 			}),

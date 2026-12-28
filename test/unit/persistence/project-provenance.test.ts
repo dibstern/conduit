@@ -178,6 +178,7 @@ describe("Bound project provenance", () => {
 			"0125_outbox_command_latest",
 			"0126_sessions_worktree_markers",
 			"0127_sessions_new_worktree",
+			"0128_run_ledger_session_delete",
 		]);
 	});
 
