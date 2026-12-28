@@ -154,7 +154,8 @@ describe("AnswerMessage", () => {
 			uuid: "follow-up",
 			messageId: "follow-up-message",
 			text: "Which route?\nSafe, Scenic\n\nAnything else?\nShip it.",
-			createdAt: 1_767_225_600_000,
+			// 37 minutes past, so no time zone shows it as the answer's own time.
+			createdAt: 1_767_227_820_000,
 		};
 		const { container } = render(AnswerMessage, { props: { tool, followUp } });
 		expect(items(container)).toEqual([

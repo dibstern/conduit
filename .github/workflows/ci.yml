@@ -7,7 +7,8 @@ on:
 
 # Static checks, build and unit tests run in parallel. Integration, contract
 # and E2E smokes reuse the build's dist/, as in release CI. A hung step fails
-# its job after 20 minutes.
+# its job at the job's timeout. While the latest run on main is red, the
+# pre-push hook refuses pushes to main (scripts/check-ub-push.mjs).
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -51,10 +52,15 @@ jobs:
           name: process-table-contract-linux
           path: test-results/process-table-contract.*.json
 
+  # The full suite takes 45 minutes on one runner, so four share it.
   integration:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one red shard must not hide another
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       OPENCODE_SERVER_PASSWORD: ci-test-password
     steps:
@@ -67,26 +73,25 @@ jobs:
         with:
           name: dist
           path: dist/
-      # A smoke of the critical paths: daemon boot, session and message
-      # lifecycle, send, streaming, cancel, multi-client and send recovery.
-      # The full suite takes 45 minutes on a hosted runner and is not yet
-      # green on Linux (conduit-test-lnm8.22).
-      - name: Integration smoke
-        run: >-
-          pnpm test:integration
-          test/integration/flows/daemon-lifecycle.integration.ts
-          test/integration/flows/session-lifecycle.integration.ts
-          test/integration/flows/message-lifecycle.integration.ts
-          test/integration/flows/send-message.integration.ts
-          test/integration/flows/sse-to-ws-pipeline.integration.ts
-          test/integration/flows/cancel-lifecycle.integration.ts
-          test/integration/flows/multi-client.integration.ts
-          test/integration/flows/claude-provider-instance.integration.ts
-          test/integration/persistence/send-attempt-recovery.test.ts
-      # Servers on Linux: the /proc scanner under the core loop, ended sessions and Stop.
-      - name: Servers on /proc
-        run: pnpm test:integration test/integration/daemon/servers.test.ts
+      - run: pnpm test:integration --shard=${{ matrix.shard }}/4
+
+  contract:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENCODE_SERVER_PASSWORD: ci-test-password
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          opencode: "true"
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
       - run: pnpm test:contract
+      - run: pnpm codex:replay-traces
         if: ${{ !cancelled() }}
 
   e2e:

@@ -471,13 +471,16 @@ try {
 		"delivered",
 	);
 	await closed;
-	assert.equal(
+	const childNow = () =>
 		sameProcess(
 			{ pid: child, ...childStart },
 			table.identify([child]).get(child),
-		),
-		"gone",
-	);
+		);
+	// A killed process closes its pipe just before the system marks it dead.
+	const deadline = Date.now() + 5_000;
+	while (childNow() !== "gone" && Date.now() < deadline)
+		await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(childNow(), "gone");
 	assert.equal(table.argv(2147483647), undefined);
 	assert.equal(table.identify([2147483647]).get(2147483647)?.state, "gone");
 	assert.deepEqual(

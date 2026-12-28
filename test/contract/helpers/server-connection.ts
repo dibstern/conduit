@@ -146,10 +146,14 @@ export async function apiPatch<T = unknown>(
 /**
  * DELETE an OpenCode API endpoint.
  */
-export async function apiDelete(path: string): Promise<void> {
+export async function apiDelete(
+	path: string,
+	signal?: AbortSignal,
+): Promise<void> {
 	const res = await fetch(`${OPENCODE_BASE_URL}${path}`, {
 		method: "DELETE",
 		headers: { Accept: "application/json", ...authHeaders() },
+		signal: signal ?? null,
 	});
 	if (!res.ok) {
 		throw new Error(
