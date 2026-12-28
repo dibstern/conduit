@@ -842,6 +842,8 @@ dock. Question sets and Answer anytime questions keep their cards.
 question's typed answer, and the session's draft is parked, unchanged, until
 the request leaves. The draft's controls are absent. Its primary reads
 "Answer", and its menu can send the typed text as a normal message instead.
+Clicking an option only picks it; the primary sends. While a sent message is
+being edited, the dock carries the primary itself.
 
 A **Pick** chooses a message level, Full log, Q&A, the **Tasks tab** or the
 **Usage tab**, which shows the Turn's economics and notable events. A **live pick** applies only to the

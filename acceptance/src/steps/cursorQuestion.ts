@@ -125,6 +125,7 @@ export const cursorQuestionHandlers: StepHandler[] = [
 					.getByTestId("question-dock")
 					.getByText(match[2] ?? "", { exact: true })
 					.click();
+				await world.page.getByTestId("answer-primary").click();
 			}
 		},
 	},

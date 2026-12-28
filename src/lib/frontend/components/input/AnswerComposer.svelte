@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
 	import { getProviderDriver, isKnownDriverKind } from "../../../contracts/provider-instance.js";
-	import { answerState, forgetSecrets, runPrimaryAction, writeText } from "../../stores/answering.svelte.js";
+	import { answerState, forgetSecrets, primaryLabels, runPrimaryAction, writeText } from "../../stores/answering.svelte.js";
 	import { answerFor, answerKey } from "../../stores/permissions.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -101,7 +101,7 @@
 		{/if}
 		<ComposerSendGroup>
 			<Button variant="ghost" size="content" tone="inherit" hoverFill="none" id="answer-send" data-testid="answer-primary" class="h-full px-[12px] pl-[15px] text-[13px] font-semibold whitespace-nowrap touch-manipulation" disabled={sending || !progress.ready} onclick={answer}>
-				{sending ? "Submitting…" : progress.action === "next" ? "Next" : progress.action === "submit" ? "Submit" : "Answer"}
+				{primaryLabels[progress.action]}
 			</Button>
 			<Menu bind:open={menuOpen} presentation={sessionViewState.compact ? "sheet" : "popover"} side="top" align="end" ariaLabel="Answer options" class={sessionViewState.compact ? "px-[14px]" : "w-[320px] p-[5px]"} data-testid="answer-send-menu">
 				{#snippet trigger({ props })}

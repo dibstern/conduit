@@ -1305,7 +1305,7 @@
 {/snippet}
 
 {#snippet questionDock(request: QuestionRequest)}
-	<QuestionDock {request} more={dock.length - 1} asker={dockAsker} error={answerError?.key === answerKey(request) ? answerError.message : null} onsend={(sending, fallback) => reportAnswer(answerKey(request), sending, fallback)} />
+	<QuestionDock {request} more={dock.length - 1} asker={dockAsker} error={answerError?.key === answerKey(request) ? answerError.message : null} overEdit={Boolean(edit)} onsend={(sending, fallback) => reportAnswer(answerKey(request), sending, fallback)} />
 {/snippet}
 
 <!-- File Menu (above input when "@" is typed) -->

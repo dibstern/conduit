@@ -33,7 +33,9 @@
 		chooseOption,
 		declineQuestion,
 		pickOption,
+		primaryLabels,
 		questionHeader,
+		runPrimaryAction,
 		showQuestion,
 	} from "../../stores/answering.svelte.js";
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
@@ -50,7 +52,7 @@
 	import Tabs from "../ui/Tabs.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 
-	let { request, more, asker, error, onsend }: {
+	let { request, more, asker, error, overEdit = false, onsend }: {
 		request: QuestionRequest;
 		/** How many other requests wait behind this one. */
 		more: number;
@@ -58,6 +60,8 @@
 		asker?: string | undefined;
 		/** The last failed send's line, cleared by the next send. */
 		error: string | null;
+		/** An edit of a sent message holds the composer, so the dock carries the primary action. */
+		overEdit?: boolean;
 		onsend: (sending: Promise<void>, fallback: string) => void;
 	} = $props();
 	const id = $props.id();
@@ -105,11 +109,6 @@
 		observer.observe(row);
 		return () => observer.disconnect();
 	};
-
-	function choose(label: string) {
-		if (question?.multiSelect) chooseOption(request, tab, label);
-		else onsend(pickOption(request, tab, label), "No response from server. You can try again, or send a follow-up message to continue.");
-	}
 </script>
 
 {#if question}
@@ -157,6 +156,9 @@
 			{:else if open && canSkip}
 				<TextButton tone="secondary" touchTarget disabled={sending} class="question-dock-skip text-[13px] font-medium" data-testid="question-dock-skip" onclick={() => onsend(declineQuestion(request), "Could not skip this question.")}>Skip</TextButton>
 			{/if}
+			{#if overEdit && open && progress.ready}
+				<TextButton tone="secondary" touchTarget class="text-[13px] font-medium" data-testid="question-dock-primary" onclick={() => onsend(runPrimaryAction(request), "No response from server. You can try again.")}>{primaryLabels[progress.action]}</TextButton>
+			{/if}
 		</div>
 		{#if open}
 			<div id="{id}-body" class="question-dock-body">
@@ -167,9 +169,9 @@
 							{@const optionId = `${id}-option-${index}`}
 							<ChoiceLabel class="question-dock-option" forId={optionId} selected={isPicked(option.label)} disabled={sending}>
 								{#if question.multiSelect}
-									<Checkbox id={optionId} name="{id}-options" value={option.label} checked={isPicked(option.label)} disabled={sending} data-testid="question-dock-option" onchange={() => choose(option.label)} />
+									<Checkbox id={optionId} name="{id}-options" value={option.label} checked={isPicked(option.label)} disabled={sending} data-testid="question-dock-option" onchange={() => pickOption(request, tab, option.label)} />
 								{:else}
-									<Radio id={optionId} name="{id}-options" value={option.label} checked={isPicked(option.label)} disabled={sending} data-testid="question-dock-option" onchange={() => choose(option.label)} />
+									<Radio id={optionId} name="{id}-options" value={option.label} checked={isPicked(option.label)} disabled={sending} data-testid="question-dock-option" onchange={() => pickOption(request, tab, option.label)} />
 								{/if}
 								<span class="flex min-w-0 flex-col gap-[2px]">
 									<span class="text-[13px] font-medium text-text">{option.label}</span>

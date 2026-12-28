@@ -296,19 +296,24 @@ describe("primary action", () => {
 		expect(answerRpcs()).toHaveLength(1);
 	});
 
-	it("submits on one click only for exactly one single-select question", async () => {
-		const oneClick = ask([single(["Yes", "No"])]);
-		await pickOption(oneClick, 0, "No");
-		expect(answerRpcs()[0]?.[1]).toMatchObject({ answers: { "0": "No" } });
+	it("never sends on a pick, and moves only a set's single-select on", () => {
+		const lone = ask([single(["Yes", "No"])]);
+		pickOption(lone, 0, "No");
+		pickOption(lone, 0, "Yes");
+		expect(answerState(lone)).toMatchObject({
+			questions: [{ selected: ["Yes"] }],
+			action: "answer",
+			ready: true,
+		});
 
 		const set = ask([single(["A"]), single(["B"])]);
-		await pickOption(set, 0, "A");
+		pickOption(set, 0, "A");
 		expect(answerState(set).tab).toBe(1);
 
 		const several = ask([multi(["A", "B"])]);
-		await pickOption(several, 0, "A");
+		pickOption(several, 0, "A");
 		expect(answerState(several)).toMatchObject({ tab: 0, action: "answer" });
-		expect(answerRpcs()).toHaveLength(1);
+		expect(answerRpcs()).toHaveLength(0);
 	});
 
 	it("records the tab and the dock form, which starts from delivery", () => {

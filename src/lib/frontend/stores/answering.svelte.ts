@@ -1,6 +1,6 @@
 // The answer in progress for each open question, one record per ask. Every
 // surface that answers a question reads and writes it here, so they agree on
-// what is picked, what is typed and what one click does.
+// what is picked, what is typed and what the primary action does.
 //
 // Pending rows, the sent answers and sendAnswer belong to the permissions
 // store; this module only reads them. Records live in memory only, secret
@@ -186,19 +186,24 @@ function showNextOpen(request: QuestionRequest): void {
 	if (next !== undefined) showQuestion(request, next);
 }
 
-/** A click on an option: it submits a lone single-select question, and moves a
- *  set on to its next unanswered question. */
+/** A click on an option. It never sends: the reader can still change the pick.
+ *  A single-select in a set moves on to the next unanswered question. */
 export function pickOption(
 	request: QuestionRequest,
 	index: number,
 	label: string,
-): Promise<void> {
+): void {
 	chooseOption(request, index, label);
-	if (request.questions[index]?.multiSelect) return Promise.resolve();
-	if (request.questions.length === 1) return submitAnswers(request);
-	showNextOpen(request);
-	return Promise.resolve();
+	if (!request.questions[index]?.multiSelect) showNextOpen(request);
 }
+
+/** What the primary action's button says; "none" is an answer on its way. */
+export const primaryLabels = {
+	none: "Submitting…",
+	answer: "Answer",
+	next: "Next",
+	submit: "Submit",
+} as const;
 
 /** Answer, Next or Submit, whichever the record calls for. */
 export function runPrimaryAction(request: QuestionRequest): Promise<void> {

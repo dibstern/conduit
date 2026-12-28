@@ -379,6 +379,7 @@ export const Submitting: Story = {
 	play: async ({ canvasElement }) => {
 		const docked = within(await dock(canvasElement));
 		await userEvent.click(docked.getByRole("radio", { name: /Staging/ }));
+		await userEvent.click(within(canvasElement).getByTestId("answer-primary"));
 		await expect(
 			await within(canvasElement).findByTestId("answer-primary"),
 		).toHaveTextContent("Submitting…");
@@ -396,6 +397,7 @@ export const SendError: Story = {
 	play: async ({ canvasElement }) => {
 		const docked = within(await dock(canvasElement));
 		await userEvent.click(docked.getByRole("radio", { name: /Staging/ }));
+		await userEvent.click(within(canvasElement).getByTestId("answer-primary"));
 		await expect(await docked.findByRole("alert")).toBeVisible();
 		await expect(
 			within(canvasElement).getByTestId("answer-primary"),

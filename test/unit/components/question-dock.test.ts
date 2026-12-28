@@ -11,6 +11,7 @@ import AnswerComposer from "../../../src/lib/frontend/components/input/AnswerCom
 import QuestionDock from "../../../src/lib/frontend/components/input/QuestionDock.svelte";
 import {
 	answerState,
+	submitAnswers,
 	writeText,
 } from "../../../src/lib/frontend/stores/answering.svelte.js";
 import {
@@ -24,8 +25,8 @@ import type { QuestionRequest } from "../../../src/lib/frontend/types.js";
 import type { Approval } from "../../../src/lib/shared-types.js";
 
 // Failure modes: the dock names the wrong asker or drops the child title;
-// options are not a group labelled by the question, or a single-select click
-// does not submit while a multi-select one does; Skip shows for a provider
+// options are not a group labelled by the question, or a click on
+// one sends the answer or can't be changed; over an edit nothing can answer; Skip shows for a provider
 // that can't skip, or sends AnswerQuestion; "+N more" is interactive; collapse
 // loses aria-expanded; options stay live while submitting; the error is not an
 // alert. The Answer box writes somewhere other than the answer record, accepts
@@ -156,14 +157,24 @@ describe("QuestionDock", () => {
 		);
 	});
 
-	it("submits a single-select option in one click, from a radio group labelled by the question", async () => {
-		const onsend = vi.fn();
-		dock(ask(), { onsend });
+	it("changes a single-select pick without sending, in a radio group labelled by the question", async () => {
+		const request = ask();
+		dock(request);
 		const group = screen.getByRole("radiogroup", {
 			name: "Which database should I use?",
 		});
 		await fireEvent.click(within(group).getByLabelText(/PostgreSQL/));
-		expect(onsend).toHaveBeenCalledTimes(1);
+		await fireEvent.click(within(group).getByLabelText(/MongoDB/));
+		expect(answerState(request).questions[0]?.selected).toEqual(["MongoDB"]);
+		expect(rpcCalls("AnswerQuestion")).toHaveLength(0);
+		expect(screen.queryByTestId("question-dock-primary")).toBeNull();
+	});
+
+	it("carries Answer itself over an edit, once something is picked", async () => {
+		dock(ask(), { overEdit: true });
+		expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+		await fireEvent.click(screen.getByLabelText(/PostgreSQL/));
+		await fireEvent.click(screen.getByRole("button", { name: "Answer" }));
 		expect(rpcCalls("AnswerQuestion")[0]?.[1]).toMatchObject({
 			answers: { "0": "PostgreSQL" },
 		});
@@ -221,6 +232,7 @@ describe("QuestionDock", () => {
 			"Could not skip this question.",
 		);
 		await fireEvent.click(screen.getByLabelText(/PostgreSQL/));
+		void submitAnswers(request);
 		await tick();
 		for (const radio of screen.getAllByRole("radio"))
 			expect((radio as HTMLInputElement).disabled).toBe(true);

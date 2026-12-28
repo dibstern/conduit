@@ -1241,10 +1241,11 @@ export const turnActivityHandlers: StepHandler[] = [
 		match: /^I answer the waiting turn question (in the dock|from its strip)$/,
 		run: async ({ world, match }) => {
 			const dock = world.page.getByTestId("question-dock");
-			// An Answer anytime strip expands first; a single-select pick answers.
+			// An Answer anytime strip expands first.
 			if (match[1] === "from its strip")
 				await dock.getByRole("button", { name: "Expand question" }).click();
 			await dock.getByText("Staging", { exact: true }).click();
+			await world.page.getByTestId("answer-primary").click();
 			await expect(dock).toHaveCount(0);
 		},
 	},

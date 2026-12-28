@@ -1,7 +1,7 @@
 // Tests the full question/answer lifecycle via WS mock:
 //   1. Agent asks one blocking question (an approvals-subscription upsert) →
 //      it docks above the composer, which turns into the answer box
-//   2. User picks an option (one click) or types an answer
+//   2. User picks an option and presses Answer, or types an answer
 //   3. Frontend sends AnswerQuestion RPC back to the server
 //   4. Agent continues processing after the answer → more deltas/done arrive
 //
@@ -174,16 +174,40 @@ test.describe("Question/Answer Flow", () => {
 		await expect(page.locator(".question-submit-btn")).toHaveCount(0);
 	});
 
-	test("one click on an option answers, and the composer comes back", async ({
+	test("a pick can change and its text be highlighted before Answer sends it, and the composer comes back", async ({
 		page,
 		baseURL,
 	}) => {
 		const control = await setupQuestionFlow(page, baseURL);
 		const dock = await askQuestion(page);
 
-		await dock
-			.locator(".question-dock-option", { hasText: "PostgreSQL" })
-			.click();
+		const option = (name: string) =>
+			dock.locator(".question-dock-option", { hasText: name });
+		await option("MongoDB").click();
+		await option("PostgreSQL").click();
+		await expect(dock.getByRole("radio", { name: /PostgreSQL/ })).toBeChecked();
+
+		// Dragging across another option's text highlights it and keeps the pick.
+		const text = option("MongoDB").getByText("MongoDB", { exact: true });
+		const box = await text.boundingBox();
+		if (!box) throw new Error("the option text has no box");
+		await page.mouse.move(box.x + 1, box.y + box.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(box.x + box.width, box.y + box.height / 2, {
+			steps: 5,
+		});
+		await page.mouse.up();
+		expect(await page.evaluate(() => getSelection()?.toString())).toContain(
+			"MongoD",
+		);
+		await expect(dock.getByRole("radio", { name: /PostgreSQL/ })).toBeChecked();
+		expect(
+			control.rpc
+				.getRequests()
+				.filter((request) => request.tag === "AnswerQuestion"),
+		).toHaveLength(0);
+
+		await page.getByTestId("answer-primary").click();
 
 		const answer = await control.rpc.waitForRequest(
 			(request) => request.tag === "AnswerQuestion",
@@ -241,6 +265,7 @@ test.describe("Question/Answer Flow", () => {
 		await dock
 			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
+		await page.getByTestId("answer-primary").click();
 		await control.rpc.waitForRequest(
 			(request) => request.tag === "AnswerQuestion",
 		);
@@ -272,6 +297,7 @@ test.describe("Question/Answer Flow", () => {
 			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
 		const primary = page.getByTestId("answer-primary");
+		await primary.click();
 		await expect(primary).toHaveText("Submitting…");
 
 		await page.clock.fastForward(11_000);
@@ -335,10 +361,10 @@ test.describe("Question/Answer Flow", () => {
 		const control = await setupQuestionFlow(page, baseURL);
 		const dock = await askQuestion(page);
 
-		// Pick PostgreSQL: a single-select answers in one click.
 		await dock
 			.locator(".question-dock-option", { hasText: "PostgreSQL" })
 			.click();
+		await page.getByTestId("answer-primary").click();
 
 		// Wait for the frontend to send the answer.
 		await control.rpc.waitForRequest(
@@ -407,6 +433,8 @@ test.describe("Question/Answer Flow", () => {
 						? dock.locator(".question-dock-option", { hasText: "PostgreSQL" })
 						: dock.getByTestId("question-dock-skip");
 				await button.click();
+				if (action === "answer")
+					await page.getByTestId("answer-primary").click();
 				await expect(dock.getByTestId("question-dock-error")).toHaveText(
 					withReason
 						? "The question is no longer open."
