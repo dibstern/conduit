@@ -132,17 +132,13 @@ export const workspaceFolderPresent = (directory: string) =>
 export const readWorkspaceFolders = (
 	folders: readonly string[],
 	placement: PlacedWorkspace,
-	unavailable: ReadonlySet<string> = new Set(),
 ) =>
 	Effect.gen(function* () {
 		const result = sessionFolders(folders, placement);
 		const presence = new Map(
 			yield* Effect.forEach(result.directories, (directory) =>
 				workspaceFolderPresent(directory).pipe(
-					Effect.map(
-						(present) =>
-							[directory, present && !unavailable.has(directory)] as const,
-					),
+					Effect.map((present) => [directory, present] as const),
 				),
 			),
 		);

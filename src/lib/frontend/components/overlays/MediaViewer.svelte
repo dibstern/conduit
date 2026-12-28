@@ -11,10 +11,20 @@
   import Diagram from "../chat/Diagram.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import AttachmentImage from "../chat/AttachmentImage.svelte";
+  import { ownerOf } from "../../stores/environment-session.svelte.js";
   import PageViewer from "./PageViewer.svelte";
   import ZoomableImage from "./ZoomableImage.svelte";
 
   const item = $derived(getMediaViewer());
+  $effect(() => {
+    if (!item || item.kind === "diagram" || !item.resource) return;
+    try {
+      const signal = ownerOf(item.resource.project)?.signal;
+      signal?.addEventListener("abort", closeMediaViewer, { once: true });
+      return () => signal?.removeEventListener("abort", closeMediaViewer);
+    } catch { closeMediaViewer(); return; }
+  });
   // The shown content's zoom; Escape resets it before it can close the viewer.
   let content = $state<{ resetZoom(): boolean }>();
 
@@ -35,7 +45,7 @@
   onescape={() => content?.resetZoom() ?? false}
 >
   {#if item?.kind === "page"}
-    {#key item.src}<PageViewer bind:this={content} src={item.src} title={item.title} sessionId={item.sessionId} />{/key}
+    {#key item}<PageViewer resource={item.resource} bind:this={content} src={item.src} title={item.title} sessionId={item.sessionId} />{/key}
   {:else}
     <!-- Empty colour axes keep the fixed white scrim colours without a theme hover wash. -->
     <!-- design-token-waiver: Close button sits on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would invert this hover tint to near-invisible against a black backdrop. -->
@@ -58,7 +68,7 @@
           <Diagram bind:this={content} source={item.source} variant="viewer" />
         </div>
       {:else if item}
-        <ZoomableImage bind:this={content} src={item.src} />
+        <AttachmentImage src={item.src} resource={item.resource}>{#snippet children(src)}<ZoomableImage bind:this={content} {src} />{/snippet}</AttachmentImage>
       {/if}
     </div>
   {/if}

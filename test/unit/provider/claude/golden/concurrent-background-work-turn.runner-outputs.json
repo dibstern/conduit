@@ -2184,28 +2184,6 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
 			"providerRefs": {
-				"providerMessageId": "4537c766-9523-423f-9059-ed423f8e57bd",
-				"providerToolUseId": "toolu_012sQbH5FcjhYqyWS6bnMUHo"
-			},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": "4537c766-9523-423f-9059-ed423f8e57bd",
-				"partId": "toolu_012sQbH5FcjhYqyWS6bnMUHo",
-				"result": null,
-				"outcome": "succeeded"
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
-			"providerRefs": {
 				"providerMessageId": "f0922f34-d249-4817-b57a-0f2a423bba3f",
 				"providerToolUseId": "toolu_01DTgUQR71WGKesmEMMov8VF"
 			},
@@ -2387,28 +2365,6 @@
 					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/bpdadyngc.output",
 					"summary": "Monitor \"wait for nested-shell-done in background task output\" stream ended"
 				}
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
-			"providerRefs": {
-				"providerMessageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
-				"providerToolUseId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ"
-			},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": "a9451838-5246-48d3-97a5-e98bb305fe83",
-				"partId": "toolu_01SZbHfa5rA1Ad32n4TCCjpQ",
-				"result": null,
-				"outcome": "succeeded"
 			}
 		}
 	},
@@ -2731,28 +2687,6 @@
 					"taskTotalTokens": 23551,
 					"taskToolUses": 6
 				}
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
-				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
-				"result": null,
-				"outcome": "succeeded"
 			}
 		}
 	},
@@ -3318,28 +3252,6 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
-				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
-				"result": null,
-				"outcome": "succeeded"
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
 			"type": "turn.model_resolved",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -3555,35 +3467,6 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
-			"type": "tool.started",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
-				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
-				"toolName": "Bash",
-				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
-				"input": {
-					"tool": "Bash",
-					"command": "Sleep 40 seconds then print done marker"
-				}
-			},
-			"metadata": {
-				"schemaVersion": 2
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -3675,35 +3558,6 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
-			"type": "tool.started",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
-				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
-				"toolName": "Bash",
-				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
-				"input": {
-					"tool": "Bash",
-					"command": "Sleep 40 seconds then print done marker"
-				}
-			},
-			"metadata": {
-				"schemaVersion": 2
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
 			"type": "tool.running",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -3726,28 +3580,6 @@
 					"outputFile": "/private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b66c4l9s4.output",
 					"summary": "Background command \"Sleep 40 seconds then print done marker\" completed (exit code 0)"
 				}
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
-				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
-				"result": "Background command \"Sleep 40 seconds then print done marker\" completed (exit code 0)",
-				"outcome": "succeeded"
 			}
 		}
 	},

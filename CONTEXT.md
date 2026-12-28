@@ -1,5 +1,17 @@
 # Conduit project model
 
+## Machine
+
+A **Machine** is one Conduit installation with a persistent Environment ID.
+A browser can open sessions from several machines in the same tab. The
+**app origin** serves the tab. Unqualified links refer to its own machine.
+A paired machine grants that origin and browser a **Device grant**. A grant
+has its own ID and access rights. Re-pairing replaces the grant and ends
+the old connection's authority, even when the Environment ID is unchanged.
+
+Session IDs, project slugs and account names are local to a machine. The
+same path on two machines denotes two separate checkouts.
+
 ## Project
 
 A **Project** is a named, saved set of one or more Project Folders and the only
@@ -8,7 +20,7 @@ no other project may use as its main folder; other folders can be shared.
 Every session belongs to one project for life, and projects never merge.
 Conduit is never "in" a project: the `?p=<slug>` Scope names a project but is
 not app state, and the server keeps no current project either; each request
-names its project. A project is not a runtime: one daemon serves every project,
+names its project. A project is not a runtime: one daemon serves all projects on its machine,
 and a project's lifetime is its Owner Scope.
 _Avoid_: current project; project relay as a place a project lives.
 
@@ -123,15 +135,16 @@ Session Workspace service writes it, as a `session.workspace_changed` canonical
 event through the session-command seam. An empty map means the project's main
 folders; its projection keeps fallback and origin metadata when needed, otherwise
 it is NULL. Existing sessions keep that default. Current branch names
-are read from git, never stored in the workspace. Conduit launch events retain
-the originally created checkout, branch and committed base as deletion
-provenance; forks inherit the workspace without that ownership. A branch rename
+are read from git, never stored in the workspace. Conduit launch and New
+worktree moves retain the created checkout, branch and committed base as
+deletion provenance; forks inherit the workspace without that ownership. A branch rename
 validates every launch-owned checkout, renames their branches together and rolls
 back Git failures. It records updated branch ownership as a
 `session.workspace_changed` event with cause `branch-rename`, leaving workspace
 paths, move cause and pending moves unchanged. Deletion follows that latest
-owned branch name. The git pill offers Rename branch only with launch ownership
-and refreshes git status immediately after a rename.
+owned branch name. The git pill offers Rename branch only while a session
+launched in a New worktree holds a live claim, its launch's or a later New
+worktree's, and refreshes git status immediately after a rename.
 
 Deleting a session inspects its launch-created checkouts, including ones left
 behind after a move or folder detach. Uncommitted changes, unpushed commits,
@@ -165,7 +178,8 @@ An optional settled-age rule removes checkouts after the configured number of
 days since settling, even with unmerged commits. Never disables it; Right away
 makes the next cleanup run eligible. This rule and the delete rule use the user's
 keep level. The settled-age rule takes precedence when due. Automatic cleanup
-keeps branches so a checkout can be recreated on the next message. Active
+keeps branches; a session whose checkout was removed continues in the main
+folder through Worktree Closure. Active
 sessions are never removed merely for inactivity, merging, or having no commits.
 
 Each project can use the global cleanup rules, turn cleanup Off, or supply a full
@@ -201,8 +215,7 @@ reported as shared; detaching a folder keeps its worktree on disk.
 Direct user moves require the session provider's `supportsWorktree` capability.
 Claude supports moves. OpenCode keeps that capability disabled: its native
 `moveSession` rejects a destination belonging to another repository. The narrower
-`supportsNewWorktree` capability permits Conduit-owned launches, recreation and
-recovery to the primary folder. Creating an OpenCode session makes no OpenCode
+`supportsNewWorktree` capability permits Conduit-owned launches. Creating an OpenCode session makes no OpenCode
 call: its first turn creates the native session with Conduit's id, in the
 session's folder.
 
@@ -243,12 +256,49 @@ metadata. A user move remains pending until a later startup cwd or successful
 worktree declaration acknowledges its effective working directory. Both states
 survive daemon restarts without additional session columns.
 
-At turn start, a missing recorded worktree with origin `existing` moves back to
-the main folder with cause `missing`, using the same pending Claude directive
-rules as a user move; a missing main folder still fails. Forks copy the parent's
-complete worktrees map and origin as a launch move before their first turn.
-Conduit-created worktrees never fall back automatically: a missing checkout is
-reported on read and requires explicit recreation or a user move to the main folder.
+**Worktree Closure**: a mapped worktree that is gone, its path missing or no
+longer a checkout, maps back to its main folder whatever its origin. A project
+folder chosen to work in is mapped to itself, is not a worktree, and never
+closes. The Session
+Workspace service's folder lookup records it as one `session.workspace_changed`
+with cause `missing`, under the workspace lock, so turns, files, diff and
+terminals all see it first, using the same pending Claude directive rules as a
+user move. Only the closed folders are remapped; a missing main folder still
+fails. The projector appends a `closed` marker to `sessions.worktree_markers`,
+and the transcript shows one "Worktree closed · moved to main folder" divider
+per marker, placed like resume dividers. A scratch session's folder is not a
+worktree and never closes. A closed worktree's ownership claim is
+no longer live: branch rename ignores it, while session deletion still
+processes every claim. Forks copy the parent's complete worktrees map and
+origin as a launch move before their first turn.
+
+A closure opens the session's New worktree, `sessions.new_worktree`, which
+collects the closed folders until a move maps them. The latest closure divider
+carries its live state. Its New worktree button needs the provider's
+`supportsWorktree` and `supportsNewWorktree`, so OpenCode shows none and its
+request is refused. A request records `session.new_worktree_requested` and is
+pending; the inbox drain starts it once the session is idle and not Preparing.
+Behind a running turn the divider reads "New worktree after this turn · Stop
+and switch", and Stop and switch is a plain Stop. A pending or creating New
+worktree holds every message sent meanwhile, so they run in the new worktree.
+A duplicate or stale request or start records nothing.
+
+The attempt undoes the session's unfinished Workspace Intents and retires its
+checkouts gone from disk, deleting a branch only when merged. Then it provisions
+a `new-worktree` Workspace Intent for the closed folders; its
+`session.workspace_reserved` makes the state creating ("Creating worktree…").
+It reopens the session's latest surviving branch, otherwise starts a new branch
+from each folder's current HEAD, at a path no earlier checkout of the session
+claimed. The ready commit records `session.workspace_changed` with cause
+`new-worktree`: the state clears, a `new-worktree` marker shows "Now in new
+worktree · <branch>", and the session owns the checkouts as it would a
+launch's. A failure records `session.new_worktree_failed` with reason
+`branch-in-use` (the branch is checked out elsewhere), `git-failed` or
+`restarted`, shows "Couldn't create worktree: <reason> · Try again", and
+releases the held messages to run in the main folder. A project close or
+restart mid-attempt undoes it and fails it as `restarted`; after a crash,
+startup recovery does both. A request still pending survives either, and its
+project's drain starts it.
 
 ## Session Launch
 
@@ -265,21 +315,32 @@ it records, makes or builds its folder. A Preparing session has no Effective Fol
 folder lookup waits for ready, so terminals, diff and turns start in the
 worktree. Its inbox admits messages but holds them until ready.
 
-A **Launch Intent** is what a launch claims before it writes anything: paths,
-branch, base and the branch's creation marker. Session Launch records it as
-`session.launch_reserved`, so undoing a launch after a crash knows what to
-remove and never deletes a branch or folder it did not create.
+A **Workspace Intent** is what Session Workspace claims before it writes
+anything: paths, base, and each checkout's branch, planned as create (name and
+creation marker) or reuse (name only); launches always plan create. Session
+Workspace owns it and records it as `session.workspace_reserved` (stored
+`session.launch_reserved` events still decode), so undoing after a crash knows
+what to remove and never deletes a branch or folder it did not create: undo
+deletes only a create branch whose reflog still shows its creation marker.
+_Avoid_: Launch Intent.
 
-**Workspace Preparation** is Session Launch's internal seam for making a
-workspace: `reserve` reads and validates and returns the Launch Intent,
+**Workspace Preparation** is Session Workspace's internal seam for making a
+workspace: `reserve` reads and validates and returns the Workspace Intent,
 `materialize` writes it and reports progress, and `undo` removes it,
-idempotently and from partial work.
+idempotently and from partial work. Session Workspace runs it behind
+`provision(sessionId, intent, onReady)`: the ready commit records the
+workspace and runs `onReady` (Session Launch's appends `session.launch_ready`);
+`onReady` returning false records nothing and undoes the work. Undo is private:
+`provision` undoes on refusal, failure or interruption, and Session
+Workspace's startup recovery undoes every unfinished Workspace Intent,
+recording `session.workspace_undone`.
 See [ADR-0019](docs/adr/0019-a-launch-is-a-phase-of-the-session.md).
 
 ## Setup Script
 
-A **Setup Script** prepares a New worktree session before its first agent turn.
-The daemon project setting takes precedence over the Project File. Empty or
+A **Setup Script** prepares a New worktree session before its first agent turn,
+and runs again in each new worktree a Worktree Closure's New worktree makes,
+before the next turn. The daemon project setting takes precedence over the Project File. Empty or
 whitespace-only settings clear the override. Local sessions never run setup.
 Creation returns as soon as the session exists; its first turn waits for the
 launch to be ready and for setup to finish. The script runs in the Effective Working Directory through
@@ -543,7 +604,7 @@ conduit stores. The one exception is a tool row a snapshot creates: it takes
 its start and end from the same provider part, the only evidence for history.
 A row a live event started keeps both ends on the Server Clock. The browser
 never compares a stored time with its own `Date.now()`: its clock store
-measures an offset to the Server Clock on each connect and whenever the page
+measures a separate offset to each machine's Server Clock on each connect and whenever the page
 becomes visible, and every timer reads that store's `now` (ADR-0018).
 _Avoid_: provider clock, browser clock, for anything compared with a stored time.
 
@@ -782,10 +843,28 @@ new user message and stays inside the last Turn. A **Segment** is activity and
 its trailing reply, ending at a result or a **Hand-back**. A Hand-back is an
 AskUserQuestion or ExitPlanMode call that pauses for the reader.
 
+An **Answer message** is the reader's answer to a blocking AskUserQuestion,
+shown as a reader message once the tool result arrives: "Answered: <q>" (one
+line per header for a question set) above the answer, with secrets masked. It
+leads a **Continuation**: the rest of the same Turn, up to the next Answer
+message or the Turn's end. A Continuation owns nothing durable. The Turn stays
+one provider turn, and its strip keeps every Turn-wide fact: time, counts,
+bill, recap, diff, ExplainAsk, Picks, minimised state, bulk read and Q&A, all
+covering every Continuation. Only the Full log splits: the strip's log ends at
+the "Asked <q>" row, and each Continuation has a row reading "Continued for
+<time> · <counts>" that folds its own log. A Continuation with no work has no
+row. A Codex async question's answer arrives as a follow-up user message whose
+inputId is "async-question:<request id>:<call id>"; that message is shown as
+the question's Answer message and leads a new Turn. A declined or unanswered
+question, or a plan Hand-back, makes no Answer message; its row reads
+"Asked <q> · Skipped" or "· Not answered". An answered question's row is just
+"Asked <q>".
+
 **Live**, **Waiting** and **Settled** are derived phases. Only the transcript's
 last Turn can be Live or Waiting. While the session is processing, an open
 last segment is Live and a last segment ended by an open Hand-back is Waiting.
-Otherwise the Turn is Settled. Waiting uses the same pick rules as Live.
+Otherwise the Turn is Settled. Waiting uses the same pick rules as Live. A
+Turn Waiting on a question the Question dock answers keeps the Live default.
 
 The **Turn panel** owns whether the Turn is **Collapsed** or **Open**, and
 which view an Open Turn shows. A Collapsed panel has no active view. A
@@ -796,10 +875,26 @@ message-level override, or the global `defaultLevel` when there is no override.
 With Jev off, the only Show stop is Full log.
 
 A **Q&A tab** lists a Turn's Hand-backs in order, with their questions or plans
-and answers. Open Hand-backs are answered there. Each has a ? pin and log row
-that opens Q&A at that entry, with Jev on or off. A Waiting Turn opens on Q&A
-unless the reader has picked a view. Answering returns to the Live default,
-Full log; a pick made while Waiting ends when work resumes.
+and answers, leaving out the questions the Question dock answers and answered
+question sets, whose answer is their Answer message. Open Hand-backs are
+answered there. Each listed Hand-back has a ? pin and log row that opens Q&A at
+that entry, with Jev on or off; an answered question's ? pin and Asked row
+reveal its Answer message. A Waiting Turn opens on Q&A unless the reader has
+picked a view or the dock answers its question. Answering returns to the Live
+default, Full log; a pick made while Waiting ends when work resumes.
+
+The **Question dock** sits above the composer and answers a blocking question
+asked alone, by the session or a child in its family. It shows one request at
+a time, with a count of the rest. Such a question has no Q&A entry and no card;
+its log row reads "Asking" with "Answer below", and its ? pin and row focus the
+dock. Question sets and Answer anytime questions keep their cards.
+
+**Answer mode** is the composer while the dock is up: its box is the docked
+question's typed answer, and the session's draft is parked, unchanged, until
+the request leaves. The draft's controls are absent. Its primary reads
+"Answer", and its menu can send the typed text as a normal message instead.
+Clicking an option only picks it; the primary sends. While a sent message is
+being edited, the dock carries the primary itself.
 
 A **Pick** chooses a message level, Full log, Q&A, the **Tasks tab** or the
 **Usage tab**, which shows the Turn's economics and notable events. A **live pick** applies only to the

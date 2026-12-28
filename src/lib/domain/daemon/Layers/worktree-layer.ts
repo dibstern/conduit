@@ -26,7 +26,6 @@ import {
 	Effect,
 	Fiber,
 	Layer,
-	Option,
 	Queue,
 	Result,
 	Semaphore,
@@ -34,12 +33,12 @@ import {
 } from "effect";
 import { SCRATCH_FOLDER } from "../../../contracts/scratch-project.js";
 import type {
+	BranchPlan,
 	PlannedCheckout,
 	SessionWorktreeOwnership,
 	WorktreeIntent,
 } from "../../../contracts/session-workspace.js";
 import {
-	type WorkspaceMissing,
 	WorktreeBranchRenameError,
 	type WorktreeCleanup,
 	WorktreeCreationError,
@@ -236,6 +235,86 @@ const checkoutPercents = (onPercent: (percent: number) => void) => {
 	};
 };
 
+/** Another checkout that has the branch checked out, which stops Git adding this one. */
+const branchHolder = (git: Git, checkout: SessionWorktreeOwnership) =>
+	git(checkout.folder, ["worktree", "list", "--porcelain", "-z"]).pipe(
+		Effect.map((listed) =>
+			listed
+				.split("\0\0")
+				.map((entry) => entry.split("\0"))
+				.find(
+					(fields) =>
+						fields.includes(`branch refs/heads/${checkout.branchName}`) &&
+						!fields.includes(`worktree ${checkout.path}`),
+				)?.[0]
+				?.replace(/^worktree /, ""),
+		),
+		Effect.orElseSucceed(() => undefined),
+	);
+
+/** Whether a worktree may take `candidate`: nothing is there, and no claim of the session's names it. */
+const vacant = (
+	candidate: string,
+	claims: readonly SessionWorktreeOwnership[] = [],
+) =>
+	claims.some((owned) => owned.path === candidate)
+		? Promise.resolve(false)
+		: lstat(candidate).then(
+				() => false,
+				() => true,
+			);
+
+/** The session's latest earlier checkout of `source` whose branch survives. */
+const reusableClaim = (
+	source: string,
+	branches: ReadonlySet<string>,
+	claims: readonly SessionWorktreeOwnership[] = [],
+) =>
+	claims
+		.filter(
+			(owned) => owned.folder === source && branches.has(owned.branchName),
+		)
+		.at(-1);
+
+/** The requested branch, or else the branch a target reuses. */
+const chosenBranch = (
+	requested: string | undefined,
+	targets: readonly { readonly reuse: SessionWorktreeOwnership | undefined }[],
+) => requested ?? targets.find((target) => target.reuse)?.reuse?.branchName;
+
+/** A target's checkout: its surviving branch checked out again, or a new branch from its base. */
+const plannedCheckout = (target: {
+	readonly source: string;
+	readonly path: string;
+	readonly branch: string;
+	readonly head: string;
+	readonly reuse: SessionWorktreeOwnership | undefined;
+}): PlannedCheckout =>
+	target.reuse
+		? {
+				folder: target.source,
+				path: target.path,
+				base: target.reuse.branchName,
+				// Its launch base, so removal still proves the branch was Conduit's.
+				head: target.reuse.head,
+				branch: { kind: "reuse", name: target.reuse.branchName },
+			}
+		: {
+				folder: target.source,
+				path: target.path,
+				base: target.branch,
+				head: target.head,
+			};
+
+/**
+ * Whether a folder's checkout differs from the one its repository's new branch starts at. A reused
+ * branch keeps its own commits, so any folder of its repository shares it.
+ */
+const basesDiffer = (
+	checkout: PlannedCheckout,
+	target: { readonly head: string },
+) => checkout.branch === undefined && checkout.head !== target.head;
+
 /**
  * Checks out each repository's worktree in turn. The percent is the mean across
  * checkouts, reported once per 5% step: Git prints every percent, and each
@@ -267,6 +346,23 @@ const checkOut = (
 						Queue.offerUnsafe(
 							percents,
 							Math.floor((index * 100 + percent) / (checkouts.length * 5)) * 5,
+						),
+					),
+				).pipe(
+					Effect.catch((failure) =>
+						branchHolder(git, checkout).pipe(
+							Effect.flatMap((holder) =>
+								holder === undefined
+									? Effect.fail(failure)
+									: Effect.fail(
+											new WorktreeCreationError({
+												path: holder,
+												reason: "branch-in-use",
+												branch: checkout.branchName,
+												message: `Branch ${checkout.branchName} is checked out at ${holder}`,
+											}),
+										),
+							),
 						),
 					),
 				),
@@ -388,13 +484,65 @@ const removeEach = <A>(
 		Effect.uninterruptible,
 	);
 
-/** Claims the checkout's directory, then creates its branch with the intent's creation marker. */
+/** The checkout's planned branch; absent, as every launch plans it, the intent's branch to create. */
+const checkoutBranch = (
+	intent: WorktreeIntent,
+	checkout: PlannedCheckout,
+): BranchPlan =>
+	checkout.branch ?? {
+		kind: "create",
+		name: intent.branchName,
+		creationMarker: intent.creationMarker,
+	};
+
+/** Creates a planned branch at the checkout's head, its creation marker its first reflog entry. */
+const createBranch = (
+	git: Git,
+	checkout: PlannedCheckout,
+	branch: BranchPlan & { readonly kind: "create" },
+) =>
+	// An empty expected old ref creates only when absent. Its reflog marker
+	// proves ownership if Git writes the ref before failure or timeout.
+	git(checkout.folder, [
+		"update-ref",
+		"--create-reflog",
+		"-m",
+		branch.creationMarker,
+		`refs/heads/${branch.name}`,
+		checkout.head,
+		"",
+	]).pipe(
+		Effect.catch((failure) =>
+			Effect.gen(function* () {
+				const [latest] = yield* branchReflog(git, checkout.folder, branch.name);
+				if (latest?.message === branch.creationMarker) return yield* failure;
+				const branches = yield* git(checkout.folder, [
+					"for-each-ref",
+					"--format=%(refname:lstrip=2)",
+					"refs/heads",
+				]);
+				return yield* branchConflicts(
+					new Set(branches.split("\n")),
+					branch.name,
+				)
+					? new WorktreeCreationError({
+							path: checkout.folder,
+							reason: "branch-exists",
+							message: `Worktree branch already exists: ${branch.name}`,
+						})
+					: failure;
+			}),
+		),
+	);
+
+/** Claims the checkout's directory, then creates its branch if the intent plans one. */
 const claimCheckout = (
 	git: Git,
 	intent: WorktreeIntent,
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
+		const branch = checkoutBranch(intent, checkout);
 		yield* filesystem(dirname(checkout.path), () =>
 			mkdir(dirname(checkout.path), { recursive: true }),
 		);
@@ -410,51 +558,15 @@ const claimCheckout = (
 						: `Could not create worktree directory: ${String(cause)}`,
 				}),
 		});
-		// An empty expected old ref creates only when absent. Its reflog marker
-		// proves ownership if Git writes the ref before failure or timeout.
-		yield* git(checkout.folder, [
-			"update-ref",
-			"--create-reflog",
-			"-m",
-			intent.creationMarker,
-			`refs/heads/${intent.branchName}`,
-			checkout.head,
-			"",
-		]).pipe(
-			Effect.catch((failure) =>
-				Effect.gen(function* () {
-					const [latest] = yield* branchReflog(
-						git,
-						checkout.folder,
-						intent.branchName,
-					);
-					if (latest?.message === intent.creationMarker) return yield* failure;
-					const branches = yield* git(checkout.folder, [
-						"for-each-ref",
-						"--format=%(refname:lstrip=2)",
-						"refs/heads",
-					]);
-					return yield* branchConflicts(
-						new Set(branches.split("\n")),
-						intent.branchName,
-					)
-						? new WorktreeCreationError({
-								path: checkout.folder,
-								reason: "branch-exists",
-								message: `Worktree branch already exists: ${intent.branchName}`,
-							})
-						: failure;
-				}),
-			),
-		);
+		if (branch.kind === "create") yield* createBranch(git, checkout, branch);
 	});
 
 /**
  * Removes the registration of a worktree Git was stopped from adding before it
- * set HEAD, which `worktree remove` refuses as no repository: the admin entries
- * whose gitdir names the folder's `.git` file, and that file while it links
- * back to one of them. `worktree prune` would also remove other worktrees'
- * stale entries.
+ * set HEAD, which `worktree remove` refuses as no repository, or of one deleted
+ * from disk: the admin entries whose gitdir names the folder's `.git` file, and
+ * that file while it links back to one of them. `worktree prune` would also
+ * remove other worktrees' stale entries.
  */
 const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 	git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
@@ -469,7 +581,12 @@ const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 						() => undefined,
 					);
 				const entries: string[] = [];
-				for (const id of await readdir(admin))
+				// A repository with no linked worktree left has no admin folder.
+				const ids = await readdir(admin).catch((cause: unknown) => {
+					if (hasCode(cause, "ENOENT")) return [];
+					throw cause;
+				});
+				for (const id of ids)
 					if ((await link(join(admin, id), "gitdir")) === gitFile)
 						entries.push(join(admin, id));
 				// Missing after an interrupted undo; linking elsewhere, another checkout's.
@@ -489,13 +606,14 @@ const unregisterUnstarted = (git: Git, folder: string, path: string) =>
 /**
  * Git's worktree fields at a checkout's path if the path is this launch's, and
  * the branch's newest reflog entry. Only the launch that won the path's mkdir
- * writes the branch, so while the branch exists without the intent's creation
- * marker the path is a concurrent creator's, and nothing Git lists there is
- * this launch's. Commits since push the marker back; they cannot remove it.
+ * writes a created branch, so while it exists without its creation marker the
+ * path is a concurrent creator's, and nothing Git lists there is this launch's.
+ * Commits since push the marker back; they cannot remove it. A reused branch
+ * proves nothing, so its path is taken as this launch's.
  */
 const claimedRegistration = (
 	git: Git,
-	intent: WorktreeIntent,
+	branch: BranchPlan,
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
@@ -506,16 +624,17 @@ const claimedRegistration = (
 			"--porcelain",
 			"-z",
 		]);
-		const ref = `refs/heads/${intent.branchName}`;
-		const reflog = yield* branchReflog(git, checkout.folder, intent.branchName);
+		const ref = `refs/heads/${branch.name}`;
+		const reflog = yield* branchReflog(git, checkout.folder, branch.name);
 		const refs = yield* git(checkout.folder, [
 			"for-each-ref",
 			"--format=%(refname)",
 			ref,
 		]);
 		const claimed =
+			branch.kind === "reuse" ||
 			!refs.split("\n").includes(ref) ||
-			reflog.some(({ message }) => message === intent.creationMarker);
+			reflog.some(({ message }) => message === branch.creationMarker);
 		return {
 			fields: claimed
 				? (listed
@@ -543,12 +662,13 @@ const undoCheckout = (
 	checkout: PlannedCheckout,
 ) =>
 	Effect.gen(function* () {
+		const branch = checkoutBranch(intent, checkout);
 		const { fields, latest } = yield* claimedRegistration(
 			git,
-			intent,
+			branch,
 			checkout,
 		);
-		if (fields.includes(`branch refs/heads/${intent.branchName}`))
+		if (fields.includes(`branch refs/heads/${branch.name}`))
 			yield* discardCheckout(git, checkout.folder, checkout.path);
 		else {
 			if (
@@ -569,15 +689,32 @@ const undoCheckout = (
 				}),
 			);
 		}
-		// A branch moved since has newer entries; it is no longer this launch's to delete.
-		if (latest?.message === intent.creationMarker)
+		// Only a created branch is this launch's, and one moved since has newer entries.
+		if (branch.kind === "create" && latest?.message === branch.creationMarker)
 			yield* git(checkout.folder, [
 				"update-ref",
 				"-d",
-				`refs/heads/${intent.branchName}`,
+				`refs/heads/${branch.name}`,
 				latest.commit,
 			]);
 	});
+
+const undoIntent = (git: Git, configDir: string, intent: WorktreeIntent) =>
+	removeEach(intent.checkouts, (checkout) =>
+		undoCheckout(git, configDir, intent, checkout),
+	);
+
+/** A held note: one held before c1sda.1 has no intent. */
+type HeldWorktrees = Omit<CreatedWorktrees, "intent"> &
+	Partial<Pick<CreatedWorktrees, "intent">>;
+
+/** A held note's undo. One without an intent cannot prove its branches, so they stay. */
+const undoHeld = (git: Git, configDir: string, created: HeldWorktrees) =>
+	created.intent
+		? undoIntent(git, configDir, created.intent)
+		: removeEach(created.ownership, (owned) =>
+				discardCheckout(git, owned.folder, owned.path),
+			);
 
 /** Initialized submodules beneath a checkout, nested ones included, relative to it. */
 const initializedSubmodules = (git: Git, path: string) =>
@@ -1189,12 +1326,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						),
 					);
 				});
-			const readRecovery = (
-				folder: WorktreeFolder,
-				directory?: string,
-				workspaceFolders: readonly string[] = [folder.path],
-				recordedBranch?: string,
-			) =>
+			const readRecovery = (folder: WorktreeFolder, directory?: string) =>
 				Effect.gen(function* () {
 					const source = yield* filesystem(folder.path, async () =>
 						realPathWithMissingChildren(folder.path),
@@ -1236,16 +1368,13 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					// rather than inventing a checkout under the fork's id.
 					const isOwned = yield* Effect.try({
 						try: () =>
-							workspaceFolders.some((ownerFolder) =>
-								isOwnedWorktreePath(
-									configDir,
-									{
-										...folder,
-										path: ownerFolder,
-										sessionId: decodeURIComponent(basename(dirname(path))),
-									},
-									path,
-								),
+							isOwnedWorktreePath(
+								configDir,
+								{
+									...folder,
+									sessionId: decodeURIComponent(basename(dirname(path))),
+								},
+								path,
 							),
 						catch: (cause) =>
 							new WorktreeRecoveryError({
@@ -1258,8 +1387,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						return yield* new WorktreeRecoveryError({
 							path: mapped,
 							reason: "not-owned",
-							message:
-								"Could not recreate worktree: the recorded folder is not a Conduit-owned worktree.",
+							message: "The recorded folder is not a Conduit-owned worktree.",
 						});
 					const listed = yield* git(root, [
 						"worktree",
@@ -1267,214 +1395,14 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						"--porcelain",
 						"-z",
 					]);
-					const entries = listed.split("\0\0");
-					const entry = entries.find((entry) =>
-						entry.split("\0").includes(`worktree ${path}`),
-					);
-					const targetStat = yield* pathStat(path);
-					const markerStat = yield* pathStat(join(path, ".git"));
-					const directoryStat = yield* pathStat(mapped);
-					const usable = Boolean(
-						entry &&
-							targetStat?.isDirectory() &&
-							!targetStat.isSymbolicLink() &&
-							markerStat?.isFile() &&
-							directoryStat?.isDirectory() &&
-							(yield* filesystem(path, () => realpath(path))) === path &&
-							(yield* git(mapped, ["rev-parse", "--show-toplevel"])) === path,
-					);
-					const branch =
-						entry
-							?.split("\0")
-							.find((field) => field.startsWith("branch refs/heads/"))
-							?.slice(18) ?? recordedBranch;
-					const refs =
-						branch && !usable
-							? (yield* git(root, [
-									"for-each-ref",
-									"--format=%(refname)",
-									"refs/heads",
-								])).split("\n")
-							: [];
-					// --force is needed for this path's prunable registration, but must
-					// not bypass Git's protection of another checkout on this branch.
-					const branchInUse =
-						branch && !usable
-							? yield* Effect.findFirst(entries, (other) => {
-									const fields = other.split("\0");
-									const otherPath = fields
-										.find((field) => field.startsWith("worktree "))
-										?.slice(9);
-									return otherPath &&
-										otherPath !== path &&
-										fields.includes(`branch refs/heads/${branch}`)
-										? pathStat(otherPath).pipe(Effect.map(Boolean))
-										: Effect.succeed(false);
-								}).pipe(Effect.map(Option.isSome))
-							: false;
-					const reason = !branch
-						? ("branch-unknown" as const)
-						: !usable && !refs.includes(`refs/heads/${branch}`)
-							? ("branch-missing" as const)
-							: branchInUse
-								? ("branch-in-use" as const)
-								: undefined;
-					return {
-						source: root,
-						path,
-						directory: mapped,
-						usable,
-						branch,
-						reason,
-					};
+					const branch = listed
+						.split("\0\0")
+						.find((entry) => entry.split("\0").includes(`worktree ${path}`))
+						?.split("\0")
+						.find((field) => field.startsWith("branch refs/heads/"))
+						?.slice(18);
+					return { source: root, path, branch };
 				}).pipe(Effect.mapError(recoveryError));
-			const inspectMissing: WorktreeService["inspectMissing"] = (
-				folder,
-				directory,
-				workspaceFolders,
-				recordedBranch,
-			) =>
-				readRecovery(folder, directory, workspaceFolders, recordedBranch).pipe(
-					Effect.map((state): WorkspaceMissing | undefined =>
-						state.usable
-							? undefined
-							: {
-									path: state.directory,
-									...(state.branch ? { branch: state.branch } : {}),
-									canRecreate: state.reason === undefined,
-									...(state.reason ? { reason: state.reason } : {}),
-								},
-					),
-				);
-			const recreate: WorktreeService["recreate"] = (
-				folder,
-				directory,
-				workspaceFolders,
-				recordedBranch,
-			) =>
-				Effect.uninterruptibleMask((restore) =>
-					Effect.gen(function* () {
-						const state = yield* restore(
-							readRecovery(folder, directory, workspaceFolders, recordedBranch),
-						);
-						if (yield* pathStat(state.path))
-							return yield* new WorktreeRecoveryError({
-								path: state.path,
-								reason: "target-exists",
-								message: `Could not recreate worktree: the target is already occupied: ${state.path}`,
-							});
-						if (!state.branch || state.reason)
-							return yield* new WorktreeRecoveryError({
-								path: state.directory,
-								reason: state.reason ?? "branch-unknown",
-								message:
-									state.reason === "branch-missing"
-										? `Could not recreate worktree: branch "${state.branch}" no longer exists. Continue in main folder instead.`
-										: state.reason === "branch-in-use"
-											? `Could not recreate worktree: branch "${state.branch}" is checked out in another worktree. Continue in main folder instead.`
-											: "Could not recreate worktree: Git no longer records its branch. Continue in main folder instead.",
-							});
-						yield* filesystem(dirname(state.path), () =>
-							mkdir(dirname(state.path), { recursive: true }),
-						);
-						// Claim only an absent path, including refusing dangling symlinks.
-						yield* Effect.tryPromise({
-							try: () => mkdir(state.path),
-							catch: (cause) =>
-								new WorktreeRecoveryError({
-									path: state.path,
-									reason: hasCode(cause, "EEXIST")
-										? "target-exists"
-										: "git-failed",
-									message: `Could not recreate worktree: ${hasCode(cause, "EEXIST") ? "the target is already occupied" : String(cause)}`,
-								}),
-						});
-						// --force permits reusing this branch's prunable registration. It
-						// neither makes a new branch nor prunes unrelated worktrees.
-						return yield* git(state.source, [
-							"worktree",
-							"add",
-							"--force",
-							"--",
-							state.path,
-							state.branch,
-						]).pipe(
-							Effect.andThen(restore(Effect.succeed(state.directory))),
-							Effect.catchCause((cause) =>
-								// Keep the branch and registration available for another attempt.
-								filesystem(state.path, () =>
-									rm(state.path, { recursive: true, force: true }),
-								).pipe(Effect.andThen(Effect.failCause(cause))),
-							),
-						);
-					}),
-				).pipe(Effect.mapError(recoveryError));
-			const recreateAll: WorktreeService["recreateAll"] = (folders) =>
-				Effect.uninterruptibleMask((restore) => {
-					const recreated: { folder: string; path: string }[] = [];
-					const workspaceFolders = folders.map(({ folder }) => folder.path);
-					return Effect.forEach(
-						folders,
-						({ folder, directory, recordedBranch }) =>
-							Effect.gen(function* () {
-								const state = yield* restore(
-									readRecovery(
-										folder,
-										directory,
-										workspaceFolders,
-										recordedBranch,
-									),
-								);
-								if (state.usable) return;
-								yield* restore(
-									recreate(folder, directory, workspaceFolders, recordedBranch),
-								);
-								recreated.push({ folder: folder.path, path: state.path });
-							}).pipe(
-								Effect.mapError(
-									(error) =>
-										new WorktreeRecoveryError({
-											path: error.path,
-											reason: error.reason,
-											message: `Folder "${folder.path}": ${error.message}`,
-										}),
-								),
-							),
-						{ discard: true },
-					).pipe(
-						Effect.catchCause((cause) =>
-							Effect.gen(function* () {
-								// Retain prunable registrations and branch refs, just as single
-								// checkout recovery does on failure, so another attempt can retry.
-								const cleanup = yield* Effect.result(
-									Effect.validate(
-										[...recreated].reverse(),
-										({ folder, path }) =>
-											filesystem(path, () =>
-												rm(path, { recursive: true, force: true }),
-											).pipe(
-												Effect.mapError(
-													(error) => `Folder "${folder}": ${error.message}`,
-												),
-											),
-									),
-								);
-								if (Result.isFailure(cleanup)) {
-									const failure = Failure.firstFailure(cause);
-									return yield* new WorktreeRecoveryError({
-										path:
-											failure._tag === "Some"
-												? failure.value.path
-												: (recreated[0]?.path ?? ""),
-										reason: "git-failed",
-										message: `${failure._tag === "Some" ? failure.value.message : Failure.renderCause(cause)}. Worktree rollback failed: ${cleanup.failure.join("; ")}`,
-									});
-								}
-								return yield* Effect.failCause(cause);
-							}),
-						),
-					);
-				});
 			const creationBase = (source: string, branch: string) =>
 				git(source, [
 					"reflog",
@@ -1706,6 +1634,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							owned.path,
 							repositories.length > 0,
 						);
+					} else {
+						// A deleted checkout's registration still holds its branch.
+						yield* unregisterUnstarted(git, state.source, owned.path);
 					}
 					// Never infer ref ownership from whichever user branch happens to be checked out.
 					if (
@@ -1859,26 +1790,13 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							: error,
 					),
 				);
-			const rollback: WorktreeService["rollback"] = (created) =>
-				removeEach(created.ownership, (owned) =>
-					discardCheckout(git, owned.folder, owned.path).pipe(
-						// Compare the original commit so a ref changed by someone else is preserved.
-						Effect.andThen(
-							git(owned.folder, [
-								"update-ref",
-								"-d",
-								`refs/heads/${owned.branchName}`,
-								owned.head,
-							]),
-						),
-					),
-				);
 			const plan: WorktreeService["plan"] = (
 				folders,
 				baseBranches,
 				requestedBranch,
 				report = () => Effect.void,
 				fromOrigin = false,
+				claims,
 			) =>
 				Effect.gen(function* () {
 					if (!fromOrigin) yield* report("fetch", { status: "skipped" });
@@ -1991,7 +1909,8 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 									reason: "branch-exists",
 									message: `Worktree branch already exists: ${requestedBranch}`,
 								});
-							// Anything already at a candidate, even an empty folder, is someone else's.
+							// Anything already at a candidate, even an empty folder, is someone else's;
+							// a claimed one is the session's earlier checkout, gone or not.
 							const path = yield* Effect.tryPromise({
 								try: async () => {
 									for (let attempt = 1; ; attempt++) {
@@ -2000,13 +1919,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 											folder,
 											attempt,
 										);
-										if (
-											!(await lstat(candidate).then(
-												() => true,
-												() => false,
-											))
-										)
-											return candidate;
+										if (await vacant(candidate, claims)) return candidate;
 									}
 								},
 								catch: (cause) =>
@@ -2025,6 +1938,8 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								head,
 								branches,
 								path,
+								// The session's earlier branch, while it survives, is checked out again.
+								reuse: reusableClaim(source, branches, claims),
 							};
 						}),
 					);
@@ -2042,7 +1957,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							.replace(/^-+|-+$/g, "")
 							.slice(0, 12) || "new";
 					const branchName =
-						requestedBranch ??
+						chosenBranch(requestedBranch, targets) ??
 						generatedBranchName(
 							label,
 							new Set(targets.flatMap((target) => [...target.branches])),
@@ -2052,13 +1967,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					for (const target of targets) {
 						// Folders of one repository share its checkout; Git permits a branch
 						// to be checked out only once in the same common directory.
-						const checkout = checkouts.get(target.commonDir) ?? {
-							folder: target.source,
-							path: target.path,
-							base: target.branch,
-							head: target.head,
-						};
-						if (checkout.head !== target.head)
+						const checkout =
+							checkouts.get(target.commonDir) ?? plannedCheckout(target);
+						if (basesDiffer(checkout, target))
 							return yield* new WorktreeCreationError({
 								path: target.folder.path,
 								reason: "unsupported-project",
@@ -2080,9 +1991,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					};
 				});
 			const undo: WorktreeService["undo"] = (intent) =>
-				removeEach(intent.checkouts, (checkout) =>
-					undoCheckout(git, configDir, intent, checkout),
-				);
+				undoIntent(git, configDir, intent);
+			const rollback: WorktreeService["rollback"] = (created) =>
+				undo(created.intent);
 			const materialize: WorktreeService["materialize"] = (
 				intent,
 				report = () => Effect.void,
@@ -2097,11 +2008,11 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						for (const checkout of checkouts)
 							yield* claimCheckout(git, intent, checkout);
 						yield* report("branch", { status: "done" });
-						const ownership = checkouts.map(({ folder, path, head }) => ({
-							folder,
-							path,
-							branchName: intent.branchName,
-							head,
+						const ownership = checkouts.map((checkout) => ({
+							folder: checkout.folder,
+							path: checkout.path,
+							branchName: checkoutBranch(intent, checkout).name,
+							head: checkout.head,
 						}));
 						// Every branch exists before any checkout, so each step reports once across folders.
 						// Git's long steps stay interruptible: a stop kills Git, and the rollback below undoes the claim.
@@ -2113,6 +2024,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								branchName: intent.branchName,
 								worktrees: intent.worktrees,
 								ownership,
+								intent,
 							}),
 						);
 					}).pipe(
@@ -2167,12 +2079,13 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					);
 					for (const name of names)
 						yield* Effect.gen(function* () {
-							const created: CreatedWorktrees = JSON.parse(
+							const created: HeldWorktrees = JSON.parse(
 								yield* filesystem(held, () =>
 									readFile(join(held, name), "utf8"),
 								),
 							);
-							if (!(yield* owns(created))) yield* rollback(created);
+							if (!(yield* owns(created)))
+								yield* undoHeld(git, configDir, created);
 							yield* filesystem(held, () =>
 								rm(join(held, name), { force: true }),
 							);
@@ -2208,9 +2121,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				hold,
 				settle,
 				recoverHeld,
-				inspectMissing,
-				recreate,
-				recreateAll,
 				legacyOwnership,
 				inspectRemoval,
 				remove,

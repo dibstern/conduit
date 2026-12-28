@@ -12,11 +12,13 @@
 
 <script lang="ts">
 	import { accountLimit } from "../../../contracts/account-limit.js";
-	import { clock } from "../../stores/clock.svelte.js";
+	import { usageClock } from "../../stores/usage.svelte.js";
+ const clock=$derived(usageClock());
 	import { getClaudeAccounts } from "../../stores/claude-accounts.svelte.js";
 	import { getDriverTraits, getInstanceById } from "../../stores/instance.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { composerAccountId, usageState } from "../../stores/usage.svelte.js";
+	import { composerAccountId, viewedUsage } from "../../stores/usage.svelte.js";
+ const usageState=$derived(viewedUsage());
 	import type { Immutable, SessionInfo } from "../../types.js";
 	import { usageForecastTime, usageWarning } from "../../utils/continuation.js";
 	import { openSettings } from "../layout/chrome-actions.js";

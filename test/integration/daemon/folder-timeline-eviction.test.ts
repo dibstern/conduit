@@ -162,21 +162,13 @@ describe("Folder Timeline eviction through the built daemon", () => {
 			});
 
 		const browser = await fixture.connect();
-		const started = (sessionId: string, cursor: number) =>
-			browser.waitFor(
-				(frame) =>
-					frame["type"] === "transcript_message" &&
-					frame["sessionId"] === sessionId &&
-					frame["role"] === "assistant",
-				cursor,
-			);
 		/** One turn that writes `name` (about 150 KB) and edits tracked.txt while its run is open. */
 		const editingTurn = async (sessionId: string, name: string) => {
 			evidence["step"] = `turn ${name}`;
 			const cursor = browser.frames.length;
 			const sending = browser.send(sessionId, `Write ${name}.`);
 			void sending.catch(() => {});
-			await started(sessionId, cursor);
+			await browser.waitForReply(sessionId, cursor);
 			writeFileSync(
 				join(repo, name),
 				randomBytes(110_000)

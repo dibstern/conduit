@@ -221,6 +221,8 @@ export const turnOpeningHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			const ledger = world.page.locator("#messages .turn-activity");
 			await ledger.locator(".turn-activity-toggle").click();
+			// The expanded step can slide under the pointer and open its tooltip.
+			await world.page.mouse.move(0, 0);
 			await expect(ledger.locator(".turn-activity-toggle")).toHaveAttribute(
 				"aria-expanded",
 				"true",

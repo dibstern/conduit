@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
 	import { selection } from "../../stores/selection.svelte.js";
 	import { untrack } from "svelte";
 	import {
@@ -6,10 +9,9 @@
 		type TerminalKeyAction,
 		type TerminalKeysSetting,
 	} from "../../../contracts/terminal-keys.js";
-	import { projectState } from "../../stores/project-state.svelte.js";
+	const projectState = target.terminal;
 	import { getCurrentRoute } from "../../stores/router.svelte.js";
 	import { getIsConnected } from "../../transport/connection-status.svelte.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { isTerminalModifier, TERMINAL_KEY_LABELS } from "../../utils/terminal-keys.svelte.js";
 	import ArrowPad from "../ui/ArrowPad.svelte";
@@ -34,7 +36,7 @@
 	const isMac = /mac/i.test(platform);
 
 	$effect(() => {
-		if (!getIsConnected()) return;
+		if (!target.machine && !getIsConnected()) return;
 		const route = getCurrentRoute();
 		if (route.page === "chat" && route.sessionId && !selection.scope?.project) return;
 		let current = true;

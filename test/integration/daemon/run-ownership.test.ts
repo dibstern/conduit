@@ -398,7 +398,7 @@ describe("provider run ownership through the isolated daemon", () => {
 				expect(
 					state.events.filter(
 						(event) =>
-							event.type === "tool.started" &&
+							event.type === "tool.completed" &&
 							event.sequence > (firstEnd?.sequence ?? Number.MAX_SAFE_INTEGER),
 					),
 				).toHaveLength(1);

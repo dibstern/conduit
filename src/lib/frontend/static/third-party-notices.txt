@@ -1,0 +1,40 @@
+T3 Code (https://github.com/pingdotgg/t3code)
+Revision b8178e30dc460b726d4957e3d48bf15fa8751b20
+Adapted tests from apps/server/src/auth/RpcAuthorization.test.ts and PairingGrantStore.test.ts
+Adapted pairing and identity checks from packages/shared/src/remote.ts and
+packages/client-runtime/src/{environment/scoped.ts,connection/onboarding.ts}.
+Shell lifetimes and retry cases informed by state/environmentShells.ts,
+state/environmentStreams.ts, state/session.test.ts and clock.test.ts.
+Viewer admission and download tests adapted from
+apps/server/src/preview/ServerBrowserStream.test.ts.
+Scoped route and pending question tests adapted from apps/web/src/threadRoutes.test.ts
+and packages/client-runtime/src/state/threadDetail.test.ts.
+Terminal identity and replacement cases adapted from packages/client-runtime/src/state/
+terminal.ts and terminalSession.test.ts.
+Viewer reconnect and Driver tests adapted from packages/client-runtime/src/preview/serverBrowserStream.test.ts.
+Navigation guards and their race cases adapted from packages/client-runtime/src/state/filesystem.ts and filesystem.test.ts.
+Cancellation cases adapted from packages/client-runtime/src/state/attachments.test.ts.
+Machine-aware toast and click routing adapted from apps/web/src/components/ThreadNotificationCoordinator.tsx.
+Settings generation checks and removed account cases adapted from apps/web/src/hooks/useSettings.ts and apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx.
+Independent host search and partial result cases adapted from packages/client-runtime/src/state/threadSearch.ts and threadSearch.test.ts.
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

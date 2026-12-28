@@ -152,8 +152,13 @@ async function stagePreProvenanceStore(
 		// The retired activities projection no longer exists in the current store.
 		db.transaction(() => {
 			for (const { name } of names) {
+				// The current store may have dropped a column the old schema had.
 				const columns = (
-					db.pragma(`table_info(${name})`) as Array<{ name: string }>
+					db
+						.prepare(
+							"SELECT name FROM pragma_table_info(?, 'main') WHERE name IN (SELECT name FROM pragma_table_xinfo(?, 'previous'))",
+						)
+						.all(name, name) as Array<{ name: string }>
 				)
 					.map((column) => `"${column.name}"`)
 					.join(", ");
@@ -378,7 +383,8 @@ describe("Project provenance through the built daemon", () => {
 			histories.push({
 				slug,
 				sessionId,
-				sessions,
+				// Schema 44 predates a session's stored launch.
+				sessions: sessions.map(({ launch: _launch, ...session }) => session),
 				// Schema 44 predates per-turn effort/context storage (30340031).
 				history: (await browser.history(sessionId)).map((message) => {
 					if (!message.modelExecution) return message;

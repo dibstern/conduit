@@ -539,6 +539,8 @@ export class RunnerProviderInstance implements ProviderInstance {
 			// first sends are in memory. Nearest reading: a restart reloads each command the ledger
 			// still has Sent or Unconfirmed, for its next launch. A runner that outlived the restart
 			// ignores one it already holds or answered (1xjj0).
+			// A stored receipt is read here because the ledger takes one from Claude only (D46): it
+			// shows an answered Codex command as Sent, whose launch would open a second Codex.
 			const issued = yield* sql<{
 				readonly session_id: string;
 				readonly command_id: string;
@@ -547,7 +549,12 @@ export class RunnerProviderInstance implements ProviderInstance {
 			}>`SELECT event.session_id, json_extract(event.metadata, '$.commandId') AS command_id,
 					json_extract(event.data, '$.text') AS text, sessions.provider
 				FROM events event JOIN sessions ON sessions.id = event.session_id
-				WHERE event.type = 'native_command.requested' ORDER BY event.sequence`;
+				WHERE event.type = 'native_command.requested' AND NOT EXISTS (
+					SELECT 1 FROM events receipt WHERE receipt.session_id = event.session_id
+						AND receipt.type = 'evidence.command_receipt'
+						AND json_extract(receipt.data, '$.commandId') = json_extract(event.metadata, '$.commandId')
+						AND json_extract(receipt.data, '$.state') IN ('completed', 'cancelled'))
+				ORDER BY event.sequence`;
 			const views = new Map<string, readonly NativeCommandView[] | undefined>();
 			const reloaded = new Set<string>();
 			for (const { session_id, command_id, text, provider } of issued) {
@@ -612,6 +619,10 @@ export class RunnerProviderInstance implements ProviderInstance {
 		private readonly usage?: UsageService,
 	) {
 		this.providerId = driver.driverKind;
+	}
+
+	get startUpgradesEffect(): Effect.Effect<void> {
+		return this.runner.startUpgradesEffect ?? Effect.void;
 	}
 
 	recoverProjectContextsEffect(

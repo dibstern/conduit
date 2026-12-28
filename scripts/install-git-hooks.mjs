@@ -41,27 +41,39 @@ if [ "$_lefthook_exit" -ne 0 ]; then
 fi
 # --- END CONDUIT LEFTHOOK GATE ---`;
 
-const CHECK_UB_GATE = `# --- BEGIN CONDUIT CHECK:UB GATE ---
+const PRE_PUSH_GATES = `# Git's refs arrive on stdin. Each gate below and Beads read them, so they are
+# replayed from a file.
+_push_refs="$(mktemp)"
+trap 'rm -f "$_push_refs"' EXIT
+cat >"$_push_refs"
+
+# --- BEGIN CONDUIT LOCAL MAIN GATE ---
+# The remote's main only ever receives local main. A commit pushed straight from
+# a worktree leaves local main behind, and the two split. Every worktree shares
+# this hook, so the check lives here rather than in a script an older checkout
+# lacks.
+while read -r _ _push_sha _push_ref _; do
+  if [ "$_push_ref" = refs/heads/main ] &&
+    [ "$_push_sha" != "$(git rev-parse --verify --quiet refs/heads/main)" ]; then
+    echo >&2 "push refused: only local main may be pushed to the remote's main."
+    echo >&2 "Land your commits on local main, then run: git push origin main"
+    echo >&2 "See 'Landing on main' in AGENTS.md."
+    exit 1
+  fi
+done <"$_push_refs"
+# --- END CONDUIT LOCAL MAIN GATE ---
+# --- BEGIN CONDUIT CHECK:UB GATE ---
 # A push to main must pass check:ub, scored in a clean worktree of the pushed
-# commit (scripts/check-ub-push.mjs). Git's refs arrive on stdin; Beads reads
-# them too, so they are replayed to it from a file. Every worktree shares this
-# hook, so a checkout from before the driver existed skips it: a push to main
-# has to be rebased onto main first, which brings the driver.
+# commit (scripts/check-ub-push.mjs). A checkout from before the driver existed
+# skips it.
 if [ "$CHECK_UB" != "0" ] && [ -f scripts/check-ub-push.mjs ]; then
   if command -v mise >/dev/null 2>&1; then
     eval "$(mise env -s bash)"
   fi
-  _check_ub_refs="$(mktemp)"
-  cat >"$_check_ub_refs"
-  node scripts/check-ub-push.mjs <"$_check_ub_refs" || {
-    _check_ub_exit=$?
-    rm -f "$_check_ub_refs"
-    exit "$_check_ub_exit"
-  }
-  exec <"$_check_ub_refs"
-  rm -f "$_check_ub_refs"
+  node scripts/check-ub-push.mjs <"$_push_refs" || exit
 fi
-# --- END CONDUIT CHECK:UB GATE ---`;
+# --- END CONDUIT CHECK:UB GATE ---
+exec <"$_push_refs"`;
 
 function commandExists(command) {
 	return (
@@ -117,7 +129,7 @@ function main() {
 			return;
 		}
 		ensureGate(root, "pre-commit", LEFTHOOK_GATE);
-		ensureGate(root, "pre-push", CHECK_UB_GATE);
+		ensureGate(root, "pre-push", PRE_PUSH_GATES);
 		return;
 	}
 

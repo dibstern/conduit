@@ -19,6 +19,7 @@ import {
 	OrchestrationEngineTag,
 } from "../../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../../src/lib/domain/project-services/Services/session-command.js";
+import { SessionEventBusLive } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { getPermissionMode } from "../../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	makeOverridesStateLive,
@@ -109,6 +110,7 @@ const withWorkspace = <A, E, R>(
 		Effect.provideService(ConfigTag, makeMockConfig({ projectDir })),
 		Effect.provideService(LoggerTag, makeMockLogger()),
 		Effect.provide(makeOverridesStateLive()),
+		Effect.provide(SessionEventBusLive),
 		Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
 		Effect.scoped,
 	);

@@ -34,7 +34,7 @@ export async function createTestSession(
  */
 export async function deleteTestSession(sessionId: string): Promise<void> {
 	try {
-		await apiDelete(`/session/${sessionId}`);
+		await apiDelete(`/session/${sessionId}`, AbortSignal.timeout(2_000));
 	} catch {
 		// Ignore — cleanup is best effort
 	}
@@ -46,7 +46,11 @@ export async function deleteTestSession(sessionId: string): Promise<void> {
 export async function getSessionMessages(
 	sessionId: string,
 ): Promise<unknown[]> {
-	const res = await apiGet<unknown>(`/session/${sessionId}/message`);
+	// OpenCode sometimes never answers one; its own deadline lets a caller ask again.
+	const res = await apiGet<unknown>(
+		`/session/${sessionId}/message`,
+		AbortSignal.timeout(2_000),
+	);
 	if (Array.isArray(res)) return res;
 	if (typeof res === "object" && res !== null) {
 		return Object.values(res as Record<string, unknown>);

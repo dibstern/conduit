@@ -8,6 +8,7 @@
 	import { getDescendantSessionIds, getRemotePermissions } from "../../stores/permissions.svelte.js";
 	import { findSession, getAttentionSessions, sessionState } from "../../stores/session.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
+	import { ownerOf } from "../../stores/environment-session.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import Toast from "./Toast.svelte";
 
@@ -45,11 +46,14 @@
 			const here = currentId ? getDescendantSessionIds(currentId).add(currentId) : new Set<string>();
 			for (const [sessionId, { permissions, questions }] of waiting) {
 				if (seen.has(sessionId) || here.has(sessionId)) continue;
+				const machine = ownerOf(sessionId);
 				const title = findSession(sessionId)?.title || "A session";
 				const need = permissions > 0 && questions > 0 ? "needs you" : permissions > 0 ? "needs approval" : "has a question";
 				untrack(() =>
 					showToast({
 						title: `${title} ${need}`,
+						body: machine?.profile.name ?? "",
+						signal: machine?.signal,
 						variant: "attention",
 						actions: [{ kind: "primary", label: "Open", run: () => selection.open(sessionId) }],
 					}),

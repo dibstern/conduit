@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -194,6 +194,10 @@ export function ptyEnvelope(
 		: undefined;
 }
 
+// An upgrade test starts on an older build, which refuses a config with no pid.
+// This build ignores the key.
+const OLD_BUILD_CONFIG = { pid: 0 };
+
 export class ProcessHarness {
 	readonly root: string;
 	readonly projectDir: string;
@@ -247,6 +251,8 @@ export class ProcessHarness {
 		private readonly runnerLifecycle?: {
 			helloDelayMs?: number;
 			idleExitDelayMs?: number;
+			/** The runner suspends itself as it announces an idle exit; wake it with SIGCONT. */
+			suspendIdleExit?: boolean;
 			idleDayMs?: number;
 			nonDefaultConfigDir?: boolean;
 			idleTimeoutMs?: number | null;
@@ -416,7 +422,6 @@ export class ProcessHarness {
 		// dialog stays shut over the specs that are not about it.
 		const config: DaemonConfig = {
 			avatar: { kind: "initial" },
-			pid: 0,
 			port: 0,
 			pinHash: null,
 			tls: false,
@@ -455,7 +460,10 @@ export class ProcessHarness {
 					}
 				: {}),
 		};
-		writeFileSync(join(this.configDir, "daemon.json"), JSON.stringify(config));
+		writeFileSync(
+			join(this.configDir, "daemon.json"),
+			JSON.stringify({ ...config, ...OLD_BUILD_CONFIG }),
+		);
 		writeFileSync(
 			join(this.root, "runner-identity-fixture.mjs"),
 			`import childProcess from "node:child_process";
@@ -639,7 +647,10 @@ fsPromises.rename = async (source, destination) => {
   return rename(source, destination);
 };
 syncBuiltinESMExports();
-process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// The fixture loads in the Keeper too, which ignores SIGINT; mark only the daemon's.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1") process.on("SIGINT", () => writeFileSync(join(root, "sigint-observed"), "observed"));
+// Each Daemon Generation measures itself; its snapshots reach the harness through the Keeper.
+if (process.env.CONDUIT_KEEPER_DAEMON === "1" && process.env.CONDUIT_TEST_SUBPROCESS_BUDGET) (await import(${JSON.stringify(new URL("./daemon-budget-metrics.ts", import.meta.url).href)})).recordDaemonBudgetMetrics(process.env.CONDUIT_TEST_SUBPROCESS_BUDGET);
 const create = ClaudeDriver.create;
 const waitForGate = (gate, workspaceRoot) => Effect.promise(async () => {
   if (existsSync(gate)) {
@@ -1098,6 +1109,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 				join(this.configDir, "daemon.json"),
 				JSON.stringify({
 					...config,
+					...OLD_BUILD_CONFIG,
 					instances: [
 						{
 							id: MANAGED_OPENCODE_ACCOUNT_ID,
@@ -1334,6 +1346,9 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 							.filter(([, value]) => value !== undefined)
 							.map(([key, value]) => [key, String(value)]),
 					),
+					...(this.runnerLifecycle?.suspendIdleExit
+						? { CONDUIT_TEST_RUNNER_SUSPEND_IDLE_EXIT: "1" }
+						: {}),
 					...(this.runnerLifecycle?.nonDefaultConfigDir
 						? {
 								CONDUIT_TEST_DAEMON_CONFIG_DIR: this.configDir,
@@ -1431,6 +1446,8 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 					LOG_LEVEL: this.logLevel ?? this.claudeReplay?.logLevel ?? "error",
 				}),
 				stdio: ["ignore", "pipe", "pipe", "ipc"],
+				// The Keeper's own process group, which a terminal's Ctrl-C reaches.
+				detached: this.foregroundCli,
 			},
 		);
 		this.child = child;
@@ -2101,6 +2118,56 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		}
 	}
 
+	/** The Daemon Generation the foreground CLI's Keeper serves, its one child. */
+	servingPid(): number {
+		const keeper = this.child?.pid;
+		if (!this.foregroundCli || keeper === undefined)
+			throw new Error("Only the foreground CLI runs under a Keeper");
+		return Number(
+			execFileSync("pgrep", ["-P", String(keeper)], {
+				encoding: "utf8",
+				timeout: 2000,
+				maxBuffer: 4096,
+			}).trim(),
+		);
+	}
+
+	/**
+	 * Asks for a Replace (RestartWithConfig over the CLI socket by default) and
+	 * waits until the next Daemon Generation serves under the same Keeper.
+	 */
+	async replaceServer(
+		ask: () => Promise<unknown> = () =>
+			this.requestRpc({ _tag: "RestartWithConfig" }),
+	): Promise<{ previous: number; next: number }> {
+		const stdout = this.child?.stdout;
+		if (!stdout) throw new Error("A Replace needs a running server");
+		const previous = this.servingPid();
+		let printed = "";
+		const record = (data: Buffer) => {
+			printed += data.toString();
+		};
+		stdout.on("data", record);
+		const signal = AbortSignal.timeout(
+			remainingTimeout(
+				this.deadline,
+				this.deadline === undefined ? STARTUP_TIMEOUT_MS : undefined,
+			),
+		);
+		try {
+			await ask();
+			// A generation prints Ready. once it serves, which in a Replace is
+			// after the one it replaced has exited.
+			while (!printed.includes("Ready."))
+				await once(stdout, "data", { signal });
+		} catch (cause) {
+			throw new Error(`Server was not replaced\n${this.logs}`, { cause });
+		} finally {
+			stdout.off("data", record);
+		}
+		return { previous, next: this.servingPid() };
+	}
+
 	async disconnectParent(): Promise<void> {
 		const child = this.child;
 		if (!child) throw new Error("No server child to disconnect");
@@ -2133,9 +2200,20 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		// the server open until the harness deadline kills it before runner cleanup.
 		if (signal !== "SIGKILL")
 			for (const browser of this.browsers) await browser.close();
-		child.kill(signal);
+		// Under the Keeper, Ctrl-C and a crash reach its whole process group;
+		// SIGTERM, as a service manager sends it, reaches the Keeper alone.
+		const signalServer = (sent: NodeJS.Signals) => {
+			if (!this.foregroundCli || sent === "SIGTERM" || child.pid === undefined)
+				return child.kill(sent);
+			try {
+				return process.kill(-child.pid, sent);
+			} catch {
+				return false;
+			}
+		};
+		signalServer(signal);
 		// Bound server disposal even if an independent runner is unresponsive.
-		const force = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+		const force = setTimeout(() => signalServer("SIGKILL"), timeoutMs);
 		try {
 			await this.exit;
 		} finally {
@@ -3309,6 +3387,27 @@ export class ProcessBrowser {
 				Number(message["lastTurnEndVersion"] ?? -1) > endedBefore,
 			cursor,
 			timeoutMs,
+		);
+	}
+
+	/**
+	 * Waits for a turn sent after `cursor` to reply, which shows its start snapshot is taken. The
+	 * previous turn's last rows can land after the cursor on a slow machine, so they don't count.
+	 */
+	waitForReply(
+		sessionId: string,
+		cursor: number,
+	): Promise<Record<string, unknown>> {
+		const earlier = new Set(
+			this.frames.slice(0, cursor).map(({ message }) => message["turnId"]),
+		);
+		return this.waitFor(
+			(message) =>
+				message["type"] === "transcript_message" &&
+				message["sessionId"] === sessionId &&
+				message["role"] === "assistant" &&
+				!earlier.has(message["turnId"]),
+			cursor,
 		);
 	}
 

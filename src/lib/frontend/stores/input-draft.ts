@@ -14,13 +14,33 @@ import {
 	handleInputDraftStarted,
 } from "./composer-draft/runner.svelte.js";
 import { draftKeyId } from "./composer-draft/state.js";
+import {
+	projectSockets,
+	scopeFields,
+	sessionRef,
+	wireDraft,
+} from "./environment-session.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { moveDraftSends } from "./turn.svelte.js";
 
+function scopeEnvelope(key: InputDraftKey, event: InputDraftEnvelope) {
+	const owner = sessionRef("session" in key ? key.session : key.draft);
+	return owner
+		? scopeFields(
+				owner,
+				event,
+				"sessionId",
+				"projectSlug",
+				"projectId",
+				"promotedSessionId",
+			)
+		: event;
+}
 export const applyInputDraft = (
 	envelope: InputDraftEnvelope,
 	key: InputDraftKey,
 ): void => {
+	envelope = scopeEnvelope(key, envelope);
 	if (envelope._tag === "promoted") {
 		// The session's row can trail its promotion: a view following it must not
 		// resolve an id that a failed launch has already deleted.
@@ -31,8 +51,9 @@ export const applyInputDraft = (
 	}
 	if ("draft" in key) launchErrors.set(key.draft, envelope.launchError);
 	if (envelope._tag === "synchronized" && envelope.promotedSessionId) {
-		moveDraftSends(key, envelope.promotedSessionId);
-		handleDraftRetired(key, envelope.promotedSessionId);
+		const id = envelope.promotedSessionId;
+		moveDraftSends(key, id);
+		handleDraftRetired(key, id);
 		return;
 	}
 	// Own text already appears locally; attachment echoes still acknowledge saves.
@@ -66,9 +87,9 @@ export async function refreshInputDraftAttachments(
 	const envelope = await runTransportEffect(
 		Effect.gen(function* () {
 			const clients = yield* WsRpcClients;
-			const { subscriptions } = yield* clients.forProject(project);
+			const { subscriptions } = yield* projectSockets(clients, project);
 			return yield* subscriptions
-				.inputDraft({ key })
+				.inputDraft({ key: wireDraft(key) })
 				.pipe(Stream.runHead, Effect.timeout("10 seconds"));
 		}),
 	);
@@ -101,21 +122,28 @@ export function viewInputDraft(
 					FiberHandle.run(
 						handle,
 						Effect.flatMap(WsRpcClients, (clients) =>
-							Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
-								Stream.runForEach(
-									supervise(
-										Stream.suspend(() => {
-											handleInputDraftStarted(key);
-											return subscriptions.inputDraft({ key });
-										}),
-										() => undefined,
+							Effect.flatMap(
+								projectSockets(clients, project),
+								({ subscriptions }) =>
+									Stream.runForEach(
+										supervise(
+											Stream.suspend(() => {
+												handleInputDraftStarted(key);
+												return subscriptions.inputDraft({
+													key: wireDraft(key),
+												});
+											}),
+											() => undefined,
+										),
+										(envelope) =>
+											Effect.sync(() => {
+												if (
+													viewed === selection ||
+													envelope._tag === "promoted"
+												)
+													applyInputDraft(envelope, key);
+											}),
 									),
-									(envelope) =>
-										Effect.sync(() => {
-											if (viewed === selection || envelope._tag === "promoted")
-												applyInputDraft(envelope, key);
-										}),
-								),
 							),
 						),
 					),

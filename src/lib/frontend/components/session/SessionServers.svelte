@@ -6,6 +6,7 @@
   then reads "Stopping…" until the next scan's server_gone removes the row.
 -->
 <script lang="ts">
+	import { sessionRef } from "../../stores/environment-session.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -38,7 +39,7 @@
 	async function stop(server: SessionServer, name: string, trigger: EventTarget | null) {
 		const sessionId = sessionState.currentId;
 		if (!sessionId || !(await confirm(`Stop ${name} on port ${server.port}?`, "Stop", () => (trigger instanceof HTMLElement ? trigger : null)))) return;
-		const key = `${server.pid}:${server.startedAt}:${server.port}`;
+		const key = `${sessionId}:${server.pid}:${server.startedAt}:${server.port}`;
 		stops[key] = {};
 		try {
 			await rpc("StopServer", { sessionId, server: { pid: server.pid, startedAt: server.startedAt, port: server.port } });
@@ -48,7 +49,7 @@
 	}
 
 	// The server whose Open asks where, and the button it asks from.
-	let opening = $state<{ server: SessionServer; name: string; link: string; anchor: HTMLElement }>();
+	let opening = $state<{ owner:string; server: SessionServer; name: string; link: string | undefined; anchor: HTMLElement }>();
 
 	async function copyLink(link: string) {
 		if (await copyToClipboard(link)) showToast("Link copied");
@@ -63,8 +64,9 @@
 		<ul class="m-0 list-none p-0">
 			{#each servers as server (server.port)}
 				{@const name = nameOf(server.command)}
-				{@const link = server.gateUrl ?? `http://localhost:${server.port}`}
-				{@const stopState = stops[`${server.pid}:${server.startedAt}:${server.port}`]}
+				{@const owner = sessionState.currentId ?? ""}
+				{@const link = server.gateUrl ?? (sessionRef(owner) ? undefined : `http://localhost:${server.port}`)}
+				{@const stopState = stops[`${owner}:${server.pid}:${server.startedAt}:${server.port}`]}
 				{@const stopping = stopState !== undefined && stopState.failure === undefined}
 				{@const task = server.taskId === undefined ? undefined : tasks.get(server.taskId)}
 				<li data-testid="session-server" class="flex flex-col gap-1 border-b border-border-subtle px-3 py-2.5 text-text">
@@ -75,14 +77,14 @@
 						<span data-testid="session-server-port" class="font-mono text-xs text-text-muted">:{server.port}</span>
 						<span class="flex-1"></span>
 						<div class="flex gap-2 {sessionViewState.compact ? 'order-last basis-full *:min-h-[44px] *:flex-1' : ''}">
-							<Button variant="secondary" size="sm" icon="compass" aria-haspopup="menu" aria-expanded={opening?.server.port === server.port} ariaLabel={`Open ${name}`} onclick={(event) => (opening = { server, name, link, anchor: event.currentTarget as HTMLElement })}>Open<Icon name="chevron-down" size={12} /></Button>
-							<Button variant="secondary" size="sm" icon="copy" ariaLabel={`Copy link to ${name}`} onclick={() => copyLink(link)}>Copy link</Button>
+							<Button variant="secondary" size="sm" icon="compass" aria-haspopup="menu" aria-expanded={opening?.server.port === server.port} ariaLabel={`Open ${name}`} onclick={(event) => (opening = { owner, server, name, link, anchor: event.currentTarget as HTMLElement })}>Open<Icon name="chevron-down" size={12} /></Button>
+							{#if link}<Button variant="secondary" size="sm" icon="copy" ariaLabel={`Copy link to ${name}`} onclick={() => copyLink(link)}>Copy link</Button>{/if}
 							<Button variant="secondary" size="sm" icon="square" iconSize={9} data-testid="session-server-stop" ariaLabel={`Stop ${name}`} loading={stopping} onclick={(event) => stop(server, name, event.currentTarget)}>{stopping ? "Stopping…" : "Stop"}</Button>
 						</div>
 					</div>
 					<code data-testid="session-server-command" title={server.command} class="min-w-0 truncate font-mono text-[11px] text-text-secondary">{server.command}</code>
 					<small class="flex min-w-0 items-center gap-1 text-[11px] text-text-muted">
-						<span class="min-w-0 truncate font-mono">{link}</span>
+						<span class="min-w-0 truncate font-mono">{link ?? `localhost:${server.port}`}</span>
 						<span aria-hidden="true">·</span>
 						<span data-testid="session-server-uptime" class="shrink-0">{taskAge({ firstSeenAt: server.startedAt }, now)}</span>
 						<span aria-hidden="true">·</span>
@@ -100,9 +102,9 @@
 		</ul>
 	{/if}
 </div>
-{#if opening}
-	{@const { server, name, link, anchor } = opening}
+{#if opening && opening.owner === sessionState.currentId}
+	{@const { owner, server, name, link, anchor } = opening}
 	<OpenWhereMenu {anchor} title={`${name} :${server.port}`} detail={`localhost:${server.port}`} href={link}
-		onconduit={() => sessionState.currentId && openServerTab(sessionState.currentId, server.port)}
+		onconduit={() => openServerTab(owner, server.port)}
 		onclose={() => (opening = undefined)} />
 {/if}

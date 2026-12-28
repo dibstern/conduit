@@ -308,6 +308,8 @@ export interface SessionRunner {
 		control: ProviderControlContext,
 	) => Effect.Effect<ProviderControlCommandStatus, SessionFailure>;
 	readonly recoverEffect?: Effect.Effect<void, SessionFailure>;
+	/** Lets runner upgrades start; Background calls it once the daemon is serving. */
+	readonly startUpgradesEffect?: Effect.Effect<void>;
 	/** A run a retired runner still holds is settled by its retirement, not orphan recovery. */
 	readonly ownsRetirementCleanupEffect?: (
 		sessionId: string,

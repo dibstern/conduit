@@ -22,7 +22,7 @@ import {
 } from "../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import {
 	type DaemonLiveOptions,
-	makeDaemonLive,
+	makeDaemonGenerationLive,
 } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonOrchestration } from "../../src/lib/domain/daemon/Services/daemon-orchestration.js";
@@ -127,9 +127,11 @@ export function createInProcessDaemon() {
 	};
 }
 
-const makeDaemonRuntime = (options: Parameters<typeof makeDaemonLive>[0]) =>
+const makeDaemonRuntime = (
+	options: Parameters<typeof makeDaemonGenerationLive>[0],
+) =>
 	ManagedRuntime.make(
-		makeDaemonLive(options).pipe(Layer.provide(NodePath.layer)),
+		makeDaemonGenerationLive(options).pipe(Layer.provide(NodePath.layer)),
 	);
 type DaemonRuntime = ReturnType<typeof makeDaemonRuntime>;
 type DaemonServices = ManagedRuntime.ManagedRuntime.Services<DaemonRuntime>;
@@ -223,6 +225,8 @@ export async function createDaemonProject(
 		}),
 	);
 	const loaded = loadDaemonConfigStartupResult(configDir);
+	const saved = Result.isSuccess(loaded) ? loaded.success.config : undefined;
+	const pageBrowserPath = options.pageBrowserPath ?? saved?.pageBrowserPath;
 	const sdk = options.claudeSdk ?? fakeClaudeSdk;
 	const daemon = makeDaemonRuntime({
 		configDir,
@@ -234,15 +238,17 @@ export async function createDaemonProject(
 			host: "127.0.0.1",
 			tlsEnabled: false,
 			hostExplicit: true,
-			// An answered avatar question, as foreground startup carries it over.
-			...(Result.isSuccess(loaded) &&
-				loaded.success.config.avatar !== undefined && {
-					avatar: loaded.success.config.avatar,
-				}),
-			...(options.pageBrowserPath !== undefined && {
-				pageBrowserPath: options.pageBrowserPath,
-			}),
-			...(options.pageTools !== undefined && { pageTools: options.pageTools }),
+			// Only the fake CLI may restore a test Serve mapping.
+			tailscaleServeEnabled: Boolean(
+				process.env["CONDUIT_TAILSCALE_BIN"] && saved?.tailscaleServe,
+			),
+			// Match foreground startup for account access and tool preferences.
+			...(saved?.pinHash && { pinHash: saved.pinHash }),
+			...(saved?.avatar !== undefined && { avatar: saved.avatar }),
+			...(pageBrowserPath !== undefined && { pageBrowserPath }),
+			pageTools: options.pageTools ?? saved?.pageTools,
+			browserTools: saved?.browserTools,
+			sessionTools: saved?.sessionTools,
 		}),
 		smartDefault: false,
 		defaultOpencodeUrl: options.opencodeUrl ?? mock.url,
@@ -297,7 +303,10 @@ export async function createDaemonProject(
 				const projects = yield* ProjectServices;
 				yield* Effect.all(
 					[
-						openRegisteredProject(slug),
+						openRegisteredProject(slug).pipe(
+							// A browser reconnecting after a restart can open it first.
+							Effect.catchTag("ProjectAlreadyReady", () => Effect.void),
+						),
 						Effect.forEach(
 							(yield* ProviderAdapters).recoveryProjects.filter(
 								(recovering) => recovering !== slug,

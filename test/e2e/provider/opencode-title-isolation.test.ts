@@ -24,6 +24,7 @@ import {
 	probeOpenCodeHealth,
 } from "../../../src/lib/instance/managed-opencode-process.js";
 import { openCodeTextServerEffect } from "../../../src/lib/provider/opencode-text-server.js";
+import { dieWithWorker } from "../../helpers/die-with-worker.js";
 
 const binary = spawnSync("opencode", ["--version"], {
 	encoding: "utf8",
@@ -277,6 +278,7 @@ else start();
 					["serve", "--hostname", "127.0.0.1", "--port", String(controlPort)],
 					{ cwd: project, env: controlEnv, stdio: "ignore", detached: true },
 				);
+				dieWithWorker(control);
 				let controlError: Error | undefined;
 				control.once("error", (error) => {
 					controlError = error;

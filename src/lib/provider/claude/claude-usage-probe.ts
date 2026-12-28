@@ -84,6 +84,7 @@ export const makeClaudeUsageReader = (
 						persistSession: false,
 						settingSources: ["user"],
 						settings: { disableAllHooks: true },
+						settingsDelivery: "initialize",
 						tools: [],
 						stderr: (chunk) => {
 							stderr = `${stderr}${chunk}`.slice(-4096);

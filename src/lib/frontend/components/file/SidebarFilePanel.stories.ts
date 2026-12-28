@@ -1,15 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import {
+	applyDirectory,
 	applyGetFileTreeResponse,
 	clearFileTreeState,
 	fileTreeState,
 } from "../../stores/file-tree.svelte.js";
 import { routerState } from "../../stores/router.svelte.js";
-import {
-	applyGetFileListResponse,
-	fileBrowserListeners,
-} from "../../stores/ws-listeners.js";
 import { mockFileTree } from "../../stories/mocks.js";
 import { connectedSocket } from "../../stories/sockets.js";
 import { viewProjectStatus } from "../../transport/connection-status.svelte.js";
@@ -24,15 +21,7 @@ async function showDirectory(
 	}>,
 	root?: string,
 ): Promise<void> {
-	await waitFor(() => {
-		expect(fileBrowserListeners.size).toBeGreaterThan(0);
-	});
-	applyGetFileListResponse({
-		projectSlug: "storybook",
-		path,
-		entries,
-		...(root ? { root } : {}),
-	});
+	applyDirectory(path, entries, root);
 }
 
 const meta = {

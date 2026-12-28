@@ -202,7 +202,6 @@ function makeReadQueryEffect(
 
 function makeNamedOpenCodeDaemonConfig(): DaemonConfig {
 	return {
-		pid: process.pid,
 		port: 2633,
 		pinHash: null,
 		tls: false,
@@ -1439,7 +1438,6 @@ describe("SessionManagerService", () => {
 					projectSlug: "test-project",
 					canRenameBranch: false,
 					workspaceMismatch: undefined,
-					workspaceMissing: undefined,
 					title: "Forked",
 					status: "idle",
 					createdAt: 100,
@@ -1452,6 +1450,7 @@ describe("SessionManagerService", () => {
 					activity: { foreground: "idle", background: "none", label: "idle" },
 					limitRecovery: null,
 					resumes: [],
+					worktreeMarkers: [],
 				},
 			]);
 		}).pipe(

@@ -9,9 +9,11 @@
 	import { getDriverTraits, getInstanceById } from "../../stores/instance.svelte.js";
 	import { findSession } from "../../stores/session.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { usageState } from "../../stores/usage.svelte.js";
+	import { viewedUsage } from "../../stores/usage.svelte.js";
+ const usageState=$derived(viewedUsage());
 	import { showToast } from "../../stores/ui.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
+	import { usageClock } from "../../stores/usage.svelte.js";
+ const clock=$derived(usageClock());
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { usageForecastTime } from "../../utils/continuation.js";
 	import Button from "../ui/Button.svelte";

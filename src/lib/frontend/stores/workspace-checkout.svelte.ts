@@ -1,4 +1,3 @@
-import { labelProjectFolders } from "../../project-folders.js";
 import {
 	effectiveWorkingDirectory,
 	workspacePlacement,
@@ -17,10 +16,10 @@ import {
 import { composerAccountId } from "./usage.svelte.js";
 
 export interface WorkspaceNotice {
-	readonly kind: "mismatch" | "hint" | "moved-back" | "missing";
+	readonly kind: "mismatch" | "hint";
 	readonly label: string;
 	readonly actions: readonly {
-		readonly kind: "move" | "recreate" | "continue" | "dismiss";
+		readonly kind: "move" | "dismiss";
 		readonly label: string;
 		readonly run: () => void | Promise<void>;
 	}[];
@@ -82,7 +81,6 @@ class WorkspaceCheckout {
 			? `${this.projectName} / ${this.checkoutName}`
 			: this.projectName,
 	);
-	workspaceMissing = $derived(this.session?.workspaceMissing);
 	workspaceMismatch = $derived(this.session?.workspaceMismatch);
 	workspaceHint = $derived(this.session?.workspaceHint);
 	private mismatchKey = $derived(
@@ -102,10 +100,6 @@ class WorkspaceCheckout {
 				.split(/[\\/]/)
 				.pop() || this.workspaceHint
 		}?`,
-	);
-	missingFolders = $derived(this.workspaceMissing?.folders ?? []);
-	missingFolderLabels = $derived(
-		labelProjectFolders(this.missingFolders.map(({ folder }) => folder)),
 	);
 	private instance = $derived(
 		getAvailableInstances().find(
@@ -157,35 +151,6 @@ class WorkspaceCheckout {
 						kind: "dismiss",
 						label: "Dismiss",
 						run: () => this.dismiss(this.workspaceHint ?? ""),
-					},
-				],
-			});
-		if (this.session?.workspace?.cause === "missing")
-			notices.push({
-				kind: "moved-back",
-				label: "moved back: worktree removed",
-				actions: [],
-			});
-		if (this.workspaceMissing)
-			notices.push({
-				kind: "missing",
-				label: this.missingFolders.length
-					? `worktree missing: ${this.missingFolderLabels.map(({ label }) => label).join(", ")}`
-					: "worktree missing",
-				actions: [
-					...(this.workspaceMissing.canRecreate
-						? [
-								{
-									kind: "recreate" as const,
-									label: "Recreate worktree",
-									run: () => this.recover("recreate"),
-								},
-							]
-						: []),
-					{
-						kind: "continue",
-						label: "Continue in main folder",
-						run: () => this.recover("continue"),
 					},
 				],
 			});
@@ -262,25 +227,6 @@ class WorkspaceCheckout {
 			await rpc("MoveSessionWorkspace", { sessionId: this.sessionId, path });
 		} catch (error) {
 			toastFailure("Could not move session")(error);
-		} finally {
-			this.moving = false;
-		}
-	}
-
-	async recover(action: "recreate" | "continue") {
-		if (!this.sessionId || this.moving || this.dismissing) return;
-		this.moving = true;
-		try {
-			if (action === "recreate")
-				await rpc("RecreateSessionWorktree", { sessionId: this.sessionId });
-			else
-				await rpc("ContinueSessionInMainFolder", { sessionId: this.sessionId });
-		} catch (error) {
-			toastFailure(
-				action === "recreate"
-					? "Could not recreate worktree"
-					: "Could not continue in main folder",
-			)(error);
 		} finally {
 			this.moving = false;
 		}

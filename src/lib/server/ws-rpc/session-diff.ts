@@ -19,7 +19,10 @@ import {
 import { WorkingTreeEdits } from "../../domain/daemon/Services/working-tree-edits.js";
 import { SessionWorkspaceTag } from "../../domain/project-services/Services/session-workspace.js";
 import { readSessionWorktreeOwnership } from "../../domain/project-services/Services/session-worktree-deletion.js";
-import { recordedOwnershipForFolder } from "../../persistence/effect/session-worktree-ownership.js";
+import {
+	liveOwnership,
+	recordedOwnershipForFolder,
+} from "../../persistence/effect/session-worktree-ownership.js";
 import { toolFileChanges } from "../../persistence/tool-wire-projection.js";
 import { guardWorkspacePath } from "../../session/workspace-directories.js";
 import { mapRpcFailure, type WsRpcHandlerMap } from "./shared.js";
@@ -147,8 +150,11 @@ const sessionFolders = (sessionId: string, scope: SessionDiffScope) =>
 		// Unreadable ownership only drops the launch base: the default branch stands in.
 		const owned =
 			scope.kind === "branch"
-				? yield* readSessionWorktreeOwnership(sessionId, false).pipe(
-						Effect.orElseSucceed(() => []),
+				? liveOwnership(
+						yield* readSessionWorktreeOwnership(sessionId, false).pipe(
+							Effect.orElseSucceed(() => []),
+						),
+						effectiveFolders.map((folder) => folder.directory),
 					)
 				: [];
 		const folders = yield* Effect.forEach(effectiveFolders, (folder) => {

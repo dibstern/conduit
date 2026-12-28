@@ -454,6 +454,19 @@ export function runnerDeliveryEvidence(
 	return undefined;
 }
 
+/** What a command's failure says when its frame never reached the socket. */
+function neverWritten(
+	message: RunnerMessage,
+): Pick<RunnerCommandFailure, "code" | "delivery"> {
+	if (message.type !== "command") return {};
+	if (message.command.type === "send-turn")
+		return { delivery: { _tag: "NotSent" } };
+	// Main keeps the command and launches the provider for it (1xjj0).
+	return message.command.type === "native-command"
+		? { code: "native_command_not_live" }
+		: {};
+}
+
 /** Bidirectional NDJSON, including replies for server-owned output operations. */
 export class RunnerSocket {
 	private readonly pending = new Map<string, PendingReply>();
@@ -858,10 +871,7 @@ export class RunnerSocket {
 						const failure: RunnerCommandFailure = {
 							...(connection.failure ??
 								runnerFailure("runner socket", "Socket is closed")),
-							...(message.type === "command" &&
-							message.command.type === "send-turn"
-								? { delivery: { _tag: "NotSent" as const } }
-								: {}),
+							...neverWritten(message),
 						};
 						throw failure;
 					}

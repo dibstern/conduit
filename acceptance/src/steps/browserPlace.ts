@@ -16,6 +16,8 @@ const tab = (sessionId: string, fields: Record<string, unknown>) => ({
 	crashed: false,
 	appearance: "page",
 	viewport: { _tag: "fill" },
+	yours: null,
+	frameable: false,
 	driverEpoch: 0,
 	...fields,
 });

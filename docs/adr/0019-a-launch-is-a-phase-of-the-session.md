@@ -3,6 +3,10 @@
 - Status: accepted
 - Date: 2026-12-17
 - Context: epic conduit-test-cjak5 (Session Launch), ticket conduit-test-cjak5.7
+- Amended: 2026-12-21, Workspace Preparation moves from Session Launch to
+  Session Workspace: the intent is a Workspace Intent recorded as
+  `session.workspace_reserved`, and Session Workspace alone undoes it
+  (decisions 3, 5 and 6; conduit-test-c1sda.1)
 
 ## Context
 
@@ -26,12 +30,17 @@ sender's connection alone.
    writes `session.launch_ready` in its first commit, so no reader special-cases
    local. Only Session Launch appends `session.launch_*` events, and a guard
    test keeps it that way.
-3. **The intent is recorded before git writes.** Session Launch records
-   `session.launch_reserved {intent}`, the paths, branch and base the launch
-   claims, before it materializes anything. The ready commit then records the
-   workspace with its ownership and `session.launch_ready` under the session's
-   workspace lock. It writes nothing if the session stopped Preparing, and the
-   launch undoes its worktree instead.
+3. **The intent is recorded before git writes.** Session Launch asks Session
+   Workspace to `provision` the folder. Session Workspace records
+   `session.workspace_reserved {intent}`, the paths, branches and base the
+   launch claims, before it materializes anything (stored
+   `session.launch_reserved` events still decode). The ready commit then
+   records the workspace with its ownership and, through Session Launch's
+   `onReady`, `session.launch_ready`, under the session's workspace lock.
+   `onReady` declines once the session stopped Preparing: the commit writes
+   nothing and Session Workspace undoes the worktree. Undo deletes only a
+   branch the intent plans to create, and only while its reflog still shows
+   the creation marker.
 4. **Effective Folders are absent while Preparing.** The folder lookup waits
    until the launch is ready, and fails with `SessionGone` if the session is
    deleted first. Terminals, diff and turns opened while Preparing start in the
@@ -40,19 +49,24 @@ sender's connection alone.
    The ready commit's advance releases the hold and the drain hands the first
    message off; the startup drain does the same after a crash.
 5. **One ending routine.** Failure, user delete, crash recovery and graceful
-   shutdown all end a launch the same way: undo the intent, then one write
-   admitted only while the session is Preparing. A failure's write holds
+   shutdown all end a launch the same way: one write admitted only while the
+   session is Preparing. Session Workspace has already undone the intent when
+   the preparation stopped, or its recovery will. A failure's write holds
    `session.deleted {cause: launch-failed, returnedTo}`, the draft un-promoted
    with its error, and the queued message returned to it with its attachments.
    The session's tombstone names the draft, so every view on the session,
-   live or catching up, follows it there instead of to the next session. Undo
-   runs first, so a crash between the two leaves the row Preparing and
-   recovery repeats the undo. When undo fails, the deletion marker lists the
-   leftover paths for the existing post-delete cleanup.
-6. **Recovery runs at daemon startup.** Every Preparing session, in every
-   project, goes through the ending routine with "Conduit restarted while
-   preparing this session", before the servers accept a request. Graceful
-   shutdown runs the same pass after they stop.
+   live or catching up, follows it there instead of to the next session. An
+   intent still unfinished when the session ends hands its checkouts to the
+   existing post-delete cleanup through the deletion marker.
+6. **Recovery runs at daemon startup.** Session Workspace undoes every
+   unfinished Workspace Intent, recording `session.workspace_undone`, before
+   any launch can start. Every Preparing session, in every project, goes
+   through the ending routine with "Conduit restarted while preparing this
+   session", before the servers accept a request. The two recoveries run in
+   either order: event retention keeps an unfinished intent's events, and a
+   finished intent's completion while its reservation remains, so recovery
+   neither misses an intent nor undoes a finished one. Graceful shutdown runs
+   the ending pass again after the servers stop.
 7. **The launch is owned by the session.** Preparation runs in the session's
    Owner Scope, so closing the session or the project interrupts it, even
    mid-checkout: Git is killed and the claim rolled back. Title

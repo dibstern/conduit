@@ -38,6 +38,7 @@ export async function refreshAppShell(): Promise<void> {
 	const previous = await navigator.serviceWorker.getRegistration();
 	if (!previous) return;
 	const registration = await navigator.serviceWorker.register("/sw.js", {
+		type: "module",
 		scope: previous.scope,
 		updateViaCache: "none",
 	});

@@ -816,14 +816,19 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		expect(
 			harness.marks.filter((mark) => mark.kind === "system-init"),
 		).toHaveLength(0);
-		// The warm runner's start is its one durable fact (CONTRACT 2.1 row 215).
-		expect(durableCounts(harness, sessionId)).toEqual({
-			...before,
-			events: [
-				{ type: "evidence.process_started", count: 1 },
-				...before.events,
-			],
-		});
+		// The warm runner's durable facts: its start (CONTRACT 2.1 row 215), and its connection's
+		// one confirmation that nothing it sent is missing (8.3).
+		// test-waits-allow polling: the server process commits the confirmation with nothing to await here.
+		await vi.waitFor(() =>
+			expect(durableCounts(harness, sessionId)).toEqual({
+				...before,
+				events: [
+					{ type: "evidence.process_started", count: 1 },
+					{ type: "evidence.tasks_confirmed", count: 1 },
+					...before.events,
+				],
+			}),
+		);
 		expect(
 			browser.frames
 				.slice(cursor)

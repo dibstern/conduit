@@ -9,7 +9,9 @@
 -->
 <script lang="ts">
 	import type { TerminalKeyAction } from "../../../contracts/terminal-keys.js";
-	import { projectState } from "../../stores/project-state.svelte.js";
+	import {projectState as localProject} from "../../stores/project-state.svelte.js";
+import {routeMachine} from "../../stores/router.svelte.js";
+const projectState=$derived(routeMachine()?.settings??localProject);
 	import {
 		isTerminalModifier,
 		TERMINAL_KEY_LABELS,

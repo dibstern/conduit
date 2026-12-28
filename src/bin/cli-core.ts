@@ -79,12 +79,16 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 				DEFAULT_SOCKET_PATH,
 			));
 
+	// Reached only in a Daemon Generation, which serves through its Keeper.
 	const startForegroundDaemonFn =
 		options?.startForegroundDaemon ??
-		(async (opts: DaemonOptions) =>
-			(
-				await import("../lib/domain/daemon/Layers/daemon-foreground.js")
-			).startForegroundDaemon(opts));
+		(async (opts: DaemonOptions) => {
+			const [{ startForegroundDaemon }, { fromKeeper }] = await Promise.all([
+				import("../lib/domain/daemon/Layers/daemon-foreground.js"),
+				import("../lib/domain/daemon/Services/keeper-link.js"),
+			]);
+			return startForegroundDaemon(opts, fromKeeper);
+		});
 
 	const qr = options?.generateQR ?? generateQR;
 	const getAddr = options?.getNetworkAddress ?? getNetworkAddress;
@@ -177,7 +181,7 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 				configDir: options?.configDir,
 			});
 		case "serve":
-			return (await import("./cli-command-handlers.js")).handleServe(context);
+			return (await import("./cli-command-handlers.js")).serve(context);
 		case "status":
 			return (await import("./cli-command-handlers.js")).handleStatus(context);
 		case "stop":

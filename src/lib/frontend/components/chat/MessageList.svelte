@@ -28,7 +28,9 @@
 	import { turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
-	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
+	import {approvalKey, permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
+	import { dockedRequests } from "../../stores/answering.svelte.js";
+	import { docks } from "../../utils/question-outcome.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
 	import {
 		noteScrollGesture,
@@ -36,15 +38,18 @@
 		sessionViewState,
 	} from "../../stores/session-view.svelte.js";
 	import {
+		asyncAnsweredQuestions,
 		economics,
 		forkMessageIdAtReply,
 		lastResult,
 		segmentPageIds,
 		segmentTurns,
 		turnLog,
+		type TranscriptMark,
 		type Turn,
 	} from "../../utils/turns.js";
 	import UserMessage from "./UserMessage.svelte";
+	import AnswerMessage from "./AnswerMessage.svelte";
 	import MessageNavigationRail from "./MessageNavigationRail.svelte";
 	import AssistantMessage from "./AssistantMessage.svelte";
 	import PageCard from "./PageCard.svelte";
@@ -66,8 +71,8 @@
 	import TextButton from "../ui/TextButton.svelte";
 	import TranscriptDivider from "../ui/TranscriptDivider.svelte";
 	import ContinuationDivider from "./ContinuationDivider.svelte";
+	import WorktreeClosureDivider from "./WorktreeClosureDivider.svelte";
 	import { getInstanceById } from "../../stores/instance.svelte.js";
-	import type { SessionResume } from "../../../contracts/limit-recovery.js";
 	import type { HeadFork } from "../../stores/head-moves.svelte.js";
 	import { cancelMessageMove, messageMove } from "../../stores/message-move.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
@@ -412,25 +417,18 @@
 	const transcriptToolIds = $derived.by(() => {
 		const ids = new Set<string>();
 		for (const message of chat.messages) {
-			if (message.type === "tool") ids.add(message.id);
+			if (message.type === "tool") ids.add(approvalKey(message.id,viewedSessionId));
 		}
 		return ids;
 	});
 	// Pending questions outlive session switches so family replays survive;
-	// only the viewed family's belong in this transcript. An optimistic switch
-	// renders before its family arrives, so a family without the current
-	// session is someone else's.
-	const familyIds = $derived.by(() => {
-		// A secondary pane owns only its child's orphan cards, not the family's.
-		if (!primary) return new Set([viewedSessionId]);
-		const currentId = viewedSessionId;
-		const ids = new Set(sessionState.familySessions.map((session) => session.id));
-		return currentId && ids.has(currentId) ? ids : new Set([currentId]);
-	});
+	// only the viewed family's belong in this transcript, and a secondary pane
+	// owns only its child's orphan cards, not the family's. The primary pane's
+	// docked question shows in the Question dock instead.
 	const orphanQuestions = $derived(
-		permissionsState.pendingQuestions.filter(
+		dockedRequests(viewedSessionId, primary ? "family" : "session").filter(
 			(question) =>
-				familyIds.has(question.sessionId) &&
+				!(primary && docks(question)) &&
 				!transcriptToolIds.has(question.toolId) &&
 				(!question.toolUseId || !transcriptToolIds.has(question.toolUseId)),
 		),
@@ -483,11 +481,13 @@
 	const currentTurns = $derived(
 		projectCurrentTurns([...(forkSplit?.current ?? []), ...rowNotices], windowProcessing),
 	);
-	// A continuation belongs before the next reply-side part, inside the log
-	// when that part is activity, or at the transcript end until work arrives.
+	// The live New worktree shows on the closure that made it.
+	const latestClosure = $derived(activeSession?.worktreeMarkers?.filter((marker) => marker.kind === "closed").at(-1));
+	// A continuation or Worktree Closure belongs before the next reply-side part,
+	// inside the log when that part is activity, or at the transcript end until work arrives.
 	const resumeDividers = $derived.by(() => {
-		const dividers = new Map<string, SessionResume[]>();
-		const resumes = activeSession?.resumes ?? [];
+		const dividers = new Map<string, TranscriptMark[]>();
+		const resumes: TranscriptMark[] = [...(activeSession?.resumes ?? []), ...(activeSession?.worktreeMarkers ?? [])].sort((a, b) => a.at - b.at);
 		if (resumes.length === 0) return dividers;
 		const slots = (forkSplit ? [...inheritedTurns, ...currentTurns] : turns).flatMap((turn) => {
 			const { segment } = turnLog(turn);
@@ -532,6 +532,8 @@
 			.filter((turn) => !turn.live).at(-1)?.id,
 	);
 	const latestTurnId = $derived((forkSplit ? currentTurns.at(-1) ?? inheritedTurns.at(-1) : turns.at(-1))?.id);
+	// A Codex follow-up that answers an async question reads as its Answer message.
+	const answeredQuestions = $derived(asyncAnsweredQuestions(forkSplit ? [...inheritedTurns, ...currentTurns] : turns));
 	const railVisible = $derived(view.prompts.length > 1 && !coldOpen);
 
 </script>
@@ -623,14 +625,20 @@
 		{@const log = turnLog(turn, resumeDividers)}
 		{@const segment = log.segment}
 		{@const hasActivity = log.entries.length > 0}
+		<!-- The reply follows the last Continuation's row, or its Answer message when it did no work. -->
+		{@const lastContinuation = log.continuations.at(-1)}
+		{@const replyFollowsWork = lastContinuation ? lastContinuation.entries.length > 0 : hasActivity}
 		<!-- A live row status (compaction in progress, provider retry) reports
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
+		{@const answeredQuestion = answeredQuestions.get(turn.id)}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
-		{#if turn.user}
+		{#if turn.user && answeredQuestion}
+			<div class="msg-container"><AnswerMessage tool={answeredQuestion} followUp={turn.user} /></div>
+		{:else if turn.user}
 			<div class="msg-container">
-				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
+				<UserMessage project={transcript?.project} message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>
 			{#if editedTurn && turn.id === editedTurn.id}
 				<div data-testid="edit-cut" class="edit-cut mx-auto -mt-[6px] mb-[20px] flex max-w-[820px] items-center gap-[6px] px-[14px] text-[12.5px] text-text-muted md:pr-[32px] md:pl-[74px]">
@@ -666,7 +674,7 @@
 				get categorySet() { return messageSurfacing.categorySet; },
 				get hasTasks() { return launched.byId.size > 0; },
 			})}
-			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
+			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} continuations={log.continuations} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}
 				onReplyToAsk={(reference, text) => { if (viewedSessionId) insertComposerReference(reference, viewedSessionId); if (text) insertInputDraft(text); }}
 				forkMessageId={reply ? forkMessageIdAtReply(turn, reply) : undefined}
@@ -692,7 +700,7 @@
 			{#if !log.resumedParts.has(reply.uuid)}{@render resumed(reply.uuid)}{/if}
 			<div class="msg-container">
 				<AssistantMessage {sessionId} {providerId} message={reply} forkMessageId={forkMessageIdAtReply(turn, reply)}
-					hideHeader={reply === segment.reply[0] && hasActivity} turnUser={primary ? turn.user : undefined}
+					hideHeader={reply === segment.reply[0] && replyFollowsWork} turnUser={primary ? turn.user : undefined}
 					modelExecution={turn.user?.modelExecution} />
 			</div>
 		{/each}
@@ -734,8 +742,12 @@
 		{/each}
 	{/snippet}
 
-	{#snippet resumeDivider(resume: SessionResume)}
-		{#if resume.from !== undefined && resume.from !== resume.instanceId && activeSession}
+	{#snippet resumeDivider(resume: TranscriptMark)}
+		{#if "kind" in resume}
+			{#if activeSession}
+				<WorktreeClosureDivider marker={resume} newWorktree={resume === latestClosure ? activeSession.newWorktree : undefined} sessionId={activeSession.id} accountId={activeSession.accountId} />
+			{/if}
+		{:else if resume.from !== undefined && resume.from !== resume.instanceId && activeSession}
 			<ContinuationDivider {resume} sessionId={activeSession.id} />
 		{:else}
 			<TranscriptDivider data-testid="transcript-divider" class="max-w-[760px] mx-auto px-5">

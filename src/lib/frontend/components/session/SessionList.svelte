@@ -20,7 +20,11 @@
 		getSessionStatusFilter,
 		setSessionScope,
 	} from "../../stores/session-scope.js";
-	import { routerState } from "../../stores/router.svelte.js";
+	import { selection } from "../../stores/selection.svelte.js";
+	import { sidebarSearch } from "../../stores/environment-search.svelte.js";
+	import SearchStatus from "./SearchStatus.svelte";
+	import { scopedId, scopedRow, localId, sessionRef } from "../../stores/environment-session.svelte.js";
+	import { getDraftHref, getSessionHref, navigate, routerState } from "../../stores/router.svelte.js";
 	import { serverNow } from "../../stores/clock.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import { draftList } from "../../stores/draft-list.svelte.js";
@@ -41,6 +45,10 @@
 	import SessionListHeader from "./SessionListHeader.svelte";
 	import SessionListFilters from "./SessionListFilters.svelte";
 	import SessionListRows from "./SessionListRows.svelte";
+	import Button from "../ui/Button.svelte";
+	import { machines } from "../../transport/environments.svelte.js";
+	import { sessionCommandActions } from "./session-commands.js";
+	let expanded = $state<Record<string, boolean>>({});
 	import SessionListBulkBar from "./SessionListBulkBar.svelte";
 	import { runBulkChange, runBulkSnooze } from "./session-list-bulk-actions.js";
 	import { deleteAsking } from "./background-tasks.svelte.js";
@@ -146,7 +154,30 @@
 		narrowed: searching || statusFilter !== null,
 		currentId: sessionState.currentId,
 	}) : null);
+	const pairedGroups = $derived.by(() => {
+		const target = scope && sessionRef(scope);
+		return Array.from(machines.values())
+			.filter((machine) => scope === null || (target && target.grantId === machine.profile.grantId))
+			.map((machine) => {
+				const page = sidebarSearch.group(machine);
+				const source = searching
+					? (page?.hits ?? [])
+					: Array.from(machine.rows.values(), (row) => scopedRow(machine.profile, row));
+				const rows = source.filter(
+					(row) =>
+						(scope === null || row.projectSlug === scope) &&
+						(statusFilter === null || sessionMatchesStatus(row, statusFilter)),
+				);
+				return { machine, page, rows, open: expanded[machine.id] ?? true };
+			});
+	});
+	const pairedCandidates = $derived(
+		pairedGroups.flatMap(({ machine, rows, open }) =>
+			open && machine.phase === "Online" && machine.rights?.interactive ? rows : [],
+		),
+	);
 	const visibleRowIds = $derived([
+		...pairedCandidates.map((row) => row.id),
 		...(groupsOpen.pinned ? arrangement.pinned.map((session) => session.id) : []),
 		...(tree ? tree.flatMap((node) => node.shown) : arrangement.sections.flatMap((section) =>
 			(section.key === "running" || section.key === "idle") && !groupsOpen[section.key] ? [] : section.sessions,
@@ -156,7 +187,7 @@
 	]);
 	const selectCandidates = $derived.by(() => {
 		const shown = new Set(visibleRowIds);
-		return matching.filter((session) => shown.has(session.id));
+		return [...matching.filter((session) => shown.has(session.id)), ...pairedCandidates];
 	});
 
 	const drafts = $derived(draftList.rows.filter((draft) => scope === null || draft.projectSlug === scope));
@@ -524,6 +555,74 @@
 	{/if}
 	<SessionListHeader {selectMode} {selectionCount} {allSelected} onselectall={handleToggleSelectAll} ondone={resetSelectMode} />
 	<SessionListFilters {localSearchValue} {live} {searchSummary} onsearchinput={handleSearchInput} onclearsearch={clearSearch} {onaddproject} />
+	{#if searching}<SearchStatus search={sidebarSearch}/>{/if}
+	{#if pairedGroups.length > 0}
+		<div class="max-h-[40%] shrink-0 overflow-y-auto border-b border-settings-separator px-2 py-1">
+			{#each pairedGroups as { machine, page, rows, open } (machine)}
+				{@const online = machine.phase === "Online"}
+				{@const interactive = online && machine.rights?.interactive}
+				<Button variant="ghost" size="content" class="min-h-[36px] w-full px-2" aria-expanded={open} onclick={() => expanded[machine.id] = !open}>
+					<span class="flex w-full min-w-0 items-center gap-2 text-xs font-medium">
+						<Icon name="laptop" size={14} class="shrink-0" />
+						<span class="truncate">{machine.profile.name}</span>
+						<span class="shrink-0 text-text-muted"> · {machine.phase}</span>
+						<Icon name={open ? "chevron-down" : "chevron-right"} size={14} class="ml-auto shrink-0" />
+					</span>
+				</Button>
+				{#if open}
+					{#if !searching && !selectMode && interactive}
+						{#each machine.projects as project (project.slug)}
+							<Button variant="ghost" size="content" class="min-h-[34px] w-full px-2" tone="accent" ariaLabel={`New session on ${project.slug}`} onclick={() => selection.openDraft(scopedId(machine.profile, project.slug))}>
+								<span class="w-full truncate text-left text-sm">+ New session · {project.title}</span>
+							</Button>
+						{/each}
+						{#each machine.drafts as draft (draft.draftId)}
+							<Button variant="ghost" size="content" class="min-h-[34px] w-full px-2" onclick={() => navigate(getDraftHref(scopedId(machine.profile, draft.draftId), scopedId(machine.profile, draft.projectSlug)))}>
+								<span class="w-full truncate text-left text-sm">Draft · {draft.firstLine}</span>
+							</Button>
+						{/each}
+					{/if}
+					{#each rows as row (row.id)}
+						{@const stamp = row.updatedAt === undefined ? null : new Date(row.updatedAt).getTime()}
+						{@const active = sessionState.currentId === row.id}
+						{#if selectMode && interactive}
+							<Button variant="settings" aria-pressed={selectedSessionIds.has(row.id)} onclick={() => handleToggleSelection(row.id)} data-testid="paired-select">{selectedSessionIds.has(row.id) ? "✓ " : ""}{row.title}</Button>
+						{:else if !selectMode}
+							<div class="flex min-w-0 items-center rounded-lg {active ? 'bg-selection' : 'hover:bg-hover'}">
+								<Button variant="ghost" size="content" hoverFill="none" disabled={!online} onclick={() => navigate(getSessionHref(row.id))}
+									data-testid="paired-session" data-session-id={localId(row.id)} data-environment={machine.id}
+									aria-current={active ? "page" : undefined} class="min-w-0 flex-1 px-2 py-2">
+									<span class="flex w-full min-w-0 flex-col gap-1 text-left">
+										<span class="sr-only">{machine.profile.name}</span>
+										<span class="truncate text-sm text-text">{row.title || "New Session"}</span>
+										<span class="flex items-center gap-1 text-xs text-text-muted">
+											<span class="truncate">{localId(row.projectSlug)}</span>
+											<span class="shrink-0">· {online ? (interactive ? "Interactive" : "Read only") : machine.phase}</span>
+											{#if stamp !== null}<span class="ml-auto shrink-0">{Math.max(0, Math.floor((machine.clock.now - stamp) / 60000))}m</span>{/if}
+										</span>
+									</span>
+								</Button>
+								{#if interactive}
+									{@const action = row.archivedAt ? "Restore" : "Archive"}
+									<Button variant="ghost" size="row-action" class="mr-2 shrink-0" touchTarget title={action}
+										ariaLabel={`${action} ${row.title}`} onclick={() => sessionCommandActions.archive(row, row.archivedAt == null)}>
+										<Icon name={row.archivedAt ? "undo" : "archive"} size={14} />
+									</Button>
+								{/if}
+							</div>
+						{/if}
+					{/each}
+					{#if searching && page?.more && !page.failure}
+						<Button variant="settings" disabled={page.loading} onclick={() => page.fetch()}>Show more on {machine.profile.name}</Button>
+					{/if}
+				{/if}
+			{/each}
+		</div>
+		<div class="flex items-center gap-2 px-4 pt-2 text-xs text-text-muted">
+			<Icon name="monitor" size={14} class="shrink-0" />
+			<span class="truncate">This machine · {location.host}</span>
+		</div>
+	{/if}
 	{#if feedStale}
 		<div class="px-3.5 py-1 text-xs text-text-dimmer font-sans" data-testid="session-list-stale">May be out of date</div>
 	{/if}

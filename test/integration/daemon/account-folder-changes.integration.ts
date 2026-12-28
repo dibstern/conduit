@@ -33,6 +33,19 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 
+/**
+ * A folder edit refuses a send while the runner is busy, and a finished turn reaches the browser
+ * before the runner says it is quiet.
+ */
+const runnerQuiet = (daemon: ProcessHarness, sessionId: string) =>
+	daemon.waitForMark(() => {
+		const latest = daemon.marks
+			.filter((mark) => mark.kind === "runner-state-observed")
+			.filter((state) => state.sessionId === sessionId)
+			.at(-1);
+		return latest?.quiescent === true;
+	});
+
 interface Launch {
 	pid: number;
 	prompt: string;
@@ -300,6 +313,7 @@ describe("Account folder changes without daemon restart", () => {
 		};
 		relocateOrReject(initialQuery.sessionId, original, edited);
 		const next = "turn-after-folder-edit";
+		await runnerQuiet(daemon, sessionId);
 		expect((await browser.send(sessionId, next)).chunks.join("")).toBe(
 			responseChunks(next).join(""),
 		);
@@ -325,6 +339,7 @@ describe("Account folder changes without daemon restart", () => {
 			configDir: "",
 		});
 		const cleared = "turn-after-folder-clear";
+		await runnerQuiet(daemon, sessionId);
 		expect((await browser.send(sessionId, cleared)).chunks.join("")).toBe(
 			responseChunks(cleared).join(""),
 		);
@@ -415,8 +430,9 @@ describe("Account folder changes without daemon restart", () => {
 			if (initializing && action === "send") {
 				await daemon.waitForMark(
 					(mark) =>
-						mark.kind === "runner-snapshot-observed" &&
-						mark.sessionId === sessionId,
+						mark.kind === "runner-state-observed" &&
+						mark.sessionId === sessionId &&
+						mark.snapshot,
 					marksBefore,
 				);
 				// 0a0dc56f treats an edited config folder as a busy account switch.
@@ -536,6 +552,7 @@ describe("Account folder changes without daemon restart", () => {
 			writeFileSync(join(daemon.root, "release-local-work"), "release");
 			await active;
 			expect(launches().at(-1)?.configDir).toBe(original);
+			await runnerQuiet(daemon, sessionId);
 			await browser.send(sessionId, "next-turn-after-steering");
 			await vi.waitFor(
 				() =>
@@ -628,6 +645,7 @@ describe("Account folder changes without daemon restart", () => {
 				native.sessionId,
 			);
 			const next = "next-turn-after-startup-edit";
+			await runnerQuiet(daemon, sessionId);
 			await browser.send(sessionId, next);
 			await vi.waitFor(
 				() => expect(launches().at(-1)?.prompt.endsWith(next)).toBe(true),
@@ -702,6 +720,7 @@ describe("Account folder changes without daemon restart", () => {
 			native.sessionId,
 		);
 		const next = `turn-after-legacy-folder-${change}`;
+		await runnerQuiet(daemon, sessionId);
 		expect((await browser.send(sessionId, next)).chunks.join("")).toBe(
 			responseChunks(next).join(""),
 		);

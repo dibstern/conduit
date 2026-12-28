@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from "svelte";
-	import { CodexAuth } from "../../stores/codex-auth.svelte.js";
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+ const {rpc}=useSettings();
+ import { CodexAuth } from "../../stores/codex-auth.svelte.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import Button from "../ui/Button.svelte";
 
 	let { accountId }: { accountId: string } = $props();
-	const accountAuth = new CodexAuth(untrack(() => accountId));
+	const accountAuth = new CodexAuth(untrack(() => accountId),rpc);
 	const auth = $derived(accountAuth.current);
 	const busy = $derived(accountAuth.busy);
 	const error = $derived(accountAuth.error);

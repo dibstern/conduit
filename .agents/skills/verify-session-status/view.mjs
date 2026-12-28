@@ -43,10 +43,6 @@ export const step = (action, from, to) => {
 			return "a subagent starts";
 		case "ChildEnds":
 			return "the subagent ends";
-		case "StaleSweep":
-			return "the stale sweep runs";
-		case "StrandedChildSweep":
-			return "the stranded-child sweep idles the child";
 		case "RowArrives":
 			return "the session row reaches the browser";
 		case "YouReconnect":

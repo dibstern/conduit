@@ -28,9 +28,7 @@
 		{#each folders as folder (folder.root)}
 			<section class="px-[10px] py-[6px]" aria-label={folder.label} data-testid="session-folder-git" data-folder-root={folder.root}>
 				<p class="mb-[6px] break-all font-medium text-text" title={folder.root}>{folder.label}{#if folder.shared}<span class="ml-2 font-normal text-text-muted">shared</span>{/if}</p>
-				{#if folder.missing}
-					<p class="text-warning">Worktree missing</p>
-				{:else if folder.branch || folder.head || folder.dirty !== undefined}
+				{#if folder.branch || folder.head || folder.dirty !== undefined}
 					<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-[12px] gap-y-[8px]">
 						<dt class="text-text-muted">Branch</dt><dd class="min-w-0 break-all text-right text-text">{folder.branch || `Detached at ${folder.head ?? "unknown"}`}</dd>
 						{#if folder.ahead !== undefined || folder.behind !== undefined}
@@ -83,18 +81,6 @@
 		</Button>{/if}
 	{/if}
 
-	{#if checkoutState.workspaceMissing}
-		<div class="px-[10px] py-[6px] text-[12px] text-warning">
-			{#if checkoutState.missingFolders.length}
-				{#if checkoutState.workspaceMissing.canRecreate}<p>These worktrees will be recreated from their branches on your next message:</p>{/if}
-				{#each checkoutState.missingFolders as folder, index (folder.folder)}
-					<p class="mt-[4px] break-all" data-testid="workspace-missing-folder">{checkoutState.missingFolderLabels[index]?.label ?? folder.folder}<span class="block text-text-muted">{folder.path}</span>{#if folder.reason === "branch-missing"}<span class="block">Its branch no longer exists.</span>{/if}</p>
-				{/each}
-			{:else if checkoutState.workspaceMissing.canRecreate || checkoutState.workspaceMissing.reason === "branch-missing"}
-				<p data-testid="workspace-missing-folder">{#if checkoutState.workspaceMissing.canRecreate}It will be recreated from its branch on your next message.{:else}Its branch no longer exists.{/if}</p>
-			{/if}
-		</div>
-	{/if}
 	{#if checkoutState.workspaceMismatch}
 		<p class="break-all px-[10px] py-[6px] text-[12px] text-warning" data-testid="workspace-mismatch">{#if checkoutState.dismissedMismatch}Workspace mismatch: Claude is working in {checkoutState.workspaceMismatch.actualPath}. {/if}The recorded folder is {directory}.</p>
 	{/if}

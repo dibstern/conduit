@@ -150,12 +150,19 @@ describe("built runner startup deadlines", () => {
 								mark["kind"] === "parent-exit" && mark["childPid"] === childPid,
 						),
 					).toBeUndefined();
-					expect(
-						proof().find(
-							(mark) =>
-								mark["kind"] === "parent-kill" && mark["childPid"] === childPid,
-						),
-					).toMatchObject({ childPid, error: "EPERM" });
+					// The turn fails first; the kill follows it.
+					// test-waits-allow polling: the runner's parent records the kill in a file.
+					await vi.waitFor(
+						() =>
+							expect(
+								proof().find(
+									(mark) =>
+										mark["kind"] === "parent-kill" &&
+										mark["childPid"] === childPid,
+								),
+							).toMatchObject({ childPid, error: "EPERM" }),
+						{ timeout: 5000 },
+					);
 				} else {
 					await vi.waitFor(
 						() =>

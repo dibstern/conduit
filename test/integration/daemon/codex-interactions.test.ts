@@ -27,6 +27,7 @@ import {
 	rows,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -262,12 +263,20 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 		gatePath = join(harness.root, "codex-interactions-gate");
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		writeTrace(discoveryTrace());
+		const traceMapPath = join(harness.root, "codex-trace-map.json");
+		writeFileSync(
+			traceMapPath,
+			JSON.stringify({
+				"*": usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
+			}),
+		);
 		const restartOptions = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			logFile: join(artifactRoot, "daemon.log"),
 			serviceEnvironment: {
 				CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
+				CONDUIT_TEST_CODEX_TRACE_MAP: traceMapPath,
 				CONDUIT_CODEX_APP_SERVER_CAPTURE: capturePath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_REPORT: reportPath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_GATE: gatePath,
@@ -514,12 +523,13 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 					TIMEOUT,
 				);
 				const expiredState = sessionRows(fixture, id);
-				expect(
-					expiredState["command_receipts"]?.find(
-						(row) => row["command_id"] === commandId,
-					),
-				).toMatchObject({
-					status: "side_effect_failed",
+				// The receipt keeps only its insert-time status; its outbox row holds the outcome.
+				const expiredOutbox = expiredState["provider_command_outbox"]?.find(
+					(row) => row["command_id"] === commandId,
+				);
+				evidence["expiredOutbox"] = expiredOutbox;
+				expect(expiredOutbox).toMatchObject({
+					recorded_status: "failed",
 					error_code: "secret_answer_expired",
 				});
 				expect(
@@ -527,9 +537,6 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 						(row) => row["id"] === card["toolId"],
 					),
 				).toMatchObject({ status: "pending" });
-				evidence["expiredOutbox"] = expiredState[
-					"provider_command_outbox"
-				]?.find((row) => row["command_id"] === commandId);
 				expect(JSON.stringify(await recovered.history(id))).toContain(
 					"re-enter",
 				);
@@ -870,6 +877,15 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 				}) ?? [];
 			expect(asyncParts).toHaveLength(1);
 			expect(JSON.parse(String(asyncParts[0]?.["result"]))).toBe(ASYNC_TEXT);
+			// The follow-up's inputId names the question's call, which the browser
+			// pairs it with; the request id keeps it unique across sessions.
+			expect(
+				sessionRows(fixture, id)
+					["messages"]?.filter(({ role }) => role === "user")
+					.map((message) => message["input_id"]),
+			).toContain(
+				`async-question:${String(card["toolId"])}:${String(asyncParts[0]?.["call_id"])}`,
+			);
 			const history = await browser.history(id);
 			expect(JSON.stringify(history)).toContain(
 				ASYNC_TEXT.replaceAll("\n", "\\n"),

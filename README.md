@@ -131,6 +131,34 @@ and turn notifications back on. Tailscale certificates are public, so your
 machine and tailnet names appear in
 [certificate transparency logs](https://tailscale.com/kb/1153/enabling-https).
 
+#### Use two machines in one tab
+
+Run Conduit with Tailscale Serve and a PIN on **both** machines. Open the
+app on machine A at its HTTPS address. Use a trusted browser profile and
+app origin. Anyone with access to that profile or code running on that
+origin can use its saved device credential.
+
+1. Sign in on B and open **Settings → Server → Paired machines**. Enter
+   A's exact app origin, including the port and excluding any path.
+2. Choose what the browser can do on B. Read access exposes conversations.
+   Interactive access includes running commands as your user. Administrative
+   access permits changes to the daemon and provider accounts. Grant only
+   what you need.
+3. Choose **Create invitation**. Keep the link private. Within five minutes,
+   paste it into **Paired machines** in A's tab and choose **Add machine**.
+   Check the destination before confirming **Pair machine**.
+
+Use the machine headings in the sidebar to switch sessions. Settings has
+its own machine selector. Projects, files, terminals, Browser Tabs and
+sessions stay on their original machine. The browser must be able to
+reach both machines directly. Pairing requires Tailscale Serve and does
+not use Funnel or a LAN address.
+
+**Forget machine** removes the saved connection in this browser. To withdraw
+access on B, sign in there, choose **Refresh devices** and **Revoke device**.
+You can also change a device's access there. Reconnecting a revoked device
+requires another invitation.
+
 ### On your LAN, without Tailscale
 
 Install [mkcert](https://github.com/FiloSottile/mkcert):

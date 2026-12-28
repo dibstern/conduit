@@ -84,6 +84,7 @@ import {
 	makeInstanceManagerStateLive,
 	startInstance,
 } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
+import { selfListen } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { resolveSmartDefaultInstance } from "../../../src/lib/domain/daemon/Services/opencode-smart-default.js";
 import {
 	canReuseManagedOpenCode,
@@ -141,6 +142,7 @@ describe("smart default", () => {
 								),
 							}),
 							DaemonEventBusLive,
+							selfListen(join(tmpDir, "relay.sock")),
 							Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 							Layer.succeed(InstanceHealthCheckTag)({
 								check: () => Effect.succeed(true),

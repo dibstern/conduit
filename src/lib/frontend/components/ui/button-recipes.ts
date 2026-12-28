@@ -489,7 +489,8 @@ export type ButtonSize =
 	| "content"
 	| "composer-icon"
 	| "composer-action"
-	| "composer-chip";
+	| "composer-chip"
+	| "chip";
 
 const TOUCH_TARGET_CLASSES =
 	"relative before:absolute before:content-[''] before:left-1/2 before:top-1/2 before:-translate-x-1/2 before:-translate-y-1/2 before:size-full before:min-h-[44px] before:min-w-[44px]";
@@ -560,6 +561,8 @@ const SIZE_CLASSES: Record<
 		"h-[24px] min-w-[44px] gap-[5px] rounded-full px-[10px] text-[13px] font-medium tabular-nums focus-visible:ring-inset",
 	"composer-icon": "size-[30px] shrink-0 rounded-full",
 	"composer-chip": "h-[30px] gap-[5px] rounded-full px-[9px]",
+	// The Question strip's option chips.
+	chip: "h-[24px] shrink-0 rounded-full px-[10px] text-[12px] font-medium",
 	// Literally no classes, by design — see the ButtonSize doc comment. Not
 	// even `h-auto`: that is a button's default height anyway, so emitting it
 	// buys nothing and costs a `!` at every call site that wants an explicit

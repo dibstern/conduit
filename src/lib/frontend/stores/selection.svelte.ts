@@ -1,4 +1,5 @@
 // The route owns the open session; replies only place the id they answered.
+
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { InputDraftKey } from "../../contracts/ws-rpc.js";
@@ -8,13 +9,22 @@ import { WsRpcError } from "../transport/ws-rpc.js";
 import { rpc } from "../transport/ws-rpc-client.js";
 import { getBrowserClientId } from "./client-identity.js";
 import {
+	clearOwned,
+	localId,
+	machineFor,
+	machines,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
+import {
 	applyGetFileTreeResponse,
 	clearFileTreeState,
 	fileTreeState,
 	requestFileTree,
 } from "./file-tree.svelte.js";
 import { viewInputDraft } from "./input-draft.js";
-import { getDraftProject, projectState } from "./project-state.svelte.js";
+import { clearMachineAnswers } from "./permissions.svelte.js";
+import { composerProjects, getDraftProject } from "./project-state.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentRoute,
@@ -22,13 +32,17 @@ import {
 	getCurrentSessionId,
 	getDraftHref,
 	getNewDraftId,
+	getSessionHref,
 	navigate,
 	normalizeRoute,
 	replaceRoute,
+	routeMachine,
 	routerState,
+	unavailableEnvironment,
 } from "./router.svelte.js";
 import { openSavedTranscript } from "./saved-transcripts.js";
 import {
+	clearMachineSessions,
 	findSession,
 	followShownSession,
 	getFilteredSessions,
@@ -44,6 +58,7 @@ import {
 	savedDraw,
 	viewTranscript,
 } from "./transcript.svelte.js";
+import { clearMachineTurns } from "./turn.svelte.js";
 
 export type Shown =
 	| { readonly kind: "none" }
@@ -73,6 +88,11 @@ const liveProject = $derived.by(() => {
 	if (route.page !== "chat" || route.draft || !route.sessionId)
 		return undefined;
 	const sessionId = route.sessionId;
+	const machine = routeMachine();
+	if (machine?.rows.has(localId(sessionId))) {
+		const slug = machine.rows.get(localId(sessionId))?.projectSlug;
+		if (slug) return scopedId(machine.profile, slug);
+	}
 	return (
 		sessionState.liveSessions.get(sessionId) ??
 		sessionState.familySessions.find((row) => row.id === sessionId)
@@ -101,7 +121,9 @@ const shown: Shown = $derived.by(() => {
 });
 /** With nothing shown, the project a new session would take. */
 const homeProject = $derived(
-	shown.kind === "none" && getCurrentRoute().page === "chat"
+	!unavailableEnvironment() &&
+		shown.kind === "none" &&
+		getCurrentRoute().page === "chat"
 		? getDraftProject()
 		: null,
 );
@@ -126,13 +148,19 @@ const scope = $derived<{
 
 export const selection = {
 	open(sessionId: string): void {
-		if (getCurrentSessionId() !== sessionId) navigate(`/s/${sessionId}`);
+		const ref = sessionRef(sessionId);
+		if (ref && machineFor(ref)?.phase !== "Online") return;
+		if (getCurrentSessionId() !== sessionId)
+			navigate(getSessionHref(sessionId));
 	},
 	openDraft(project: string | null): void {
 		const route = getCurrentRoute();
 		const draftId = getNewDraftId();
 		const params = getCurrentSearchParams();
-		if (project) params.set(DRAFT_PROJECT_PARAM, project);
+		const ref = project ? sessionRef(project) : undefined;
+		if (ref) params.set("env", ref.environmentId);
+		else params.delete("env");
+		if (project) params.set(DRAFT_PROJECT_PARAM, localId(project));
 		else params.delete(DRAFT_PROJECT_PARAM);
 		const path = `/draft/${draftId}${params.size ? `?${params}` : "?"}`;
 		// New from a Draft replaces its history entry: Back returns to where the
@@ -147,9 +175,14 @@ export const selection = {
 			return;
 		}
 		const params = getCurrentSearchParams();
-		if (project) params.set(DRAFT_PROJECT_PARAM, project);
+		const ref = project ? sessionRef(project) : undefined;
+		if (ref) params.set("env", ref.environmentId);
+		else params.delete("env");
+		if (project) params.set(DRAFT_PROJECT_PARAM, localId(project));
 		else params.delete(DRAFT_PROJECT_PARAM);
-		replaceRoute(`/draft/${route.draftId}${params.size ? `?${params}` : "?"}`);
+		replaceRoute(
+			`/draft/${localId(route.draftId)}${params.size ? `?${params}` : "?"}`,
+		);
 	},
 	/** Records a session's project before its row arrives, without moving any view or reviving a deleted one. */
 	place(sessionId: string, project: string): void {
@@ -170,8 +203,8 @@ export const selection = {
 			scope.draftId !== from.draftId
 		)
 			return;
-		if (history === "replace") replaceRoute(`/s/${sessionId}`);
-		else navigate(`/s/${sessionId}`);
+		if (history === "replace") replaceRoute(getSessionHref(sessionId));
+		else navigate(getSessionHref(sessionId));
 	},
 	get shown(): Shown {
 		return shown;
@@ -201,6 +234,48 @@ export function markSessionDeleted(
 	placement.set(sessionId, "deleted");
 }
 
+const inputDraftScope = $derived.by<{
+	project: string;
+	key: InputDraftKey;
+} | null>(() => {
+	const route = getCurrentRoute();
+	if (!canInteract) return null;
+	if (route.page === "chat" && route.draftId)
+		return {
+			project: getDraftProject() ?? "",
+			key: { draft: route.draftId },
+		};
+	return shown.kind === "placed"
+		? { project: shown.project, key: { session: shown.sessionId } }
+		: null;
+});
+const onlineMachines = $derived(
+	Array.from(machines.values()).filter((machine) => machine.phase === "Online"),
+);
+function watchMachineRemoval(resolving: Set<string>) {
+	$effect(() => {
+		const watch = new AbortController();
+		for (const machine of onlineMachines) {
+			const prefix = scopedId(machine.profile, "");
+			machine.signal.addEventListener(
+				"abort",
+				() => {
+					clearMachineSessions(prefix);
+					clearMachineAnswers(prefix);
+					clearMachineTurns(prefix);
+					clearOwned(placement, prefix);
+					clearOwned(returnedTo, prefix);
+					clearOwned(resolving, prefix);
+				},
+				{ once: true, signal: watch.signal },
+			);
+		}
+		return () => watch.abort();
+	});
+}
+const canInteract = $derived(
+	routeMachine()?.rights?.interactive ?? !routeMachine(),
+);
 /** The shell owns this lifecycle, as it does catalog and subscription lifetimes. */
 export function watchSelection(): () => void {
 	return $effect.root(() => {
@@ -212,6 +287,7 @@ export function watchSelection(): () => void {
 		});
 		let alive = true;
 		const resolving = new Set<string>();
+		watchMachineRemoval(resolving);
 		const loadSessionId = getCurrentSessionId();
 		if (loadSessionId)
 			void openSavedTranscript(loadSessionId).then((record) => {
@@ -287,7 +363,7 @@ export function watchSelection(): () => void {
 
 		$effect(() => {
 			const current = shown;
-			const connected = getIsConnected();
+			const connected = getIsConnected(routeMachine());
 			untrack(() => {
 				if (!connected) return;
 				const sessionId =
@@ -328,7 +404,7 @@ export function watchSelection(): () => void {
 		$effect(() => {
 			const key = placedKey;
 			untrack(() => {
-				if (!key || shown.kind !== "placed") return;
+				if (!key || shown.kind !== "placed" || !canInteract) return;
 				const current = shown;
 				void rpc("ViewSession", {
 					sessionId: current.sessionId,
@@ -350,20 +426,7 @@ export function watchSelection(): () => void {
 				viewFamily(project, id);
 			});
 		});
-		const inputDraftScope = $derived.by<{
-			project: string;
-			key: InputDraftKey;
-		} | null>(() => {
-			const route = getCurrentRoute();
-			if (route.page === "chat" && route.draftId)
-				return {
-					project: getDraftProject() ?? "",
-					key: { draft: route.draftId },
-				};
-			return shown.kind === "placed"
-				? { project: shown.project, key: { session: shown.sessionId } }
-				: null;
-		});
+
 		let followedDraft: string | undefined;
 		$effect(() => {
 			const current = inputDraftScope;
@@ -387,7 +450,7 @@ export function watchSelection(): () => void {
 				? findSession(scope.sessionId)
 				: undefined;
 			const folders =
-				projectState.projects.find((project) => project.slug === scope.project)
+				composerProjects().find((project) => project.slug === scope.project)
 					?.folders ?? [];
 			return {
 				...scope,
@@ -399,10 +462,14 @@ export function watchSelection(): () => void {
 				]),
 			};
 		});
-		const fileKey = $derived(fileScope?.key ?? null);
+		const fileKey = $derived(canInteract && fileScope?.key);
+		const fileMachine = $derived(routeMachine());
 		$effect(() => {
 			const key = fileKey;
-			const connected = getIsConnected();
+			void fileTreeState.revision;
+			const machine = fileMachine;
+			const connected = getIsConnected(machine);
+			let currentNavigation = true;
 			untrack(() => {
 				const current = fileScope;
 				if (!key || !current) {
@@ -423,19 +490,19 @@ export function watchSelection(): () => void {
 						: { projectSlug: current.project },
 				)
 					.then((response) => {
-						if (alive) applyGetFileTreeResponse(response, current.key);
+						if (currentNavigation)
+							applyGetFileTreeResponse(response, current.key);
 					})
 					.catch((error: unknown) => {
-						if (
-							alive &&
-							getIsConnected() &&
-							fileTreeState.scope === current.key
-						) {
+						if (currentNavigation && fileTreeState.scope === current.key) {
 							fileTreeState.loading = false;
 							toastFailure("Failed to load file tree")(error);
 						}
 					});
 			});
+			return () => {
+				currentNavigation = false;
+			};
 		});
 	});
 }

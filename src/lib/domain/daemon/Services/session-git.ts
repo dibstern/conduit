@@ -14,6 +14,8 @@ export class SessionGit extends Context.Service<
 	{
 		readonly read: (sessionId: string) => Effect.Effect<GitState | undefined>;
 		readonly changes: Stream.Stream<SessionGitChange>;
+		/** Runs queued git reads until interrupted; Background starts it once the daemon is serving. */
+		readonly runReads: Effect.Effect<void>;
 		readonly invalidate: (
 			target: { readonly sessionId: string } | { readonly directory: string },
 		) => Effect.Effect<void>;

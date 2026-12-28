@@ -6,7 +6,7 @@
   handles its own resize via ResizeObserver on the container element.
 -->
 <script lang="ts">
-	import { selection } from "../../stores/selection.svelte.js";
+	import { terminalState } from "../../stores/terminal.svelte.js";
 	import { onMount } from "svelte";
 	import {
 		onOutput,
@@ -22,6 +22,10 @@
 	import { XTERM_THEMES } from "../../utils/xterm-themes.js";
 	import { themeState } from "../../stores/theme.svelte.js";
 
+	// ChatLayout keys the renderer by the attachment. Queued input and
+	// resize callbacks must never adopt a later view, even on the same PTY id.
+	const source = terminalState.view;
+	const projectSlug = source?.project;
 	let {
 		ptyId,
 		active,
@@ -46,8 +50,7 @@
 	}
 
 	function sendResize(size: { cols: number; rows: number }) {
-		const projectSlug = selection.scope?.project;
-		if (!projectSlug) return;
+		if (!projectSlug || source !== terminalState.view || !mounted) return;
 		void rpc("ResizePty", {
 			projectSlug,
 			ptyId,
@@ -68,10 +71,9 @@
 		if (sendingInput) return;
 		sendingInput = true;
 		while (unsentInput) {
-			const projectSlug = selection.scope?.project;
 			const chunk = unsentInput;
 			unsentInput = "";
-			if (!projectSlug) break;
+			if (!projectSlug || source !== terminalState.view || !mounted) break;
 			try {
 				await rpc("PtyInput", { projectSlug, ptyId, data: chunk });
 			} catch (error) {
@@ -180,6 +182,7 @@
 			containerEl.removeEventListener("touchstart", onTouchStart);
 			containerEl.removeEventListener("touchmove", onTouchMove);
 			containerEl.removeEventListener("touchend", onTouchEnd);
+			unsentInput = "";
 			ro.disconnect();
 			unsubOutput();
 			disconnect();

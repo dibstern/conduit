@@ -111,6 +111,7 @@ describe("archived tree retention", () => {
 							Layer.succeed(PortWatcher)({
 								mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 								known: () => true,
+								watch: Effect.never,
 							}),
 							ProjectStatusSnapshotLive,
 							makeOverridesStateLive(),

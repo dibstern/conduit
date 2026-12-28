@@ -4,6 +4,7 @@
 	import { untrack } from "svelte";
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
+	import { sessionRef } from "../../stores/environment-session.svelte.js";
 	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, type ShownFrame, streamStats, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { keepTile, ScrollFollower, type Tile } from "../../stores/scroll-follower.js";
@@ -16,7 +17,7 @@
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
-	import { localLinkTarget } from "../../utils/links.js";
+	import { deviceAddress, landingHere, localLinkTarget, onThisMachine } from "../../utils/links.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import Button from "../ui/Button.svelte";
 	import TextInput from "../ui/TextInput.svelte";
@@ -118,7 +119,10 @@
 
 	$effect(() => {
 		if (!visible || !tabId) return;
-		const attached = new BrowserViewer(tabId);
+		// A page showing itself needs no picture, but its tab stays watched, so the daemon keeps it open.
+		const attached = new BrowserViewer(tabId, itself ? "thumbnail" : "full");
+		// Video is for a phone's link; a desktop viewer stays on JPEG.
+		if (!itself && matchMedia("(pointer: coarse)").matches) attached.decodeVideo();
 		viewer = attached;
 		return () => {
 			attached.close();
@@ -157,21 +161,42 @@
 		return { url, host, rest: `${pathname === "/" ? "" : pathname}${search}${hash}` };
 	});
 
-	/** The tab's app through the Preview Gate: none off the session's servers, no address while Tailscale serve is off. */
-	const device = $derived.by(() => {
-		const href = localLinkTarget(address.url, currentServers())?.href;
-		return href === undefined ? undefined : { href: href === address.url ? undefined : href };
+	/** A tab on another machine you paired, whose localhost is never this device's. */
+	const paired = $derived(!!tabId && !!sessionRef(tabId));
+	const reach = $derived({ servers: currentServers(), conduit: location, serversHere: !paired && onThisMachine(location) });
+	/** Where the tab's page loads on this device, or none when it can only stream. */
+	const here = $derived(deviceAddress(address.url, { ...reach, frameable: tab?.frameable ?? false }));
+	/** Set for a localhost page, with no address off the session's servers. */
+	const local = $derived(localLinkTarget(address.url, reach.servers));
+	/** A localhost page on another machine, which this device opens only through the gate. */
+	const ungated = $derived(local?.href === address.url && !reach.serversHere);
+	const needsGate = $derived(ungated && !paired);
+	/** The page's address for your own browser. */
+	const outside = $derived(ungated ? undefined : local ? local.href : /^https?:/.test(address.url) ? address.url : undefined);
+	/**
+	 * What this device's own frame loads instead of the stream. A page you opened shows itself until the agent
+	 * uses its tab: from then on what you do there, like signing in, must happen in the agent's browser.
+	 * An address you picked with This device stays as the tab moves on, and through a server stopping, so the
+	 * gate's "Server stopped" page shows there. A preset size is only the stream's.
+	 */
+	const itself = $derived.by(() => {
+		if (!tab) return undefined;
+		const pick = onThisDevice.get(tab.tabId);
+		if (pick !== undefined) return pick || undefined;
+		return tab.yours && viewportPick(tab.viewport) === "fill" ? landingHere(tab.yours, reach) : undefined;
 	});
-	/** Where This device's frame opened. It stays the phone's own page as the agent's tab moves on, and
-	 *  through a server stopping, so the gate's "Server stopped" page shows there. */
-	const deviceSrc = $derived(compact && tabId ? onThisDevice.get(tabId) : undefined);
 	let deviceFrame = $state<HTMLIFrameElement>();
 
 	function toggleDevice() {
 		if (!tabId) return;
-		if (onThisDevice.has(tabId)) onThisDevice.delete(tabId);
-		else if (device?.href) onThisDevice.set(tabId, device.href);
+		if (itself) onThisDevice.set(tabId, false);
+		else if (here) onThisDevice.set(tabId, here);
 		else showToast("Turn on Tailscale serve in Settings");
+	}
+
+	/** Drops the address you picked, once you send the tab elsewhere or give it a size. */
+	function forgetPickedAddress() {
+		if (tabId && onThisDevice.get(tabId)) onThisDevice.delete(tabId);
 	}
 
 	/** The Terminal lives beside chat, which an expanded pane hides, so the empty Browser steps aside rather than toggling a panel nobody can see. */
@@ -201,7 +226,7 @@
 
 	// Keys reach the page through a stand-in input. A click focuses it on the desktop; on the phone the page's
 	// focused field does, which raises the keyboard. Handing the page to the agent gives the keys back to conduit.
-	const wantsKeyboard = $derived(compact && !agentDrives && slots.editableFocus?.focused === true);
+	const wantsKeyboard = $derived(!itself && compact && !agentDrives && slots.editableFocus?.focused === true);
 	$effect(() => {
 		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
 		// Every report settles a tap that guessed a field, even one that leaves wantsKeyboard as it was. No report yet says nothing.
@@ -244,7 +269,7 @@
 		const shown = frame;
 		if (!shown) return;
 		const decode = ++decodes;
-		void createImageBitmap(shown.blob).then((picture) => {
+		void createImageBitmap(shown.picture).then((picture) => {
 			if (decode < drawnDecode) return picture.close();
 			drawnDecode = decode;
 			follower.seen(performance.now(), shown);
@@ -611,9 +636,15 @@
 		viewer?.reportSize(surfaceWidth, surfaceHeight);
 	}
 
+	function choosePreset(preset: keyof typeof BROWSER_VIEWPORT_PRESETS) {
+		if (!tab) return;
+		forgetPickedAddress();
+		setBrowserViewport(tab.tabId, preset);
+	}
+
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
 		// A cross-origin frame can't be told to reload, only sent somewhere.
-		if (deviceSrc && to === "reload") deviceFrame?.contentWindow?.location.replace(deviceSrc);
+		if (itself && to === "reload") deviceFrame?.contentWindow?.location.replace(itself);
 		else if (agentDrives) hintAt = Date.now();
 		else if (tab) navigateBrowserTab(tab.tabId, to);
 	}
@@ -630,6 +661,7 @@
 		if (!typedUrl) return;
 		// A bare address opens like a browser's: plain http for this machine, https elsewhere.
 		const scheme = /^(localhost|127\.|\[::1\])/i.test(typedUrl) ? "http" : "https";
+		if (!agentDrives) forgetPickedAddress();
 		navigate({ url: /^[a-z][a-z\d+.-]*:\/\//i.test(typedUrl) ? typedUrl : `${scheme}://${typedUrl}` });
 	}
 
@@ -650,6 +682,19 @@
 	<Button variant="toolbar" size="content" class="shrink-0 {compact ? 'size-[40px] rounded-[10px]' : 'size-7 rounded-md @max-[380px]:hidden'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel={label} title={label} {disabled} onclick={() => navigate(to)} />
 {/snippet}
 
+{#snippet deviceButtons(icon: "smartphone" | "monitor")}
+	{@const button = compact ? "size-[40px] shrink-0 rounded-[10px]" : "size-7 shrink-0 rounded-md"}
+	{@const loadsHere = here || itself || needsGate}
+	{#if loadsHere}
+		{@const ready = !!(here || itself)}
+		<Button variant="toolbar" size="content" class="{button} aria-pressed:bg-accent/16 aria-pressed:text-accent {ready ? '' : 'opacity-45'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel="This device" title={ready ? "This device" : "Turn on Tailscale serve in Settings"} aria-pressed={!!itself} onclick={toggleDevice} />
+	{/if}
+	<!-- On the desktop the ⋮ menu opens the rest, which leaves the address room. -->
+	{#if outside && (compact || !loadsHere)}
+		<Button href={outside} target="_blank" rel="noopener noreferrer" variant="toolbar" size="content" class={button} iconOnly icon="external-link" iconSize={compact ? 18 : 15} ariaLabel="Open in browser" title="Open in browser" />
+	{/if}
+{/snippet}
+
 <div class="relative flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
 	<!-- Holds the keys while you type into the page. On the phone it's focused while the page's field is, so the
 	     keyboard comes up; 16px keeps iOS from zooming. -->
@@ -664,9 +709,9 @@
 	{/if}
 	{#if tab && driver}
 		<div class="@container flex shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5 {compact ? 'h-[50px]' : 'h-10'}">
-			{@render navButton("arrow-left", "Back", "back", !slots.navigation?.canGoBack)}
+			{@render navButton("arrow-left", "Back", "back", !!itself || !slots.navigation?.canGoBack)}
 			{#if !compact}
-				{@render navButton("arrow-right", "Forward", "forward", !slots.navigation?.canGoForward)}
+				{@render navButton("arrow-right", "Forward", "forward", !!itself || !slots.navigation?.canGoForward)}
 				{@render navButton("rotate-cw", "Reload", "reload")}
 			{/if}
 			<form data-testid="browser-address" title={address.url} class="mx-1 flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap bg-chip font-mono text-text-dimmer {compact ? 'h-[36px] gap-[8px] rounded-[10px] px-[12px] text-[13px]' : 'h-7 gap-1.5 rounded-lg px-2.5 text-[11.5px]'}" onsubmit={submitAddress}>
@@ -680,14 +725,9 @@
 			</form>
 			{#if compact}
 				{@render navButton("rotate-cw", "Reload", "reload")}
-				{#if device || deviceSrc}
-					{@const ready = !!(device?.href || deviceSrc)}
-					<Button variant="toolbar" size="content" class="size-[40px] shrink-0 rounded-[10px] aria-pressed:bg-accent/16 aria-pressed:text-accent {ready ? '' : 'opacity-45'}" iconOnly icon="smartphone" iconSize={19} ariaLabel="This device" title={ready ? "This device" : "Turn on Tailscale serve in Settings"} aria-pressed={!!deviceSrc} onclick={toggleDevice} />
-					{#if device?.href}
-						<Button href={device.href} target="_blank" rel="noopener noreferrer" variant="toolbar" size="content" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="external-link" iconSize={18} ariaLabel="Open in Safari" title="Open in Safari" />
-					{/if}
-				{/if}
+				{@render deviceButtons("smartphone")}
 			{:else}
+				{@render deviceButtons("monitor")}
 				<BrowserDriverToggle tabId={tab.tabId} {driver} />
 				<Menu ariaLabel="Viewport" align="end">
 					{#snippet trigger({ props })}
@@ -698,7 +738,7 @@
 							<MenuRadioItem value="fill" indicatorPosition="leading" onselect={fillPane}>Fill the pane</MenuRadioItem>
 							{#each PRESETS as [preset, label] (preset)}
 								{@const size = BROWSER_VIEWPORT_PRESETS[preset]}
-								<MenuRadioItem value={preset} indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, preset)}>{label}<small class="ml-3 font-mono text-[11px] text-text-dimmer">{size.width} × {size.height}</small></MenuRadioItem>
+								<MenuRadioItem value={preset} indicatorPosition="leading" onselect={() => choosePreset(preset)}>{label}<small class="ml-3 font-mono text-[11px] text-text-dimmer">{size.width} × {size.height}</small></MenuRadioItem>
 							{/each}
 						</MenuRadioGroup>
 					</MenuGroup>
@@ -707,7 +747,7 @@
 					{#snippet trigger({ props })}
 						<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="ellipsis-vertical" iconSize={15} ariaLabel="Tab actions" title="Tab actions" data-testid="browser-more" />
 					{/snippet}
-					<MenuItem href={address.url} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={13} />Open in new tab</MenuItem>
+					<MenuItem href={outside ?? address.url} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={13} />Open in new tab</MenuItem>
 					<MenuItem onselect={copyLink}><Icon name="copy" size={13} />Copy link</MenuItem>
 					<MenuSeparator />
 					<MenuGroup label="Appearance">
@@ -724,12 +764,12 @@
 				</Menu>
 			{/if}
 		</div>
-		{#if deviceSrc}
-			<!-- The app itself, through the Preview Gate, so the phone scrolls it natively. White under it, as
-			     in a tab of its own, for pages that set no background. A frame per tab, so two tabs at one
-			     address don't share a page. -->
+		{#if itself}
+			<!-- The page itself, so this device scrolls it natively. The page can't move conduit off its own
+			     address. White under it, as in a tab of its own, for pages that set no background. A frame per
+			     tab, so two tabs at one address don't share a page. -->
 			{#key tabId}
-				<iframe bind:this={deviceFrame} data-testid="browser-device" src={deviceSrc} title={slots.navigation?.title ?? tab.title} class="min-h-0 w-full flex-1 border-0 bg-white"></iframe>
+				<iframe bind:this={deviceFrame} data-testid="browser-device" src={itself} title={slots.navigation?.title ?? tab.title} referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-storage-access-by-user-activation" style:color-scheme={tab.appearance === "page" ? undefined : tab.appearance === "follow" ? themeState.resolved : tab.appearance} class="min-h-0 w-full flex-1 border-0 bg-white"></iframe>
 			{/key}
 		{:else}
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->

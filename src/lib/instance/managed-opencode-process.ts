@@ -455,23 +455,20 @@ export async function stopManagedOpenCode(
 	record: Pick<ManagedOpenCodeRecord, "pid" | "processIdentity">,
 ): Promise<boolean> {
 	const identity = record.processIdentity;
+	if (!identity) return false;
 	const owned = await inspectManagedOpenCodeProcess(identity);
-	if (
-		!identity ||
-		!owned ||
-		(record.pid !== undefined &&
-			record.pid !== owned.pid &&
-			record.pid !== owned.launchPid)
-	)
+	if (owned && ![undefined, owned.pid, owned.launchPid].includes(record.pid))
 		return false;
-	const stopped = await controlRequest(identity, "stop", owned.launchPid);
-	if (stopped?.["stopped"] !== true) return false;
+	const stopped =
+		owned && (await controlRequest(identity, "stop", owned.launchPid));
+	// A supervisor whose OpenCode died stops its own group, and stops answering just before its PID
+	// goes. So no answer proves nothing until the supervisor has had time to exit.
 	const deadline = Date.now() + 4000;
 	while (isProcessAlive(identity.supervisorPid) && Date.now() < deadline)
 		await new Promise<void>((done) => setTimeout(done, 50));
-	if (isProcessAlive(identity.supervisorPid))
-		throw new ManagedOpenCodeProcessError({
-			message: "Managed OpenCode supervisor did not exit",
-		});
-	return true;
+	if (!isProcessAlive(identity.supervisorPid)) return true;
+	if (stopped?.["stopped"] !== true) return false;
+	throw new ManagedOpenCodeProcessError({
+		message: "Managed OpenCode supervisor did not exit",
+	});
 }

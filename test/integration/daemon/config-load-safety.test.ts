@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { Result as Either } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	CURRENT_CONFIG_VERSION,
@@ -79,14 +79,19 @@ syncBuiltinESMExports();
 			harness: fixture,
 			configPath,
 			probePath,
-			start: () =>
-				fixture.restart({
+			start: async () => {
+				await fixture.restart({
 					startupTimeoutMs: 60_000,
 					// Bypass the harness's seed rewrite so the daemon sees the exact fixture.
 					opencodeUrl: "http://127.0.0.1:0",
 					skipBrowserProbe: true,
 					serviceEnvironment: { NODE_OPTIONS: `--import=${preloadPath}` },
-				}),
+				});
+				// The daemon answers before its startup config saves, which would
+				// replace a config damaged here. It prints Ready. after them.
+				// test-waits-allow polling: the CLI prints Ready. on its output and sends no event.
+				await vi.waitFor(() => expect(fixture.logTail).toContain("Ready."));
+			},
 		};
 	}
 
@@ -367,7 +372,9 @@ syncBuiltinESMExports();
 		const startupReads = probe.filter(
 			({ kind, writer }) => kind === "read" && !writer,
 		);
-		expect(startupReads).toHaveLength(1);
+		// Warm-up reads it to fail early; Takeover reads it once more and seeds
+		// both from that read, as the serving generation may save meanwhile.
+		expect(startupReads).toHaveLength(2);
 		evidence = {
 			startupReads: startupReads.length,
 			probe,

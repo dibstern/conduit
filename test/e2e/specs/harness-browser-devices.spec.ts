@@ -89,6 +89,8 @@ const server = require("node:http").createServer((req, res) => {
 		return res.end();
 	}
 	res.setHeader("content-type", "text/html");
+	// Conduit may not frame it, so both devices stream it.
+	res.setHeader("x-frame-options", "DENY");
 	res.end(fs.readFileSync(process.env.PAGE, "utf8"));
 });
 server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
@@ -247,7 +249,7 @@ test.afterEach(() => {
 	devServer = undefined;
 });
 
-test("the Browser's device checks: viewport switches show at once on the desktop, and the phone taps, types, pans its dock to the page's end and closes the tab", async ({
+test("the Browser's device checks: viewport switches show at once on the desktop, and the phone taps, types, pans its dock to the page's end and closes the tab @timed", async ({
 	harness,
 	page: desktop,
 	browser,

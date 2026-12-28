@@ -51,6 +51,8 @@ export const openAsksWhereHandlers: StepHandler[] = [
 							crashed: false,
 							appearance: "page",
 							viewport: { _tag: "fill" },
+							yours: null,
+							frameable: false,
 							driver: "user",
 							driverEpoch: 0,
 						},

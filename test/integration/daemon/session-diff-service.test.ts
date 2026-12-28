@@ -104,6 +104,7 @@ const sessionGit = (changes: Stream.Stream<SessionGitChange>) =>
 	Layer.succeed(SessionGit, {
 		read: () => Effect.succeed(undefined),
 		changes,
+		runReads: Effect.void,
 		invalidate: () => Effect.void,
 	});
 
@@ -946,6 +947,7 @@ it("stops snapshotting when a subscriber is interrupted at any step of joining",
 						Effect.provideService(SessionGit, {
 							read: () => Effect.succeed(undefined),
 							changes: Stream.fromPubSub(published),
+							runReads: Effect.void,
 							invalidate: () => Effect.void,
 						}),
 					);

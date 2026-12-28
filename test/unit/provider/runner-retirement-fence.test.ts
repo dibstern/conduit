@@ -365,19 +365,13 @@ const retirementFixture = (
 				}),
 		);
 		const processTable = makeTestProcessTable({ processes });
-		// A held gate parks every accounts read until the test opens it.
-		const accountsGate: { hold?: Deferred.Deferred<void> } = {};
 		const manager = yield* makeProcessSessionRunner(
 			{
 				daemonConfigDir: root,
-				accounts: Effect.suspend(() =>
-					accountsGate.hold ? Deferred.await(accountsGate.hold) : Effect.void,
-				).pipe(
-					Effect.as(
-						accountsStateFromInstances(
-							[{ id: "account", driver: driverKind, name: "Account" }],
-							configuredClaudeConfigDir(root),
-						),
+				accounts: Effect.succeed(
+					accountsStateFromInstances(
+						[{ id: "account", driver: driverKind, name: "Account" }],
+						configuredClaudeConfigDir(root),
 					),
 				),
 				projectRootForSession:
@@ -453,7 +447,6 @@ const retirementFixture = (
 			replacementConnecting,
 			replacementReady,
 			replayLoss,
-			accountsGate,
 			outputs,
 			retained,
 			usage,
@@ -486,35 +479,24 @@ it.effect(
 		),
 );
 
-it.effect("whole-manager recovery holds upgrades back until it ends", () =>
+it.effect("upgrades wait for Background to start them", () =>
 	runRetirement(
 		Effect.gen(function* () {
 			const f = yield* retirementFixture(false);
-			const hold = yield* Deferred.make<void>();
 			const connect = vi.mocked(f.driver.connect).getMockImplementation();
 			if (!connect) return yield* Effect.die("missing connect");
-			// The previous build's runner parks recovery's owner-send sweep after it attaches.
 			vi.mocked(f.driver.connect).mockImplementationOnce((options) =>
 				connect({
 					...options,
 					onHello: (hello, connection, replay) =>
-						options
-							.onHello(
-								{ ...hello, buildId: "previous-build" },
-								connection,
-								replay,
-							)
-							.pipe(
-								Effect.tap(() =>
-									Effect.sync(() => {
-										f.accountsGate.hold = hold;
-									}),
-								),
-							),
+						options.onHello(
+							{ ...hello, buildId: "previous-build" },
+							connection,
+							replay,
+						),
 				}),
 			);
-			const recovery = yield* Effect.forkChild(f.manager.recoverEffect);
-			yield* TestClock.adjust(0);
+			yield* f.manager.recoverEffect;
 			const old = f.attachments[0];
 			if (!old?.onUpgradeState)
 				return yield* Effect.die("missing upgrade callback");
@@ -531,10 +513,9 @@ it.effect("whole-manager recovery holds upgrades back until it ends", () =>
 				},
 			});
 			yield* TestClock.adjust("4 seconds");
+			// Recovered and quiescent on an old build, but no replacement launches yet.
 			expect(f.attachments).toHaveLength(1);
-			delete f.accountsGate.hold;
-			yield* Deferred.succeed(hold, undefined);
-			yield* Fiber.join(recovery);
+			yield* f.manager.startUpgradesEffect;
 			yield* TestClock.adjust("4 seconds");
 			expect(f.attachments.length).toBeGreaterThan(1);
 		}),
@@ -577,6 +558,8 @@ const sendScopeFixture = (
 			driverKind === "cursor" ? [] : ["retained"],
 			driverKind,
 		);
+		// A serving daemon: Background has opened upgrades.
+		yield* f.manager.startUpgradesEffect;
 		const accounts = accountsStateFromInstances(
 			[{ id: "account", driver: driverKind, name: "Account" }],
 			configuredClaudeConfigDir(f.root),
@@ -2563,6 +2546,7 @@ it.effect(
 					}),
 				);
 				yield* f.manager.recoverEffect;
+				yield* f.manager.startUpgradesEffect;
 				const old = f.attachments[0];
 				if (!old?.onUpgradeState)
 					return yield* Effect.die("missing old runner");
@@ -5173,6 +5157,7 @@ for (const survived of [false, true])
 						}),
 					);
 					yield* f.manager.recoverEffect;
+					yield* f.manager.startUpgradesEffect;
 					const old = f.attachments[0];
 					if (!old?.onUpgradeState)
 						return yield* Effect.fail(
@@ -5472,6 +5457,7 @@ it.effect(
 					}),
 				);
 				yield* f.manager.recoverEffect;
+				yield* f.manager.startUpgradesEffect;
 				const old = f.attachments[0];
 				if (!old?.onUpgradeState)
 					return yield* Effect.fail(runnerFailure("test", "No old attachment"));
@@ -6610,6 +6596,7 @@ it.effect(
 					}),
 				);
 				yield* f.manager.recoverEffect;
+				yield* f.manager.startUpgradesEffect;
 				let down = true;
 				const fences = yield* failStopFences(
 					f.sql,

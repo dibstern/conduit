@@ -20,6 +20,7 @@ import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { makeDaemonRpcSocketLayer } from "../../../src/lib/daemon/daemon-rpc-server.js";
 import { loadGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import { selfListen } from "../../../src/lib/domain/daemon/Services/keeper-link.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import { subscribeProjectSettings } from "../../../src/lib/domain/project-services/Services/project-settings.js";
 import { getDefaultModel } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
@@ -54,7 +55,7 @@ describe("CLI and browser daemon RPC parity", () => {
 							makeDaemonRpcSocketLayer(
 								socketPath,
 								makeRoutedWsRpcServerLayer(() => Effect.succeed(context)),
-							),
+							).pipe(Layer.provide(selfListen(socketPath))),
 						);
 						// An open browser tab on the project (ni8.12 acceptance 4).
 						const tab = yield* Queue.unbounded<unknown>();

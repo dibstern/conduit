@@ -9,7 +9,7 @@ import {
 } from "./shared.js";
 
 /** What the pane showed on one animation frame after a send. */
-type Frame = { t: number; skeleton: boolean; message: boolean };
+type Frame = { t: number; skeleton: boolean; message: boolean; path: string };
 const sendFrames = new WeakMap<Page, Frame[]>();
 const sentTexts = new WeakMap<Page, string>();
 
@@ -145,6 +145,14 @@ export const transcriptFeedHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "set draft promotion lag",
+		match:
+			/^the draft's promotion reaches this browser (\d+) ms after the create reply$/,
+		run: async ({ world, match }) => {
+			requireRpcControl(world.page).draftPromotionLagMs = Number(match[1]);
+		},
+	},
+	{
 		name: "send while sampling every frame",
 		match:
 			/^I send (.+) from the composer, watching the transcript for (\d+) ms$/,
@@ -168,6 +176,7 @@ export const transcriptFeedHandlers: StepHandler[] = [
 						t: Math.round(performance.now() - start),
 						skeleton: !!skeleton && Number(getComputedStyle(skeleton).opacity) > 0,
 						message: !!document.querySelector("#messages")?.textContent?.includes(text),
+						path: location.pathname,
 					});
 					if (performance.now() - start < ${watchMs}) requestAnimationFrame(sample);
 				};
@@ -192,7 +201,8 @@ export const transcriptFeedHandlers: StepHandler[] = [
 					(f, i) =>
 						i === 0 ||
 						f.skeleton !== frames[i - 1]?.skeleton ||
-						f.message !== frames[i - 1]?.message,
+						f.message !== frames[i - 1]?.message ||
+						f.path !== frames[i - 1]?.path,
 				),
 			);
 			const shownAt = frames.findIndex((f) => f.message);

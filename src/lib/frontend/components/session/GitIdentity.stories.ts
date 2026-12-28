@@ -22,7 +22,6 @@ type CheckoutSeed = Pick<
 	SessionInfo,
 	| "git"
 	| "workspace"
-	| "workspaceMissing"
 	| "workspaceMismatch"
 	| "workspaceHint"
 	| "canRenameBranch"
@@ -80,8 +79,6 @@ const meta = {
 			),
 			replyRpc("MoveSessionWorkspace", moveWorkspace),
 			replyRpc("DismissWorkspaceHint", dismissWorkspaceHint),
-			replyRpc("RecreateSessionWorktree", () => ({ directory })),
-			replyRpc("ContinueSessionInMainFolder", () => ({ directory })),
 			replyRpc("RenameSessionBranch", (payload) => {
 				renameSessionBranch(payload);
 				if (checkout?.renameError) throw checkout.renameError;
@@ -112,7 +109,6 @@ const meta = {
 					status: "idle",
 					git: checkout?.git,
 					workspace: checkout?.workspace,
-					workspaceMissing: checkout?.workspaceMissing,
 					workspaceMismatch: checkout?.workspaceMismatch,
 					workspaceHint: checkout?.workspaceHint,
 					canRenameBranch: checkout?.canRenameBranch,
@@ -655,171 +651,6 @@ export const WorkspaceMismatch: Story = {
 			),
 		);
 		await expect(body.getByTestId("picker-checkout-notice")).toBeVisible();
-	},
-};
-
-export const MovedBack: Story = {
-	tags: ["viewport-capture"],
-	parameters: {
-		checkout: {
-			git: { branch: "main" },
-			workspace: { cause: "missing", origin: "existing", worktrees: {} },
-		},
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByTestId("workspace-notice-indicator"),
-		).toHaveAttribute("aria-label", "moved back: worktree removed");
-		await expect(canvas.getByTestId("composer-checkout")).toHaveAccessibleName(
-			/moved back: worktree removed/,
-		);
-	},
-};
-
-export const MovedBackPhone: Story = {
-	...MovedBack,
-	tags: ["viewport-capture"],
-	beforeEach: () => {
-		sessionViewState.compact = true;
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		const notice = canvas.getByTestId("workspace-notice-indicator");
-		await expect(notice).toHaveAttribute("role", "img");
-		await expect(notice).toHaveAttribute(
-			"aria-label",
-			"moved back: worktree removed",
-		);
-		await expect(notice).toHaveTextContent(/^$/);
-		await expect(canvas.getByTestId("composer-checkout")).toHaveAccessibleName(
-			/moved back: worktree removed/,
-		);
-	},
-};
-
-export const WorktreeMissing: Story = {
-	tags: ["viewport-capture"],
-	parameters: {
-		checkout: {
-			directory: "/src/conduit-worktree",
-			workspace: { cause: "launch", origin: "existing", worktrees: {} },
-			workspaceMissing: {
-				path: "/src/conduit-worktree",
-				branch: "conduit/missing-session",
-				canRecreate: true,
-			},
-		},
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByTestId("workspace-notice-indicator"),
-		).toHaveAttribute("aria-label", "worktree missing");
-		await expect(canvas.getByTestId("composer-checkout")).toHaveAccessibleName(
-			/worktree missing/,
-		);
-	},
-};
-
-export const WorktreeMissingOpen: Story = {
-	...WorktreeMissing,
-	tags: ["viewport-capture"],
-	play: async ({ canvasElement }) => {
-		await openCheckoutPanel(canvasElement);
-		const body = within(canvasElement.ownerDocument.body);
-		await expect(body.getByTestId("picker-checkout-notice")).toHaveTextContent(
-			"worktree missing",
-		);
-		await expect(
-			body.getByTestId("picker-checkout-notice-recreate"),
-		).toBeVisible();
-		await expect(
-			body.getByTestId("picker-checkout-notice-continue"),
-		).toBeVisible();
-	},
-};
-
-export const WorktreeMissingPhone: Story = {
-	...WorktreeMissing,
-	tags: ["viewport-capture"],
-	beforeEach: () => {
-		sessionViewState.compact = true;
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByTestId("workspace-notice-indicator"),
-		).toHaveAttribute("aria-label", "worktree missing");
-		await expect(canvas.getByTestId("composer-checkout")).toHaveAccessibleName(
-			/worktree missing/,
-		);
-	},
-};
-
-export const WorktreeMissingExtraFolder: Story = {
-	tags: ["viewport-capture"],
-	parameters: {
-		checkout: {
-			directory: "/src/conduit-worktree",
-			workspace: { cause: "launch", origin: "existing", worktrees: {} },
-			git: {
-				branch: "conduit/multi-folder-session",
-				worktree: "conduit-worktree",
-				dirty: true,
-				folders: [
-					{
-						root: "/src/conduit",
-						label: "conduit",
-						branch: "conduit/multi-folder-session",
-						worktree: "conduit-worktree",
-						dirty: true,
-					},
-					{ root: "/src/library", label: "library", missing: true },
-				],
-			},
-			workspaceMissing: {
-				path: "/src/library-worktree",
-				branch: "conduit/multi-folder-session",
-				canRecreate: true,
-				folders: [
-					{
-						folder: "/src/library",
-						path: "/src/library-worktree",
-						branch: "conduit/multi-folder-session",
-						canRecreate: true,
-					},
-				],
-			},
-		},
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await expect(
-			canvas.getByTestId("workspace-notice-indicator"),
-		).toHaveAttribute("aria-label", "worktree missing: library");
-		await openCheckoutPanel(canvasElement);
-		const panel = within(canvasElement.ownerDocument.body);
-		await expect(
-			panel.getByTestId("picker-checkout-notice-recreate"),
-		).toBeVisible();
-		await userEvent.click(panel.getByTestId("picker-row-checkout"));
-		const body = within(canvasElement.ownerDocument.body);
-		await expect(
-			body.getByText(/^These worktrees will be recreated/),
-		).toBeVisible();
-		await expect(
-			body.getByTestId("workspace-missing-folder"),
-		).toHaveTextContent("library");
-		await expect(
-			body.getByTestId("workspace-missing-folder"),
-		).toHaveTextContent("/src/library-worktree");
-		await expect(
-			body.getByRole("region", { name: "library" }),
-		).toHaveTextContent("Worktree missing");
-		await expect(
-			body.getByRole("region", { name: "library" }),
-		).not.toHaveTextContent("clean");
 	},
 };
 

@@ -10,6 +10,7 @@ import { supervise } from "../transport/supervise.js";
 import type { PtyEnvelope } from "../transport/ws-rpc.js";
 import type { Immutable, TabEntry } from "../types.js";
 import { STATUS_MESSAGE_MS } from "../ui-constants.js";
+import { ownerOf, projectSockets } from "./environment-session.svelte.js";
 
 const SCROLLBACK_MAX_BYTES = 50 * 1024; // 50 KB per tab
 const textEncoder = new TextEncoder();
@@ -30,7 +31,34 @@ const serverPtys = new SvelteMap<string, { ptyId: string; exited: boolean }>();
 // editable with `renameTab`. Applying a PTY row never touches a label or the
 // selection.
 
-const tabTitles = new SvelteMap<string, string>();
+// Each project retains only this browser's labels and selection. PTYs and
+// history are always restored from a fresh snapshot on the owning daemon.
+type TabMemory = { titles: SvelteMap<string, string>; active: string | null };
+const localTabs = new Map<string, TabMemory>();
+const remoteTabs = new WeakMap<AbortSignal, Map<string, TabMemory>>();
+function tabsFor(project: string) {
+	const lifetime = ownerOf(project)?.lifetime.signal;
+	if (!lifetime) return localTabs;
+	const tabs = remoteTabs.get(lifetime) ?? new Map<string, TabMemory>();
+	remoteTabs.set(lifetime, tabs);
+	return tabs;
+}
+let tabTitles = $state.raw(new SvelteMap<string, string>());
+let view = $state.raw<{ project: string; tabs: Map<string, TabMemory> } | null>(
+	null,
+);
+
+function detach(previous: NonNullable<typeof view>) {
+	if (tabTitles.size)
+		previous.tabs.set(previous.project, {
+			titles: tabTitles,
+			active: clientTerminal.activeTabId,
+		});
+	tabTitles = new SvelteMap();
+	const open = clientTerminal.panelOpen;
+	destroyAll();
+	clientTerminal.panelOpen = open;
+}
 
 const clientTerminal = $state({
 	activeTabId: null as string | null,
@@ -44,6 +72,9 @@ const clientTerminal = $state({
 /** Read view over both halves. The server half is readable but has no setter:
  *  write it by applying a PTY envelope. */
 export const terminalState = {
+	get view() {
+		return view;
+	},
 	/** Server rows joined to this tab's labels, keyed by pty id. */
 	get tabs(): ReadonlyMap<string, Immutable<TabEntry>> {
 		return new Map(getTabList().map((tab) => [tab.ptyId, tab]));
@@ -181,7 +212,7 @@ type PtyRemove = Extract<PtyEnvelope, { _tag: "remove" }>;
 /** A snapshot: sync the tabs with the server's PTYs and restore each ring. */
 export function handlePtySnapshot(rows: PtyRows): void {
 	const serverIds = new Set(rows.map(({ pty }) => pty.id));
-	for (const id of [...serverPtys.keys()]) {
+	for (const id of [...tabTitles.keys()]) {
 		if (!serverIds.has(id)) forgetPty(id);
 	}
 	for (const { pty, scrollback } of rows) {
@@ -318,7 +349,18 @@ export function applyPtyEnvelope(envelope: PtyEnvelope): void {
 	}
 }
 
-let viewedProject: string | null = null;
+function restoreTabs(current: NonNullable<typeof view>) {
+	const saved = current.tabs.get(current.project);
+	if (!saved) return;
+	tabTitles = saved.titles;
+	clientTerminal.activeTabId = saved.active;
+	current.tabs.delete(current.project);
+}
+function switchView(project: string | null) {
+	if (view) detach(view);
+	view = project ? { project, tabs: tabsFor(project) } : null;
+	if (view) restoreTabs(view);
+}
 let generation = 0;
 let fiber: Fiber.Fiber<void, never> | null = null;
 
@@ -328,38 +370,38 @@ let fiber: Fiber.Fiber<void, never> | null = null;
  * `null` stops following. Every (re)subscribe opens with a full snapshot.
  */
 export function viewPtys(project: string | null): void {
-	if (viewedProject === project) return;
-	// The previous project's rows go at once; the panel stays for the next snapshot.
-	if (viewedProject !== null) handlePtySnapshot([]);
-	viewedProject = project;
+	if (view?.project === (project ?? undefined)) return;
+	switchView(project);
 	const currentGeneration = ++generation;
 	const old = fiber;
 	fiber = null;
 	void (old ? runTransportEffect(Fiber.interrupt(old)) : Promise.resolve())
 		.catch(() => undefined)
 		.then(async () => {
-			if (currentGeneration !== generation || !project) return;
+			if (!project) return;
 			const runtime = await getRuntime();
 			if (currentGeneration !== generation) return;
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
-						Stream.runForEach(
-							supervise(
-								Stream.suspend(() => subscriptions.ptys()),
-								() => undefined,
+					Effect.flatMap(
+						projectSockets(clients, project),
+						({ subscriptions }) =>
+							Stream.runForEach(
+								supervise(
+									Stream.suspend(() => subscriptions.ptys()),
+									() => undefined,
+								),
+								(envelope) =>
+									Effect.sync(() => {
+										if (currentGeneration === generation)
+											applyPtyEnvelope(envelope);
+									}),
 							),
-							(envelope) =>
-								Effect.sync(() => {
-									if (currentGeneration === generation)
-										applyPtyEnvelope(envelope);
-								}),
-						),
 					),
 				),
 			);
-			if (currentGeneration === generation) fiber = next;
-			else runtime.runFork(Fiber.interrupt(next));
+			// No await between the generation check and assigning the new fiber.
+			fiber = next;
 		});
 }
 
@@ -370,12 +412,13 @@ export function beginCreateTab(): boolean {
 	// The pending tab shows progress; clear any earlier failure.
 	clientTerminal.statusMessage = null;
 
+	const source = view;
 	pendingCreateTimer = setTimeout(() => {
 		if (clientTerminal.pendingCreate) {
 			clientTerminal.pendingCreate = false;
 			clientTerminal.statusMessage = "Terminal creation timed out";
 			setTimeout(() => {
-				clientTerminal.statusMessage = null;
+				if (view === source) clientTerminal.statusMessage = null;
 			}, STATUS_MESSAGE_MS);
 		}
 	}, PENDING_CREATE_TIMEOUT_MS);
@@ -390,8 +433,9 @@ export function failCreateTab(message = "Terminal creation failed"): void {
 		pendingCreateTimer = null;
 	}
 	clientTerminal.statusMessage = message || "Terminal creation failed";
+	const source = view;
 	setTimeout(() => {
-		clientTerminal.statusMessage = null;
+		if (view === source) clientTerminal.statusMessage = null;
 	}, STATUS_MESSAGE_MS);
 }
 

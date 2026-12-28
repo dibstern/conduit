@@ -586,7 +586,8 @@ export interface SessionManagerService {
 			readonly cause?: "user" | "launch-failed";
 			/**
 			 * A preparing session's launch ending: `admit` joins the delete's commit and declines
-			 * it once the session is no longer preparing; `leftoverPaths` are what its undo left;
+			 * it once the session is no longer preparing; `leftoverPaths` are the checkouts its
+			 * unfinished Workspace Intent names;
 			 * `returnedTo` is the draft `admit` hands the first message back to.
 			 */
 			readonly ending?: {

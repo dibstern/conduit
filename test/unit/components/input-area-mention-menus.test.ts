@@ -74,30 +74,12 @@ describe("InputArea detached listboxes", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("labels the send button Reply only for a question in the current session", async () => {
+	it("keeps the send button's label while a question in the session waits", async () => {
 		setSessionWorkingForSetup(testSessionId, true);
+		// A question the dock does not take leaves the message composer as it is.
 		applyApprovalEnvelope({
 			_tag: "upsert",
 			sequence: 1,
-			item: {
-				_tag: "question",
-				toolId: "other-question",
-				sessionId: "other-session",
-				questions: [],
-			},
-		});
-		const { getByRole } = render(InputArea);
-		// While working, send only appears once there is text to steer with.
-		await enterText(
-			getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement,
-			"steer",
-		);
-		const queuedButton = getByRole("button", { name: "Queue message" });
-		expect(queuedButton.getAttribute("title")).toBe("Queue message");
-
-		applyApprovalEnvelope({
-			_tag: "upsert",
-			sequence: 2,
 			item: {
 				_tag: "question",
 				toolId: "current-question",
@@ -105,18 +87,16 @@ describe("InputArea detached listboxes", () => {
 				questions: [],
 			},
 		});
-		await waitFor(() => {
-			const replyButton = getByRole("button", { name: "Reply" });
-			expect(replyButton.getAttribute("title")).toBe("Reply");
-		});
-		applyApprovalEnvelope({
-			_tag: "remove",
-			sequence: 3,
-			id: "current-question",
-		});
-		await waitFor(() => {
-			expect(getByRole("button", { name: "Queue message" })).toBeTruthy();
-		});
+		const { getByRole, queryByRole } = render(InputArea);
+		// While working, send only appears once there is text to steer with.
+		await enterText(
+			getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement,
+			"steer",
+		);
+		expect(
+			getByRole("button", { name: "Queue message" }).getAttribute("title"),
+		).toBe("Queue message");
+		expect(queryByRole("button", { name: "Reply" })).toBeNull();
 	});
 
 	it("keeps FileMenu ownership on the textarea and commits Tab", async () => {

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite";
+import { formalCharts } from "./scripts/formal-charts.ts";
 
 /** Build sw.ts as a standalone script (no hash, no module wrapper). */
 function serviceWorkerPlugin(): Plugin {
@@ -80,6 +81,7 @@ const config = defineConfig({
 		tailwindcss(),
 		serviceWorkerPlugin(),
 		manifestIconPlugin(),
+		formalCharts(),
 	],
 	build: {
 		outDir: "../../../dist/frontend",

@@ -521,7 +521,8 @@ describe("event loop block monitor", () => {
 					// its timers fire late, but none of its code was running.
 					const pauser = spawn("sh", [
 						"-c",
-						`kill -STOP ${process.pid}; sleep 0.3; kill -CONT ${process.pid}`,
+						// Stopped inside the spawn call itself, the loop would count as busy.
+						`sleep 0.2; kill -STOP ${process.pid}; sleep 0.3; kill -CONT ${process.pid}`,
 					]);
 					yield* Effect.callback<void>((resume) => {
 						pauser.on("exit", () => resume(Effect.void));

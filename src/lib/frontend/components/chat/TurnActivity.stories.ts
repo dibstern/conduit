@@ -308,8 +308,33 @@ export const HandBack: Story = {
 	},
 };
 
+/** A question is answered in the dock, so the Q&A tab only holds plan approvals. */
+const planMessages = handBackMessages.map((message) =>
+	message.uuid === "handback-question"
+		? {
+				type: "tool" as const,
+				uuid: "handback-plan",
+				id: "handback-plan",
+				name: "ExitPlanMode",
+				input: {
+					plan: "1. Point the deploy at staging.\n2. Check the config loads.",
+				},
+				status: "completed" as const,
+				result: "Plan approved",
+			}
+		: message,
+) satisfies ChatMessage[];
+const [planTurn = EMPTY_TURN] = segmentTurns(planMessages, false);
+const planLog = turnLog(planTurn);
+const planArgs = {
+	turn: planTurn,
+	segment: planLog.segment,
+	entries: planLog.entries,
+	final: true,
+};
+
 export const HandBackExpanded: Story = {
-	...HandBack,
+	args: planArgs,
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		await userEvent.click(
@@ -318,14 +343,14 @@ export const HandBackExpanded: Story = {
 		await userEvent.click(canvas.getByTestId("turn-hand-back-row"));
 		await expect(
 			within(canvas.getByRole("region", { name: "Turn Q&A" })).getByText(
-				"Use the staging project.",
+				"Point the deploy at staging.",
 			),
 		).toBeVisible();
 	},
 };
 
 export const HandBackQa: Story = {
-	...HandBack,
+	args: planArgs,
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		await userEvent.click(
@@ -334,7 +359,7 @@ export const HandBackQa: Story = {
 		await showTurnStop(canvasElement, "qa");
 		await expect(
 			canvas.getByRole("region", { name: "Turn Q&A" }),
-		).toHaveTextContent("Answered");
+		).toHaveTextContent("Plan approved");
 	},
 };
 
@@ -886,7 +911,7 @@ export const RunningTasks: Story = {
 		expectedAccent.color =
 			getComputedStyle(dot).getPropertyValue("--color-accent");
 		await expect(getComputedStyle(dot).color).toBe(expectedAccent.color);
-		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		await showTurnStop(canvasElement, "tasks");
 		const row = canvas.getByTestId("turn-task");
 		await expect(row).toHaveTextContent("Review the changes");
 		await expect(within(row).getByTestId("turn-task-detail")).toHaveTextContent(
@@ -909,7 +934,7 @@ export const RunningTaskOpen: Story = {
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);
 		const canvas = within(canvasElement);
-		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		await showTurnStop(canvasElement, "tasks");
 		const row = canvas.getByTestId("turn-task");
 		within(row).getByTestId("turn-task-toggle").focus();
 		await userEvent.keyboard("{Enter}");
@@ -969,6 +994,8 @@ export const RunningTasksJevPhone: Story = {
 		const toggle = canvas.getByTestId("surfacing-minimise-toggle");
 		if (toggle.getAttribute("aria-expanded") === "true")
 			await userEvent.click(toggle);
+		// The pointer leaves the head, so its tooltip does not cover the chips.
+		await userEvent.unhover(toggle);
 		await expect(
 			canvas.getByTestId("surfacing-summary-generate"),
 		).toBeVisible();
@@ -1026,7 +1053,7 @@ export const FinishedTaskOpens: Story = {
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);
 		const canvas = within(canvasElement);
-		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		await showTurnStop(canvasElement, "tasks");
 		await userEvent.click(canvas.getByTestId("turn-tasks-finished"));
 		await expect(
 			canvas.getByRole("button", { name: /^Open .+, done$/ }),

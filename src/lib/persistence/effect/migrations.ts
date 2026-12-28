@@ -4,6 +4,7 @@ import { SqlClient } from "effect/sql";
 import * as Migrator from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
 import { SCRATCH_PROJECT_SLUG } from "../../contracts/scratch-project.js";
+import { evolve } from "../../session/new-worktree.js";
 import {
 	ATTACHMENT_STORE_MIGRATION,
 	BACKFILL_COMPACTION_MESSAGES_MIGRATION,
@@ -549,6 +550,8 @@ const appendedSessionColumns = [
 	"launch_started_at",
 	"launch_ready_at",
 	"launch_branch",
+	"worktree_markers",
+	"new_worktree",
 ] as const;
 
 function sameStrings(
@@ -2612,6 +2615,54 @@ export const effectMigrationEntries = {
 	"0125_outbox_command_latest": executeSqlStatements(`
 		CREATE INDEX IF NOT EXISTS idx_provider_command_outbox_command
 			ON provider_command_outbox (command_id, project_key, request_sequence);
+	`),
+	// c1sda.3: each Worktree Closure appends a marker, so the transcript divider outlives the mapping.
+	"0126_sessions_worktree_markers": runAddColumnMigrationIfMissing(
+		"sessions",
+		"worktree_markers",
+		"ALTER TABLE sessions ADD COLUMN worktree_markers TEXT NOT NULL DEFAULT '[]'",
+	),
+	// c1sda.5: a closed session's New worktree, folded from its events by the session projector. A
+	// session closed before the column existed opens it from its closure markers, less the folders
+	// mapped since.
+	"0127_sessions_new_worktree": Effect.gen(function* () {
+		yield* runAddColumnMigrationIfMissing(
+			"sessions",
+			"new_worktree",
+			"ALTER TABLE sessions ADD COLUMN new_worktree TEXT",
+		);
+		const sql = yield* SqlClient.SqlClient;
+		const closed = yield* sql<{ id: string; folders: string; mapped: string }>`
+			SELECT id,
+				(SELECT json_group_array(f.value) FROM json_each(worktree_markers) m, json_each(m.value, '$.folders') f
+					WHERE json_extract(m.value, '$.kind') = 'closed') AS folders,
+				(SELECT json_group_array(key) FROM json_each(workspace, '$.worktrees')) AS mapped
+			FROM sessions WHERE new_worktree IS NULL AND worktree_markers <> '[]'`;
+		for (const { id, folders, mapped } of closed) {
+			const state = evolve(
+				evolve(null, {
+					kind: "closed",
+					folders: JSON.parse(folders) as string[],
+				}),
+				{
+					kind: "moved",
+					folders: JSON.parse(mapped) as string[],
+					newWorktree: false,
+				},
+			);
+			if (state !== null)
+				yield* sql`UPDATE sessions SET new_worktree = ${JSON.stringify(state)} WHERE id = ${id}`;
+		}
+	}),
+	// conduit-test-mwj0q: a session's ledger goes with it, as its provider_runs do. A deleted session
+	// left its rows, and every restart loaded the Open ones again. The log goes too: a session created
+	// again under the same id numbers its entries from 1.
+	"0128_run_ledger_session_delete": executeSqlStatements(`
+		CREATE TRIGGER IF NOT EXISTS delete_session_run_ledger AFTER DELETE ON sessions
+		BEGIN DELETE FROM run_ledger_sessions WHERE session_id = OLD.id; DELETE FROM run_ledger_records WHERE session_id = OLD.id; DELETE FROM run_ledger_entries WHERE session_id = OLD.id; END;
+		DELETE FROM run_ledger_sessions WHERE session_id NOT IN (SELECT id FROM sessions);
+		DELETE FROM run_ledger_records WHERE session_id NOT IN (SELECT id FROM sessions);
+		DELETE FROM run_ledger_entries WHERE session_id NOT IN (SELECT id FROM sessions);
 	`),
 } satisfies Record<
 	string,

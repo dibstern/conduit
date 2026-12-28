@@ -96,46 +96,12 @@ export class WorktreeCreationError extends Schema.TaggedError<WorktreeCreationEr
 			"target-exists",
 			"git-failed",
 			"unsupported-project",
-		]),
-		path: Schema.String,
-		message: Schema.String,
-	},
-) {}
-
-/** Filesystem availability is derived, never recorded as a workspace move. */
-const WorktreeMissingFields = {
-	path: Schema.String,
-	branch: Schema.optional(Schema.String),
-	canRecreate: Schema.Boolean,
-	reason: Schema.optional(
-		Schema.Literals([
-			"branch-missing",
-			"branch-unknown",
 			"branch-in-use",
-			"git-failed",
-			"not-owned",
 		]),
-	),
-};
-export const WorkspaceMissingSchema = Schema.Struct({
-	...WorktreeMissingFields,
-	/** Missing checkouts by Project Folder; absent for legacy single-folder state. */
-	folders: Schema.optional(
-		Schema.Array(
-			Schema.Struct({
-				folder: Schema.String,
-				...WorktreeMissingFields,
-			}),
-		),
-	),
-});
-export type WorkspaceMissing = typeof WorkspaceMissingSchema.Type;
-
-export class MissingWorktreeError extends Schema.TaggedError<MissingWorktreeError>()(
-	"MissingWorktreeError",
-	{
 		path: Schema.String,
 		message: Schema.String,
+		/** With `branch-in-use`: the branch another checkout holds at `path`. */
+		branch: Schema.optionalKey(Schema.String),
 	},
 ) {}
 

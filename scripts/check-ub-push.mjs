@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * pre-push gate: `pnpm check:ub` on each commit pushed to main, run in a clean
- * worktree of that commit, so this checkout's uncommitted and untracked files
- * (often another session's) cannot change the result. Reads git's pre-push
- * refs on stdin: "<local ref> <local sha> <remote ref> <remote sha>".
+ * pre-push gate for main. First, main's latest finished CI run must be green
+ * (see refuseWhileCiIsRed). Then `pnpm check:ub` runs on each pushed commit in
+ * a clean worktree of that commit, so this checkout's uncommitted and untracked
+ * files (often another session's) cannot change the result. Reads git's
+ * pre-push refs on stdin: "<local ref> <local sha> <remote ref> <remote sha>".
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
@@ -24,10 +25,59 @@ const git = (...args) =>
 	}).trim();
 const root = git("rev-parse", "--show-toplevel");
 
+/**
+ * CI runs after a push, so it cannot stop a red commit from landing. This stops
+ * the next one instead: failures left on main pile up until nobody can tell a
+ * new one from an old one. ALLOW_RED_CI=<bead id> lets the fix through. With no
+ * network or no gh the push goes ahead.
+ */
+function refuseWhileCiIsRed() {
+	const listed = spawnSync(
+		"gh",
+		[
+			"run",
+			"list",
+			"--workflow=ci.yml",
+			"--branch=main",
+			"--event=push",
+			"--status=completed",
+			"--limit=20",
+			"--json=conclusion,url",
+		],
+		{ encoding: "utf8", env, timeout: 15_000 },
+	);
+	if (listed.status !== 0) {
+		console.error("ci: could not read main's CI result; pushing without it");
+		return;
+	}
+	// A cancelled or skipped run says nothing about the commit.
+	const latest = JSON.parse(listed.stdout).find(
+		({ conclusion }) => !["cancelled", "skipped"].includes(conclusion),
+	);
+	if (!latest || latest.conclusion === "success") return;
+	const bead = process.env.ALLOW_RED_CI ?? "";
+	if (/^conduit-test-\S+$/.test(bead)) {
+		console.error(`ci: main is red (${latest.url}); allowed for ${bead}`);
+		return;
+	}
+	console.error(
+		`ci: push to main refused, its latest finished CI run is red:\n  ${latest.url}\n` +
+			"Fix that first. Push the fix with ALLOW_RED_CI=<its bead id>.",
+	);
+	process.exit(1);
+}
+
+const pushes = readFileSync(0, "utf8")
+	.split("\n")
+	.map((line) => line.split(" "))
+	.filter(
+		([, sha, remoteRef]) =>
+			remoteRef === "refs/heads/main" && !/^0+$/.test(sha),
+	);
+if (pushes.length > 0) refuseWhileCiIsRed();
+
 let failed = false;
-for (const line of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
-	const [, sha, remoteRef] = line.split(" ");
-	if (remoteRef !== "refs/heads/main" || /^0+$/.test(sha)) continue;
+for (const [, sha] of pushes) {
 	// check:ub scores what changed since the merge-base with main. Without a
 	// change to src or the baseline it has nothing to score or guard.
 	const base = git("merge-base", sha, "origin/main");

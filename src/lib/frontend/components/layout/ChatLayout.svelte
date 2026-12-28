@@ -29,6 +29,14 @@
 	import type { SettingsOpenDetail, SettingsSection } from "./chrome-actions.js";
 	import HeadLogDialog from "../overlays/HeadLogDialog.svelte";
 	import Button from "../ui/Button.svelte";
+	import Dialog from "../ui/Dialog.svelte";
+	import {
+		machines,
+		watchMachines,
+		pairing,
+		acceptInvitation,
+		discardInvitation,
+	} from "../../transport/environments.svelte.js";
 	import { clickOnLift } from "../../actions/click-on-lift.js";
 	import {
 		uiState,
@@ -44,7 +52,13 @@
 	import { getIsConnected, viewProjectStatus } from "../../transport/connection-status.svelte.js";
 	import { avatarState, loadAvatar } from "../../stores/avatar.svelte.js";
 	import AvatarFirstRun from "../overlays/AvatarFirstRun.svelte";
-	import { getCurrentRoute, getCurrentSearchParams, routerState } from "../../stores/router.svelte.js";
+	import {
+		getCurrentRoute,
+		getCurrentSearchParams,
+		routerState,
+		unavailableEnvironment,
+		routeMachine,
+	} from "../../stores/router.svelte.js";
 	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { terminalState, viewPtys } from "../../stores/terminal.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
@@ -330,6 +344,11 @@
 	});
 
 	const connected = $derived(getIsConnected());
+	let signedIn = $state(false);
+	$effect(() => {
+		if (connected) signedIn = true;
+	});
+	$effect(() => (signedIn ? untrack(watchMachines) : undefined));
 	// The task drawer belongs to the session it was opened from.
 	$effect(() => {
 		void sessionState.currentId;
@@ -342,16 +361,29 @@
 	});
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
+	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
+	const adminMachine = $derived(routeMachine()?.rights?.administrative ? routeMachine() : undefined);
+	const settingsProject = $derived(adminMachine || routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
-		const project = shownProject;
+		const machine = adminMachine;
+		if (!machine || machine.phase !== "Online") return;
+		return untrack(() => machine.settings.acquire(machine));
+	});
+	$effect(() => {
+		const project = settingsProject;
+		untrack(() => viewProjectSettings(project));
+		return () => viewProjectSettings(null);
+	});
+	const ptyProject = $derived(routeMachine()?.rights?.interactive ? shownProject : localProject);
+	$effect(() => {
+		const project = localProject;
+		const terminalProject = ptyProject;
 		untrack(() => {
-			viewPtys(project);
-			viewProjectSettings(project);
+			viewPtys(terminalProject);
 			viewProjectStatus(project);
 		});
 		return () => {
 			viewPtys(null);
-			viewProjectSettings(null);
 			viewProjectStatus(null);
 		};
 	});
@@ -483,6 +515,21 @@
 
 <AvatarFirstRun open={firstRun === false && connected && avatarState.loaded && avatarState.current.choice === null} />
 
+{#if signedIn&&pairing.pending}
+	<Dialog open ariaLabel="Pair machine" onclose={discardInvitation}>
+		<div class="mx-4 flex max-w-sm flex-col gap-4 rounded-xl bg-bg-raised p-5 text-text shadow-lg">
+			<h2 class="text-lg font-semibold">Pair this browser?</h2>
+			<p class="break-all">{pairing.pending.origin}</p>
+			<p>Only continue if you recognise this machine. Its sessions will be visible in this browser.</p>
+			{#if pairing.error}<p role="alert">{pairing.error}</p>{/if}
+			<div class="flex flex-wrap gap-2">
+				<Button variant="settings" onclick={discardInvitation}>Discard invitation</Button>
+				<Button disabled={pairing.busy} onclick={acceptInvitation}>Pair machine</Button>
+			</div>
+		</div>
+	</Dialog>
+{/if}
+
 {#if firstRun}
 	<FirstRunProjects oncomplete={() => { firstRun = false; }} />
 {:else}
@@ -506,7 +553,11 @@
 
 	<!-- Fixed and full-viewport, so it lives outside #app: the phone list screen
 	     hides #app but still needs to show the connection state. -->
-	<ConnectOverlay />
+	{#if connected || ![...machines.values()].some((machine) => machine.phase === "Online")}
+		<ConnectOverlay />
+	{:else}
+		<div role="status" class="fixed top-1 left-1/2 z-50 -translate-x-1/2 rounded bg-bg px-2 py-1 text-xs text-text pointer-events-none">Reconnecting to this machine…</div>
+	{/if}
 
 	<!-- Sidebar stays mounted so list state survives route changes. -->
 	<Sidebar listScreen={phoneListScreen} />
@@ -556,6 +607,9 @@
 		<!-- Keep the transcript mounted and sized beneath phone views so its scrollTop survives. -->
 		<div class="relative flex flex-1 min-h-0 min-w-0" style={`--phone-chrome-clearance: ${topClearance}px; --phone-chrome-visible-height: ${visibleChromeHeight}px`}>
 			<RightPane>
+				{#if unavailableEnvironment()}
+					<p role="status" class="m-auto p-6 text-text-muted">{unavailableEnvironment()}</p>
+				{:else}
 					<!-- Touches here clear the unread dot (conduit-test-hk9m.4). -->
 					<div class="flex flex-col flex-1 min-h-0" class:invisible={mobileMaximized} inert={mobileMaximized} {@attach trackSeen(sessionState.currentId)}>
 						<!-- The Browser player floats over the transcript, clear of the composer. -->
@@ -570,11 +624,15 @@
 								<span class="text-[13px] text-text-dimmer">Nothing is created until you send.</span>
 							</div>
 						{/if}
-						<InputArea />
+						{#if routeMachine() && !routeMachine()?.rights?.interactive}
+							<p class="p-3 text-sm text-text-muted">Read only · Ask the host for interactive access.</p>
+						{:else}
+							<InputArea />
+						{/if}
 					</div>
 
 					<!-- Terminal Panel (resizable bottom panel) -->
-					{#if terminalState.panelOpen}
+					{#if terminalState.panelOpen && terminalState.view}
 						<!-- Resize handle (a full-screen phone terminal has no height to resize) -->
 						{#if !mobileMaximized}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -588,10 +646,13 @@
 						{/if}
 						<div class={mobileMaximized ? "absolute inset-0 z-20 flex min-h-0 flex-col bg-bg-surface" : "shrink-0 min-h-0"} style={mobileMaximized ? "padding-top: var(--phone-chrome-clearance);" : `height: ${terminalHeight}px;`}>
 							{#await import("../terminal/TerminalPanel.svelte") then { default: TerminalPanel }}
-								<TerminalPanel folders={fileTreeState.roots} onTabBarTouchStart={handleTabBarTouchStart} />
+								{#key terminalState.view}
+									<TerminalPanel folders={routeMachine() ? [] : fileTreeState.roots} onTabBarTouchStart={handleTabBarTouchStart} />
+								{/key}
 							{/await}
 						</div>
 					{/if}
+				{/if}
 			</RightPane>
 				{#if !sessionViewState.compact && taskDrawer.task}
 					{#await import("../session/TaskDrawer.svelte") then { default: TaskDrawer }}

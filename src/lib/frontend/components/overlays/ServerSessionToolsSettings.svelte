@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { daemonSettings, rpc } = target;
 	import { failureLine } from "../../transport/rpc-errors.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
 

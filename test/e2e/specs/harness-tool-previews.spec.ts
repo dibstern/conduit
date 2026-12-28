@@ -583,13 +583,13 @@ test("tools open as previews and expand to full detail", async ({
 
 	// AC2: a pending question with over 2,000 characters of options, whole.
 	await app.goto(`${harness.baseUrl}/s/${questionSession}?p=process-test`);
-	const card = page.locator(".question-card").last();
+	const dock = page.getByTestId("question-dock");
 	for (const option of LONG_QUESTION.questions[0]?.options ?? [])
-		await expect(card).toContainText(option.description);
+		await expect(dock).toContainText(option.description);
 	expect(
 		JSON.stringify(LONG_QUESTION.questions[0]?.options).length,
 	).toBeGreaterThan(PREVIEW_CODE_POINTS);
-	// The card can render from the pending question before the transcript
+	// The dock can render from the pending question before the transcript
 	// frame carrying its tool arrives, so wait for that frame.
 	await expect
 		.poll(

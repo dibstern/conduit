@@ -204,6 +204,8 @@ it("observes a replacement's lower revisions without losing its launch snapshot"
 					);
 					if (!runner.getNativeSessionEffect || !runner.hasDemandEffect)
 						throw new Error("Missing process runner observations");
+					// A serving daemon: Background has opened upgrades.
+					yield* runner.startUpgradesEffect;
 					yield* Effect.addFinalizer(() =>
 						Effect.sync(() => {
 							for (const child of children) child.exitCode = 0;

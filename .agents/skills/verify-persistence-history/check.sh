@@ -41,9 +41,8 @@ rows=(
 
 work="$(mktemp -d)"
 replay=""
-trap 'rm -rf "$work"; [ -n "$replay" ] && rm -f "$replay"' EXIT
+trap 'wait; rm -rf "$work"; [ -n "$replay" ] && rm -f "$replay"' EXIT
 trap 'exit 130' INT TERM
-cp "$here/HeadMoveFiles.tla" "$work/"
 guard_broke=0
 finding_gone=0
 harness=0
@@ -69,9 +68,20 @@ case $? in
 *) harness=1; echo "MISMATCH  anchors: anchors.mjs errored"; tail -c 1500 "$work/anchors.txt" ;;
 esac
 
-# 2. Every rule, one TLC run each, so one violation cannot hide another.
-for row in "${rows[@]}"; do
-	IFS='|' read -r config rule expected overrides meaning <<<"$row"
+# 2. Replay finding 2 against the real FolderTimeline, alongside the TLC runs.
+replay="$root/test/unit/vph-replay-interrupt-retry-$$.test.ts"
+cp "$here/replay-interrupt-retry.test.ts" "$replay"
+(cd "$root" && NODE_ENV=test CONDUIT_VITEST_CACHE_DIR=node_modules/.vite-formal-persistence-history \
+	pnpm exec vitest run --project unit --reporter=json \
+	--outputFile="$work/vitest.json" "test/unit/$(basename "$replay")" >"$work/vitest.txt" 2>&1) &
+
+# 3. Every rule, one TLC run each, so one violation cannot hide another. Output goes to
+#    $work/<row number>/.
+run_row() { # row number
+	local run="$work/$1" config rule expected overrides meaning
+	IFS='|' read -r config rule expected overrides meaning <<<"${rows[$1]}"
+	mkdir "$run"
+	cp "$here/HeadMoveFiles.tla" "$run/"
 	{
 		echo "SPECIFICATION Spec"
 		echo "CONSTANTS"
@@ -82,23 +92,29 @@ for row in "${rows[@]}"; do
 				echo "  $name =$value"
 			done
 		echo "INVARIANT $rule"
-	} >"$work/run.cfg"
-	(cd "$work" && "$tlc" -config run.cfg -workers auto -metadir "$work/meta" HeadMoveFiles.tla >"$work/out.txt" 2>&1)
+	} >"$run/run.cfg"
+	(cd "$run" && "$tlc" -config run.cfg -workers auto -metadir "$run/meta" HeadMoveFiles.tla >out.txt 2>&1)
+	echo $? >"$run/rc"
+}
+for i in "${!rows[@]}"; do
+	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 0.05; done
+	run_row "$i" &
+done
+wait
+
+for i in "${!rows[@]}"; do
+	IFS='|' read -r config rule expected overrides meaning <<<"${rows[$i]}"
+	out="$work/$i/out.txt"
 	# TLC missing: still report a broken anchor first (exit 1 outranks 3).
-	[ $? -eq 127 ] && cat "$work/out.txt" && exit $((guard_broke ? 1 : 3))
-	if grep -q "Invariant $rule is violated" "$work/out.txt"; then got=FAIL
-	elif grep -q "No error has been found" "$work/out.txt"; then got=PASS
+	[ "$(cat "$work/$i/rc")" = 127 ] && cat "$out" && exit $((guard_broke ? 1 : 3))
+	if grep -q "Invariant $rule is violated" "$out"; then got=FAIL
+	elif grep -q "No error has been found" "$out"; then got=PASS
 	else got=ERROR; fi
-	report "$config $rule${overrides:+ [$overrides]}" "$expected" "$got" "$meaning" "$work/out.txt"
-	rm -rf "$work/meta"
+	report "$config $rule${overrides:+ [$overrides]}" "$expected" "$got" "$meaning" "$out"
 done
 
-# 3. Replay finding 2 against the real FolderTimeline. Its last assertion is RecoveredFilesMatchHead,
-#    so an AssertionError is the finding reproducing; any other failure is the harness.
-replay="$root/test/unit/vph-replay-interrupt-retry-$$.test.ts"
-cp "$here/replay-interrupt-retry.test.ts" "$replay"
-(cd "$root" && NODE_ENV=test pnpm exec vitest run --project unit --reporter=json \
-	--outputFile="$work/vitest.json" "test/unit/$(basename "$replay")" >"$work/vitest.txt" 2>&1)
+# The replay's last assertion is RecoveredFilesMatchHead, so an AssertionError is the finding
+# reproducing; any other failure is the harness.
 got="$(node -e '
 	const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 	const tests = r.testResults.flatMap((f) => f.assertionResults);

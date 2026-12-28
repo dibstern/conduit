@@ -91,7 +91,8 @@ only pending work, and cancelling one waiter leaves other waiters intact.
 
 Session git belongs to one daemon module, exposed by
 `domain/daemon/Services/session-git.ts`. Its interface is `read(sessionId)`,
-`changes`, and `invalidate(target)`. Canonical folder keys share git reads across
+`changes`, `invalidate(target)`, and `runReads`, the git reads that
+Background starts once the daemon is serving. Canonical folder keys share git reads across
 sessions and projects. Viewed folders refresh every 5 seconds and running
 folders every 15 seconds. Listed folders older than 30 seconds get a safety-net
 refresh for changes outside the probe targets, at most one every 20 seconds daemon-wide,
@@ -118,8 +119,8 @@ native filesystem requests. Directory and session membership use `OwnerScopes`;
 commands use the shared Subprocess owner at background priority.
 
 Readers consume `session_git_published` in the same SQL snapshot as the session
-row. Git, missing-workspace recovery state and session/sidebar versions commit
-together. RPC list reads serve the publication, including absence, and leave
+row. Git and session/sidebar versions commit together. RPC list reads serve
+the publication, including absence, and leave
 membership and refresh scheduling to the daemon coordinator. A first non-RPC
 read may await publication. Canonical folder identities are memoized; the owner
 forgets them on presence changes. Project rows have folder identities rather than
@@ -286,28 +287,34 @@ Explicit full stop and project
 removal terminate registered runners after the project closes. The server refuses
 an occupied configured port before acquiring runtime resources.
 
-`pnpm dev:all` rebuilds on save and restarts the running Conduit while sessions
-keep running. When the server answering on its config dir is supervised, it
-asks that service to restart; otherwise it stops that server and owns a
-foreground child. Ctrl-C stops that child and leaves a service running. Failed
-builds leave the current server running. It also runs Vite, proxied to that
-server, for instant UI hot reload. For a child server, pass options with
-`pnpm dev:all -- --port 2700`.
+`pnpm dev:all` rebuilds on save and moves the running Conduit onto the new build
+while sessions keep running. The server answering on its config dir, dev:all's
+own foreground child or a supervised service, is asked to Replace its Daemon
+Generation (`RestartWithConfig`), so its Keeper and endpoints stay. With no
+server it starts a foreground child. Ctrl-C stops that child and leaves a
+service running. Failed builds leave the current server running. It also runs
+Vite, proxied to that server, for instant UI hot reload. For a child server,
+pass options with `pnpm dev:all -- --port 2700`.
 
 `scripts/dev.mjs` runs one cycle (build, restart, wait) at a time, and a newer
-change cuts short the running cycle's waits. A server is up once it answers
-`GetStatus` from the expected PID, so a slow boot only prints progress. Every
-stop is bounded: a signal, 10s grace, then `SIGKILL`, so a server whose event
-loop is blocked costs a cycle 10s, never a hang. A server dev:all did not start
-that does not answer within 10s is stopped and replaced, unless launchd/systemd
-identifies it as the service on this config dir; that service gets `SIGKILL` for
-its supervisor to respawn, never a replacement child. Concurrent dev:all runs
-on one port keep the latest arrival. A service still running 10s after
-`RestartWithConfig` gets `SIGKILL`, never `SIGTERM`: its supervisor
-respawns a killed process but leaves a clean exit stopped. A second Ctrl-C kills
-every process group dev:all started and exits 130.
-`test/integration/daemon/dev-startup.test.ts` freezes servers with `SIGSTOP` to
-cover these paths.
+change cuts short the running cycle's waits. A Replace is done once the build
+record names the new build. A server still on another build after the Keeper's
+Warm-up and Step-down deadlines (`CONDUIT_WARM_UP_MS`, `CONDUIT_STEP_DOWN_MS`)
+and 5s more prints `still on build X` with the tail of `daemon.log`, and
+dev:all waits for the next change. The Keeper restarts a crashed Daemon
+Generation itself, so dev:all starts its child again only when that Keeper
+exits 75 (a Keeper update). A started server is up once it answers `GetStatus`
+from the expected PID, so a slow boot only prints progress. Every stop is
+bounded: a signal, 10s grace, then `SIGKILL`. A server that does not answer
+within 10s, or refuses the Replace, is wedged: dev:all's own child is stopped
+and started again, and launchd/systemd's service on this config dir gets
+`SIGKILL` for its supervisor to respawn, never `SIGTERM` (a supervisor leaves a
+clean exit stopped) and never a replacement child. An unsupervised server
+dev:all did not start is stopped and replaced by a child. Concurrent dev:all
+runs on one port keep the latest arrival. A second Ctrl-C kills every process
+group dev:all started and exits 130.
+`test/integration/daemon/dev-startup.test.ts` covers these paths with real
+builds and servers frozen with `SIGSTOP`.
 
 `SIGINT` and `SIGTERM` mark DaemonSettings as shutting down and dispose the server while preserving
 independent runners, terminals and managed OpenCode for re-adoption. The process
@@ -320,10 +327,27 @@ the server is unavailable it prints guidance to run `conduit serve` or
 
 ## Browser Routes
 
-Browser session addresses are `/s/<id>`; `/` opens the session list without
-selecting or creating a session. `/?p=<slug>` hints which project to attach.
-The daemon accepts browser sockets only at `/rpc`, including query strings, and
-each RPC names its project.
+Browser session addresses are `/s/<id>` on the app origin and
+`/s/<id>?env=<environmentId>` for a paired machine. `/` opens the session
+list without selecting or creating a session. Unknown or offline targets
+must never resolve against the app origin's daemon.
+
+The browser connects directly to each daemon's `/rpc`. Each daemon keeps
+its own store and sees only its own IDs. The browser scopes IDs by machine
+and grant in `stores/environment-session.svelte.ts`. The RPC client rejects
+mixed owners and removes that scope at the wire boundary. Each Machine
+in `transport/environments.svelte.ts` owns its subscriptions, clock offset
+and connection lifetime. Capture the originating connection's abort signal
+for delayed work. A changed selection never retargets an outstanding action.
+
+Pairing requires a PIN-protected Tailscale Serve origin. The host issues
+a one-use invitation for the exact app origin. The browser exchanges it
+for a device credential and requests a fresh purpose-bound ticket for every
+RPC socket, Browser Tab stream, attachment read or Page navigation.
+`server/environment-access.ts` owns admission and per-method rights. Keep
+credentials out of links, logs and the server-side session store. Revocation
+retires the grant and closes its connections. The ordinary same-origin
+browser and CLI retain their existing authentication paths.
 
 `GET /api/projects` remains only as a liveness probe, used by
 `test/integration/flows/daemon-lifecycle.integration.ts`,
@@ -331,8 +355,8 @@ each RPC names its project.
 `test/unit/server/`. Browser project lists and project removal use daemon RPC.
 The dashboard's `DELETE /api/projects/:slug` endpoint has been removed.
 
-The sidebar Scope is one project selected by `?p=<slug>`, or all projects when
-`p` is absent. Search, paging and live rows filter by project slug. Project
+The sidebar Scope is one project selected by `?p=<slug>` locally or
+`?p=~<environmentId>~<slug>` remotely, or all projects when `p` is absent. Search, paging and live rows filter by project slug. Project
 arrangement shows one heading per project using its title, even when projects
 share Repository Identity. Identity belongs to folders and remains visible in
 the project dialog. Project Groups and their settings have retired; old group
@@ -526,7 +550,7 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
 
 ## Provider Runtime Notes
 
-- `ProviderAdapters` owns one Claude, OpenCode and Cursor adapter for the daemon's lifetime. `DaemonOrchestration` owns one engine, command read model, reactor and outbox drain for every project. Commands resolve their project through `SessionDirectory`; streamed output and interactions use the current project services lent through `ProviderAdapters.registerProject`. Recovering projects finish startup and the shared adapter recovery pass before the daemon drain starts. A reopened project borrows the same engine and reattach only their own retained sessions. Registered projects awaiting their services keep their commands pending without an attempt; explicitly unavailable projects receive durable `project_unavailable` refusals, and removed projects receive `project_inactive`. Runtime project registration prepares imported controls only for that project's rows, preserving other projects' live claims. While a save holds the existing project save lock, imported rows awaiting registry publication also stay pending; control refusal uses registration truth rather than the sidebar's filtered project list. Unstarted refused sends persist their failed user message and error atomically with the refusal. Claimed intake counts as started even before its start projection; unavailable projects retain it for recovery, while removal retires the verified session runner before cancelling its command. Runners awaiting project services keep their output unacknowledged until reattachment. Run ownership admits one terminal per run; later Claude background message accounting uses nonterminal `message.completed` events. Test fixtures with no daemon build their own engine and drain (`makeOrchestrationRuntimeLayer` in `test/helpers/provider-adapters.ts`). Project disposal releases adapter attachments; daemon shutdown closes the shared engine and adapters.
+- `ProviderAdapters` owns one Claude, OpenCode and Cursor adapter for the daemon's lifetime. `DaemonOrchestration` owns one engine, command read model, reactor and outbox drain for every project. Commands resolve their project through `SessionDirectory`; streamed output and interactions use the current project services lent through `ProviderAdapters.registerProject`. Recovering projects finish startup and the shared adapter recovery pass before the daemon drain starts. Then `DaemonOrchestration.start` forks Background into its own scope: the work that launches helpers: the port watcher's scans, session git reads, runner upgrades, the user avatar lookup, project shell environment capture and the default Codex account check. Only the repository identity refresh still launches git before serving, because `GetProjects` at ready returns refreshed identities. A reopened project borrows the same engine and reattach only their own retained sessions. Registered projects awaiting their services keep their commands pending without an attempt; explicitly unavailable projects receive durable `project_unavailable` refusals, and removed projects receive `project_inactive`. Runtime project registration prepares imported controls only for that project's rows, preserving other projects' live claims. While a save holds the existing project save lock, imported rows awaiting registry publication also stay pending; control refusal uses registration truth rather than the sidebar's filtered project list. Unstarted refused sends persist their failed user message and error atomically with the refusal. Claimed intake counts as started even before its start projection; unavailable projects retain it for recovery, while removal retires the verified session runner before cancelling its command. Runners awaiting project services keep their output unacknowledged until reattachment. Run ownership admits one terminal per run; later Claude background message accounting uses nonterminal `message.completed` events. Test fixtures with no daemon build their own engine and drain (`makeOrchestrationRuntimeLayer` in `test/helpers/provider-adapters.ts`). Project disposal releases adapter attachments; daemon shutdown closes the shared engine and adapters.
 - Adapter constructors take daemon services and SDK dependencies, never a project folder, extra folders or shell environment. Session launches and project discovery receive an explicit `ProviderCall`. It carries the project and session IDs, admitted account, effective workspace root, extra folders and frozen shell environment. The shared engine resolves these fields before adapter entry; durable commands re-resolve environment values rather than storing credentials. Account-scoped one-shot text generation uses its selected account and an isolated scratch folder.
 - Account resources have a separate lifetime from adapters and sessions. `AccountResourceScopes` lazily shares one resource per exact account ID and generation. Concurrent callers join the same open; invalidation interrupts that account's work and waits for its resource to close. A later open gets a new generation. Turns, pending prompts and background work hold demand through `use`; idle resources close after grace. Cursor uses these scopes for its SDK credential stores. OpenCode's account servers belong to `OpenCodeInstances`, whose scoped `use` is the adapter's only client route. Removing an account leaves other account resources and the three adapters alive.
 - `AccountDirectory` resolves Claude login folders when loading and changing accounts. Relative folders use the daemon's launch cwd; `~` and `~/` use its home. An account without a configured folder keeps the captured launch login and its SDK-default or configured kind. The original configured spelling remains in persisted settings. Runs, discovery and scratch text generation receive the same absolute account folder, regardless of project or query cwd. The legacy config resolver uses the same rule.

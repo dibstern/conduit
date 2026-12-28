@@ -179,7 +179,6 @@ describe("daemon main runtime config status", () => {
 
 		await saveDaemonConfig(
 			{
-				pid: 123,
 				port: 0,
 				pinHash: null,
 				tls: false,

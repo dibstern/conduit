@@ -1,4 +1,4 @@
-// Failure modes: an unsettled session with an unmerged, missing or absent
+// Failure modes: an unsettled session with an unmerged or absent
 // worktree, or a shared-only session is evicted; eligibility orders by the
 // wrong time (settled vs merged, whichever came first); a pass overshoots 90%
 // of the budget; a session unsettled after it was picked is evicted anyway; the
@@ -132,6 +132,7 @@ const harness = (git: Record<string, GitState>) => {
 		Layer.succeed(SessionGit)({
 			read: (sessionId) => Effect.succeed(git[sessionId]),
 			changes: Stream.empty,
+			runReads: Effect.void,
 			invalidate: () => Effect.void,
 		}),
 		Layer.effectDiscard(
@@ -257,7 +258,6 @@ describe("folder timeline eviction layer", () => {
 				["merged", 100],
 				["late-settled", 101],
 				["partly-merged", 300],
-				["missing", 10],
 				["no-git", 11],
 				["shared-only", 12],
 			]);
@@ -270,7 +270,6 @@ describe("folder timeline eviction layer", () => {
 					folders: [folder({ mergedAt: 25 }), folder({ mergedAt: 22 })],
 				},
 				"partly-merged": { folders: [folder({ mergedAt: 5 }), folder({})] },
-				missing: { folders: [folder({ mergedAt: 5, missing: true })] },
 				"shared-only": { folders: [folder({ mergedAt: 5, shared: true })] },
 			};
 			return Effect.gen(function* () {
@@ -294,7 +293,6 @@ describe("folder timeline eviction layer", () => {
 					...captured("merged"),
 					...captured("late-settled", 40),
 					...captured("partly-merged"),
-					...captured("missing"),
 					...captured("no-git"),
 					...captured("shared-only"),
 				]);
@@ -305,7 +303,7 @@ describe("folder timeline eviction layer", () => {
 				yield* pass;
 				expect(evicted).toEqual([]);
 
-				// 934 bytes against a 650 budget: 634 left after "between-merges" is
+				// 924 bytes against a 650 budget: 624 left after "between-merges" is
 				// under the budget but over its 90% (585), so "merged" goes too, and
 				// "late-settled" stays.
 				yield* setBudget(650, 400);

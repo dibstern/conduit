@@ -32,8 +32,9 @@ The skill's title says terminals, but it covers no PTY code yet. See "Not covere
   5. Another process binds the same port.
   6. `relay` (or `splice` for an upgrade) connects to `target.host:port`. The kernel hands the connection to the other process, and the request goes to it.
 
-  The check and the connect are two steps, and nothing reads who accepted the connection. The Preview Gate has the same order: `admit` calls `liveServerOn`, then `request(...)` or `connect(...)` opens a fresh connection (`preview-gate-layer.ts`). The window is the listener scan's tail plus the connect, a few milliseconds to a few hundred (lsof on macOS). Reaching it needs another process to bind that exact port inside the window. That happens when two dev servers share a default port and one restarts.
+  The check and the connect are two steps, and nothing reads who accepted the connection. The Preview Gate has the same order: `admit` calls `liveServerOn`, then `request(...)` or `connect(...)` opens a fresh connection (`preview-gate-layer.ts`). The window is the listener scan's tail (`identify` after `listening()`) plus the connect (libproc on macOS, /proc on Linux, longest on the ps and lsof fallback; not measured). Reaching it needs another process to bind that exact port inside the window. That happens when two dev servers share a default port and one restarts.
   - Replayed against the real code: **yes**. The replay's `window` and `upgrade` scenarios deliver `/a` and the WebSocket upgrade to the other process. The replay forces the window open with a hook, so it shows that the order is unsafe. It does not show how often the window opens in practice. The Preview Gate path is not replayed.
+  - Rechecked at `64731b8cc` with the real `listenerOn` (a scratch script, not kept): a child process listens, `listenerOn(port)` returns its pid, it exits, a second child binds the port, and the next connect reaches the second child. Nothing after the snapshot reads who accepted.
   - `ServerGateFixed.cfg` sets `PeerCheck = TRUE`, a sketch of a fix: once the upstream connection opens, read the peer pid of that socket, which cannot change while it is open, and destroy it without writing when it isn't the vouched ServerKey. All rules hold there. The sketch is not implemented.
 
 ## Does my change touch this?
@@ -41,6 +42,7 @@ The skill's title says terminals, but it covers no PTY code yet. See "Not covere
 Yes if the diff touches any symbol in the coverage record below, or changes:
 - when `allowed` / the `requests` check runs relative to `relay` or `splice`, or what it compares (`still?.host === address`);
 - what `liveServerOn` matches (ledger entry, `pid`, `startedAt`) or when it reads the ledger relative to `listenerOn`;
+- whether the process table's `listening()` or `identify` start caching, or `listenerOn` stops treating an unreadable listener as a failed scan;
 - whether the SOCKS answer waits for the policy, or whether `requests` is set on every Connect;
 - the Preview Gate's `admit` or its `request`/`connect` calls.
 
@@ -86,16 +88,18 @@ The model and the replay describe the same steps. When they disagree, one of the
 
 ## Coverage record
 
-Sync commit: `13b0d1633` (both checks run and confirmed against this commit).
+Sync commit: `64731b8cc` (both checks run and confirmed against this commit). Changes read since `943eeaa8d` (`169c4378c`, `d02f03efb`) left the modeled path as it was:
+- `d02f03efb`: `listenerOn` no longer runs lsof or reads /proc itself. It reads the host process table (`src/lib/provider/runner/process-table.ts`): `listening()`, a fresh read of this user's listening sockets with no cache, then `identify` of the pids on the port for their start times, and it picks the earliest-started. A listener `identify` cannot read fails the scan with `ProcessTableError`, and a pid gone by then drops out; `liveServerOn` maps both to no listener, a refusal. The two reads, and `listening()` reading one process at a time, still give a result that matches the port's holder at one instant (barring PID reuse, not covered), so `ConnScans`/`ReqScans` stay one step. `sessionPolicy`, `liveServerOn` and the Preview Gate only lost their `Subprocess` wiring; `admit` is still before `request(...)`/`connect(...)`.
+- `169c4378c`: the port watcher's scan loop starts from `watch` once the daemon serves instead of at layer build. `LedgerForgets`/`LedgerRecords` are free environment steps, so when the loop starts changes nothing modeled.
 
-Proven on a scratch break: making `requests` skip the `still?.host === address` recheck makes the replay exit 1 (in `recheck`, `/b` reaches the other process). The same break in the model (`ReqDecides` always goes to `connecting`) breaks `OwnCheckBeforeRelay` in 7 steps; `check.sh` reruns that break as its teeth row. After the revert the replay exits 0 again.
+Proven on a scratch break, rerun at the sync commit: making `requests` skip the `still?.host === address` recheck makes the replay exit 1 (in `recheck`, `/b` reaches the other process). The same break in the model (`ReqDecides` always goes to `connecting`) breaks `OwnCheckBeforeRelay` in 7 steps; `check.sh` reruns that break as its teeth row. After the revert the replay exits 0 again.
 
-Covered files: `src/lib/domain/daemon/Services/public-proxy.ts`, `src/lib/domain/daemon/Services/session-network-policy.ts`, `src/lib/domain/daemon/Services/session-activity.ts`, `src/lib/domain/persistence/Services/port-watcher.ts`, `src/lib/domain/daemon/Layers/preview-gate-layer.ts`.
+Covered files: `src/lib/domain/daemon/Services/public-proxy.ts`, `src/lib/domain/daemon/Services/session-network-policy.ts`, `src/lib/domain/daemon/Services/session-activity.ts`, `src/lib/domain/persistence/Services/port-watcher.ts`, `src/lib/domain/daemon/Layers/preview-gate-layer.ts`, `src/lib/provider/runner/process-table.ts` (`listening`, `identify`).
 
 | Model element | Code |
 |---|---|
 | `ConnReadsLedger`, `ReqReadsLedger` | `liveServerOn` (`src/lib/domain/daemon/Services/session-activity.ts`): `activity.background.serversOf(...).find(...)` |
-| `ConnScans`, `ReqScans` | `liveServerOn` → `listenerOn` (`src/lib/domain/persistence/Services/port-watcher.ts`): one listener snapshot |
+| `ConnScans`, `ReqScans` | `liveServerOn` → `listenerOn` (`src/lib/domain/persistence/Services/port-watcher.ts`): `HostProcessTable`'s `listening()` then `identify`, one listener snapshot; a failed scan or an unreadable listener reads as no listener |
 | `ConnDecides` | `sessionPolicy`'s `policy` + `decideConnection` (`src/lib/domain/daemon/Services/session-network-policy.ts`); `route` and `handle` → `inspect` replying SOCKS success (`src/lib/domain/daemon/Services/public-proxy.ts`) |
 | `ReqDecides` | `sessionPolicy`'s `requests` (`still?.host === address`, then `decideRequest`, for navigations only); `inspect`'s `allowed` → `relay` / `splice` or 403 |
 | `ReqConnects` | `relay` (`httpRequest`/`httpsRequest`, `agent: false`) and `splice` (`connect`/`tlsConnect`) in `public-proxy.ts`; the Preview Gate's `request(...)` and `connect(...)` after `admit` (`src/lib/domain/daemon/Layers/preview-gate-layer.ts`) |
@@ -110,6 +114,6 @@ Replay covers `publicProxy` and `sessionPolicy` with the real code. It stands in
 - The PTY host, `PtyHostClient`, `LocalPtyService`, the terminal service and the frontend terminal store. No check here covers terminals.
 - The Browser Tabs registry, lock and Driver epochs, the tab stream viewer socket, the Page Browser and its install.
 - `decideRequest`'s header rules, `servedBySession`, the public address rules, DNS pinning, TLS interception and certificates.
-- PID reuse, and the accuracy of `listenerOn`'s scan (lsof or /proc parsing).
+- PID reuse, and the accuracy of `listenerOn`'s scan (the process table's libproc, /proc and ps/lsof adapters; their own tests in `test/fixture/` cover that).
 - How likely the window is. The model shows the order is unsafe. It does not show how often the window opens.
 - Bounds: one connection, up to two requests, one other process, one port. Several connections at once are not explored.

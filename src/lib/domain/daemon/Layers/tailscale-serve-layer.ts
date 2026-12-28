@@ -81,6 +81,17 @@ const TailscaleStatusSchema = Schema.Struct({
 	CertDomains: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 const ServeStatusSchema = Schema.Struct({
+	TCP: Schema.optional(
+		Schema.NullOr(
+			Schema.Record(
+				Schema.String,
+				Schema.Struct({ HTTPS: Schema.optional(Schema.Boolean) }),
+			),
+		),
+	),
+	AllowFunnel: Schema.optional(
+		Schema.NullOr(Schema.Record(Schema.String, Schema.Boolean)),
+	),
 	Web: Schema.optional(
 		Schema.NullOr(
 			Schema.Record(
@@ -138,6 +149,36 @@ const readServeStatus = Effect.gen(function* () {
 		),
 	);
 });
+
+function hasPrivateProxy(
+	config: typeof ServeStatusSchema.Type,
+	dns: string,
+	port: number,
+) {
+	const key = `${dns}:${port}`;
+	return (
+		config.TCP?.[port]?.HTTPS === true &&
+		config.AllowFunnel?.[key] !== true &&
+		config.Web?.[key]?.Handlers?.["/"]?.Proxy === `http://127.0.0.1:${port}`
+	);
+}
+
+/** Pairing requires affirmative HTTPS and loopback routing on this exact port. */
+export const privateServeOrigin = (port: number) =>
+	Effect.gen(function* () {
+		const status = yield* getTailscaleStatus;
+		const dns = status.Self?.DNSName?.replace(/\.$/, "");
+		if (
+			!dns ||
+			status.BackendState !== "Running" ||
+			!status.CertDomains?.includes(dns)
+		)
+			return undefined;
+		const config = yield* readServeStatus;
+		if (!hasPrivateProxy(config, dns, port)) return undefined;
+		const key = `${dns}:${port}`;
+		return new URL(`https://${key}`).origin;
+	});
 
 /** The tailnet name and each port's '/' handler, or undefined while Serve cannot serve HTTPS. */
 export const serveRoots = Effect.gen(function* () {

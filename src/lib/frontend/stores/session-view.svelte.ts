@@ -3,6 +3,7 @@
 
 import { tick, untrack } from "svelte";
 import { classifyDuoPose, type DuoPose, isDuo } from "../utils/duo-pose.js";
+import { machineFor, sessionRef } from "./environment-session.svelte.js";
 import { DIFF_PATH_PARAM, getCurrentSearchParams } from "./router.svelte.js";
 
 /**
@@ -93,15 +94,28 @@ function loadRightPaneMemory(): Map<string, RightPaneMemory> {
 	return rightPaneMemory;
 }
 
+const remotePanes = new WeakMap<object, Map<string, RightPaneMemory>>();
+function paneMemory(id: string) {
+	const ref = sessionRef(id);
+	if (!ref) return loadRightPaneMemory();
+	const machine = machineFor(ref);
+	if (!machine?.rights?.interactive) return;
+	let panes = remotePanes.get(machine);
+	if (!panes) remotePanes.set(machine, (panes = new Map()));
+	return panes;
+}
+
 function rememberRightPane(): void {
 	if (!activeSessionId || sessionViewState.compact) return;
-	const memory = loadRightPaneMemory();
+	const memory = paneMemory(activeSessionId);
+	if (!memory) return;
 	memory.delete(activeSessionId);
 	memory.set(activeSessionId, {
 		view: sessionViewState.rightPaneView,
 		width: sessionViewState.rightPaneWidth,
 	});
 	trimPaneMemory(memory);
+	if (sessionRef(activeSessionId)) return;
 	try {
 		localStorage.setItem(
 			RIGHT_PANE_STORAGE_KEY,
@@ -186,21 +200,24 @@ export function noteScrollGesture(direction: "up" | "down"): void {
 	sessionViewState.barOpen = direction === "up";
 }
 
+function recalledPane(id: string | null) {
+	if (!id || sessionViewState.compact) return;
+	return paneMemory(id)?.get(id);
+}
+
 /** Arrive at a new session with the full bar open, whatever the last one did. */
 export function noteSessionChanged(sessionId: string | null = null): void {
 	sessionViewState.barOpen = true;
 	activeSessionId = sessionId;
-	const memory =
-		sessionId && !sessionViewState.compact
-			? loadRightPaneMemory().get(sessionId)
-			: undefined;
+	const memory = recalledPane(sessionId);
 	const opening = arrival?.sessionId === sessionId ? arrival.view : undefined;
 	arrival = undefined;
 	// A reveal in the URL came from a link or a reload, so it opens the Diff
 	// pane on any device, ahead of this one's memory.
 	sessionViewState.rightPaneView =
 		opening ??
-		(getCurrentSearchParams().has(DIFF_PATH_PARAM)
+		(getCurrentSearchParams().has(DIFF_PATH_PARAM) &&
+		paneMemory(sessionId ?? "")
 			? "diff"
 			: (memory?.view ?? "closed"));
 	sessionViewState.filePreview = null;

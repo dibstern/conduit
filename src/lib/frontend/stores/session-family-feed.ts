@@ -6,6 +6,11 @@ import { Effect, Fiber, Stream } from "effect";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
+import {
+	familyChange,
+	localId,
+	projectSockets,
+} from "./environment-session.svelte.js";
 import { applyFamilyChange, resetSessionFamily } from "./session.svelte.js";
 import { sessionDetailRequested } from "./transcript.svelte.js";
 import { accountSnapshotChangedListeners } from "./ws-listeners.js";
@@ -58,20 +63,24 @@ export function viewFamily(
 			let fresh = true;
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(project), ({ subscriptions }) =>
-						Stream.runForEach(
-							supervise(
-								Stream.suspend(() => subscriptions.family({ sessionId })),
-								() => undefined,
+					Effect.flatMap(
+						projectSockets(clients, project),
+						({ subscriptions }) =>
+							Stream.runForEach(
+								supervise(
+									Stream.suspend(() =>
+										subscriptions.family({ sessionId: localId(sessionId) }),
+									),
+									() => undefined,
+								),
+								(envelope) =>
+									Effect.sync(() => {
+										if (currentGeneration !== generation) return;
+										if (fresh) resetSessionFamily();
+										fresh = false;
+										applyFamilyChange(familyChange(project, envelope));
+									}),
 							),
-							(envelope) =>
-								Effect.sync(() => {
-									if (currentGeneration !== generation) return;
-									if (fresh) resetSessionFamily();
-									fresh = false;
-									applyFamilyChange(envelope);
-								}),
-						),
 					),
 				),
 			);

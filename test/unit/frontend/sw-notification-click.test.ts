@@ -101,18 +101,28 @@ describe("SW notificationclick handler", () => {
 	});
 
 	describe("URL construction", () => {
-		it("uses data.url when provided", async () => {
-			const event = createNotificationEvent({
-				url: "http://localhost:2633/custom/path",
-			});
+		it.each([
+			"https://wrong.example/s/x",
+			"//wrong.example/s/x",
+			"javascript:alert(1)",
+			"/custom/path",
+			"/s/x?env=unknown",
+			"/s/x/../../auth",
+			"/s/%2Fexample",
+			"/s/different",
+		])("rejects untrusted or mismatched destination %s", async (url) => {
+			const event = createNotificationEvent({ url, sessionId: "x" });
 			matchAllMock.mockResolvedValue([]);
-
 			callNotificationClickListener(event);
 			await Promise.all(event._waitUntilPromises);
-
-			expect(openWindowMock).toHaveBeenCalledWith(
-				"http://localhost:2633/custom/path",
-			);
+			expect(openWindowMock).not.toHaveBeenCalled();
+		});
+		it("accepts a local session URL", async () => {
+			const event = createNotificationEvent({ url: "/s/x", sessionId: "x" });
+			matchAllMock.mockResolvedValue([]);
+			callNotificationClickListener(event);
+			await Promise.all(event._waitUntilPromises);
+			expect(openWindowMock).toHaveBeenCalledWith("http://localhost:2633/s/x");
 		});
 
 		it("constructs /p/<slug>/s/<sessionId> when both provided", async () => {

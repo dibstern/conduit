@@ -4,7 +4,7 @@
    store ends up holding every provider event, in order, without a stale REST
    snapshot overwriting live writes.
 
-   Each action names the code it stands for (sync commit 13b0d1633).
+   Each action names the code it stands for (sync commit 943eeaa8d).
    Abstraction: provider event k is the k-th change to the session's history.
    The store's history is the set `have`; a REST snapshot fetched at version v
    rewrites history to exactly 1..v (the worst case: the snapshot touches every
@@ -35,7 +35,7 @@ VARIABLES
     rev,        \* historyRevisions.get(session)
     have,       \* event ids reflected in the store
     order,      \* live event ids in the order they committed
-    bf,         \* backfill: "idle" | "queued" | "fetching" | "fetched"
+    bf,         \* backfill: "idle" | "queued" | "fetching" | "fetched" | "applied" (committed, check pending)
     bfGen, bfRev, bfVer,
     retry,      \* backfillRetries.has(session)
     attempts,   \* pendingAttempts.get(session)
@@ -133,6 +133,7 @@ LiveApplyAt(i) ==
         busy == bf /= "idle"
     IN
     /\ chain[i].st = "waiting"
+    /\ bf /= "applied"    \* sessionGate is held from BfApply to BfCheck
     /\ have' = have \cup {id}
     /\ order' = Append(order, id)
     /\ chain' = Remove(chain, i)
@@ -146,10 +147,10 @@ LiveApplyAt(i) ==
     /\ UNCHANGED <<pv, sse, connected, drops, wire, gen, sweep, rev>>
     /\ UNCHANGED <<bfGen, bfRev, bfVer, retry, attempts, synced>>
 
-(* onReconnect's forked per-session step under sessionGate:
-   history_complete = 0, then startBackfill. *)
+(* onReconnect's forked per-session step under sessionGate: if the session row
+   exists (hasProjectedSession), invalidateHistory, then startBackfill. *)
 Sweep ==
-    /\ sweep
+    /\ sweep /\ bf /= "applied"    \* sessionGate
     /\ sweep' = FALSE
     /\ bf' = IF bf = "idle" THEN "queued" ELSE bf
     /\ UNCHANGED <<pv, sse, connected, drops, wire, gen, chain, rev, have, order>>
@@ -169,31 +170,50 @@ BfFetch ==
     /\ UNCHANGED <<pv, sse, connected, drops, wire, gen, sweep, chain, rev, have, order>>
     /\ UNCHANGED <<bfGen, bfRev, retry, attempts, synced, recheckQueued, rechecked>>
 
-(* The rest of backfill() as one step: post-fetch generation check, then under
-   sessionGate applyBackfill's stale check (generation, historyRevision) and the
-   snapshot commit; catchCause (pendingAttempts++, deferBackfill); ensuring's
-   three restart branches. Live commits also need sessionGate, so nothing else
-   touches the store in between. *)
-BfSettle ==
-    LET genStale == gen /= bfGen
-        revStale == BackfillChecksRevision /\ rev /= bfRev
-        commit == ~genStale /\ ~revStale
-        failed == ~genStale /\ revStale
-        s2 == synced \/ commit
-        a2 == IF commit THEN 0 ELSE IF failed THEN attempts + 1 ELSE attempts
-        r2 == IF commit THEN FALSE ELSE retry \/ failed
+GenStale == gen /= bfGen
+RevStale == BackfillChecksRevision /\ rev /= bfRev
+
+(* How a backfill ends: applyBackfill's outer generation check, then either
+   syncedSessions.add with the counters cleared (ok) or pendingAttempts + 1 and
+   deferBackfill (also catchCause's path); then ensuring's three restart
+   branches. Nothing is counted when the generation moved. *)
+BfFinish(ok, genStale) ==
+    LET s2 == synced \/ ok
+        failed == ~genStale /\ ~ok
+        a2 == IF ok THEN 0 ELSE IF failed THEN attempts + 1 ELSE attempts
+        r2 == IF ok THEN FALSE ELSE retry \/ failed
         restartGen == genStale /\ ~s2
         restartRecheck == ~genStale /\ ~s2 /\ recheckQueued /\ ~rechecked /\ a2 >= MaxAttempts
         restartRetry == ~genStale /\ ~s2 /\ r2 /\ a2 < MaxAttempts
     IN
-    /\ bf = "fetched"
-    /\ have' = IF commit THEN 1..bfVer ELSE have
     /\ synced' = s2 /\ attempts' = a2
     /\ retry' = IF restartGen THEN FALSE ELSE r2
-    /\ recheckQueued' = IF commit \/ restartRecheck THEN FALSE ELSE recheckQueued
-    /\ rechecked' = IF commit THEN FALSE ELSE rechecked \/ restartRecheck
+    /\ recheckQueued' = IF ok \/ restartRecheck THEN FALSE ELSE recheckQueued
+    /\ rechecked' = IF ok THEN FALSE ELSE rechecked \/ restartRecheck
     /\ bf' = IF restartGen \/ restartRecheck \/ restartRetry THEN "queued" ELSE "idle"
+
+(* backfill() after the fetch: post-fetch generation check, then under
+   sessionGate applyBackfill's stale() check (generation, historyRevision) and
+   the snapshot commit (ingestBatch, beforeCommit re-checks stale()). A stale
+   snapshot dies into catchCause, then ensuring. A fresh one commits and keeps
+   sessionGate until BfCheck. *)
+BfApply ==
+    /\ bf = "fetched"
+    /\ IF GenStale \/ RevStale
+       THEN BfFinish(FALSE, GenStale) /\ UNCHANGED have
+       ELSE /\ have' = 1..bfVer /\ bf' = "applied"
+            /\ UNCHANGED <<retry, attempts, synced, recheckQueued, rechecked>>
     /\ UNCHANGED <<pv, sse, connected, drops, wire, gen, sweep, chain, rev, order, bfGen, bfRev, bfVer>>
+
+(* applyBackfill's history-check write, still under sessionGate but a write of
+   its own (ingestion.ingestBatch with session.history_reconciled evidence), so
+   a live event's historyRevisions bump or onReconnect's generation bump can
+   land between the commit and it; `complete &&= !stale() && ...` then marks the
+   committed snapshot incomplete. Then BfFinish. *)
+BfCheck ==
+    /\ bf = "applied"
+    /\ BfFinish(~GenStale /\ ~RevStale, GenStale)
+    /\ UNCHANGED <<pv, sse, connected, drops, wire, gen, sweep, chain, rev, have, order, bfGen, bfRev, bfVer>>
 
 LiveStart == \E i \in 1..Len(chain) : LiveStartAt(i)
 LiveApply == \E i \in 1..Len(chain) : LiveApplyAt(i)
@@ -208,7 +228,7 @@ Next ==
     \/ DeliverConn \/ DeliverEvent
     \/ LiveStart
     \/ LiveApply
-    \/ Sweep \/ BfBegin \/ BfFetch \/ BfSettle
+    \/ Sweep \/ BfBegin \/ BfFetch \/ BfApply \/ BfCheck
     \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -216,7 +236,7 @@ Spec == Init /\ [][Next]_vars
 -----------------------------------------------------------------------------
 TypeOK ==
     /\ pv \in 0..N /\ sse \in {"open", "backoff"} /\ connected \in BOOLEAN
-    /\ bf \in {"idle", "queued", "fetching", "fetched"}
+    /\ bf \in {"idle", "queued", "fetching", "fetched", "applied"}
     /\ have \subseteq 1..N /\ attempts \in Nat
 
 \* Live events commit in the order OpenCode emitted them.

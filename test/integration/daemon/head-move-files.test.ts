@@ -163,13 +163,7 @@ describe("Head moves with files through the built daemon", () => {
 			const cursor = browser.frames.length;
 			const sending = browser.send(sessionId, prompt);
 			void sending.catch(() => {});
-			await browser.waitFor(
-				(frame) =>
-					frame["type"] === "transcript_message" &&
-					frame["sessionId"] === sessionId &&
-					frame["role"] === "assistant",
-				cursor,
-			);
+			await browser.waitForReply(sessionId, cursor);
 			return async (edit: () => void) => {
 				edit();
 				writeFileSync(release, "release\n");

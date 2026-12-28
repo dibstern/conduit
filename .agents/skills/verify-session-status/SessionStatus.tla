@@ -4,8 +4,9 @@
 (*                                                                         *)
 (* One parent session S, one subagent child C, two user inputs.           *)
 (* Truth is the Run Ledger: `run` is open from run.requested until the     *)
-(* run's terminal event (CONTRACT 8.1). Views checked against it:         *)
-(*   - sessions.status, the stored cache (`status`, `childStatus`)        *)
+(* run's terminal event (CONTRACT 8.1). Sessions store no status          *)
+(* (5dwwx.38, migration 0124 drops sessions.status): every reader derives *)
+(* it. Views checked against the ledger:                                  *)
 (*   - the in-memory retry overlay (`retrying`, session-retries.ts)        *)
 (*   - the browser's turn().working: the foreground activity of the last  *)
 (*     session row it applied (frontend/stores/turn.svelte.ts)             *)
@@ -17,44 +18,41 @@
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
-CONSTANTS Inputs, LegacyRetryRows, Break,
+CONSTANTS Inputs, Break,
           MaxDeaths, MaxChildRuns, MaxReconnects, MaxRetries
 
-ASSUME Break \in {"none", "sendGuess", "noProjectorGate", "overlayKept"}
+ASSUME Break \in {"none", "sendGuess", "overlayKept", "noRowSignal"}
 
 VARIABLES
   \* --- daemon ---
-  run,               \* provider_runs / Run Ledger for S
-  status,            \* sessions.status of S
+  run,               \* Run Ledger active Run of S (run_ledger_sessions.active_run_id)
   retrying,          \* session-retries.ts overlay for S
   alive, deaths, retries,
   queue,             \* session-inbox queued inputs (pending_inputs state='queued')
-  child, childStatus, childRuns,
+  child, childRuns,  \* the subagent child's own provider_runs record
   \* --- wire ---
   subQ,              \* Submit RPCs in flight to the daemon
   rows,              \* session row upserts in flight (FIFO per subscription)
   \* --- browser ---
   sent, view, reconnects
 
-daemon == <<run, status, retrying, alive, deaths, retries, queue,
-            child, childStatus, childRuns>>
+daemon == <<run, retrying, alive, deaths, retries, queue, child, childRuns>>
 wire == <<subQ, rows>>
 browser == <<sent, view, reconnects>>
 vars == <<daemon, wire, browser>>
 
-\* The row the browser receives: session-rows.ts sessionRows + session-activity-view.ts
-\* deriveSessionActivity (foreground = ledger run).
+\* The row the browser receives: session-rows.ts makeSessionRows reads session-activity.ts
+\* activityOf (the ledger's hand-over, or openRuns' active_run_id) into session-activity-view.ts
+\* deriveSessionActivity (foreground working = ledger run); the overlay rides it as `retrying`.
 Snap(r, rt) == [working |-> r = "open", retrying |-> rt]
 
 Publish(r, rt) == rows' = Append(rows, Snap(r, rt))
 
 Init ==
   /\ run = "none"
-  /\ status \in (IF LegacyRetryRows THEN {"idle", "retry"} ELSE {"idle"})
   /\ retrying = FALSE /\ alive = TRUE /\ deaths = 0 /\ retries = 0
   /\ queue = <<>>
-  /\ child = "none" /\ childStatus \in (IF LegacyRetryRows THEN {"idle", "retry"} ELSE {"idle"})
-  /\ childRuns = 0
+  /\ child = "none" /\ childRuns = 0
   /\ subQ = {} /\ rows = <<>>
   /\ sent = {} /\ view = Snap("none", FALSE) /\ reconnects = 0
 
@@ -73,110 +71,95 @@ DaemonRefuses(i) ==
   /\ subQ' = subQ \ {i}
   /\ UNCHANGED <<daemon, rows, browser>>
 
+\* The commit that opens the Run re-sends S's row (commit-and-signal: the run.requested
+\* projection, the input projector and the Run Ledger arm each name S). Break noRowSignal drops S from every
+\* signal of that commit: the row moves only on a later write.
+StartPublish ==
+  IF Break = "noRowSignal" THEN UNCHANGED rows ELSE Publish("open", retrying)
+
 DaemonAccepts(i) ==
   /\ i \in subQ
   /\ subQ' = subQ \ {i}
   /\ alive
   /\ IF run = "none" /\ queue = <<>>
-     THEN \* idle, empty queue: handoff = this input; projectors run.requested -> busy
-          /\ run' = "open" /\ status' = "busy" /\ queue' = queue
-          /\ Publish("open", retrying)
+     THEN \* idle, empty queue: handoff = this input; the ledger opens its Run
+          /\ run' = "open" /\ queue' = queue
+          /\ StartPublish
      ELSE IF run = "none"
      THEN \* idle with a queue: handoff = queued[0], this input joins the queue
-          /\ run' = "open" /\ status' = "busy" /\ queue' = Append(Tail(queue), i)
-          /\ Publish("open", retrying)
+          /\ run' = "open" /\ queue' = Append(Tail(queue), i)
+          /\ StartPublish
      ELSE \* busy: input.admitted only, queued
           /\ queue' = Append(queue, i)
-          /\ UNCHANGED <<run, status>>
+          /\ UNCHANGED run
           /\ Publish(run, retrying)
-  /\ UNCHANGED <<retrying, alive, deaths, retries, child, childStatus, childRuns, browser>>
+  /\ UNCHANGED <<retrying, alive, deaths, retries, child, childRuns, browser>>
 
 \* session-inbox.ts decideInbox Drain after a run ends: hand off queued[0].
 QueueDrains ==
   /\ run = "none" /\ queue # <<>> /\ alive
-  /\ run' = "open" /\ status' = "busy" /\ queue' = Tail(queue)
-  /\ Publish("open", retrying)
-  /\ UNCHANGED <<retrying, alive, deaths, retries, child, childStatus, childRuns, subQ, browser>>
+  /\ run' = "open" /\ queue' = Tail(queue)
+  /\ StartPublish
+  /\ UNCHANGED <<retrying, alive, deaths, retries, child, childRuns, subQ, browser>>
 
-\* Provider reports session.status retry. Not persisted (project-event-sink.ts and
-\* provider-runtime-ingestion-service.ts "transient status (C1)"); session-retries.ts
-\* observe sets the overlay. sessions.status is untouched.
+\* Provider reports session.status retry. Not persisted (provider-runtime-ingestion-service.ts
+\* persistentEvents, "transient status (C1)"; project-event-sink.ts writes only through it);
+\* session-retries.ts observe sets the overlay.
 ProviderRetries ==
   /\ run = "open" /\ alive /\ ~retrying /\ retries < MaxRetries
   /\ retrying' = TRUE /\ retries' = retries + 1
   /\ Publish(run, TRUE)
-  /\ UNCHANGED <<run, status, alive, deaths, queue, child, childStatus, childRuns, subQ, browser>>
+  /\ UNCHANGED <<run, alive, deaths, queue, child, childRuns, subQ, browser>>
 
 \* Any later ingested event for the session clears the overlay (session-retries.ts observe).
 ProviderProgresses ==
   /\ run = "open" /\ alive /\ retrying /\ Break # "overlayKept"
   /\ retrying' = FALSE
   /\ Publish(run, FALSE)
-  /\ UNCHANGED <<run, status, alive, deaths, retries, queue, child, childStatus, childRuns,
-                 subQ, browser>>
+  /\ UNCHANGED <<run, alive, deaths, retries, queue, child, childRuns, subQ, browser>>
 
 \* The run's terminal event and its projection, one commit (projectors-effect.ts
-\* runTerminalStatus branch): provider_runs ends and sessions.status is recomputed.
-\* The ingested terminal event also clears the retry overlay (session-retries.ts observe).
+\* runTerminalStatus branch; run-ledger-arm.ts ends the active Run). The ingested terminal
+\* event also clears the retry overlay (session-retries.ts observe).
 EndRun ==
   /\ run' = "none"
-  /\ status' = "idle"
   /\ retrying' = (Break = "overlayKept" /\ retrying)
   /\ Publish("none", (Break = "overlayKept" /\ retrying))
 
 RunEnds ==
   /\ run = "open" /\ alive
   /\ EndRun
-  /\ UNCHANGED <<alive, deaths, retries, queue, child, childStatus, childRuns, subQ, browser>>
+  /\ UNCHANGED <<alive, deaths, retries, queue, child, childRuns, subQ, browser>>
 
 ProviderDies ==
   /\ alive /\ deaths < MaxDeaths
   /\ alive' = FALSE /\ deaths' = deaths + 1
-  /\ UNCHANGED <<run, status, retrying, retries, queue, child, childStatus, childRuns,
-                 wire, browser>>
+  /\ UNCHANGED <<run, retrying, retries, queue, child, childRuns, wire, browser>>
 
-\* session-run-settlement.ts settleSessionRuns + settleToolChildRuns: conduit publishes
-\* turn.interrupted + session.status idle through ingestion, idles children without runs;
-\* the provider is then restarted.
+\* session-run-settlement.ts settleSessionRuns + settleToolChildRuns: conduit publishes one
+\* turn.interrupted (or turn.error) per open run through ingestion, the child's included, and
+\* no session.status of its own (5dwwx.37): with no open run it publishes nothing. The
+\* provider is then restarted.
 ConduitSettlesDeadRuns ==
   /\ ~alive
   /\ alive' = TRUE
-  /\ child' = "none" /\ childStatus' = "idle"
+  /\ child' = "none"
   /\ IF run = "open"
      THEN EndRun
-     ELSE /\ retrying' = (Break = "overlayKept" /\ retrying)
-          /\ UNCHANGED <<run, status>>
-          /\ Publish(run, (Break = "overlayKept" /\ retrying))
+     ELSE UNCHANGED <<run, retrying, rows>>
   /\ UNCHANGED <<deaths, retries, queue, childRuns, subQ, browser>>
 
-\* A subagent child session opens its own run under the parent's run.
+\* A subagent child session opens its own provider_runs record under the parent's run; its
+\* row reads busy from that record (session-activity.ts openRuns).
 ChildStarts ==
   /\ run = "open" /\ alive /\ child = "none" /\ childRuns < MaxChildRuns
-  /\ child' = "open" /\ childStatus' = "busy" /\ childRuns' = childRuns + 1
-  /\ UNCHANGED <<run, status, retrying, alive, deaths, retries, queue, wire, browser>>
+  /\ child' = "open" /\ childRuns' = childRuns + 1
+  /\ UNCHANGED <<run, retrying, alive, deaths, retries, queue, wire, browser>>
 
 ChildEnds ==
   /\ child = "open" /\ alive
-  /\ child' = "none" /\ childStatus' = "idle"
-  /\ UNCHANGED <<run, status, retrying, alive, deaths, retries, queue, childRuns, wire, browser>>
-
-\* session-status-poller.ts runReconciliation stale check (status = 'busy' only) ->
-\* status-poller-layer.ts injectCorrectiveEvent idle; projectors-effect.ts session gate
-\* skips a reconciliation-loop status while a provider run is open.
-StaleSweep ==
-  /\ status = "busy"
-  /\ IF run = "open" /\ Break # "noProjectorGate"
-     THEN UNCHANGED status
-     ELSE status' = "idle"
-  /\ UNCHANGED <<run, retrying, alive, deaths, retries, queue, child, childStatus, childRuns,
-                 wire, browser>>
-
-\* session-status-poller.ts strandedChildren: child busy/retry, parent idle, no open run.
-StrandedChildSweep ==
-  /\ childStatus \in {"busy", "retry"} /\ status = "idle" /\ child = "none"
-  /\ childStatus' = "idle"
-  /\ UNCHANGED <<run, status, retrying, alive, deaths, retries, queue, child, childRuns,
-                 wire, browser>>
+  /\ child' = "none"
+  /\ UNCHANGED <<run, retrying, alive, deaths, retries, queue, childRuns, wire, browser>>
 
 ----------------------------------------------------------------------------
 \* Browser applies the next row upsert (session-subscription.svelte.ts upsert).
@@ -205,14 +188,12 @@ Next ==
   \/ \E i \in Inputs : YouSend(i) \/ DaemonRefuses(i) \/ DaemonAccepts(i)
   \/ QueueDrains \/ ProviderRetries \/ ProviderProgresses \/ RunEnds
   \/ ProviderDies \/ ConduitSettlesDeadRuns \/ ChildStarts \/ ChildEnds
-  \/ StaleSweep \/ StrandedChildSweep
   \/ RowArrives \/ YouReconnect \/ Done
 
 Fairness ==
   /\ \A i \in Inputs : WF_vars(DaemonAccepts(i))
   /\ WF_vars(QueueDrains) /\ WF_vars(ProviderProgresses)
   /\ WF_vars(RunEnds) /\ WF_vars(ConduitSettlesDeadRuns) /\ WF_vars(ChildEnds)
-  /\ WF_vars(StaleSweep) /\ WF_vars(StrandedChildSweep)
   /\ WF_vars(RowArrives)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -232,16 +213,10 @@ ViewMatchesLedger == rows = <<>> => (BrowserWorking <=> run = "open")
 RetryOnlyInRun == /\ retrying => run = "open"
                   /\ (Quiet => ~view.retrying)
 
-\* 3. The stored sessions.status agrees with the ledger, for S and its child.
-StatusMatchesLedger ==
-  /\ (status \in {"busy", "retry"}) <=> (run = "open")
-  /\ (childStatus \in {"busy", "retry"}) <=> (child = "open")
-
 \* Liveness: the browser and the parent's propagated busy both settle.
 EventuallyIdle == <>[](~BrowserWorking /\ ~ParentBusy)
 
 TypeOK ==
   /\ run \in {"none", "open"} /\ child \in {"none", "open"}
-  /\ status \in {"idle", "busy", "retry"} /\ childStatus \in {"idle", "busy", "retry"}
   /\ Len(rows) <= 12
 =============================================================================

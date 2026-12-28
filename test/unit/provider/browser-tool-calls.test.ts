@@ -77,6 +77,8 @@ const entry = (
 	driverEpoch: 0,
 	appearance: "page",
 	viewport: { _tag: "fill" },
+	yours: null,
+	frameable: false,
 });
 
 const CONFIRM: PageDialog = {

@@ -1,10 +1,7 @@
 import { Context, Effect, Layer, PubSub, Schedule, Stream } from "effect";
 import { ProjectShellEnvResolver } from "../../../provider/project-shell-env.js";
 import { DaemonEventBusTag } from "../Services/daemon-pubsub.js";
-import {
-	allProjects,
-	type ProjectRegistryTag,
-} from "../Services/project-registry-service.js";
+import { allProjects } from "../Services/project-registry-service.js";
 
 export class ProjectShellEnvTag extends Context.Service<
 	ProjectShellEnvTag,
@@ -26,12 +23,12 @@ export const makeProjectShellEnvLive = (
 		),
 	);
 
-/** Projects open lazily; resolve environments as soon as registration exists. */
-export const ProjectShellEnvWiringLive: Layer.Layer<
-	never,
-	never,
-	ProjectShellEnvTag | ProjectRegistryTag | DaemonEventBusTag
-> = Layer.effectDiscard(
+/**
+ * Background work: resolves every project's environment and keeps the
+ * registrations in step with the registry. A project opened before it runs
+ * registers itself.
+ */
+export const resolveProjectShellEnvs = Effect.scoped(
 	Effect.gen(function* () {
 		const resolver = yield* ProjectShellEnvTag;
 		const bus = yield* DaemonEventBusTag;
@@ -51,31 +48,30 @@ export const ProjectShellEnvWiringLive: Layer.Layer<
 						)
 							resolver.remove(directory, projectId);
 					}
-					for (const project of projects)
-						resolver.register(
-							project.folders[0],
-							project.shellEnv,
-							project.slug,
-						);
+					for (const { folders, shellEnv, slug } of projects) {
+						resolver.register(folders[0], shellEnv, slug);
+						// A read starts the capture when one is due; none is awaited here.
+						resolver.get(folders[0], slug);
+					}
 				}),
 			),
 		);
-		// register() schedules subprocess I/O; no resolution is awaited here.
 		yield* reconcile;
-		yield* Effect.forkScoped(
-			Stream.fromSubscription(sub).pipe(
-				Stream.filter(
-					(event) =>
-						event._tag === "InstanceAdded" ||
-						event._tag === "InstanceRemoved" ||
-						event._tag === "InstanceStatusChanged",
+		yield* Effect.all(
+			[
+				Stream.fromSubscription(sub).pipe(
+					Stream.filter(
+						(event) =>
+							event._tag === "InstanceAdded" ||
+							event._tag === "InstanceRemoved" ||
+							event._tag === "InstanceStatusChanged",
+					),
+					Stream.runForEach(() => reconcile),
 				),
-				Stream.runForEach(() => reconcile),
-			),
-		);
-		// Recover registration changes even if the sliding event bus dropped an event.
-		yield* Effect.forkScoped(
-			reconcile.pipe(Effect.repeat(Schedule.spaced("1 minute"))),
+				// Recover registration changes even if the sliding event bus dropped an event.
+				reconcile.pipe(Effect.repeat(Schedule.spaced("1 minute"))),
+			],
+			{ concurrency: "unbounded", discard: true },
 		);
 	}),
 );

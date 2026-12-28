@@ -111,9 +111,12 @@ export const crossProjectAsksHandlers: StepHandler[] = [
 				await page.getByRole("button", { name: "Allow", exact: true }).click();
 				return;
 			}
-			const card = page.locator(".question-card");
-			await card.getByText("Yes", { exact: true }).click();
-			await card.locator(".question-submit-btn").click();
+			// A blocking question asked alone docks above its Answer button.
+			await page
+				.getByTestId("question-dock")
+				.getByText("Yes", { exact: true })
+				.click();
+			await page.getByTestId("answer-primary").click();
 		},
 	},
 	{

@@ -218,7 +218,7 @@ describe("runner host at-most-once delivery through Claude's process seam", () =
 			).toEqual(["delivery_indeterminate"]);
 			expect(settledState.ends).toEqual([{ outcome: "error" }]);
 			if (!partialJournal)
-				proveCrashMatrixCell(
+				await proveCrashMatrixCell(
 					"claude/journal/uncertain",
 					harness.daemonStorePath(),
 					sessionId,

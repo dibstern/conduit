@@ -690,7 +690,7 @@ test.describe(() => {
 					withStore(harness, (db) =>
 						db
 							.prepare(
-								"SELECT json_extract(data, '$.intent.worktree.checkouts[0].path') AS path FROM events WHERE session_id = ? AND type = 'session.launch_reserved'",
+								"SELECT json_extract(data, '$.intent.worktree.checkouts[0].path') AS path FROM events WHERE session_id = ? AND type = 'session.workspace_reserved'",
 							)
 							.get(failed.sessionId),
 					)?.["path"] ?? "",

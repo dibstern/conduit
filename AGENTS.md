@@ -96,6 +96,16 @@ actually run and is green against a real baseline.
 
 In Claude Code, create worktrees only with `EnterWorktree` or the Agent tool's `isolation: "worktree"`. They go in `.claude/worktrees/` and branch from your current HEAD (`worktree.baseRef` in `.claude/settings.json`), so work starts from local `main`, not the lagging `origin/main`. Never run `git worktree add` yourself; a hook blocks it.
 
+## Landing on main
+
+Work reaches GitHub one way: worktree branch, then local `main`, then `origin/main`. Never push a worktree branch to `origin/main`; the pre-push hook refuses any push to it that isn't local `main`.
+
+1. In your worktree, rebase onto local `main`: `git rebase main`.
+2. Fast-forward local `main` in the main checkout: `git -C <main checkout> merge --ff-only <branch>`. If it isn't a fast-forward, another session landed first; go back to step 1.
+3. Push straight away: `git push origin main`. Local `main` with unpushed commits is how the two drift.
+
+If GitHub rejects the push because `origin/main` moved, merge it into your branch with `git fetch origin && git merge origin/main`, then repeat steps 2 and 3. Never force-push.
+
 ## Troubleshooting Tips
 
 - Local conduit: It runs at `http://localhost:2633/`.

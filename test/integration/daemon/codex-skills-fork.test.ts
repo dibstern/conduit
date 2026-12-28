@@ -28,6 +28,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -155,11 +156,19 @@ describe("Codex skills and digest forks through the daemon and detached runners"
 			);
 			writeTrace(skills);
 		} else writeTrace(discoveryRows);
+		const traceMapPath = join(fixture.root, "codex-traces.json");
+		writeFileSync(
+			traceMapPath,
+			JSON.stringify({
+				"*": usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
+			}),
+		);
 		const restartOptions = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			serviceEnvironment: {
 				CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
+				CONDUIT_TEST_CODEX_TRACE_MAP: traceMapPath,
 				CONDUIT_CODEX_APP_SERVER_CAPTURE: capturePath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_REPORT: reportPath,
 				CONDUIT_CURSOR_SDK_TRACE: cursorTrace,

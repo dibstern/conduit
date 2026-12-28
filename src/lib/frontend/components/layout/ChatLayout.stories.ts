@@ -8,6 +8,7 @@ import {
 	handleModelList,
 } from "../../stores/discovery.svelte.js";
 import {
+	applyDirectory,
 	clearFileTreeState,
 	fileTreeState,
 } from "../../stores/file-tree.svelte.js";
@@ -22,10 +23,6 @@ import {
 } from "../../stores/session-view.svelte.js";
 import { setThemeMode } from "../../stores/theme.svelte.js";
 import { uiState } from "../../stores/ui.svelte.js";
-import {
-	applyGetFileContentResponse,
-	applyGetFileListResponse,
-} from "../../stores/ws-listeners.js";
 import {
 	mockClaudeAccount,
 	mockFileContent,
@@ -321,18 +318,7 @@ async function showFilesTree(
 	// Load the lazy panel first: a cold import under load outlasts waitFor's 1 s.
 	await import("../file/SidebarFilePanel.svelte");
 	setRightPaneView("files");
-	// The pane mounts before its lazily imported panel, which is what listens
-	// for the listing.
-	await waitFor(() => {
-		expect(
-			context.canvasElement.querySelector("#sidebar-panel-files"),
-		).not.toBeNull();
-	});
-	applyGetFileListResponse({
-		projectSlug: "test-project",
-		path: ".",
-		entries: mockFileTree,
-	});
+	applyDirectory(".", mockFileTree);
 	await waitFor(() => {
 		expect(context.canvasElement.textContent).toContain("README.md");
 	});
@@ -348,6 +334,11 @@ export const FilesTree: Story = {
 export const FilesPreview: Story = {
 	beforeEach: () => {
 		openStorySession();
+		return replyRpc("GetFileContent", () => ({
+			projectSlug: "test-project",
+			path: "src/lib/project.ts",
+			content: mockFileContent,
+		}));
 	},
 	play: async (context) => {
 		await loadHighlighter();
@@ -362,11 +353,6 @@ export const FilesPreview: Story = {
 			},
 			{ timeout: 5000 },
 		);
-		applyGetFileContentResponse({
-			projectSlug: "test-project",
-			path: "src/lib/project.ts",
-			content: mockFileContent,
-		});
 		await waitFor(
 			() => {
 				expect(

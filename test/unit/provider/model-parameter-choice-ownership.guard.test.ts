@@ -26,7 +26,7 @@ const unrelatedDefaultReads = {
 	"src/lib/frontend/components/overlays/InstancesSettingsTab.svelte": 5,
 	"src/lib/frontend/components/overlays/ProvidersSettingsTab.svelte": 3,
 	"src/lib/frontend/stores/discovery.svelte.ts": 10,
-	"src/lib/frontend/stores/instance.svelte.ts": 3,
+	"src/lib/frontend/stores/instance.svelte.ts": 1,
 };
 
 function sourceFiles(directory: string): string[] {

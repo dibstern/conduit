@@ -16,10 +16,16 @@
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
 	import { closeMediaViewer, getMediaViewerOpener } from "../../stores/ui.svelte.js";
+	import { watchPage, type MediaResource } from "../../transport/environment-resources.js";
 	import { actOnReaderMessage } from "../../utils/page-frame.js";
 	import Button from "../ui/Button.svelte";
 
-	let { src, title, sessionId }: { src: string; title: string; sessionId: string | undefined } = $props();
+	let {
+		src,
+		title,
+		sessionId,
+		resource,
+	}: { resource?: MediaResource | undefined; src: string; title: string; sessionId: string | undefined } = $props();
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
 	// design-token-waiver: controls on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would make this hover tint vanish.
@@ -46,6 +52,18 @@
 	}
 
 	$effect(postTheme);
+	let failure = $state<string>();
+	let attempt = $state(0);
+	$effect(() => {
+		if (!frame || !resource) return;
+		return watchPage(
+			frame,
+			resource,
+			loadTheme,
+			() => loaded,
+			(reason) => (failure = reason),
+		);
+	});
 
 	// The card's frame posts the same messages, so only this frame's count here.
 	function onmessage(event: MessageEvent) {
@@ -82,15 +100,20 @@
 				<Button variant="ghost" size="content" tone="inherit" hoverFill="none" iconOnly icon="plus" iconSize={16} class="h-[36px] w-[34px] rounded-full {scrimHover}" disabled={zoom >= PAGE_VIEWER_ZOOM_MAX} ariaLabel="Zoom in" title="Zoom in" onclick={() => (zoom = Math.min(PAGE_VIEWER_ZOOM_MAX, zoom + PAGE_VIEWER_ZOOM_STEP))} />
 			</div>
 		{/if}
-		<Button variant="ghost" size="content" tone="inherit" hoverFill="none" iconOnly icon="external-link" iconSize={compact ? 18 : 16} class="rounded-full bg-white/15 {scrimHover} {compact ? 'size-[44px]' : 'size-[36px]'}" ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />
+		{#if !resource}<Button variant="ghost" size="content" tone="inherit" hoverFill="none" iconOnly icon="external-link" iconSize={compact ? 18 : 16} class="rounded-full bg-white/15 {scrimHover} {compact ? 'size-[44px]' : 'size-[36px]'}" ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />{/if}
 		<Button variant="ghost" size="content" tone="inherit" hoverFill="none" iconOnly icon="x" iconSize={compact ? 20 : 18} class="rounded-full bg-white/15 {scrimHover} {compact ? 'size-[44px]' : 'size-[36px]'}" ariaLabel="Close media viewer" title="Close" onclick={closeMediaViewer} />
 	</div>
 	<div class={["overflow-auto bg-bg", compact ? "min-h-0 flex-1 rounded-t-[14px] p-[16px]" : "max-h-[calc(100dvh-136px)] rounded-2xl p-[32px] shadow-popover"]}>
 		<!-- The frame lays out at the box's width and scales by the zoom; this box takes the scaled size, so the viewer scrolls it. -->
 		<div class="relative mx-auto" style:width="{zoom * 100}%" style:height="{height * zoom}px">
+			{#if failure}
+				<p role="alert">{failure}</p>
+				<Button variant="settings" onclick={() => { failure = undefined; attempt++; }}>Retry</Button>
+			{:else}
+			{#key attempt}
 			<iframe
 				bind:this={frame}
-				src="{src}#theme={loadTheme}"
+				src={resource ? undefined : `${src}#theme=${loadTheme}`}
 				{title}
 				sandbox="allow-scripts allow-forms"
 				referrerpolicy="no-referrer"
@@ -99,6 +122,8 @@
 				style:height="{height}px"
 				style:transform="scale({zoom})"
 			></iframe>
+			{/key}
+			{/if}
 		</div>
 	</div>
 </div>

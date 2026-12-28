@@ -1,5 +1,6 @@
 // Launch recovery: a launch still preparing when the daemon starts or stops will never become
-// ready, so it ends as a failed one does, its worktrees undone and its draft handed back.
+// ready, so it ends as a failed one does and its draft is handed back. Session Workspace's own
+// recovery undoes its folder; the two run in either order.
 
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";

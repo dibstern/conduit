@@ -630,9 +630,11 @@ const server = createServer(async (request, response) => {
 			response.writeHead(404).end('{"message":"Session not found"}');
 			return;
 		}
-		// true keeps failures active until the test removes the entry.
-		if (failures[sessionID] === true || failures[sessionID] > 0) {
-			if (failures[sessionID] !== true) {
+		// true and "rejected" keep failures active until the test removes the
+		// entry. The API client retries a 503 for seconds; it never retries a 400.
+		const rejected = failures[sessionID] === "rejected";
+		if (failures[sessionID] === true || rejected || failures[sessionID] > 0) {
+			if (failures[sessionID] !== true && !rejected) {
 				failures[sessionID]--;
 				writeFileSync(failureFile, JSON.stringify(failures));
 			}
@@ -640,7 +642,9 @@ const server = createServer(async (request, response) => {
 				join(configDir, "fake-opencode-history-failures.jsonl"),
 				`${JSON.stringify({ pid: process.pid, at: Date.now(), sessionID })}\n`,
 			);
-			response.writeHead(503).end('{"message":"Injected history failure"}');
+			response
+				.writeHead(rejected ? 400 : 503)
+				.end('{"message":"Injected history failure"}');
 		} else {
 			const historyFile = join(configDir, "fake-opencode-history.json");
 			const history = existsSync(historyFile)

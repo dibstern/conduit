@@ -7,6 +7,10 @@ import {
 	backgroundTaskText,
 } from "../../../shared-types.js";
 import { getAvailableInstances } from "../../stores/discovery.svelte.js";
+import {
+	scopedId,
+	sessionRef,
+} from "../../stores/environment-session.svelte.js";
 import { instanceState } from "../../stores/instance.svelte.js";
 import { reveal } from "../../stores/reveal.svelte.js";
 import { selection } from "../../stores/selection.svelte.js";
@@ -53,11 +57,13 @@ export function openTask(
 	step?: Parameters<typeof reveal>[0],
 ): void {
 	tasksPanel.open = false;
+	const parentId = sessionState.currentId;
+	const owner = sessionRef(parentId ?? "");
+	if (owner) task = { ...task, sessionId: scopedId(owner, task.sessionId) };
 	if (!sessionViewState.compact) {
 		taskDrawer.task = task;
 		return;
 	}
-	const parentId = sessionState.currentId;
 	if (taskReturns.at(-1)?.childId !== parentId) taskReturns.length = 0;
 	if (parentId) taskReturns.push({ parentId, childId: task.sessionId, step });
 	selection.open(task.sessionId);

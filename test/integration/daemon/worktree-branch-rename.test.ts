@@ -925,10 +925,15 @@ process.exit(result.status ?? 1);
 		expect(existsSync(join(fixture.root, "git-renames.jsonl"))).toBe(false);
 	}, 300_000);
 
-	it("preserves a user's workspace move while renaming the original owned branches", async () => {
+	it("offers no rename for the owned checkouts a user's workspace move left", async () => {
 		const { fixture, socket, secondary, create, find, state, rename } =
 			await start("preserve-user-move");
 		const session = await create("Moved owner");
+		const ownedBranches = () =>
+			[fixture.projectDir, secondary].map((folder) =>
+				git(checkout(session, folder), "branch", "--show-current"),
+			);
+		const branches = ownedBranches();
 		const existing = join(fixture.root, "user-choice");
 		git(
 			fixture.projectDir,
@@ -946,20 +951,16 @@ process.exit(result.status ?? 1);
 		const moved = await find(session.id);
 		expect(moved.workspace?.cause).toBe("user");
 		expect(moved.workspace?.worktrees[fixture.projectDir]).toBe(existing);
+		expect(moved.canRenameBranch ?? false).toBe(false);
 		const before = state();
-		const branchName = "feature/owned-after-move";
-		expect(await rename(session.id, branchName)).toEqual({ ok: true });
-		const renamed = await find(session.id);
-		expect(renamed.workspace).toEqual(moved.workspace);
-		expect(renamed.git?.branch).toBe("external/user-choice");
-		for (const folder of [fixture.projectDir, secondary])
-			expect(git(checkout(session, folder), "branch", "--show-current")).toBe(
-				branchName,
-			);
-		expect(state().sessions).toEqual(before.sessions);
-		expect(state().workspaceEvents.at(-1)?.data).toMatchObject({
-			cause: "branch-rename",
+		await expect(
+			rename(session.id, "feature/owned-after-move"),
+		).rejects.toMatchObject({
+			_tag: "WorktreeBranchRenameError",
+			reason: "not-owned",
 		});
+		expect(state()).toEqual(before);
+		expect(ownedBranches()).toEqual(branches);
 	}, 300_000);
 
 	it("renames each repository once when two project folders share its checkout", async () => {

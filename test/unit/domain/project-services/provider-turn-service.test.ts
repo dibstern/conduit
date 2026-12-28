@@ -31,6 +31,7 @@ import {
 	PartVersion,
 } from "../../../../src/lib/contracts/tool-wire.js";
 import type { DaemonConfig } from "../../../../src/lib/daemon/config-persistence.js";
+import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import {
 	AccountDirectory,
 	AccountDirectoryFromConfigLive,
@@ -72,7 +73,10 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "../../../../src/lib/domain/project-services/Services/services.js";
-import { SessionEventBusTag } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import {
+	SessionEventBusLive,
+	SessionEventBusTag,
+} from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import {
 	SessionInboxLive,
 	SessionInboxTag,
@@ -464,7 +468,13 @@ const serviceLayer = (input: {
 		),
 		PendingInteractionServiceLive,
 		makeOverridesStateLive(),
-		makePersistenceEffectLayer(":memory:", "test-project"),
+		makePersistenceEffectLayer(
+			":memory:",
+			"test-project",
+			undefined,
+			SessionEventBusLive,
+		),
+		SessionEventBusLive,
 		Layer.succeed(ClaudeEventPersistEffectTag)(
 			input.persist ?? makePersistService(() => Effect.void),
 		),
@@ -887,6 +897,7 @@ describe("ProviderTurnService", () => {
 					SessionInboxLive.pipe(
 						Layer.provide(InputDraftsLive),
 						Layer.provide(DaemonTurnsOrOwn),
+						Layer.provide(makeWorktreeLive(tmpdir())),
 						Layer.provideMerge(dependencies),
 					),
 				),
@@ -1834,6 +1845,7 @@ describe("ProviderTurnService", () => {
 						SessionInboxLive.pipe(
 							Layer.provide(InputDraftsLive),
 							Layer.provide(DaemonTurnsOrOwn),
+							Layer.provide(makeWorktreeLive(tmpdir())),
 							Layer.provideMerge(dependencies),
 						),
 					),
@@ -2466,7 +2478,6 @@ describe("ProviderTurnService", () => {
 		"applies Claude turn policy to a named Claude instance binding",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,
@@ -2532,7 +2543,6 @@ describe("ProviderTurnService", () => {
 		"surfaces SEND_FAILED without dispatch when the bound instance has no default route",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,
@@ -2597,7 +2607,6 @@ describe("ProviderTurnService", () => {
 		"dispatches a later Claude turn without starting title generation",
 		() => {
 			const configDir = writeDaemonConfig({
-				pid: 1234,
 				port: 2633,
 				pinHash: null,
 				tls: false,

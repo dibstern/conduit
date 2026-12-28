@@ -153,6 +153,22 @@ export const BrowserTabEntry = Schema.Struct({
 	/** The tab's latest Page Visit; null until the agent opens or navigates it. */
 	visitId: Schema.NullOr(PageVisitId),
 	url: Schema.String,
+	/**
+	 * Set while the agent has never used the tab, so your browser may show its page itself; what you
+	 * do there never reaches the agent's. Null for a popup, whose opener may be waiting for it.
+	 */
+	yours: Schema.NullOr(
+		Schema.Struct({
+			/** Where you last sent the tab. */
+			sentUrl: Schema.String,
+			/** The page that answered, past any redirect; the page's own links leave it alone. */
+			landed: Schema.NullOr(
+				Schema.Struct({ url: Schema.String, frameable: Schema.Boolean }),
+			),
+		}),
+	),
+	/** Whether the page at `url` lets conduit frame it, by its own headers; false until it loads. */
+	frameable: Schema.Boolean,
 	title: Schema.String,
 	loading: Schema.Boolean,
 	/** The Page Browser died under the tab; it stays listed until it is closed or reaped. */
@@ -181,8 +197,12 @@ export const BROWSER_STREAM_PATH = "/browser-stream";
  * for another, one loaded before the daemon updated, is refused with
  * BROWSER_STREAM_STALE and asked to reload.
  */
-export const BROWSER_STREAM_FORMAT = "3";
+export const BROWSER_STREAM_FORMAT = "5";
 export const BROWSER_STREAM_STALE = 4426;
+
+/** The picture codecs a viewer can decode. */
+export const BrowserCodec = Schema.Literals(["jpeg", "h264"]);
+export type BrowserCodec = typeof BrowserCodec.Type;
 
 /** The stream route's query parameters. */
 export const BrowserStreamAttach = Schema.Struct({
@@ -227,7 +247,9 @@ export type SelectMenu = typeof SelectMenu.Type;
  * scroll map names. `maxScrollY` is how far it can scroll, when known. `epoch`
  * changes when the page lays out afresh: a navigation, a new viewport size or
  * a new scroll region. `tier` is `moving` for the smaller, rougher frames sent
- * while the page moves, `sharp` otherwise.
+ * while the page moves, `sharp` otherwise. `codec` is how its picture is
+ * coded: H.264 while it moves, for a viewer that decodes it, and JPEG
+ * otherwise. `key` is whether it decodes alone, as every JPEG does.
  */
 export const BrowserFrameHeader = Schema.Struct({
 	seq: NonNegativeInt,
@@ -239,6 +261,8 @@ export const BrowserFrameHeader = Schema.Struct({
 	maxScrollY: Schema.optionalKey(Schema.Finite),
 	epoch: NonNegativeInt,
 	tier: Schema.Literals(["moving", "sharp"]),
+	codec: BrowserCodec,
+	key: Schema.Boolean,
 });
 export type BrowserFrameHeader = typeof BrowserFrameHeader.Type;
 
@@ -285,7 +309,14 @@ export const BrowserStreamDown = Schema.Union([
 	 * (a panel's region read included), `wait` until pacing let it go, `link`
 	 * crossing to the viewer, `phone` until it was drawn. `paints` are
 	 * when Chromium painted each frame since the last, and `onTheWay` the frames
-	 * sent but not yet acked. Times are the daemon's epoch ms.
+	 * sent but not yet acked. `roundTripMs` is the link's shortest recent round
+	 * trip; once its crossings were timed, `bytesPerMs` is its rate and
+	 * `budgetBytes` the bytes it may have on the way. `decodes` is what the
+	 * viewer said it decodes, `codec` how the last frame sent was coded, and
+	 * `videoOff` why a viewer that decodes H.264 gets JPEG. With video on,
+	 * `videoKbps` is its bitrate cap, none while the link keeps up, and
+	 * `keyframes` how many it has sent. Times are the
+	 * daemon's epoch ms.
 	 */
 	Schema.TaggedStruct("stats", {
 		drawn: Schema.Array(
@@ -301,6 +332,13 @@ export const BrowserStreamDown = Schema.Union([
 		paints: Schema.Array(Schema.Finite),
 		onTheWay: NonNegativeInt,
 		roundTripMs: Schema.optionalKey(Schema.Finite),
+		bytesPerMs: Schema.optionalKey(Schema.Finite),
+		budgetBytes: Schema.optionalKey(Schema.Finite),
+		decodes: Schema.optionalKey(Schema.Array(BrowserCodec)),
+		codec: Schema.optionalKey(BrowserCodec),
+		videoOff: Schema.optionalKey(Schema.String),
+		videoKbps: Schema.optionalKey(NonNegativeInt),
+		keyframes: Schema.optionalKey(NonNegativeInt),
 	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
@@ -457,6 +495,10 @@ export const BrowserStreamUp = Schema.Union([
 	Schema.TaggedStruct("copy", {}),
 	/** The viewer has the frame or probe numbered `seq`, so more may go: frames never queue up on a slow link. */
 	Schema.TaggedStruct("ack", { seq: NonNegativeInt }),
+	/** The picture codecs the viewer decodes; until it says, JPEG alone. */
+	Schema.TaggedStruct("decodes", { codecs: Schema.Array(BrowserCodec) }),
+	/** The viewer's video decoder lost its place: the next moving frame starts a keyframe. */
+	Schema.TaggedStruct("keyframe", {}),
 	/** Start or stop the viewer's stream stats. */
 	Schema.TaggedStruct("wantStats", { on: Schema.Boolean }),
 	/** While stats are on: the viewer drew frame `seq` `heldMs` after it arrived. */

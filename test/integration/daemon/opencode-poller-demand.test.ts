@@ -228,6 +228,16 @@ describe("OpenCode pollers keyed by demand", () => {
 		await pause(WINDOW_MS);
 		return reads(fixture, path, since);
 	};
+	/** The reads in one window that starts once two reads show a poller; a busy machine is slow to that. */
+	const polled = async (fixture: ProcessHarness, path: string) => {
+		const since = Date.now();
+		// test-waits-allow polling: the fake server records its reads in its own process.
+		await vi.waitFor(
+			() => expect(reads(fixture, path, since)).toBeGreaterThanOrEqual(2),
+			{ timeout: 15_000 },
+		);
+		return window(fixture, path);
+	};
 
 	it("two tabs share one message poller; closing both tears it down; the run still ends", async () => {
 		const fixture = await start();
@@ -265,7 +275,7 @@ describe("OpenCode pollers keyed by demand", () => {
 				timeout: 15_000,
 			},
 		);
-		const shared = await window(fixture, messages);
+		const shared = await polled(fixture, messages);
 		await Promise.all([author.close(), first.close(), second.close()]);
 		await pause(AFTER_GRACE_MS);
 		const afterLeave = await window(fixture, messages);
@@ -287,7 +297,6 @@ describe("OpenCode pollers keyed by demand", () => {
 		};
 		proofs.push(proof);
 		// One poller at 750 ms reads about four times a window; two would read about eight.
-		expect(shared).toBeGreaterThanOrEqual(2);
 		expect(shared).toBeLessThanOrEqual(6);
 		expect(afterLeave).toBe(0);
 	}, 120_000);
@@ -310,7 +319,7 @@ describe("OpenCode pollers keyed by demand", () => {
 		await fixture.closeOpenCodeStreams({ silenceReconnect: true });
 		// Past the reconnect, whose backfill reads the history once.
 		await pause(WINDOW_MS);
-		const viewed = await window(fixture, `/session/${sessionId}/message`);
+		const viewed = await polled(fixture, `/session/${sessionId}/message`);
 		await author.close();
 		proofs.push({
 			test: "viewed-before-first-turn",
@@ -318,7 +327,6 @@ describe("OpenCode pollers keyed by demand", () => {
 			messageReadsViewed: viewed,
 		});
 		// One poller at 750 ms reads about four times a window.
-		expect(viewed).toBeGreaterThanOrEqual(2);
 		expect(viewed).toBeLessThanOrEqual(6);
 	});
 
@@ -577,7 +585,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			() => expect(reads(fixture, messages, 0)).toBeGreaterThan(0),
 			{ timeout: 15_000 },
 		);
-		const before = await window(fixture, messages);
+		const before = await polled(fixture, messages);
 		await viewer.close();
 		await pause(1_000);
 		const back = await fixture.connect(
@@ -588,7 +596,7 @@ describe("OpenCode pollers keyed by demand", () => {
 		);
 		// Past the grace the left tab's stop would have run.
 		await pause(AFTER_GRACE_MS);
-		const afterGrace = await window(fixture, messages);
+		const afterGrace = await polled(fixture, messages);
 		await back.close();
 		stopTicker();
 		await idle(fixture, sessionId);
@@ -604,8 +612,6 @@ describe("OpenCode pollers keyed by demand", () => {
 			runEnds: runEnds(fixture, sessionId).length,
 		});
 		// One poller at 750 ms reads about four times a window; none reads zero, two about eight.
-		expect(before).toBeGreaterThanOrEqual(2);
-		expect(afterGrace).toBeGreaterThanOrEqual(2);
 		expect(afterGrace).toBeLessThanOrEqual(6);
 	}, 120_000);
 
@@ -638,7 +644,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			() => expect(reads(fixture, messages, 0)).toBeGreaterThan(0),
 			{ timeout: 15_000 },
 		);
-		const before = await window(fixture, messages);
+		const before = await polled(fixture, messages);
 		// Saving the project with another folder reopens its services.
 		const extra = join(fixture.root, "added-mid-turn");
 		mkdirSync(extra, { recursive: true });
@@ -654,7 +660,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			false,
 		);
 		await pause(AFTER_GRACE_MS);
-		const afterReplace = await window(fixture, messages);
+		const afterReplace = await polled(fixture, messages);
 		await back.close();
 		await pause(AFTER_GRACE_MS);
 		const afterLeave = await window(fixture, messages);
@@ -672,9 +678,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			messageReadsAfterLeave: afterLeave,
 			runEnds: runEnds(fixture, sessionId).length,
 		});
-		expect(before).toBeGreaterThanOrEqual(2);
 		// One poller, not the closed services' and the reopened ones'.
-		expect(afterReplace).toBeGreaterThanOrEqual(2);
 		expect(afterReplace).toBeLessThanOrEqual(6);
 		expect(afterLeave).toBe(0);
 	}, 150_000);
@@ -708,7 +712,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			() => expect(reads(fixture, messages, 0)).toBeGreaterThan(0),
 			{ timeout: 15_000 },
 		);
-		const before = await window(fixture, messages);
+		const before = await polled(fixture, messages);
 		await viewer.deleteSession(sessionId);
 		// The deleting tab stays open; only the delete may end the poller.
 		await pause(2_000);
@@ -721,7 +725,6 @@ describe("OpenCode pollers keyed by demand", () => {
 			messageReadsBefore: before,
 			messageReadsAfterDelete: afterDelete,
 		});
-		expect(before).toBeGreaterThanOrEqual(2);
 		expect(afterDelete).toBe(0);
 	}, 120_000);
 });

@@ -8,7 +8,10 @@ export class CodexAuth {
 	private generation = 0;
 	private refreshing: Promise<void> | undefined;
 
-	constructor(readonly accountId: string) {}
+	constructor(
+		readonly accountId: string,
+		private readonly call = rpc,
+	) {}
 
 	refresh(): Promise<void> {
 		if (this.busy) return Promise.resolve();
@@ -16,7 +19,7 @@ export class CodexAuth {
 		const request = this.generation;
 		this.refreshing = (async () => {
 			try {
-				const snapshot = await rpc("GetCodexAuth", {
+				const snapshot = await this.call("GetCodexAuth", {
 					accountId: this.accountId,
 				});
 				if (request !== this.generation) return;
@@ -58,10 +61,10 @@ export class CodexAuth {
 		this.error = undefined;
 		try {
 			const snapshot = await (action === "start"
-				? rpc("StartCodexLogin", { accountId: this.accountId, method })
+				? this.call("StartCodexLogin", { accountId: this.accountId, method })
 				: action === "cancel"
-					? rpc("CancelCodexLogin", { accountId: this.accountId })
-					: rpc("LogoutCodex", { accountId: this.accountId }));
+					? this.call("CancelCodexLogin", { accountId: this.accountId })
+					: this.call("LogoutCodex", { accountId: this.accountId }));
 			if (request === this.generation) this.current = snapshot;
 		} catch {
 			if (request === this.generation)

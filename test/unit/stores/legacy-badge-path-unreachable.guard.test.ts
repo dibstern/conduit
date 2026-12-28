@@ -74,7 +74,11 @@ describe("the legacy badge path is unreachable", () => {
 		);
 		// It reads the one session lookup, which starts at the server's row.
 		expect(indicator).toContain("findSession(sessionId)");
-		expect(store).toMatch(/const knownRow = [^;]*serverSessions\.get\(id\)/);
+		const lookup = store
+			.slice(store.indexOf("function knownRow("))
+			.split("\n}")[0];
+		expect(lookup).toContain("machineFor(ref)?.onlineRow(ref.id)");
+		expect(lookup).toContain("serverSessions.get(id)");
 		expect(indicator).toMatch(/pendingQuestionCount|pendingPermissionCount/);
 		expect(indicator).toContain("unread");
 	});

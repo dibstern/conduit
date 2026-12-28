@@ -28,9 +28,15 @@
 //   full-screen, contained or unstuck element as a band, or the page can see
 //   it or the frames' reads (events, mutations, its own geometry getters);
 // - a frame doesn't say how far its region scrolls, or a panel's frames don't
-//   carry the panel's scroll once your wheel moves it.
+//   carry the panel's scroll once your wheel moves it;
+// - a phone that decodes H.264 gets moving frames as JPEG, video ffmpeg can't
+//   decode, scroll tags out of order, a first unit or a new epoch's first unit
+//   that isn't a keyframe, or video once the page settles (conduit-test-gyl9e.4);
+// - a phone that asks for a keyframe gets the running video's next unit as a
+//   delta it can't decode (conduit-test-gyl9e.5);
+// - with no ffmpeg on PATH, a phone gets no frames, or stats don't say why.
 // Writes test-results/6zn97-7-tab-stream/report.json and captured frames.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -55,6 +61,7 @@ import {
 } from "../../../src/lib/contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../../../src/lib/contracts/page-constants.js";
 import { OVERSCAN_MAX_HEIGHT } from "../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
+import { videoUnavailable } from "../../../src/lib/domain/daemon/Layers/browser-tab-video.js";
 import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
 import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
@@ -196,6 +203,9 @@ const startServer = async (sessionId: string) => {
 	return Number(line);
 };
 
+// Video needs ffmpeg with libx264; without it the video test says why it skipped.
+const noVideo = await videoUnavailable();
+
 // test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 beforeAll(async () => {
 	executable = await installPageBrowser();
@@ -215,6 +225,8 @@ afterAll(() => {
 const screencastCalls: { method: string; params: unknown }[] = [];
 const screencastWaiters = new Set<() => void>();
 let recordingScreencasts = false;
+/** Refuses the next screencast start, as Chromium does while a page is still swapping in. */
+let refuseNextStart = false;
 /** Records screencast calls; Playwright exports CDPSession only as a type. */
 const recordScreencasts = async (page: Page) => {
 	if (recordingScreencasts) return;
@@ -231,6 +243,10 @@ const recordScreencasts = async (page: Page) => {
 		if (method === "Page.startScreencast" || method === "Page.stopScreencast") {
 			screencastCalls.push({ method, params });
 			for (const wake of screencastWaiters) wake();
+		}
+		if (method === "Page.startScreencast" && refuseNextStart) {
+			refuseNextStart = false;
+			return Promise.reject(new Error("Not attached to an active page"));
 		}
 		return send.apply(this, args);
 	} as CDPSession["send"];
@@ -303,25 +319,34 @@ interface Received {
 	readonly at: number;
 }
 
-/** A viewer of one tab over the stream socket. */
+/** A viewer of one tab over the stream socket, on a link that carries `bytesPerMs`. */
 const watch = async (
 	port: number,
 	tabId: BrowserTabId,
 	viewer: BrowserViewerKind,
+	bytesPerMs = Number.POSITIVE_INFINITY,
 ) => {
 	const ws = new WebSocket(
 		`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=${viewer}&format=${BROWSER_STREAM_FORMAT}`,
 	);
 	const received: Received[] = [];
 	const waiters = new Set<() => void>();
+	let crossedAt = 0;
 	ws.on("message", (data: Buffer, isBinary: boolean) => {
 		const message = isBinary
 			? Option.getOrThrow(decodeBrowserPicture(new Uint8Array(data)))
 			: decodeDown(data.toString());
 		received.push({ message, bytes: data.length, at: Date.now() });
 		// Like the app, it acks each frame and probe as it arrives, which times the link.
-		if (message._tag === "frame" || message._tag === "probe")
-			ws.send(JSON.stringify({ _tag: "ack", seq: message.seq }));
+		if (message._tag === "frame" || message._tag === "probe") {
+			const ack = JSON.stringify({ _tag: "ack", seq: message.seq });
+			crossedAt =
+				Math.max(crossedAt, Date.now()) +
+				(message._tag === "frame" ? data.length / bytesPerMs : 0);
+			if (crossedAt <= Date.now()) ws.send(ack);
+			// test-waits-allow real-wait: a slow link's ack comes once the frame's bytes have crossed.
+			else setTimeout(() => ws.send(ack), crossedAt - Date.now());
+		}
 		for (const wake of waiters) wake();
 	});
 	await new Promise((resolve, reject) => {
@@ -663,6 +688,8 @@ describe("Browser tab stream", () => {
 					}),
 				)
 				.then((opened) => opened.tabId);
+			// Its first cast is refused, so the tab must ask again.
+			refuseNextStart = true;
 			const fast = await watch(port, second, "full");
 			const stalled = await watch(port, second, "full");
 			await stalled.seen(is("frame"));
@@ -815,21 +842,27 @@ describe("Browser tab stream", () => {
 			expect(afterMini).toBe(390);
 
 			// Frames carry twice the pixels of the page's CSS size, so retina screens show them sharp.
+			const pixelsOf = (frame: Frame) => {
+				const jpeg = Buffer.from(frame.data);
+				// The first baseline or progressive start-of-frame marker holds the pixel size.
+				const sof = jpeg.findIndex(
+					(byte, at) =>
+						byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
+				);
+				return {
+					width: jpeg.readUInt16BE(sof + 7),
+					height: jpeg.readUInt16BE(sof + 5),
+				};
+			};
+			// A frame caught mid-resize can hold the old shape at the new width; the resize's own follows it.
 			const sized = await a.seen(
-				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
-					message._tag === "frame" && message.width === 390,
+				(message): message is Frame =>
+					message._tag === "frame" &&
+					message.width === 390 &&
+					pixelsOf(message).height === 1400,
 				sizedFrom,
 			);
-			const jpeg = Buffer.from(sized.data);
-			// The first baseline or progressive start-of-frame marker holds the pixel size.
-			const sof = jpeg.findIndex(
-				(byte, at) =>
-					byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
-			);
-			const pixels = {
-				width: jpeg.readUInt16BE(sof + 7),
-				height: jpeg.readUInt16BE(sof + 5),
-			};
+			const pixels = pixelsOf(sized);
 			report["framePixels"] = {
 				css: { width: sized.width, height: sized.height },
 				pixels,
@@ -1003,8 +1036,11 @@ describe("Browser tab stream", () => {
 
 			// A page that crashes says so on its navigation state and in the tab list.
 			const beforeCrash = viewer.received.length;
-			const cdp = await page.context().newCDPSession(page);
-			void cdp.send("Page.crash").catch(() => {});
+			// Page.crash dumps core: systemd-coredump copies 32 GiB before Chromium hears of it.
+			const cdp = await page.context().browser()?.newBrowserCDPSession();
+			const processes = await cdp?.send("SystemInfo.getProcessInfo");
+			for (const { type, id } of processes?.processInfo ?? [])
+				if (type === "renderer") process.kill(id, "SIGKILL");
 			const crashed = await viewer.seen(
 				(
 					message,
@@ -1554,4 +1590,198 @@ describe("Browser tab stream", () => {
 			await project.stop();
 		}
 	}, 60_000);
+
+	// test-waits-allow timeout-override: two real page loads, each scrolled by a finger until it settles.
+	it.skipIf(noVideo !== undefined)(
+		`sends a phone that decodes H.264 its moving frames as video and its stills as JPEG${noVideo === undefined ? "" : ` (skipped: ${noVideo})`}`,
+		async () => {
+			process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"] = "1000";
+			process.env["CONDUIT_PORT_WATCH_HOLD_MS"] = "0";
+			const project = await createDaemonProject("chat-simple", {
+				pageBrowserPath: executable,
+			}).finally(() => {
+				delete process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"];
+				delete process.env["CONDUIT_PORT_WATCH_HOLD_MS"];
+			});
+			const path = process.env["PATH"];
+			try {
+				const user = await project.connectWsClient();
+				await user.waitForInitialState();
+				const sessionId = user.getActiveSessionId() ?? "";
+				const serverPort = await startServer(sessionId);
+				await project.run(
+					Effect.scoped(
+						Effect.gen(function* () {
+							const activity = yield* SessionActivityTag;
+							const changes = yield* activity.subscribe;
+							const ours = () =>
+								activity.background.ports().get(serverPort) === sessionId;
+							if (!ours())
+								yield* Stream.runDrain(changes.pipe(Stream.takeUntil(ours)));
+						}),
+					),
+				);
+				const tabId = await user
+					.rpcCall((rpc) =>
+						rpc.OpenBrowserTab({
+							sessionId,
+							target: { _tag: "server", port: serverPort },
+						}),
+					)
+					.then((opened) => opened.tabId);
+				const page: Page = await project.run(
+					BrowserTabs.use((tabs) => tabs.page(tabId)),
+				);
+				const entry = (
+					await listWhere(user, (tabs) =>
+						tabs.some((tab) => tab.tabId === tabId),
+					)
+				).find((tab) => tab.tabId === tabId);
+				await user.rpcCall((rpc) =>
+					rpc.SetBrowserDriver({
+						tabId,
+						driver: "user",
+						epoch: entry?.driverEpoch ?? 0,
+					}),
+				);
+				// The rows page's moving JPEGs (11kB) would hold this link up, so they go as video. The
+				// first page's noise (1MB a frame) would only clog it.
+				await page.waitForURL(`http://localhost:${serverPort}/`);
+				await page.goto(`http://localhost:${serverPort}/rows`);
+				const phone = await watch(project.port, tabId, "full", 500);
+				phone.send({ _tag: "decodes", codecs: ["jpeg", "h264"] });
+				await phone.settled();
+
+				/** Loads the rows page and scrolls it with a finger; the frames from the load's first on. */
+				const scrollRows = async (viewer: typeof phone) => {
+					// The load's frame can land before goto returns, so wait on a newer epoch from here.
+					await viewer.seen(is("frame"));
+					const from = viewer.received.length;
+					const before = Math.max(
+						...viewer
+							.frames()
+							.map(({ message }) =>
+								message._tag === "frame" ? message.epoch : 0,
+							),
+					);
+					await page.goto(`http://localhost:${serverPort}/rows`);
+					const loaded = await viewer.seen(
+						(message): message is Frame =>
+							message._tag === "frame" && message.epoch > before,
+						from,
+					);
+					await fingerScroll(
+						viewer,
+						{ x: loaded.width / 2, y: loaded.height / 2 },
+						12,
+						80,
+					);
+					return viewer
+						.frames(from)
+						.map(({ message }) => message)
+						.filter(
+							(message): message is Frame =>
+								message._tag === "frame" && message.epoch >= loaded.epoch,
+						);
+				};
+				/** Asks for a keyframe, then scrolls on down the same page, whose video is still running. */
+				const askedScroll = async (shown: Frame | undefined) => {
+					const from = phone.received.length;
+					phone.send({ _tag: "keyframe" });
+					const { moving } = await fingerScroll(
+						phone,
+						{ x: (shown?.width ?? 0) / 2, y: (shown?.height ?? 0) / 2 },
+						12,
+						80,
+					);
+					return phone
+						.frames(from)
+						.map(({ message }) => message)
+						.filter(
+							(message): message is Frame =>
+								message._tag === "frame" && message.epoch === moving.epoch,
+						);
+				};
+				const first = await scrollRows(phone);
+				const second = await scrollRows(phone);
+				const runs = [first, second, await askedScroll(second.at(-1))];
+				const video = runs.map((frames) =>
+					frames.filter((frame) => frame.codec === "h264"),
+				);
+				// The units as one Annex B stream, which ffmpeg must decode frame for frame.
+				mkdirSync(REPORTS, { recursive: true });
+				const units = join(REPORTS, "moving.h264");
+				writeFileSync(
+					units,
+					Buffer.concat(video.flat().map((frame) => frame.data)),
+				);
+				const decoded = Number(
+					execFileSync("ffprobe", [
+						"-v",
+						"error",
+						"-count_frames",
+						"-select_streams",
+						"v",
+						"-show_entries",
+						"stream=nb_read_frames",
+						"-of",
+						"csv=p=0",
+						units,
+					]).toString(),
+				);
+				await phone.close();
+
+				// No ffmpeg on PATH: the phone still gets frames, as JPEG, and stats say why.
+				process.env["PATH"] = "/nonexistent";
+				const noFfmpeg = await watch(project.port, tabId, "full");
+				noFfmpeg.send({ _tag: "wantStats", on: true });
+				noFfmpeg.send({ _tag: "decodes", codecs: ["jpeg", "h264"] });
+				const jpegOnly = await scrollRows(noFfmpeg);
+				const off = await noFfmpeg.seen(
+					(message): message is Extract<BrowserStreamDown, { _tag: "stats" }> =>
+						message._tag === "stats" && message.videoOff !== undefined,
+				);
+				await noFfmpeg.close();
+
+				report["video"] = {
+					runs: runs.map((frames) =>
+						frames.map(({ seq, epoch, tier, codec, key, scrollY, data }) => ({
+							seq,
+							epoch,
+							tier,
+							codec,
+							key,
+							scrollY,
+							bytes: data.length,
+						})),
+					),
+					decoded,
+					noFfmpeg: {
+						codecs: [...new Set(jpegOnly.map((frame) => frame.codec))],
+						videoOff: off.videoOff,
+					},
+				};
+				for (const [run, frames] of runs.entries()) {
+					const moving = frames.filter((frame) => frame.tier === "moving");
+					const units = video[run] ?? [];
+					expect(moving.length).toBeGreaterThan(2);
+					expect(moving.every((frame) => frame.codec === "h264")).toBe(true);
+					// Each load is a new epoch, and the last run asked, so its first unit decodes alone.
+					expect(units[0]?.key).toBe(true);
+					expect(units.slice(1).some((frame) => frame.key)).toBe(false);
+					const scrolls = units.map((frame) => frame.scrollY);
+					expect(scrolls).toEqual([...scrolls].sort((a, b) => a - b));
+					expect(frames.at(-1)).toMatchObject({ tier: "sharp", codec: "jpeg" });
+				}
+				expect(decoded).toBe(video.flat().length);
+				expect(jpegOnly.length).toBeGreaterThan(0);
+				expect(jpegOnly.every((frame) => frame.codec === "jpeg")).toBe(true);
+				expect(off.videoOff).toMatch(/ffmpeg/);
+			} finally {
+				process.env["PATH"] = path;
+				await project.stop();
+			}
+		},
+		60_000,
+	);
 });

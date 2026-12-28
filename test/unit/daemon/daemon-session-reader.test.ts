@@ -796,6 +796,7 @@ describe("listDaemonSessions", () => {
 						activity: { foreground: "idle", background: "none", label: "idle" },
 						limitRecovery: null,
 						resumes: [],
+						worktreeMarkers: [],
 						canRenameBranch: false,
 					},
 					{
@@ -811,6 +812,7 @@ describe("listDaemonSessions", () => {
 						activity: { foreground: "idle", background: "none", label: "idle" },
 						limitRecovery: null,
 						resumes: [],
+						worktreeMarkers: [],
 						canRenameBranch: false,
 					},
 				]);

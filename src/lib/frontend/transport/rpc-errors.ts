@@ -23,7 +23,6 @@ export const copy: {
 	WorkspaceMoveError: (error) => error.message,
 	WorktreeCreationError: (error) => error.message,
 	WorktreeBranchRenameError: (error) => `${error.folder}: ${error.message}`,
-	WorktreeRecoveryError: (error) => error.message,
 	SetPinRejected: (error) => {
 		if (error.reason === "wrong_pin") return "Wrong PIN. Try again.";
 		const minutes = Math.max(

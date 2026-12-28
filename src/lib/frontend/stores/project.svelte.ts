@@ -2,13 +2,11 @@
 
 import { Effect, Fiber, Schedule, Stream } from "effect";
 import type { ShellEnvelope } from "../../contracts/ws-rpc.js";
+import type { Machine } from "../transport/environments.svelte.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
-import type {
-	ProjectMutationResponse,
-	WsRpcError,
-} from "../transport/ws-rpc.js";
+import type { WsRpcError } from "../transport/ws-rpc.js";
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
 import { applyAvatarChoice } from "./avatar.svelte.js";
@@ -18,7 +16,7 @@ import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
 import { pageTools } from "./page-tools.svelte.js";
-import { getDraftProject, projectState } from "./project-state.svelte.js";
+import { projectState, toProjectInfoList } from "./project-state.svelte.js";
 import { replaceRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { applyServerStatus, serverStatusFeed } from "./server-status.svelte.js";
@@ -50,60 +48,49 @@ export function applyShellProjects(
 export async function confirmRemoveProjects(
 	slugs: readonly string[],
 	returnFocus?: () => HTMLElement | null,
+	target: {
+		machine?: Machine;
+		name: string;
+		projects: readonly { slug: string; title?: string | undefined }[];
+		signal: AbortSignal;
+	} = {
+		name: "conduit",
+		projects: projectState.projects,
+		signal: new AbortController().signal,
+	},
 ): Promise<boolean> {
 	const [first] = slugs;
 	if (first === undefined) return false;
+	const { signal, projects, machine } = target;
 	const title =
-		projectState.projects.find((project) => project.slug === first)?.title ||
-		first;
+		projects.find((project) => project.slug === first)?.title || first;
 	const confirmed = await confirm(
 		slugs.length === 1
-			? `Remove project '${title}' from conduit?`
+			? `Remove project '${title}' from ${target.name}?`
 			: `Remove ${slugs.length} projects from conduit?`,
 		"Remove",
 		returnFocus,
 	);
-	if (!confirmed) return false;
+	if (!confirmed || signal.aborted) return false;
 	// Each RPC routes through a project, so prefer one that survives;
 	// only when every project goes does a removal route through itself.
-	const router = [
-		selection.scope?.project,
-		...projectState.projects.map((project) => project.slug),
-	].find((slug) => slug != null && !slugs.includes(slug));
+	const router = [...projects.map((project) => project.slug)].find(
+		(slug) => !slugs.includes(slug),
+	);
 	// Remove one at a time so a later request cannot route through a project
 	// whose removal is still in flight.
 	void (async () => {
 		for (const slug of slugs) {
-			await rpc("RemoveProject", { projectSlug: router ?? slug, slug });
+			signal.throwIfAborted();
+			await rpc(
+				"RemoveProject",
+				{ projectSlug: router ?? slug, slug },
+				machine,
+			);
 		}
 	})().catch(() => undefined);
 	return true;
 }
-
-const toProjectInfoList = (
-	projects: ProjectMutationResponse["projects"],
-): ProjectInfo[] =>
-	projects.map((project) => ({
-		slug: project.slug,
-		title: project.title,
-		folders: project.folders,
-		...(project.addedAt !== undefined ? { addedAt: project.addedAt } : {}),
-		...(project.setupScript !== undefined
-			? { setupScript: project.setupScript }
-			: {}),
-		...(project.sessionMode !== undefined
-			? { sessionMode: project.sessionMode }
-			: {}),
-		...(project.color !== undefined ? { color: project.color } : {}),
-		...(project.repositoryIdentities != null
-			? { repositoryIdentities: project.repositoryIdentities }
-			: {}),
-		...(project.git != null ? { git: project.git } : {}),
-		...(project.missing !== undefined ? { missing: project.missing } : {}),
-		...(project.unavailableReason !== undefined
-			? { unavailableReason: project.unavailableReason }
-			: {}),
-	}));
 
 let following = false;
 let generation = 0;
@@ -113,7 +100,7 @@ let lastFocusRead = -Infinity;
 function refreshUsageOnFocus(): void {
 	if (document.visibilityState !== "visible") return;
 	// The request is routed by project; the readings it refreshes are daemon-wide.
-	const projectSlug = selection.scope?.project ?? getDraftProject();
+	const projectSlug = projectState.projects[0]?.slug;
 	if (!projectSlug) return;
 	const now = Date.now();
 	if (now - lastFocusRead < 30_000) return;

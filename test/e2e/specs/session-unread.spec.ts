@@ -220,8 +220,9 @@ async function screenshotRow(page: Page, sessionId: string, name: string) {
 	// Pixel baselines are Darwin-only, like the Storybook visual suite.
 	if (process.platform !== "darwin") return;
 	await page.mouse.move(0, 0);
+	// The whole line: the time's own box is wider at 10:28 than at 9:28.
 	await expect(row(page, sessionId)).toHaveScreenshot(name, {
-		mask: [row(page, sessionId).locator(".session-item-meta")],
+		mask: [row(page, sessionId).locator(".session-item-meta").locator("..")],
 	});
 }
 

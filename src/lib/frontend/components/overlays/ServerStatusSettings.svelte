@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { refreshServerStatus, restartServer, serverStatus, shutdownServer } from "../../stores/server-status.svelte.js";
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		server: { refreshServerStatus, restartServer, serverStatus, shutdownServer },
+	} = target;
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import Button from "../ui/Button.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
@@ -22,7 +26,7 @@
 	async function confirmShutdown(): Promise<void> {
 		try {
 			await shutdownServer();
-			onClose?.();
+			if (!target.machine) onClose?.();
 		} catch (error) {
 			toastFailure("Failed to shut down conduit")(error);
 		}
@@ -55,6 +59,7 @@
 			</div>
 		</div>
 		{#if openForm === "shutdown"}
+{#if target.machine}<p>Stopping {target.machine.profile.name} will disconnect this device.</p>{/if}
 			<div class="flex flex-col gap-3 px-[14px] py-3" data-server-form data-testid="server-shutdown-confirmation">
 				<p class="text-[13.5px] font-semibold text-text">Stop conduit?</p>
 				<p class="text-[12px] text-text-muted">

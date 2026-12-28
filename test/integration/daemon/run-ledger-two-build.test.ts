@@ -128,23 +128,24 @@ describe("two-build upgrade from the ledger build", () => {
 						.map(({ inputId }) => inputId)
 						.sort(),
 				).toEqual([promptId, steerId].sort());
+				// Each command settles just after the turn it carried.
+				expect(
+					query(
+						harness,
+						"SELECT effect_type FROM provider_command_outbox WHERE session_id = ? AND status = 'running'",
+						sessionId,
+					),
+				).toEqual([]);
 			},
 			{ timeout: TIMEOUT },
 		);
-		expect(
-			query(
-				harness,
-				"SELECT effect_type FROM provider_command_outbox WHERE session_id = ? AND status = 'running'",
-				sessionId,
-			),
-		).toEqual([]);
 		expect(
 			harness.marks.filter(
 				(mark) =>
 					mark.kind === "assistant-held" && mark.prompt.endsWith(prompt),
 			),
 		).toHaveLength(1);
-		proveCrashMatrixCell(
+		await proveCrashMatrixCell(
 			"two-build/claude",
 			harness.daemonStorePath(),
 			sessionId,

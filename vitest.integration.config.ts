@@ -16,12 +16,14 @@ export default defineConfig({
 	plugins: [svelte()],
 	test: {
 		globalSetup: ["scripts/source-hash.mjs"],
-		setupFiles: ["test/setup.ts"],
+		setupFiles: ["test/setup.ts", "test/integration/setup.ts"],
 		env: {
 			CONDUIT_TEST_DIST: process.env["CONDUIT_TEST_DIST"] ?? "dist",
 		},
 		testTimeout: 30_000,
 		hookTimeout: 30_000,
+		// Vitest's 1 s default is shorter than one request on a busy CI runner.
+		expect: { poll: { timeout: 10_000 } },
 		// Each file owns its servers and temp dirs, so files can run in parallel.
 		fileParallelism: true,
 		maxWorkers,

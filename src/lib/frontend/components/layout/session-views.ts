@@ -6,6 +6,10 @@ import {
 	sessionBrowserTabs,
 } from "../../stores/browser-tabs.svelte.js";
 import {
+	routeMachine,
+	unavailableEnvironment,
+} from "../../stores/router.svelte.js";
+import {
 	findSession,
 	isSessionPreparing,
 	sessionState,
@@ -42,6 +46,7 @@ export type SessionView = {
 	select: () => void;
 };
 
+const remoteRoute = () => Boolean(routeMachine() || unavailableEnvironment());
 const currentPreparing = () =>
 	isSessionPreparing(findSession(sessionState.currentId ?? ""));
 
@@ -86,6 +91,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "terminal",
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Terminal",
 		icon: "terminal",
 		shortcut: 2,
@@ -106,6 +112,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "diff",
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Diff",
 		icon: "code",
 		shortcut: 3,
@@ -118,6 +125,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "files",
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
 		label: "Files",
 		icon: "folder-tree",
 		shortcut: 4,
@@ -134,7 +142,9 @@ export const sessionViews: readonly SessionView[] = [
 		icon: "globe",
 		shortcut: 5,
 		badge: () => currentServers().length || undefined,
-		hidden: () => currentServers().length === 0,
+		hidden: () =>
+			(remoteRoute() && !routeMachine()?.rights?.interactive) ||
+			currentServers().length === 0,
 		loadPane: () => import("../session/SessionServers.svelte"),
 		isOn: () =>
 			sessionViewState.rightPaneView === "servers" &&

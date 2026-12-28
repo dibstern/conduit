@@ -52,6 +52,24 @@ function ensureSpawnHelperExecutable(): void {
 	}
 }
 
+interface Terminal {
+	pty: PtyInfo;
+	projectDir: string;
+	projectId: string | undefined;
+	process: nodePty.IPty;
+	scrollback: PtyScrollback;
+	exitCode: number | null;
+	subscribers: Set<Socket>;
+}
+
+/** A shell can ignore the hangup, and a closed terminal has no owner left to stop it. */
+const hangUp = (terminal: Terminal): void => {
+	terminal.process.kill();
+	setTimeout(() => {
+		if (terminal.exitCode === null) terminal.process.kill("SIGKILL");
+	}, 2_000);
+};
+
 export async function runPtyHost(options: {
 	configDir: string;
 	buildId?: string;
@@ -115,15 +133,6 @@ export async function runPtyHost(options: {
 		}
 	};
 
-	interface Terminal {
-		pty: PtyInfo;
-		projectDir: string;
-		projectId: string | undefined;
-		process: nodePty.IPty;
-		scrollback: PtyScrollback;
-		exitCode: number | null;
-		subscribers: Set<Socket>;
-	}
 	const terminals = new Map<string, Terminal>();
 	const sockets = new Set<Socket>();
 	const buildId = options.buildId ?? BUILD_ID;
@@ -372,7 +381,7 @@ export async function runPtyHost(options: {
 									message: `Terminal not attached: ${message.id}`,
 								});
 							const terminal = terminals.get(message.id);
-							if (terminal?.pty.status === "running") terminal.process.kill();
+							if (terminal?.pty.status === "running") hangUp(terminal);
 							terminals.delete(message.id);
 							attached.delete(message.id);
 							scheduleIdleShutdown();

@@ -1,6 +1,13 @@
 <script lang="ts">
-	import { refreshServerStatus, serverStatus } from "../../stores/server-status.svelte.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		rpc,
+		server: { refreshServerStatus, serverStatus },
+	} = target;
+	import MachineProjects from "../project/MachineProjects.svelte";
+	import EnvironmentSettings from "./EnvironmentSettings.svelte";
+	import { serveOrigin } from "../../transport/pairing.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
@@ -18,6 +25,12 @@
 
 	async function toggleTailscaleServe(): Promise<void> {
 		if (!status || !available || saving) return;
+		if (
+			target.machine &&
+			status.tailscaleServeEnabled &&
+			!window.confirm("Disabling Serve disconnects this machine. Continue?")
+		)
+			return;
 		saving = true;
 		error = null;
 		try {
@@ -45,3 +58,8 @@
 	/>
 	{#if error}<p data-testid="server-tailscale-error" role="alert" class="px-3 py-2 text-[12px] text-error">{error}</p>{/if}
 </SettingsGroup>
+{#if target.machine}
+<MachineProjects machine={target.machine}/>
+{:else if typeof location!=="undefined" && serveOrigin(location.origin)}
+	<EnvironmentSettings/>
+{/if}

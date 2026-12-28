@@ -156,13 +156,7 @@ describe("Head moves into pruned history through the built daemon", () => {
 			const cursor = browser.frames.length;
 			const sending = browser.send(sessionId, name);
 			void sending.catch(() => {});
-			await browser.waitFor(
-				(frame) =>
-					frame["type"] === "transcript_message" &&
-					frame["sessionId"] === sessionId &&
-					frame["role"] === "assistant",
-				cursor,
-			);
+			await browser.waitForReply(sessionId, cursor);
 			writeFileSync(join(repo, name), randomBytes(20_000).toString("base64"));
 			writeFileSync(join(release), "release\n");
 			await sending;

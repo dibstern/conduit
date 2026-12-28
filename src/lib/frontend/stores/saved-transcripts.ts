@@ -37,6 +37,7 @@ import {
 	SessionDetailEnvelopeSchema,
 } from "../../contracts/ws-rpc.js";
 import { WS_PROTOCOL_VERSION } from "../../shared-types.js";
+import { sessionRef } from "./environment-session.svelte.js";
 
 const DATABASE = "conduit-saved-transcripts";
 const STORE = "transcripts";
@@ -134,10 +135,12 @@ const transact = <T>(
 export const openSavedTranscript = (
 	sessionId: string,
 ): Promise<SavedTranscript | undefined> =>
-	Promise.race([
-		readSavedTranscript(sessionId),
-		new Promise<undefined>((resolve) => setTimeout(resolve, READ_WAIT_MS)),
-	]);
+	sessionRef(sessionId)
+		? Promise.resolve(undefined)
+		: Promise.race([
+				readSavedTranscript(sessionId),
+				new Promise<undefined>((resolve) => setTimeout(resolve, READ_WAIT_MS)),
+			]);
 
 const readSavedTranscript = (
 	sessionId: string,
@@ -181,13 +184,15 @@ const readSavedTranscript = (
  * this view opened from (`openedFrom`), which a restored store may answer
  * with an older snapshot.
  */
+const canSave = (sessionId: string, snapshot: SavedSnapshot) =>
+	!sessionRef(sessionId) && snapshot.resumePoint !== undefined;
 export const saveTranscript = (
 	sessionId: string,
 	project: string,
 	snapshot: SavedSnapshot,
 	openedFrom: ResumePoint | undefined,
 ): Promise<void> =>
-	snapshot.resumePoint === undefined
+	!canSave(sessionId, snapshot)
 		? Promise.resolve()
 		: transact<void>("readwrite", (transaction) => {
 				const store = transaction.objectStore(STORE);

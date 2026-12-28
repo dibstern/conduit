@@ -18,6 +18,8 @@ const repair = (v) => {
 		case "fetching":
 		case "fetched":
 			return "repair reading OpenCode history";
+		case "applied":
+			return "repair saved, checking it";
 		default:
 			return v.sweep ? "repair about to start" : "repair stopped";
 	}
@@ -46,10 +48,14 @@ export const step = (action, from, to) => {
 			return "the repair starts";
 		case "BfFetch":
 			return "OpenCode returns the history";
-		case "BfSettle":
-			if (to.synced && !from.synced) return "the snapshot is saved";
+		case "BfApply":
+			if (to.bf === "applied") return "the snapshot is saved";
 			if (to.bf === "queued") return "the snapshot is stale [retry]";
 			return "the snapshot is stale [budget spent]";
+		case "BfCheck":
+			if (to.synced) return "the saved snapshot checks complete";
+			if (to.bf === "queued") return "an event arrived since [retry]";
+			return "an event arrived since [budget spent]";
 		case "Emit":
 			return "OpenCode sends an event";
 		case "DeliverEvent":

@@ -93,12 +93,11 @@ async function openAdd(page: Page) {
 
 async function openEdit(page: Page) {
 	await page.getByTestId("session-scope-chip").click();
-	const row = page
+	await page
 		.getByRole("menu", { name: "Project scope" })
-		.getByRole("menuitemradio")
-		.filter({ hasText: "project:alpha" });
-	await row.hover();
-	await row.getByTestId("session-scope-edit").click();
+		.getByRole("menuitemradio", { name: "Alpha", exact: true })
+		.hover();
+	await page.getByTestId("session-scope-peek-edit").click();
 	const dialog = page.getByRole("dialog", {
 		name: "Edit project",
 		exact: true,

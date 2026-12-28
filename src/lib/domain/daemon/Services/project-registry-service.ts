@@ -1074,10 +1074,14 @@ export const evictOldestSessions = (count: number) =>
  * Restart a project with its current folders: close its start, open it
  * again, and transition the project to Ready.
  */
-export const reopenProject = (slug: string) =>
+export const reopenProject = <R = never>(
+	slug: string,
+	whileClosed: Effect.Effect<void, never, R> = Effect.void,
+) =>
 	Effect.gen(function* () {
 		const projects = yield* ProjectServices;
 		yield* projects.close(slug);
+		yield* whileClosed;
 		yield* projects.open(slug).pipe(
 			Effect.flatMap(() => markReady(slug)),
 			Effect.catch((cause) => markError(slug, formatOpenFailure(cause))),
@@ -1596,16 +1600,20 @@ export const saveProject = (input: SaveProjectInput) =>
 								normalizeProjectDirectory(folder) !== canonicalFolders[index],
 						))
 				) {
-					yield* reopenProject(slug);
-					if (mainChanged) {
-						yield* stopRegisteredRunners(existing.folders[0], configDir).pipe(
-							Effect.catchCause((cause) =>
-								Effect.logWarning(
-									`Failed to stop old project runners after saving ${slug}: ${formatOpenFailure(cause)}`,
-								),
-							),
-						);
-					}
+					yield* reopenProject(
+						slug,
+						// Reopening reattaches these runners, and a runner answers one
+						// connection at a time, so stop them while the project is closed.
+						mainChanged
+							? stopRegisteredRunners(existing.folders[0], configDir).pipe(
+									Effect.catchCause((cause) =>
+										Effect.logWarning(
+											`Failed to stop old project runners after saving ${slug}: ${formatOpenFailure(cause)}`,
+										),
+									),
+								)
+							: Effect.void,
+					);
 				}
 				return { kind: undefined, project: yield* getProject(slug), warnings };
 			}),

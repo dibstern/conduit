@@ -4,6 +4,7 @@ import {
 	PageOpenImageSchema,
 	PageOpenLinkSchema,
 } from "../../contracts/page.js";
+import { sessionRef } from "../stores/environment-session.svelte.js";
 import { findSession } from "../stores/session.svelte.js";
 import { openMediaViewer } from "../stores/ui.svelte.js";
 import { localLinkTarget } from "./links.js";
@@ -11,6 +12,12 @@ import { localLinkTarget } from "./links.js";
 const isOpenLink = Schema.is(PageOpenLinkSchema);
 const isOpenImage = Schema.is(PageOpenImageSchema);
 const isKeyDown = Schema.is(PageKeyDownSchema);
+function readerLink(url: string, id: string) {
+	// A remote page cannot direct this browser to an unrelated local server.
+	const servers = sessionRef(id) ? [] : (findSession(id)?.servers ?? []);
+	const local = localLinkTarget(url, servers);
+	return local ? local.href : url;
+}
 
 /**
  * Does what the reader asked for in a page frame: open a link or an image, run one of conduit's
@@ -40,11 +47,7 @@ export function actOnReaderMessage(
 	if (!navigator.userActivation.isActive) return;
 	if (isOpenLink(message)) {
 		// The parent opens the tab: the sandbox has no allow-popups. Localhost goes through the Preview Gate.
-		const local = localLinkTarget(
-			message.params.url,
-			findSession(sessionId ?? "")?.servers ?? [],
-		);
-		const href = local ? local.href : message.params.url;
+		const href = readerLink(message.params.url, sessionId ?? "");
 		if (href !== undefined) window.open(href, "_blank", "noopener,noreferrer");
 	} else if (isOpenImage(message))
 		openMediaViewer({ kind: "image", src: message.params.src }, imageOpener);

@@ -9,8 +9,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import QuestionCard from "../../../src/lib/frontend/components/chat/QuestionCard.svelte";
 import type { QuestionRequest } from "../../../src/lib/frontend/types.js";
 
-vi.mock("../../../src/lib/frontend/stores/router.svelte.js", () => ({}));
-
 vi.mock("../../../src/lib/frontend/stores/client-identity.js", () => ({
 	getBrowserClientId: vi.fn(() => "client-1"),
 }));
@@ -59,8 +57,11 @@ describe("QuestionCard", () => {
 		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
 	});
 
-	it("keeps labels and radio selections local when the same question appears in two panes", async () => {
-		const request = questionRequest({ providerId: "claude" });
+	it("shows one answer in both panes while each keeps its own labels", async () => {
+		const request = questionRequest({
+			toolId: "que-two-panes",
+			providerId: "claude",
+		});
 		const parent = render(QuestionCard, { props: { request } });
 		const drawer = render(QuestionCard, { props: { request } });
 		const parentRadio =
@@ -70,18 +71,15 @@ describe("QuestionCard", () => {
 		const drawerLabel = drawer.container.querySelector("label");
 		if (!parentRadio || !drawerRadio || !drawerLabel)
 			throw new Error("Missing question controls");
+		expect(parentRadio.id).not.toBe(drawerRadio.id);
 		await fireEvent.click(drawerLabel);
 		expect(drawerRadio.checked).toBe(true);
-		expect(parentRadio.checked).toBe(false);
-		expect(
-			within(drawer.container)
-				.getByRole("button", { name: "Submit" })
-				.hasAttribute("disabled"),
-		).toBe(false);
-		const parentLabel = parent.container.querySelector("label");
-		if (!parentLabel) throw new Error("Missing parent question label");
-		await fireEvent.click(parentLabel);
-		expect(drawerRadio.checked).toBe(true);
 		expect(parentRadio.checked).toBe(true);
+		for (const pane of [parent, drawer])
+			expect(
+				within(pane.container)
+					.getByRole("button", { name: "Submit" })
+					.hasAttribute("disabled"),
+			).toBe(false);
 	});
 });

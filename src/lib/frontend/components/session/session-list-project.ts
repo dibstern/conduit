@@ -2,21 +2,11 @@ import {
 	PROJECT_PALETTE,
 	type ProjectColor,
 } from "../../../contracts/project-color.js";
-import {
-	SCRATCH_PROJECT_SLUG,
-	SCRATCH_PROJECT_TITLE,
-} from "../../../contracts/scratch-project.js";
 import { projectState } from "../../stores/project.svelte.js";
+import { projectDisplayName } from "../../stores/project-state.svelte.js";
 import type { SessionInfo } from "../../types.js";
 
-export function projectDisplayName(slug: string): string {
-	if (slug === SCRATCH_PROJECT_SLUG) return SCRATCH_PROJECT_TITLE;
-	return (
-		projectState.projects.find((project) => project.slug === slug)?.title ||
-		slug
-	);
-}
-
+export { projectDisplayName };
 export function getProjectLabel(session: SessionInfo): string | undefined {
 	const slug = session.projectSlug;
 	if (!slug) return undefined;

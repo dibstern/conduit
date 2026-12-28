@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import {
 	readSessionWorktreeOwnershipSnapshot,
+	UNFINISHED_WORKSPACE_INTENT_SQL,
 	WORKTREE_CLEANUP_PATHS_SQL,
 } from "../../../persistence/effect/session-worktree-ownership.js";
 import { PersistenceProjectTag } from "./persistence-service.js";
@@ -91,14 +92,18 @@ export const makeEventRetention = Effect.gen(function* () {
 				while (true) {
 					const deleted = yield* sql.withTransaction(
 						Effect.gen(function* () {
-							// Both read-model checks can only block deletion. The marker
-							// remains the only positive evidence that this session is dead.
+							// The read-model and Workspace Intent checks can only block deletion: Session
+							// Workspace's recovery still needs an unfinished intent. The marker remains
+							// the only positive evidence that this session is dead.
 							const eligible = yield* sql<{ missing_ownership: number }>`
 								SELECT json_type(data, '$.worktreeOwnership') IS NULL AS missing_ownership FROM events
 								WHERE project_id = ${projectId} AND session_id = ${sessionId}
 									AND type = 'session.deleted'
 									AND json_extract(data, '$.sessionId') = session_id
-									AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ${sessionId})`;
+									AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ${sessionId})
+									AND NOT EXISTS (SELECT 1 FROM events reserved
+										WHERE reserved.session_id = ${sessionId}
+											AND ${sql.literal(UNFINISHED_WORKSPACE_INTENT_SQL)})`;
 							if (eligible.length === 0) return [];
 							if (eligible.some((marker) => marker.missing_ownership !== 0)) {
 								// Capture older markers before reclaiming their launch/rename evidence.
@@ -139,6 +144,11 @@ export const makeEventRetention = Effect.gen(function* () {
 											AND (e.type <> 'session.deleted'
 												OR json_extract(e.data, '$.sessionId') IS NOT e.session_id)
 											AND NOT (${retainedMetadata})
+										-- A finished intent keeps its evidence while its reservation remains, or recovery undoes it again.
+										AND NOT (e.type IN ('session.workspace_changed', 'session.workspace_undone')
+											AND EXISTS (SELECT 1 FROM events reserved
+												WHERE reserved.session_id = e.session_id AND reserved.sequence < e.sequence
+													AND reserved.type IN ('session.workspace_reserved', 'session.launch_reserved')))
 										AND NOT EXISTS (
 											SELECT 1 FROM message_parts part
 												JOIN messages message ON message.id = part.message_id

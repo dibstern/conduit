@@ -14,10 +14,8 @@ import {
 import { Socket, SocketServer } from "effect/socket";
 import { Statement } from "effect/sql";
 import type { WebSocket } from "ws";
-import {
-	type OnSuccessfulShutdownResponse,
-	withRpcShutdownResponse,
-} from "../daemon/daemon-rpc-server.js";
+import { pairedProtocol } from "../contracts/environment.js";
+
 import { withReadRequestContext } from "../domain/daemon/Services/read-request.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
 import { SessionDirectory } from "../domain/daemon/Services/session-directory.js";
@@ -33,6 +31,7 @@ import {
 import * as Failure from "../effect/failure-classification.js";
 import { ENV } from "../env.js";
 import { isRecord } from "../utils.js";
+import type { PairedAccess } from "./environment-access.js";
 import { EventDelivery } from "./event-audiences.js";
 import { CurrentEventDelivery } from "./event-delivery.js";
 import { getClientIp, isLoopbackAddress } from "./http-utils.js";
@@ -241,21 +240,41 @@ type RpcTransportRunFork = <A, E>(
 ) => Fiber.Fiber<A, E>;
 
 interface RpcWebSocketHandlerRuntime {
+	readonly verifyHost?: VerifyHost | undefined;
 	readonly transport: WsTransport;
 	readonly runTransportFork: RpcTransportRunFork;
-	readonly runConnection: (ws: WebSocket, ip: string, secure?: boolean) => void;
+	readonly runConnection: (
+		ws: WebSocket,
+		ip: string,
+		secure?: boolean,
+		paired?: PairedAccess,
+		servedOrigin?: Effect.Effect<string | undefined>,
+	) => void;
 }
+
+const registerPairedSocket = (ws: WebSocket, paired?: PairedAccess) =>
+	Effect.gen(function* () {
+		if (paired) {
+			if (!paired.register(() => ws.terminate())) {
+				ws.terminate();
+				return yield* Effect.interrupt;
+			}
+			yield* Effect.addFinalizer(() => Effect.sync(paired.release));
+		}
+	});
 
 const runRpcWebSocketConnection = <R>(
 	ws: WebSocket,
 	ip: string,
 	serverLayer: Layer.Layer<Layer.Success<typeof WsRpcServerLayer>, never, R>,
-	onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse,
 	browserConnections?: Set<() => void>,
 	secure = false,
+	paired?: PairedAccess,
+	servedOrigin?: Effect.Effect<string | undefined>,
 ) =>
 	Effect.scoped(
 		Effect.gen(function* () {
+			yield* registerPairedSocket(ws, paired);
 			const delivery = new EventDelivery();
 			yield* Effect.addFinalizer(() => Effect.sync(() => delivery.close()));
 			const activity = yield* Effect.serviceOption(SessionActivityTag);
@@ -356,15 +375,7 @@ const runRpcWebSocketConnection = <R>(
 				spanPrefix: "RpcServer",
 			}).pipe(
 				Effect.provideService(CurrentEventDelivery, delivery),
-				Effect.provideService(
-					RpcServer.Protocol,
-					onSuccessfulShutdownResponse
-						? withRpcShutdownResponse(
-								requestProtocol,
-								onSuccessfulShutdownResponse,
-							)
-						: requestProtocol,
-				),
+				Effect.provideService(RpcServer.Protocol, requestProtocol),
 				Effect.provide(serverLayer),
 				Effect.interruptible,
 				Effect.forkScoped,
@@ -377,12 +388,21 @@ const runRpcWebSocketConnection = <R>(
 				ws.once("close", () => resume(Effect.void));
 			});
 		}),
-	).pipe(Effect.provideService(RpcCaller, { kind: "browser", ip, secure }));
+	).pipe(
+		Effect.provideService(RpcCaller, {
+			kind: "browser",
+			ip,
+			secure,
+			paired: !!paired,
+			servedOrigin,
+		}),
+	);
 
+type VerifyHost = (req: IncomingMessage) => Effect.Effect<string | undefined>;
 export const makeRoutedWsRpcWebSocketHandler = (
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: DaemonRpcHandlers,
-	onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse,
+	verifyHost?: VerifyHost,
 ) =>
 	Effect.gen(function* () {
 		const browserConnections = yield* Effect.serviceOption(
@@ -396,23 +416,25 @@ export const makeRoutedWsRpcWebSocketHandler = (
 		);
 		const scope = yield* Effect.scope;
 		const directory = yield* SessionDirectory;
-		const serverLayer = makeRoutedWsRpcServerLayer(
-			resolveContext,
-			daemonHandlers,
-		).pipe(Layer.provide(Layer.succeed(SessionDirectory, directory)));
+		const serverLayer = (paired?: PairedAccess) =>
+			makeRoutedWsRpcServerLayer(resolveContext, daemonHandlers, paired).pipe(
+				Layer.provide(Layer.succeed(SessionDirectory, directory)),
+			);
 		const handler = new WsRpcWebSocketHandler({
+			verifyHost,
 			transport: Context.get(transportContext, WsTransportTag),
 			runTransportFork: Effect.runForkWith(context),
-			runConnection: (ws, ip, secure) =>
+			runConnection: (ws, ip, secure, paired, servedOrigin) =>
 				Effect.runForkWith(context)(
 					Effect.forkIn(
 						runRpcWebSocketConnection(
 							ws,
 							ip,
-							serverLayer,
-							onSuccessfulShutdownResponse,
+							serverLayer(paired),
 							Option.getOrUndefined(browserConnections),
 							secure,
+							paired,
+							servedOrigin,
 						),
 						scope,
 					),
@@ -428,17 +450,16 @@ export const makeRoutedWsRpcWebSocketHandler = (
 	});
 
 export class WsRpcWebSocketHandler {
-	private readonly runConnection: (
-		ws: WebSocket,
-		ip: string,
-		secure?: boolean,
-	) => void;
+	private readonly runConnection: RpcWebSocketHandlerRuntime["runConnection"];
+	private readonly grants = new WeakMap<IncomingMessage, PairedAccess>();
 	private readonly transport: WsTransport;
 	private readonly runTransportFork: RpcTransportRunFork;
 	private readonly clients = new Set<WebSocket>();
 	private closed = false;
 
+	private readonly verifyHost: VerifyHost | undefined;
 	constructor(runtime: RpcWebSocketHandlerRuntime) {
+		this.verifyHost = runtime.verifyHost;
 		this.runConnection = runtime.runConnection;
 		this.transport = runtime.transport;
 		this.runTransportFork = runtime.runTransportFork;
@@ -447,7 +468,13 @@ export class WsRpcWebSocketHandler {
 		);
 	}
 
-	handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+	handleUpgrade(
+		req: IncomingMessage,
+		socket: Duplex,
+		head: Buffer,
+		paired?: PairedAccess,
+	): void {
+		if (paired) this.grants.set(req, paired);
 		this.forkTransport(
 			"handleUpgrade",
 			this.transport.handleUpgrade(req, socket, head).pipe(
@@ -506,12 +533,24 @@ export class WsRpcWebSocketHandler {
 				}
 			});
 		}
+		this.startRpc(ws, req);
+	}
+	private startRpc(ws: WebSocket, req: IncomingMessage) {
+		const paired = this.grants.get(req);
+		this.grants.delete(req);
+		if ((ws.protocol === pairedProtocol) !== !!paired) {
+			ws.terminate();
+			return;
+		}
+
 		this.runConnection(
 			ws,
 			getClientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"]),
 			(req.socket instanceof TLSSocket && req.socket.encrypted) ||
 				(isLoopbackAddress(req.socket.remoteAddress) &&
 					req.headers["x-forwarded-proto"] === "https"),
+			paired,
+			paired ? undefined : this.verifyHost?.(req),
 		);
 	}
 

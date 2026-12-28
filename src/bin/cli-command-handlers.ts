@@ -12,11 +12,16 @@ import {
 	Shutdown,
 } from "../lib/contracts/ws-rpc.js";
 import type { SendRPC } from "../lib/daemon/daemon-rpc-client.js";
-import { ENV } from "../lib/env.js";
+import { ENV, SERVER_BUILD_ID } from "../lib/env.js";
 import { formatErrorDetail } from "../lib/errors.js";
-import { serverExitCode } from "../lib/server/build-update.js";
+import { KEEPER_DAEMON_ENV } from "../lib/keeper/protocol.js";
 import type { CLIOptions } from "./cli-core.js";
-import { DEFAULT_PORT, formatUptime, type ParsedArgs } from "./cli-utils.js";
+import {
+	DEFAULT_PORT,
+	DEFAULT_SOCKET_PATH,
+	formatUptime,
+	type ParsedArgs,
+} from "./cli-utils.js";
 
 export interface CommandContext {
 	args: ParsedArgs;
@@ -31,6 +36,32 @@ export interface CommandContext {
 	qr: NonNullable<CLIOptions["generateQR"]>;
 	getAddr: NonNullable<CLIOptions["getNetworkAddress"]>;
 	getTsIP: () => Promise<string | null>;
+}
+
+/** Serving runs a Keeper, which forks this same command as its Daemon Generation. */
+export async function serve(
+	ctx: CommandContext,
+	onReady?: () => Promise<void>,
+): Promise<void> {
+	// Tests start their daemon in process.
+	if (
+		ctx.options?.startForegroundDaemon ||
+		process.env[KEEPER_DAEMON_ENV] === "1"
+	) {
+		// The daemon's own children are not under the Keeper.
+		delete process.env[KEEPER_DAEMON_ENV];
+		return handleServe(ctx, onReady);
+	}
+	const [modulePath = "", ...args] = process.argv.slice(1);
+	const { runKeeper } = await import("../lib/keeper/keeper.js");
+	ctx.exit(
+		await runKeeper({
+			socketPath: DEFAULT_SOCKET_PATH,
+			buildId: SERVER_BUILD_ID,
+			daemon: { modulePath, args },
+			stderr: ctx.stderr,
+		}),
+	);
 }
 
 export async function handleServe(
@@ -96,7 +127,9 @@ export async function handleServe(
 		stdout.write("  Ready.\n\n");
 		await onReady?.();
 
-		exit(serverExitCode(await daemon.stopped));
+		// Exit codes belong to the Keeper; a stepped-down daemon has none to report.
+		await daemon.stopped;
+		exit(0);
 	} catch (err) {
 		stderr.write(`Server failed: ${formatErrorDetail(err)}\n`);
 		exit(1);

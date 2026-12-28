@@ -296,7 +296,12 @@ export type ProcessMark =
 			sessionId: string;
 			snapshotJson: string;
 	  }
-	| { kind: "runner-snapshot-observed"; sessionId: string }
+	| {
+			kind: "runner-state-observed";
+			sessionId: string;
+			snapshot: boolean;
+			quiescent: boolean;
+	  }
 	| {
 			kind: "runtime-sink";
 			phase: "allocated" | "released";

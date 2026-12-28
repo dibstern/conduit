@@ -150,7 +150,11 @@ it.each([
 				: scenario === "invalid-default-path"
 					? "Claude SDK default folder must be a .claude directory"
 					: "Claude config directory must be non-empty";
-		await expect(running.restart()).rejects.toThrow(failure);
+		// The server can answer its first RPC just before it reads the row, so the
+		// exit cuts off either the start or the harness's browser probe.
+		await expect(running.restart()).rejects.toThrow();
+		await running.waitForExit();
+		expect(running.proof().logTail).toContain(failure);
 		evidence["rejection"] = failure;
 		const queries = readFileSync(proofPath, "utf8")
 			.trim()

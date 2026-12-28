@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
 	import { STOPS } from "../../utils/turn-stops.js";
 	import type { CategorySetContents } from "../../../contracts/category-set.js";
 	import type { CategoryTuningScore } from "../../../contracts/category-tuning.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import Button from "../ui/Button.svelte";
 
 	let { current, draft, valid, active }: { current: CategorySetContents; draft: CategorySetContents; valid: boolean; active: boolean } = $props();

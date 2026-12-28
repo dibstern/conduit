@@ -67,6 +67,33 @@ export const Footer: Story = {
 	},
 };
 
+/** The Question dock's header: small tabs that scroll sideways in a narrow strip. */
+export const Question: Story = {
+	args: {
+		variant: "question",
+		label: "Questions",
+		value: "migrations",
+		class: "max-w-[240px]",
+		options: [
+			{ value: "database", label: "Database" },
+			{ value: "migrations", label: "Migrations" },
+			{ value: "seed", label: "Seed data" },
+			{ value: "pool", label: "Connection pool" },
+		],
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const list = canvas.getByRole("tablist", { name: "Questions" });
+		await expect(list.scrollWidth).toBeGreaterThan(list.clientWidth);
+		const current = canvas.getByRole("tab", { name: "Migrations" });
+		await expect(current).toHaveAttribute("aria-selected", "true");
+		await expect(current).toHaveStyle({
+			fontSize: "12.5px",
+			borderRadius: "7px",
+		});
+	},
+};
+
 /** DiffView's Unified/Split switch, the only variant that hovers a border colour. */
 export const Pill: Story = {
 	args: {

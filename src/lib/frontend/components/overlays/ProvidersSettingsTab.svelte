@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { getCachedInstances, usageState } = target;
 	import { tick } from "svelte";
 	import type { OpenCodeInstance } from "../../types.js";
-	import { getCachedInstances } from "../../stores/instance.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { usageState } from "../../stores/usage.svelte.js";
 	import { PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
 	import { scrollFade } from "../../utils/scroll-fade.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
@@ -20,10 +21,14 @@
 		accounts: getCachedInstances().filter((account) => (account.driver ?? "opencode") === driver),
 	})));
 	const accounts = $derived(groups.flatMap((group) => group.accounts));
+	// Preview the first account until the user picks one. Never substitute
+	// another account for an explicit selection that disappeared.
 	let selectedId = $state<string>();
-	const selected = $derived(accounts.find((account) => account.id === selectedId) ?? accounts[0]);
+	const selected = $derived(
+		selectedId === undefined ? accounts[0] : accounts.find((account) => account.id === selectedId),
+	);
 	let focusedId = $state<string>();
-	const tabStopId = $derived(accounts.find((account) => account.id === focusedId)?.id ?? selected?.id);
+	const tabStopId = $derived(accounts.find((account) => account.id === focusedId)?.id ?? selected?.id ?? accounts[0]?.id);
 	let pushedAccountId = $state<string>();
 	const pushedAccount = $derived(accounts.find((account) => account.id === pushedAccountId));
 	const phoneDetail = $derived(sessionViewState.compact && pushedAccount !== undefined);
@@ -41,7 +46,7 @@
 		const active = document.activeElement;
 		if (!(active instanceof HTMLButtonElement) || !active.id.startsWith("provider-account-")) return;
 		if (accounts.some((account) => active.id === `provider-account-${account.id}`)) return;
-		const nextId = selected?.id;
+		const nextId = tabStopId;
 		void tick().then(() => {
 			if (document.activeElement !== document.body && document.activeElement !== active) return;
 			const target = nextId ? document.getElementById(`provider-account-${nextId}`)
@@ -164,7 +169,7 @@
 						</div>
 					</SettingsGroup>
 				{:else}
-					<p class="p-[14px] text-text-dimmer">Pick or add an account to see its details.</p>
+					<p class="p-[14px] text-text-dimmer">{selectedId ? "This account was removed. Select another account." : "Pick or add an account to see its details."}</p>
 				{/if}
 			</div>
 		</section>

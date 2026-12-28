@@ -1,7 +1,11 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		getInstanceById,
+		auth: { changeCursorAuth, cursorAuthFor, refreshCursorAuth },
+	} = target;
 	import { untrack } from "svelte";
-	import { changeCursorAuth, cursorAuthFor, refreshCursorAuth } from "../../stores/cursor-auth.svelte.js";
-	import { getInstanceById } from "../../stores/instance.svelte.js";
 	import { PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
 	import Badge from "../ui/Badge.svelte";

@@ -12,6 +12,8 @@ export const makeDaemonLifecycleContext = (
 	httpServer: null,
 	upgradeServer: null,
 	onboardingServer: null,
+	mainPort: 0,
+	onboardingPort: null,
 	clientCount: 0,
 	socketPath,
 	router: null,

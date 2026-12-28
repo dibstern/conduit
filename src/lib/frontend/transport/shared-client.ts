@@ -31,6 +31,7 @@ import {
 } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+import { pairedProtocol } from "../../contracts/environment.js";
 import type { SessionDiffScope } from "../../contracts/session-diff.js";
 import type {
 	InputDraftKey,
@@ -47,7 +48,13 @@ import {
 	markControlSocketOpen,
 	trackControlSocket,
 } from "./connection-status.svelte.js";
-import { makeResumeLedger, type ResumeLedger, resumeStream } from "./resume.js";
+import {
+	makeResumeLedger,
+	type ResumeIssue,
+	type ResumeLedger,
+	type ResumeOptions,
+	resumeStream,
+} from "./resume.js";
 import { decodeSessionDetail } from "./session-detail-wire.js";
 import { WsRpcGroup } from "./ws-rpc.js";
 
@@ -82,18 +89,23 @@ export type WsRpcClient = Effect.Success<typeof wsRpcClient>;
 function makeSubscriptions(
 	projectSlug: string,
 	sockets: { readonly control: WsRpcClient; readonly stream: WsRpcClient },
+	opened: ResumeOptions<never>["opened"],
 ) {
+	const resume = <A extends object>(
+		issue: ResumeIssue<A>,
+		options: ResumeOptions<A> = {},
+	) => resumeStream(issue, { ...options, opened });
 	return {
 		/** Cached snapshots, including an automatic recap finishing after the turn. */
 		recaps: (options: {
 			readonly sessionId: string;
 			readonly turnId: string;
-		}) => resumeStream(() => sockets.control("SubscribeRecaps", options)),
+		}) => resume(() => sockets.control("SubscribeRecaps", options)),
 		/** A live Session Diff scope's revisions; each (re)subscribe opens with the current one. */
 		sessionDiff: (options: {
 			readonly sessionId: string;
 			readonly scope: SessionDiffScope;
-		}) => resumeStream(() => sockets.control("SubscribeSessionDiff", options)),
+		}) => resume(() => sockets.control("SubscribeSessionDiff", options)),
 		/** The session list. Low-rate, so it rides the control socket. */
 		shell: (
 			options: {
@@ -101,7 +113,7 @@ function makeSubscriptions(
 				readonly onTransportDrop?: () => void;
 			} = {},
 		) =>
-			resumeStream(
+			resume(
 				(resumeFromSequence, resumeBase, resumePoint) =>
 					sockets.control("SubscribeShell", {
 						...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
@@ -120,7 +132,7 @@ function makeSubscriptions(
 			),
 		/** Every project's pending permissions and questions, on the control socket. */
 		approvals: (options: { readonly onTransportDrop?: () => void } = {}) =>
-			resumeStream(
+			resume(
 				(resumeFromSequence) =>
 					sockets.control(
 						"SubscribeApprovals",
@@ -129,9 +141,7 @@ function makeSubscriptions(
 				options,
 			),
 		sessionPromptIndex: (options: { readonly sessionId: string }) =>
-			resumeStream(() =>
-				sockets.stream("SubscribeSessionPromptIndex", options),
-			),
+			resume(() => sockets.stream("SubscribeSessionPromptIndex", options)),
 		/** One session's transcript. Hot, so it rides the stream socket. */
 		sessionDetail: (options: {
 			readonly sessionId: string;
@@ -145,7 +155,7 @@ function makeSubscriptions(
 			/** Called after starting the detail RPC, before its first envelope. */
 			readonly onSubscribe?: () => void;
 		}) =>
-			resumeStream(
+			resume(
 				(resumeFromSequence, resumeBase, resumePoint) =>
 					Stream.unwrap(
 						Effect.map(
@@ -182,7 +192,7 @@ function makeSubscriptions(
 			),
 		/** One session's todo list. Low-rate, so it rides the control socket. */
 		todos: (options: { readonly sessionId: string }) =>
-			resumeStream((resumeFromSequence) =>
+			resume((resumeFromSequence) =>
 				sockets.control("SubscribeSessionTodos", {
 					sessionId: options.sessionId,
 					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
@@ -191,7 +201,7 @@ function makeSubscriptions(
 		/** The family (root and descendants) of one session. Session-row metadata
 		 *  at shell rate, not a hot stream, so it rides the control socket. */
 		family: (options: { readonly sessionId: string }) =>
-			resumeStream((resumeFromSequence) =>
+			resume((resumeFromSequence) =>
 				sockets.control("SubscribeSessionFamily", {
 					sessionId: options.sessionId,
 					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
@@ -201,50 +211,47 @@ function makeSubscriptions(
 		 * The project's terminals. Hot, so it rides the stream socket. PTYs carry no
 		 * sequence, so every re-issue is a cold snapshot with each scrollback ring.
 		 */
-		ptys: () =>
-			resumeStream(() => sockets.stream("SubscribePtys", { projectSlug })),
+		ptys: () => resume(() => sockets.stream("SubscribePtys", { projectSlug })),
 		/** Default model, visibility, default approval mode, Claude overrides.
 		 *  Not in the read model, so a re-issue re-snapshots instead of resuming. */
 		projectSettings: () =>
-			resumeStream(() =>
+			resume(() =>
 				sockets.control("SubscribeProjectSettings", { projectSlug }),
 			),
 		/** This draft's OpenCode inventory also retains its borrowed instance. */
 		draftModels: (instanceId: string) =>
-			resumeStream(() =>
+			resume(() =>
 				sockets.control("SubscribeDraftModels", { projectSlug, instanceId }),
 			),
 		/** Every project's done/error/ask alerts. Live-only: a re-issue never
 		 *  replays one, so a reconnect cannot re-fire a ding. */
-		alerts: () => resumeStream(() => sockets.control("SubscribeAlerts", {})),
+		alerts: () => resume(() => sockets.control("SubscribeAlerts", {})),
 		/** Stored composer text followed by live draft changes. */
 		inputDraft: (options: { readonly key: InputDraftKey }) =>
-			resumeStream(() =>
+			resume(() =>
 				sockets.control("SubscribeInputDraft", {
 					key: options.key,
 				}),
 			),
 		/** All unsent new-session drafts, replaced in full on each frame. */
-		drafts: () => resumeStream(() => sockets.control("SubscribeDrafts", {})),
+		drafts: () => resume(() => sockets.control("SubscribeDrafts", {})),
 		/**
 		 * The daemon's instance list and usage. Both ride the control socket.
 		 */
-		instances: () =>
-			resumeStream(() => sockets.control("SubscribeInstances", {})),
-		usage: () => resumeStream(() => sockets.control("SubscribeUsage", {})),
+		instances: () => resume(() => sockets.control("SubscribeInstances", {})),
+		usage: () => resume(() => sockets.control("SubscribeUsage", {})),
 		/** The daemon's protocol, build and restart state, plus a revision that
 		 *  moves when the cross-project session lists go stale. */
 		serverStatus: (options: { readonly onTransportDrop?: () => void } = {}) =>
-			resumeStream(() => sockets.control("SubscribeServerStatus", {}), options),
+			resume(() => sockets.control("SubscribeServerStatus", {}), options),
 		/** Public daemon settings, current value followed by changes. */
 		daemonSettings: () =>
-			resumeStream(() => sockets.control("SubscribeDaemonSettings", {})),
+			resume(() => sockets.control("SubscribeDaemonSettings", {})),
 		/** The bundled browser's install status. */
-		pageTools: () =>
-			resumeStream(() => sockets.control("SubscribePageTools", {})),
+		pageTools: () => resume(() => sockets.control("SubscribePageTools", {})),
 		/** Every project's Browser Tabs, the whole list on each change. */
 		browserTabs: () =>
-			resumeStream(() => sockets.control("SubscribeBrowserTabs", {})),
+			resume(() => sockets.control("SubscribeBrowserTabs", {})),
 	};
 }
 
@@ -261,6 +268,39 @@ export interface WsRpcSockets {
 }
 
 /**
+ * An event that counts its occurrences. `wait(after)` resolves once one has
+ * happened since `version` read `after`, so one between reading and waiting
+ * is not missed.
+ */
+const makeSignal = () => {
+	const signal = new EventTarget();
+	let version = 0;
+	return {
+		signal,
+		get version() {
+			return version;
+		},
+		raise: () => {
+			version++;
+			signal.dispatchEvent(new Event("raise"));
+		},
+		wait: (after: number) =>
+			Effect.callback<void>((resume) => {
+				const cleanup = Effect.sync(() =>
+					signal.removeEventListener("raise", onRaise),
+				);
+				// Resume after the dispatch, not in it: Node also calls listeners
+				// added mid-dispatch, so two waiters that wait again would never
+				// let it end.
+				const onRaise = () => queueMicrotask(() => resume(cleanup));
+				signal.addEventListener("raise", onRaise);
+				if (version !== after) onRaise();
+				return cleanup;
+			}),
+	};
+};
+
+/**
  * Opens one client over one transport, for the lifetime of the ambient scope.
  * Two adapters satisfy this: the live WebSocket one below, and the in-memory
  * one the unit tests supply.
@@ -273,6 +313,8 @@ export type WsRpcConnect = (options: {
 		readonly wait: (after: number) => Effect.Effect<void>;
 		readonly signal: EventTarget;
 	};
+	/** Called each time the socket opens, once it can take requests. */
+	readonly onOpen?: () => void;
 }) => Effect.Effect<WsRpcClient, never, Scope.Scope>;
 
 // Both classes dial the same endpoint; the traffic class picks the socket, not
@@ -308,6 +350,32 @@ export const setRedialBuildCheck = (check: () => Promise<void>) => {
 // Keepalives and per-chunk stream acks would flood the debug panel's ring buffer.
 const UNLOGGED_RPC_FRAMES = new Set(["Ping", "Pong", "Ack"]);
 
+function debugFrames(data: unknown, tracking: boolean) {
+	if (typeof data !== "string") return [];
+	if (
+		!wsDebugState.verboseMessages &&
+		!tracking &&
+		!data.includes("ManageEnvironment")
+	)
+		return [];
+	return parseDebugFrames(data);
+}
+
+function parseDebugFrames(data: string) {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(data);
+	} catch {
+		return [];
+	}
+	return [parsed].flat() as {
+		_tag?: string;
+		id?: string | number;
+		requestId?: string | number;
+		tag?: string;
+	}[];
+}
+
 /**
  * Feed this socket's RPC frames, both directions, to the debug panel while
  * verbose is on. Replies carry only a request id, so the socket remembers each
@@ -316,27 +384,18 @@ const UNLOGGED_RPC_FRAMES = new Set(["Ping", "Pong", "Ack"]);
 function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 	const rpcNames = new Map<string, string>();
 	const log = (arrow: "→" | "←", data: unknown) => {
-		if (!wsDebugState.verboseMessages || typeof data !== "string") return;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(data);
-		} catch {
-			return;
-		}
-		const frames = (Array.isArray(parsed) ? parsed : [parsed]) as {
-			_tag?: string;
-			id?: string | number;
-			requestId?: string | number;
-			tag?: string;
-		}[];
+		const frames = debugFrames(data, rpcNames.size > 0);
 		for (const frame of frames) {
 			const tag = frame._tag ?? "?";
 			if (UNLOGGED_RPC_FRAMES.has(tag)) continue;
 			const rawId = frame.id ?? frame.requestId;
 			const id = rawId === undefined ? undefined : String(rawId);
 			if (tag === "Request" && id && frame.tag) rpcNames.set(id, frame.tag);
-			const rpc = id === undefined ? "" : ` ${rpcNames.get(id) ?? `#${id}`}`;
+			const name = id === undefined ? undefined : rpcNames.get(id);
 			if (tag === "Exit" && id !== undefined) rpcNames.delete(id);
+			if (!wsDebugState.verboseMessages || name === "ManageEnvironment")
+				continue;
+			const rpc = id === undefined ? "" : ` ${name ?? `#${id}`}`;
 			wsDebugLogMessage(
 				connectionState.status,
 				`${trafficClass} ${arrow} ${tag}${rpc}`,
@@ -355,89 +414,161 @@ function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 	}
 }
 
-const connectWebSocket: WsRpcConnect = ({ url, trafficClass, wake }) => {
-	let wakeVersion = wake?.version ?? 0;
-	let currentSocket: WebSocket | undefined;
-	let opened = false;
-	let failedDials = 0;
-	const onCreate = (socket: WebSocket) => {
-		currentSocket = socket;
-		wakeVersion = wake?.version ?? 0;
-		socket.addEventListener("open", () => {
-			opened = true;
-			failedDials = 0;
-		});
-	};
+/** A socket opened: the control socket marks the transport open, then the caller hears. */
+const socketOpened = (
+	trafficClass: TrafficClass,
+	markOpen: () => void,
+	onOpen?: () => void,
+) => {
+	if (trafficClass === "control") markOpen();
+	onOpen?.();
+};
+
+export interface PairedDial {
+	readonly url: string;
+	readonly ticket: (
+		signal: AbortSignal,
+		traffic: TrafficClass,
+	) => Promise<string>;
+	readonly track: (socket: WebSocket, traffic: TrafficClass) => void;
+	readonly connected: () => void;
+}
+
+// Resolve admission inside reader acquisition so even RPC's own redials get
+// fresh tickets. Never put tickets in URLs, logs, or a shared mutable slot.
+function pairedSocket(
+	dial: PairedDial,
+	traffic: TrafficClass,
+	onCreate: (ws: WebSocket) => void,
+) {
+	const acquire = Effect.tryPromise({
+		try: (signal) => dial.ticket(signal, traffic),
+		catch: () =>
+			new Socket.SocketError({
+				reason: new Socket.SocketOpenError({
+					kind: "Unknown",
+					cause: "Pairing unavailable",
+				}),
+			}),
+	}).pipe(
+		Effect.map((ticket) => {
+			const socket = new WebSocket(dial.url, [pairedProtocol, ticket]);
+			onCreate(socket);
+			dial.track(socket, traffic);
+			return socket;
+		}),
+	);
+	return Socket.fromWebSocket(
+		Effect.acquireRelease(acquire, (ws) => Effect.sync(() => ws.close(1000)), {
+			interruptible: true,
+		}),
+	);
+}
+
+function transportLayer(
+	dial: PairedDial | undefined,
+	url: string,
+	trafficClass: TrafficClass,
+	onCreate: (socket: WebSocket) => void,
+	opened: () => boolean,
+) {
 	const checkedUrl = Effect.promise(async () => {
-		if (opened) await redialBuildCheck();
+		if (opened()) await redialBuildCheck();
 		return url;
 	});
-	const onWake = () => {
-		// Ignore healthy wakes, but keep a wake during CLOSING: tab visibility
-		// may close a stale socket before its asynchronous close event arrives.
-		if (currentSocket?.readyState === 1) wakeVersion = wake?.version ?? 0;
-	};
-	const retrySchedule = Schedule.forever.pipe(
-		Schedule.modifyDelay(() =>
-			Effect.suspend(() => {
-				const delay = redialDelay(failedDials++);
-				if (wake === undefined) return Effect.succeed(delay);
-				if (wake.version !== wakeVersion) {
-					wakeVersion = wake.version;
-					return Effect.succeed(Duration.zero);
-				}
-				// The schedule driver sleeps after this callback. Race the wait here
-				// and return zero so an event can interrupt a delay already in flight.
-				return Effect.race(Effect.sleep(delay), wake.wait(wakeVersion)).pipe(
-					Effect.tap(() =>
-						Effect.sync(() => {
-							wakeVersion = wake.version;
-						}),
-					),
-					Effect.as(Duration.zero),
-				);
-			}),
-		),
-	);
-	return Effect.andThen(
-		wake === undefined
-			? Effect.void
-			: Effect.acquireRelease(
-					Effect.sync(() => wake.signal.addEventListener("wake", onWake)),
-					() =>
-						Effect.sync(() => wake.signal.removeEventListener("wake", onWake)),
-				),
-		Layer.build(
-			RpcClient.layerProtocolSocket({ retryPolicy: retrySchedule }).pipe(
+	return dial
+		? Layer.effect(Socket.Socket, pairedSocket(dial, trafficClass, onCreate))
+		: Layer.effect(Socket.Socket, Socket.makeWebSocket(checkedUrl)).pipe(
 				Layer.provide(
-					Layer.effect(Socket.Socket, Socket.makeWebSocket(checkedUrl)).pipe(
-						Layer.provide(
-							Layer.succeed(Socket.WebSocketConstructor, (url) => {
-								const socket = new globalThis.WebSocket(url);
-								onCreate(socket);
-								logRpcFrames(socket, trafficClass);
-								if (trafficClass === "control") trackControlSocket(socket);
-								return socket;
-							}),
-						),
-					),
-				),
-				// The protocol clears its stored error before onConnect. A caller
-				// reacting to `connected` can therefore issue requests immediately.
-				Layer.provide(
-					Layer.succeed(RpcClient.ConnectionHooks, {
-						onConnect:
-							trafficClass === "control"
-								? Effect.sync(markControlSocketOpen)
-								: Effect.void,
-						onDisconnect: Effect.void,
+					Layer.succeed(Socket.WebSocketConstructor, (url) => {
+						const socket = new globalThis.WebSocket(url);
+						onCreate(socket);
+						logRpcFrames(socket, trafficClass);
+						if (trafficClass === "control") trackControlSocket(socket);
+						return socket;
 					}),
 				),
-				Layer.provide(RpcSerialization.layerJson),
+			);
+}
+
+const connectWebSocket =
+	(dial?: PairedDial): WsRpcConnect =>
+	({ url, trafficClass, wake, onOpen }) => {
+		let wakeVersion = wake?.version ?? 0;
+		let currentSocket: WebSocket | undefined;
+		let opened = false;
+		let failedDials = 0;
+		const onCreate = (socket: WebSocket) => {
+			currentSocket = socket;
+			wakeVersion = wake?.version ?? 0;
+			socket.addEventListener("open", () => {
+				opened = true;
+				failedDials = 0;
+			});
+		};
+		const onWake = () => {
+			// Ignore healthy wakes, but keep a wake during CLOSING: tab visibility
+			// may close a stale socket before its asynchronous close event arrives.
+			if (currentSocket?.readyState === 1) wakeVersion = wake?.version ?? 0;
+		};
+		const retrySchedule = Schedule.forever.pipe(
+			Schedule.modifyDelay(() =>
+				Effect.suspend(() => {
+					const delay = redialDelay(failedDials++);
+					if (wake === undefined) return Effect.succeed(delay);
+					if (wake.version !== wakeVersion) {
+						wakeVersion = wake.version;
+						return Effect.succeed(Duration.zero);
+					}
+					// The schedule driver sleeps after this callback. Race the wait here
+					// and return zero so an event can interrupt a delay already in flight.
+					return Effect.race(Effect.sleep(delay), wake.wait(wakeVersion)).pipe(
+						Effect.tap(() =>
+							Effect.sync(() => {
+								wakeVersion = wake.version;
+							}),
+						),
+						Effect.as(Duration.zero),
+					);
+				}),
 			),
-		).pipe(Effect.flatMap((protocol) => Effect.provide(wsRpcClient, protocol))),
-	);
-};
+		);
+		return Effect.andThen(
+			wake === undefined
+				? Effect.void
+				: Effect.acquireRelease(
+						Effect.sync(() => wake.signal.addEventListener("raise", onWake)),
+						() =>
+							Effect.sync(() =>
+								wake.signal.removeEventListener("raise", onWake),
+							),
+					),
+			Layer.build(
+				RpcClient.layerProtocolSocket({ retryPolicy: retrySchedule }).pipe(
+					Layer.provide(
+						transportLayer(dial, url, trafficClass, onCreate, () => opened),
+					),
+					// The protocol clears its stored error before onConnect. A caller
+					// reacting to `connected` can therefore issue requests immediately.
+					Layer.provide(
+						Layer.succeed(RpcClient.ConnectionHooks, {
+							onConnect: Effect.sync(() =>
+								socketOpened(
+									trafficClass,
+									dial?.connected ?? markControlSocketOpen,
+									onOpen,
+								),
+							),
+							onDisconnect: Effect.void,
+						}),
+					),
+					Layer.provide(RpcSerialization.layerJson),
+				),
+			).pipe(
+				Effect.flatMap((protocol) => Effect.provide(wsRpcClient, protocol)),
+			),
+		);
+	};
 
 export class WsRpcClients extends Context.Service<
 	WsRpcClients,
@@ -472,38 +603,18 @@ const make = (connect: WsRpcConnect) =>
 		// The layer's scope — i.e. the app-lifetime runtime. Disposing the runtime
 		// closes the pair opened below.
 		const appScope = yield* Effect.scope;
-		const wakes = new EventTarget();
-		let wakeVersion = 0;
-		const notifyWake = () => {
-			wakeVersion++;
-			wakes.dispatchEvent(new Event("wake"));
-		};
-		const wake = {
-			signal: wakes,
-			get version() {
-				return wakeVersion;
-			},
-			wait: (after: number) =>
-				Effect.callback<void>((resume) => {
-					const cleanup = Effect.sync(() =>
-						wakes.removeEventListener("wake", onWake),
-					);
-					const onWake = () => resume(cleanup);
-					wakes.addEventListener("wake", onWake);
-					// The race's child may start after the wake already fired.
-					if (wakeVersion !== after) onWake();
-					return cleanup;
-				}),
-		};
+		const wake = makeSignal();
+		// Raised by either socket opening, so a subscription re-issues then.
+		const opened = makeSignal();
 		const onVisible = () => {
-			if (globalThis.document?.visibilityState === "visible") notifyWake();
+			if (globalThis.document?.visibilityState === "visible") wake.raise();
 		};
 		globalThis.document?.addEventListener("visibilitychange", onVisible);
-		globalThis.window?.addEventListener("online", notifyWake);
+		globalThis.window?.addEventListener("online", wake.raise);
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
 				globalThis.document?.removeEventListener("visibilitychange", onVisible);
-				globalThis.window?.removeEventListener("online", notifyWake);
+				globalThis.window?.removeEventListener("online", wake.raise);
 			}),
 		);
 		const current = yield* Ref.make<SocketPair | undefined>(undefined);
@@ -522,8 +633,18 @@ const make = (connect: WsRpcConnect) =>
 					const url = makeWsRpcUrl();
 					const [control, stream] = yield* restore(
 						Effect.all([
-							connect({ url, trafficClass: "control", wake }),
-							connect({ url, trafficClass: "stream", wake }),
+							connect({
+								url,
+								trafficClass: "control",
+								wake,
+								onOpen: opened.raise,
+							}),
+							connect({
+								url,
+								trafficClass: "stream",
+								wake,
+								onOpen: opened.raise,
+							}),
 						]).pipe(Scope.provide(scope)),
 					).pipe(
 						Effect.onExit((exit) =>
@@ -538,11 +659,11 @@ const make = (connect: WsRpcConnect) =>
 		);
 
 		return {
-			wake: Effect.sync(notifyWake),
+			wake: Effect.sync(wake.raise),
 			forProject: (projectSlug: string) =>
 				Effect.map(pair, (sockets) => ({
 					...sockets,
-					subscriptions: makeSubscriptions(projectSlug, sockets),
+					subscriptions: makeSubscriptions(projectSlug, sockets, opened),
 				})),
 		};
 	});
@@ -553,4 +674,10 @@ export const makeWsRpcClientsLayer = (
 ): Layer.Layer<WsRpcClients> => Layer.effect(WsRpcClients, make(connect));
 
 /** The shared client over real WebSockets. Mounted by the transport runtime. */
-export const WsRpcClientsLayer = makeWsRpcClientsLayer(connectWebSocket);
+export const WsRpcClientsLayer = makeWsRpcClientsLayer(connectWebSocket());
+
+/** Each caller owns one paired installation in its connection scope. */
+export const pairedClients = (
+	dial: PairedDial,
+): Effect.Effect<WsRpcClients["Service"], never, Scope.Scope> =>
+	make(connectWebSocket(dial));

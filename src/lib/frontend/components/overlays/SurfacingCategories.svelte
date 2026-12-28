@@ -1,4 +1,12 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { rpc } = target;
+	import { routeMachine } from "../../stores/router.svelte.js";
+	import { localId } from "../../stores/environment-session.svelte.js";
+	const replaceCategorySet: typeof replaceLocal = target.machine
+		? (input) => rpc("ReplaceCategorySet", input)
+		: replaceLocal;
 	import { onMount, tick, untrack } from "svelte";
 	import { Schema } from "effect";
 	import { BUILTIN_CATEGORIES, CategorySchema, CategorySetRejected, DEFAULT_CUSTOM_CATEGORY_WEIGHT, type Category, type CategorySet } from "../../../contracts/category-set.js";
@@ -7,7 +15,6 @@
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { findSession } from "../../stores/session.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import Button from "../ui/Button.svelte";
 	import CategoryPill from "../ui/CategoryPill.svelte";
 	import SettingsBanner from "../ui/SettingsBanner.svelte";
@@ -15,7 +22,7 @@
 	import NumberStepper from "../ui/NumberStepper.svelte";
 	import SurfacingCategoryEditor from "./SurfacingCategoryEditor.svelte";
 	import SurfacingCategoryPreview from "./SurfacingCategoryPreview.svelte";
-	import { replaceCategorySet } from "../../stores/message-surfacing.svelte.js";
+	import { replaceCategorySet as replaceLocal } from "../../stores/message-surfacing.svelte.js";
 
 	let { onPageChange, active: visible = false, revision = 0 }: { onPageChange: (page: { title: string; back: () => void } | null) => void; active?: boolean; revision?: number } = $props();
 	let current = $state<CategorySet | null>(null);
@@ -31,8 +38,10 @@
 	let countsFailed = $state(false);
 	let countRevision = $state(0);
 	let countsSessionId: string | null = null;
-	const sessionId = $derived(getCurrentSessionId());
-	const sessionMessageCount = $derived(sessionId ? (findSession(sessionId)?.messageCount ?? sessionMessages.get(sessionId)?.messages.length ?? 0) : 0);
+	const sessionId = $derived(target.machine === routeMachine() ? getCurrentSessionId() : null);
+	const sessionMessageCount = $derived(
+		sessionId ? (findSession(sessionId)?.messageCount ?? sessionMessages.get(sessionId)?.messages.length ?? 0) : 0,
+	);
 	const lastMessageId = $derived(sessionId ? sessionMessages.get(sessionId)?.messages.at(-1)?.uuid : undefined);
 	const active = $derived(draft.filter((c) => !c.retired));
 	const retired = $derived(draft.filter((c) => c.retired));
@@ -58,9 +67,16 @@
 		if (!visible || !current || !valid || !id) return;
 		let cancelled = false;
 		const timer = setTimeout(() => {
-			void rpc("CountSessionCategories", { sessionId: id, set }).then((result) => {
-				if (!cancelled) { counts = result; countsFailed = false; }
-			}).catch(() => { if (!cancelled) countsFailed = true; });
+			void rpc("CountSessionCategories", { sessionId: localId(id), set })
+				.then((result) => {
+					if (!cancelled) {
+						counts = result;
+						countsFailed = false;
+					}
+				})
+				.catch(() => {
+					if (!cancelled) countsFailed = true;
+				});
 		}, 300);
 		return () => { cancelled = true; clearTimeout(timer); };
 	});

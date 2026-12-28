@@ -1,7 +1,10 @@
 import { cleanup, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ToolQuestionCard from "../../../src/lib/frontend/components/chat/ToolQuestionCard.svelte";
-import { permissionsState } from "../../../src/lib/frontend/stores/permissions.svelte.js";
+import {
+	permissionsState,
+	sendAnswer,
+} from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import {
 	mockQuestionAnswered,
 	mockQuestionRunning,
@@ -23,17 +26,19 @@ const sameText: AskUserQuestion[] = [
 	},
 ];
 
-function boundToolId(sessionId: string): string | null | undefined {
+/** Whether the row binds the pending async question, and so points at the dock. */
+function bindsPending(
+	sessionId: string,
+	presentation: "card" | "log" = "card",
+): boolean {
 	openSessionForSetup("ses-b", "project-a");
 	permissionsState.pendingQuestions = [
-		{ toolId: "que-a", sessionId, questions: sameText },
+		{ toolId: "que-a", sessionId, delivery: "async", questions: sameText },
 	];
 	const { container } = render(ToolQuestionCard, {
-		props: { message: mockQuestionRunning },
+		props: { message: mockQuestionRunning, presentation },
 	});
-	return container
-		.querySelector("[data-question-tool-id]")
-		?.getAttribute("data-question-tool-id");
+	return container.querySelector('[data-testid="question-open"]') !== null;
 }
 
 // Pending questions outlive session switches, so the text-match fallback
@@ -46,11 +51,26 @@ describe("ToolQuestionCard content match", () => {
 	});
 
 	it("binds the viewed session's question by its text", () => {
-		expect(boundToolId("ses-b")).toBe("que-a");
+		expect(bindsPending("ses-b")).toBe(true);
 	});
 
 	it("ignores another session's question with identical text", () => {
-		expect(boundToolId("ses-a")).toBe(mockQuestionRunning.id);
+		expect(bindsPending("ses-a")).toBe(false);
+	});
+
+	// The dock answers an open async question: its row says it was asked and
+	// is still open, and offers no form of its own.
+	it.each([
+		"card",
+		"log",
+	] as const)("reads Asked with the note Open in the %s", (presentation) => {
+		expect(bindsPending("ses-b", presentation)).toBe(true);
+		const text = document.body.textContent ?? "";
+		expect(text).toContain("Asked");
+		expect(text).toContain(sameText[0]?.question);
+		expect(text).not.toContain("Asking");
+		expect(text).not.toContain("Answer below");
+		expect(document.querySelector(".question-card")).toBeNull();
 	});
 });
 
@@ -72,5 +92,52 @@ describe("ToolQuestionCard outcome", () => {
 		expect(container.querySelector(".tool-subtitle-text")?.textContent).toBe(
 			label,
 		);
+	});
+});
+
+// The dock's answer leaves with its approval row, often before the tool's
+// result lands: the Turn's row must say what was sent, not "Not answered".
+describe("ToolQuestionCard log row after a dock answer", () => {
+	afterEach(cleanup);
+
+	it.each([
+		{ answer: "submitted" as const, label: "Answered" },
+		{ answer: "skipped" as const, label: "Skipped" },
+	])("reads $label while the tool still runs", async ({ answer, label }) => {
+		const message = { ...mockQuestionRunning, id: `toolu_log_${answer}` };
+		await sendAnswer(message.id, answer, async () => undefined);
+		const { getByTestId } = render(ToolQuestionCard, {
+			props: { message, presentation: "log" },
+		});
+		expect(getByTestId("turn-hand-back-label").textContent).toMatch(
+			new RegExp(`^\\s*Asked .+ · ${label}\\s*$`),
+		);
+	});
+});
+
+// A blocking set docks like a lone question: the Turn keeps no form for it.
+describe("ToolQuestionCard with a docked set", () => {
+	afterEach(() => {
+		cleanup();
+		permissionsState.pendingQuestions = [];
+	});
+
+	it("points at the dock instead of rendering a question card", () => {
+		permissionsState.pendingQuestions = [
+			{
+				toolId: "que-set",
+				sessionId: "ses-b",
+				toolUseId: mockQuestionRunning.id,
+				questions: [
+					...sameText,
+					...sameText.map((q) => ({ ...q, header: "effort" })),
+				],
+			},
+		];
+		const { container, getByTestId } = render(ToolQuestionCard, {
+			props: { message: mockQuestionRunning },
+		});
+		expect(container.querySelector(".question-card")).toBeNull();
+		expect(getByTestId("question-answer-below")).toBeTruthy();
 	});
 });

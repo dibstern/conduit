@@ -28,7 +28,6 @@ import { SessionHandoffDeliveredPayloadSchema } from "../../contracts/stored-eve
 import {
 	WorktreeBranchRenameError,
 	WorktreeCreationError,
-	WorktreeRecoveryError,
 } from "../../contracts/worktree.js";
 import {
 	DeleteNeedsConfirm,
@@ -78,7 +77,7 @@ import {
 	readSessionResumePlan,
 } from "../../domain/project-services/Services/session-rewind.js";
 import {
-	recreateSessionWorktrees,
+	requestNewWorktree,
 	SessionWorkspaceTag,
 } from "../../domain/project-services/Services/session-workspace.js";
 import { dismissWorkspaceHint } from "../../domain/project-services/Services/session-workspace-hint.js";
@@ -265,33 +264,6 @@ export const sessionsHandlers = {
 					error instanceof WorkspaceMoveError
 						? Effect.fail(error)
 						: mapRpcFailure("MoveSessionWorkspace")(error),
-			),
-		),
-	RecreateSessionWorktree: (request) =>
-		recreateSessionWorktrees(request.sessionId).pipe(
-			Effect.catch(
-				(error): Effect.Effect<never, WorktreeRecoveryError | WsRpcError> =>
-					error instanceof WorktreeRecoveryError
-						? Effect.fail(error)
-						: mapRpcFailure("RecreateSessionWorktree")(error),
-			),
-		),
-	ContinueSessionInMainFolder: (request) =>
-		Effect.gen(function* () {
-			const config = yield* ConfigTag;
-			const workspace = yield* SessionWorkspaceTag;
-			return yield* workspace.withLaunch(
-				request.sessionId,
-				workspace
-					.move(request.sessionId, config.projectDir, "user")
-					.pipe(Effect.map((directory) => ({ directory }))),
-			);
-		}).pipe(
-			Effect.catch(
-				(error): Effect.Effect<never, WorkspaceMoveError | WsRpcError> =>
-					error instanceof WorkspaceMoveError
-						? Effect.fail(error)
-						: mapRpcFailure("ContinueSessionInMainFolder")(error),
 			),
 		),
 	DismissWorkspaceHint: (request) =>
@@ -546,6 +518,11 @@ export const sessionsHandlers = {
 		).pipe(
 			Effect.as({ ok: true as const }),
 			Effect.catch(mapRpcFailure("CancelContinuation")),
+		),
+	RequestNewWorktree: (request) =>
+		requestNewWorktree(request.sessionId).pipe(
+			Effect.as({ ok: true as const }),
+			Effect.catch(mapRpcFailure("RequestNewWorktree")),
 		),
 	PreviewContinuation: (request) =>
 		previewContinuation(
@@ -1207,8 +1184,6 @@ export const sessionsHandlers = {
 	| "InspectSessionWorktrees"
 	| "ListBranches"
 	| "MoveSessionWorkspace"
-	| "RecreateSessionWorktree"
-	| "ContinueSessionInMainFolder"
 	| "DismissWorkspaceHint"
 	| "SetSessionSettled"
 	| "SetSurfacingMark"
@@ -1223,6 +1198,7 @@ export const sessionsHandlers = {
 	| "DismissCutOff"
 	| "ContinueSession"
 	| "CancelContinuation"
+	| "RequestNewWorktree"
 	| "PreviewContinuation"
 	| "QuotaForAccounts"
 	| "GetContinuationHandoff"

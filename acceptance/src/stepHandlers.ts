@@ -1,6 +1,7 @@
 import { PlaywrightDriver } from "./playwrightDriver.js";
 import type { AcceptanceLifecycle, StepHandler } from "./runtime.js";
 import { addProjectDialogHandlers } from "./steps/addProjectDialog.js";
+import { answerMessagesHandlers } from "./steps/answerMessages.js";
 import { askContextHandlers } from "./steps/askContext.js";
 import { assistantDiagramsHandlers } from "./steps/assistantDiagrams.js";
 import { backgroundTasksHandlers } from "./steps/backgroundTasks.js";
@@ -65,6 +66,7 @@ import { phoneToastsHandlers } from "./steps/phoneToasts.js";
 import { projectTreeHandlers } from "./steps/projectTree.js";
 import { providerInstancesHandlers } from "./steps/providerInstances.js";
 import { providerSettingsHandlers } from "./steps/providerSettings.js";
+import { questionDockHandlers } from "./steps/questionDock.js";
 import { reviewCommentHandlers } from "./steps/reviewComments.js";
 import { rightPaneHandlers } from "./steps/rightPane.js";
 import { serverClockHandlers } from "./steps/serverClock.js";
@@ -121,6 +123,7 @@ import { userAvatarHandlers } from "./steps/userAvatar.js";
 import { visualHandlers } from "./steps/visual.js";
 import { whyBusyHandlers } from "./steps/whyBusy.js";
 import { worktreeCleanupSettingsHandlers } from "./steps/worktreeCleanupSettings.js";
+import { worktreeClosureHandlers } from "./steps/worktreeClosure.js";
 
 const driver = new PlaywrightDriver();
 
@@ -180,6 +183,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnActivityHandlers,
 	...turnStripHandlers,
 	...turnQaHandlers,
+	...answerMessagesHandlers,
 	...turnActivityShowHandlers,
 	...turnPanelHandlers,
 	...turnStickyHandlers,
@@ -187,6 +191,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnHoverHandlers,
 	...turnOpeningHandlers,
 	...silenceNoticeHandlers,
+	...worktreeClosureHandlers,
 	...surfacingMarksHandlers,
 	...surfacingMinimiseHandlers,
 	...surfacingRecapHandlers,
@@ -206,6 +211,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...composerSendAtResetHandlers,
 	...cursorModelParametersHandlers,
 	...cursorQuestionHandlers,
+	...questionDockHandlers,
 	...codexAsyncQuestionHandlers,
 	...cursorSkillsHandlers,
 	...cursorSteerHandlers,

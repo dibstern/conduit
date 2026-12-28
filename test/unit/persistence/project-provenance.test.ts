@@ -176,6 +176,9 @@ describe("Bound project provenance", () => {
 			"0123_tool_row_lost_backfill_off_head",
 			"0124_sessions_drop_status",
 			"0125_outbox_command_latest",
+			"0126_sessions_worktree_markers",
+			"0127_sessions_new_worktree",
+			"0128_run_ledger_session_delete",
 		]);
 	});
 

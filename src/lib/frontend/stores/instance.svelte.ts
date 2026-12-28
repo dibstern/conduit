@@ -18,6 +18,8 @@ import type {
 	ScanNowResponse,
 } from "../transport/ws-rpc.js";
 import type { InstanceStatus, OpenCodeInstance } from "../types.js";
+import { presentFields } from "./environment-session.svelte.js";
+import { routeMachine } from "./router.svelte.js";
 import { accountSnapshotChangedListeners } from "./ws-listeners.js";
 
 // This store has no client half: every field is an instance row, a cached copy
@@ -44,134 +46,145 @@ export const instanceState = $state({
 let cachedInstances: OpenCodeInstance[] = $state([]);
 let instancesListed = false;
 
-let proxyDetection: { found: boolean; port: number } | null = $state(null);
-
-/**
- * Initiate proxy detection with a timeout. If no response arrives within
- * the timeout, set proxyDetection to { found: false, port: 8317 }.
- */
-let proxyDetectTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function beginProxyDetection(): void {
-	if (proxyDetectTimer) clearTimeout(proxyDetectTimer);
-	proxyDetection = null;
-	proxyDetectTimer = setTimeout(() => {
-		if (proxyDetection === null) {
-			proxyDetection = { found: false, port: 8317 };
-		}
-		proxyDetectTimer = null;
-	}, 5_000);
-}
-
-export function getProxyDetection(): { found: boolean; port: number } | null {
-	return proxyDetection;
-}
-
-export function applyDetectProxyResponse(response: DetectProxyResponse): void {
-	if (proxyDetectTimer) {
-		clearTimeout(proxyDetectTimer);
-		proxyDetectTimer = null;
-	}
-	proxyDetection = { found: response.found, port: response.port };
-}
-
-interface ScanResult {
+export interface ScanResult {
 	discovered: number[];
 	lost: number[];
 	active: number[];
 }
+export function scanControls() {
+	let proxyDetection: { found: boolean; port: number } | null = $state(null);
 
-let lastScanResult: ScanResult | null = $state(null);
-let scanInFlight = $state(false);
+	/**
+	 * Initiate proxy detection with a timeout. If no response arrives within
+	 * the timeout, set proxyDetection to { found: false, port: 8317 }.
+	 */
+	let proxyDetectTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function getScanResult(): ScanResult | null {
-	return lastScanResult;
-}
+	function beginProxyDetection(): void {
+		clearTimeout(proxyDetectTimer);
+		proxyDetection = null;
+		proxyDetectTimer = setTimeout(() => {
+			if (proxyDetection === null) {
+				proxyDetection = { found: false, port: 8317 };
+			}
+			proxyDetectTimer = undefined;
+		}, 5_000);
+	}
 
-export function isScanInFlight(): boolean {
-	return scanInFlight;
-}
+	function getProxyDetection(): { found: boolean; port: number } | null {
+		return proxyDetection;
+	}
 
-export function beginScan(): void {
-	scanInFlight = true;
-}
+	function applyDetectProxyResponse(response: DetectProxyResponse): void {
+		clearTimeout(proxyDetectTimer);
+		proxyDetectTimer = undefined;
+		proxyDetection = { found: response.found, port: response.port };
+	}
 
-/** Clear the scan-in-flight flag (e.g. when the server returns an error). */
-export function clearScanInFlight(): void {
-	scanInFlight = false;
-}
+	let lastScanResult: ScanResult | null = $state(null);
+	let scanInFlight = $state(false);
 
-export function applyScanNowResponse(response: ScanNowResponse): void {
-	lastScanResult = {
-		discovered: [...response.discovered],
-		lost: [...response.lost],
-		active: [...response.active],
+	function getScanResult(): ScanResult | null {
+		return lastScanResult;
+	}
+
+	function isScanInFlight(): boolean {
+		return scanInFlight;
+	}
+
+	function beginScan(): void {
+		scanInFlight = true;
+	}
+
+	/** Clear the scan-in-flight flag (e.g. when the server returns an error). */
+	function clearScanInFlight(): void {
+		scanInFlight = false;
+	}
+
+	function applyScanNowResponse(response: ScanNowResponse): void {
+		lastScanResult = {
+			discovered: [...response.discovered],
+			lost: [...response.lost],
+			active: [...response.active],
+		};
+		scanInFlight = false;
+	}
+
+	function resetScan() {
+		proxyDetection = null;
+		scanInFlight = false;
+		clearTimeout(proxyDetectTimer);
+		proxyDetectTimer = undefined;
+	}
+	return {
+		resetScan,
+		beginProxyDetection,
+		getProxyDetection,
+		applyDetectProxyResponse,
+		getScanResult,
+		isScanInFlight,
+		beginScan,
+		clearScanInFlight,
+		applyScanNowResponse,
 	};
-	scanInFlight = false;
 }
+export const {
+	resetScan,
+	beginProxyDetection,
+	getProxyDetection,
+	applyDetectProxyResponse,
+	getScanResult,
+	isScanInFlight,
+	beginScan,
+	clearScanInFlight,
+	applyScanNowResponse,
+} = scanControls();
 
 /** Apply a full instance list: the subscription's, or a mutation's reply. */
+export function projectInstances(
+	response: Pick<InstanceListResponse, "instances">,
+	previous: readonly OpenCodeInstance[],
+): OpenCodeInstance[] {
+	return response.instances.map((instance) => {
+		// Mutations check their account; other rows retain their last availability.
+		const availability =
+			instance.available === undefined
+				? previous.find(
+						(known) =>
+							known.id === instance.id && known.driver === instance.driver,
+					)
+				: instance;
+		return presentFields({
+			...instance,
+			available: availability?.available,
+			unavailableReason: availability?.unavailableReason,
+			unavailableCode: availability?.unavailableCode,
+			env: instance.env && { ...instance.env },
+		});
+	});
+}
+const selectedAccounts = $derived.by(() => {
+	const machine = routeMachine();
+	if (!machine) return instanceState;
+	const frame = machine.accounts;
+	return {
+		loaded: !!frame,
+		instances: frame ? projectInstances(frame, []) : [],
+		providerCapabilities: frame?.providerCapabilities ?? {},
+		providerTraits: frame?.providerTraits ?? {},
+	};
+});
+export function composerAccounts() {
+	return selectedAccounts;
+}
+
 export function applyInstanceListResponse(
 	response: Pick<
 		InstanceListResponse,
 		"instances" | "providerCapabilities" | "providerTraits"
 	>,
 ): void {
-	const instances: OpenCodeInstance[] = response.instances.map((instance) => {
-		// Mutations check their account; other rows retain their last availability.
-		const availability =
-			instance.available === undefined
-				? cachedInstances.find(
-						(known) =>
-							known.id === instance.id && known.driver === instance.driver,
-					)
-				: instance;
-		return {
-			id: instance.id,
-			name: instance.name,
-			...(instance.colorSlot === undefined
-				? {}
-				: { colorSlot: instance.colorSlot }),
-			port: instance.port,
-			managed: instance.managed,
-			status: instance.status,
-			restartCount: instance.restartCount,
-			createdAt: instance.createdAt,
-			...(instance.driver != null ? { driver: instance.driver } : {}),
-			...(instance.isDefault !== undefined
-				? { isDefault: instance.isDefault }
-				: {}),
-			...(instance.usageEligible !== undefined
-				? { usageEligible: instance.usageEligible }
-				: {}),
-			...(instance.cursorUsageSource !== undefined
-				? { cursorUsageSource: instance.cursorUsageSource }
-				: {}),
-			...(availability?.available !== undefined
-				? { available: availability.available }
-				: {}),
-			...(availability?.unavailableReason !== undefined
-				? { unavailableReason: availability.unavailableReason }
-				: {}),
-			...(availability?.unavailableCode !== undefined
-				? { unavailableCode: availability.unavailableCode }
-				: {}),
-			...(instance.capabilities != null
-				? { capabilities: instance.capabilities }
-				: {}),
-			...(instance.configDir != null ? { configDir: instance.configDir } : {}),
-			...(instance.url != null ? { url: instance.url } : {}),
-			...(instance.pid != null ? { pid: instance.pid } : {}),
-			...(instance.env != null ? { env: { ...instance.env } } : {}),
-			...(instance.needsRestart != null
-				? { needsRestart: instance.needsRestart }
-				: {}),
-			...(instance.exitCode != null ? { exitCode: instance.exitCode } : {}),
-			...(instance.lastHealthCheck != null
-				? { lastHealthCheck: instance.lastHealthCheck }
-				: {}),
-		};
-	});
+	const instances = projectInstances(response, cachedInstances);
 	// Only these fields change which account a session or draft resolves to.
 	const routingKey = (list: readonly OpenCodeInstance[]) =>
 		list
@@ -202,7 +215,7 @@ export function getDriverTraits(
 	driver: string | undefined,
 ): BrowserDriverTraits | undefined {
 	return driver
-		? (instanceState.providerTraits[driver] ?? getProviderDriver(driver))
+		? (composerAccounts().providerTraits[driver] ?? getProviderDriver(driver))
 		: undefined;
 }
 
@@ -211,12 +224,12 @@ export function getInstanceTraits(
 ): BrowserDriverTraits | undefined {
 	const instance =
 		getInstanceById(instanceId ?? "") ??
-		getCachedInstanceById(instanceId ?? "");
+		(routeMachine() ? undefined : getCachedInstanceById(instanceId ?? ""));
 	return instance ? getDriverTraits(instance.driver ?? "opencode") : undefined;
 }
 
 export function getInstanceById(id: string): OpenCodeInstance | undefined {
-	return instanceState.instances.find((i) => i.id === id);
+	return composerAccounts().instances.find((i) => i.id === id);
 }
 
 /** Returns only healthy instances. Used by InstanceSelector UI (deferred). */
@@ -263,12 +276,7 @@ export function clearInstanceState(): void {
 	instanceState.instances = [];
 	instanceState.loaded = false;
 	instanceState.providerCapabilities = {};
-	proxyDetection = null;
-	scanInFlight = false;
-	if (proxyDetectTimer) {
-		clearTimeout(proxyDetectTimer);
-		proxyDetectTimer = null;
-	}
+	resetScan();
 	// NOTE: cachedInstances is intentionally NOT cleared here.
 	// It preserves the last-known instance data so disconnected UI
 	// (SettingsPanel, ConnectOverlay) can still show instance info.

@@ -83,6 +83,9 @@ export type SSEStreamPort = SSEStreamEvents &
 	SSEStreamHealth &
 	SSEStreamLifecycle;
 
+/** OpenCode sends its first frame at once, so silence this long means it dropped the request. */
+const FIRST_FRAME_MS = 5_000;
+
 export class SSEStream implements SSEStreamPort {
 	private readonly api: SSEStreamOptions["api"];
 	private readonly log: Logger;
@@ -330,6 +333,14 @@ export class SSEStream implements SSEStreamPort {
 		}
 	}
 
+	/** Server keep-alives count as heartbeats; everything else is an event. */
+	private deliver(event: unknown): void {
+		const { type } = event as { type?: string };
+		if (type === "server.heartbeat" || type === "server.connected")
+			this.notify("heartbeat");
+		else this.notify("event", event);
+	}
+
 	/**
 	 * Effect-based consume loop that owns reconnection.
 	 *
@@ -339,6 +350,9 @@ export class SSEStream implements SSEStreamPort {
 	 */
 	private consumeLoop(): Effect.Effect<void, never, never> {
 		const runId = ++this.runCounter;
+		// Connects in a row given up on without a first frame. Each doubles the next one's wait, so
+		// a slow server still connects.
+		let silentConnects = 0;
 
 		// Single connection attempt — connects, consumes events, fails on error
 		const singleConnection: Effect.Effect<void, Error, never> = Effect.callback<
@@ -355,8 +369,12 @@ export class SSEStream implements SSEStreamPort {
 			const abort = this.sseAbort;
 			let sseError: unknown;
 
+			let quietLimit = Math.min(
+				this.staleThreshold,
+				FIRST_FRAME_MS * 2 ** silentConnects,
+			);
 			const staleError = () =>
-				new Error(`SSE stream stale: no events for ${this.staleThreshold}ms`);
+				new Error(`SSE stream stale: no events for ${quietLimit}ms`);
 
 			const run = async () => {
 				// Dead-stream watchdog: OpenCode emits server.heartbeat every 10s,
@@ -367,8 +385,9 @@ export class SSEStream implements SSEStreamPort {
 					clearTimeout(staleTimer);
 					staleTimer = setTimeout(() => {
 						this.staleTeardown = true;
+						if (!this.connected) silentConnects++;
 						abort.abort();
-					}, this.staleThreshold);
+					}, quietLimit);
 				};
 
 				try {
@@ -386,7 +405,8 @@ export class SSEStream implements SSEStreamPort {
 					// subscribe() does no network I/O — the SDK issues the fetch on
 					// the stream's first next(). The first yielded frame (OpenCode
 					// always sends server.connected first) is the connect signal;
-					// arming the watchdog here catches a stream that never yields.
+					// arming the watchdog here catches a stream that never yields,
+					// as when OpenCode accepts a request before it can answer it.
 					armStaleTimer();
 
 					for await (const event of stream) {
@@ -395,22 +415,14 @@ export class SSEStream implements SSEStreamPort {
 						if (!this.connected) {
 							this.connectedAt = Date.now();
 							this.connected = true;
+							silentConnects = 0;
+							quietLimit = this.staleThreshold;
 							this.notify("connected");
 						}
 
-						const evt = event as { type?: string };
 						this.lastEventAt = Date.now();
 						armStaleTimer();
-
-						if (
-							evt.type === "server.heartbeat" ||
-							evt.type === "server.connected"
-						) {
-							this.notify("heartbeat");
-							continue;
-						}
-
-						this.notify("event", event);
+						this.deliver(event);
 					}
 				} finally {
 					clearTimeout(staleTimer);

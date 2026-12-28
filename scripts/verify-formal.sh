@@ -10,8 +10,26 @@ if [ $# -gt 0 ]; then skills=("$@"); else
 	skills=()
 	for check in .agents/skills/verify-*/check.sh; do skills+=("$(basename "$(dirname "$check")")"); done
 fi
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+trap 'for job in $(jobs -p); do kill -- "-$job" 2>/dev/null; done; wait; exit 130' INT TERM
+
+# Every check runs at once; the loop below reports them in order. Each is its own process group
+# (set -m), so stopping this script also stops the TLC runs and replays under it.
+set -m
+run_check() { # skill
+	local start=$SECONDS rc
+	bash ".agents/skills/$1/check.sh" >"$work/$1.log" 2>&1 &
+	trap "wait $!" TERM
+	wait $!
+	rc=$?
+	echo "$rc $((SECONDS - start))" >"$work/$1.rc"
+}
+# macOS bash sometimes warns "child setpgid" here although the group exists.
+for skill in "${skills[@]}"; do { run_check "$skill" & } 2>/dev/null; done
+wait
+set +m
+
 bad=0
 for skill in "${skills[@]}"; do
 	dir=".agents/skills/$skill"
@@ -23,11 +41,10 @@ for skill in "${skills[@]}"; do
 		bad=1
 		continue
 	fi
-	start=$SECONDS
-	bash "$dir/check.sh" >"$log" 2>&1
-	rc=$?
+	log="$work/$skill.log"
+	read -r rc seconds <"$work/$skill.rc" || rc=3
 	if [ "$rc" -eq 0 ]; then
-		echo "$skill  ok ($((SECONDS - start))s)"
+		echo "$skill  ok (${seconds}s)"
 	else
 		bad=1
 		echo "$skill  FAILED (exit $rc; the exit codes are in $dir/SKILL.md)"

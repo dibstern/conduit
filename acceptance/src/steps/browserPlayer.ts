@@ -124,6 +124,8 @@ export const browserPlayerHandlers: StepHandler[] = [
 				crashed: false,
 				appearance: "page",
 				viewport: { _tag: "fill" },
+				yours: null,
+				frameable: false,
 				driver: "agent",
 				driverEpoch: 0,
 			});

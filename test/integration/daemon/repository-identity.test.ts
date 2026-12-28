@@ -139,7 +139,6 @@ describe("repository identities through the daemon", () => {
 			"ssh://git@gitlab.com/Team/Sub/Legacy.git",
 		);
 		const config: DaemonConfig = {
-			pid: 0,
 			port: 0,
 			pinHash: null,
 			tls: false,

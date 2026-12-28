@@ -47,7 +47,7 @@ describe("provider SDK version locks", () => {
 		// first whose catalog resolves Opus to `claude-opus-5-5[1m]`, and it
 		// advertises the alias as `opus[1m]` rather than bare `opus`. Below this
 		// floor conduit's Opus rows describe the previous model.
-		expect(pinnedVersion).toBe("0.3.337");
+		expect(pinnedVersion).toBe("0.3.354");
 	});
 
 	it("locks the installed OpenCode SDK to the pinned dependency version", () => {
@@ -79,7 +79,7 @@ describe("provider SDK version locks", () => {
 		).version;
 
 		expect(installedVersion).toBe(pinnedVersion);
-		expect(pinnedVersion).toBe("1.5.5");
+		expect(pinnedVersion).toBe("1.6.1");
 	});
 
 	// conduit-test-o6r: @anthropic-ai/sdk is a transitive dep (via the Claude
@@ -103,7 +103,7 @@ describe("provider SDK version locks", () => {
 		).version;
 
 		expect(peerRange).toBe(">=0.93.0");
-		expect(installedSdkVersion).toBe("1.18.0");
+		expect(installedSdkVersion).toBe("1.24.0");
 		expect(satisfiesMinFloor(installedSdkVersion ?? "", peerRange ?? "")).toBe(
 			true,
 		);

@@ -9,6 +9,10 @@ export class DaemonOrchestration extends Context.Service<
 	{
 		readonly engine: OrchestrationEngine;
 		readonly drafts: DraftPreWarmTag["Service"];
+		/**
+		 * Run once the daemon is serving: recovers, then starts the outbox drain
+		 * and Background (port watcher, git reads, runner upgrades) in its scope.
+		 */
 		readonly start: Effect.Effect<void, ProviderAdapterRecoveryError>;
 		/**
 		 * Waits for, then takes, every registered project the gate found with no

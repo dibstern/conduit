@@ -13,7 +13,7 @@ Harm when broken: the user's working files silently change under a Head that say
 
 ## Coverage record
 
-Sync commit: `13b0d1633`. At that commit, the model below describes the code. Move it forward only after you have confirmed that every row still matches the code at the new commit.
+Sync commit: `64731b8cc`. At that commit, the model below describes the code. Move it forward only after you have confirmed that every row still matches the code at the new commit.
 
 | Model (HeadMoveFiles.tla) | Code |
 |---|---|
@@ -25,7 +25,7 @@ Sync commit: `13b0d1633`. At that commit, the model below describes the code. Mo
 | `Land` | `commitHeadMove` -> `inbox.landHeadMove` -> `finishHeadMove` |
 | `StepFails`, `RollBackFolder`, `RollBackDropReceipt`, `RollBackDone` | `writeRestore` `Effect.tapError(() => rollBack(...))`, `rollBack` (`putBack`, `update-ref -d`) |
 | `TheBrowserDisconnects` | `src/lib/server/ws-rpc-handler.ts` `runRpcWebSocketConnection` scope closes; RpcServer interrupts the `CommitHeadMove` fiber (`src/lib/server/ws-rpc/sessions.ts`); `tapError` does not run on interruption |
-| `TheDaemonDies`, `TheDaemonStarts` | process death; `daemon-orchestration-layer.ts` startup |
+| `TheDaemonDies`, `TheDaemonStarts` | process death; `daemon-orchestration-layer.ts` `DaemonOrchestrationLive` build runs `recoverRestores` before `start` forks the outbox drain and Background |
 | `Owed`, `RecoverFolder`, `RecoverDropReceipt` | `folder-timeline-layer.ts` `recoverRestores` -> `recoverStoreRestores` (`journalled` = a `head.move_started` row) -> `undoReceipt` (`putBack`, `update-ref -d`) |
 | `RollForward` | `session-inbox.ts` startup: `danglingHeadMoves` -> `landHeld` |
 | `UndoReturnsToPreMoveFiles` | `head-move-files.ts` `undoTargets` restores `receipt.before` |
@@ -43,7 +43,7 @@ Covered files:
 - `src/lib/server/ws-rpc-handler.ts`
 - `src/lib/server/ws-rpc/sessions.ts`
 
-`anchors.mjs` checks the code shapes this table relies on (step order in `writeRestore`, `tapError` rollback, the journal check in recovery, and others).
+`anchors.mjs` checks the code shapes this table relies on (step order in `writeRestore`, `tapError` rollback, the journal check in recovery, the startup roll-forward in `session-inbox.ts`, and others).
 
 ## Does a change touch this?
 
@@ -121,7 +121,9 @@ All four come from one cause: the browser disconnecting interrupts `CommitHeadMo
 
 - There are two folders. F1's planned change is one delete and F2's is one write, and each path is "before" or "target". `remove` and `checkout` of one path count as one step. Real `checkout-index` writes file by file.
 - Every move has the same target. The model does not cover undo moves or chains of moves. `MoveFor` gives every non-original plan the same id m2, which is exact up to 2 commits; `Interrupt.cfg` keeps that bound.
+- One daemon owns the store at a time: the server lease (`daemon-foreground.ts` `serverLease`) excludes concurrent owners, and under a Keeper a new generation takes over only after the old one exits (ADR-0020). The model has no overlapping generations.
 - No external writer touches the folders. The gap between `classify` and the write is not covered.
+- A second `CommitHeadMove` with a journalled move's id skips the re-plan and lands it (`commitHeadMove` `if (journalled)`). The model lets the user commit only while nothing is started, so it does not cover this way out of finding 4.
 - `own`, `rollBack` and `undoReceipt` errors are logged and skipped, which leaves a receipt. The model does not cover them.
 - The `journalled` query maps a SQL error to `true`, which would keep an unjournalled move's files. The model does not cover it.
 - Not covered: projection recovery and replay equality, `commit-and-signal.ts` beyond the atomicity of the journal write, retention, eviction, import, `materialize` and fork worktrees (`recoverHeld`), and native transcript realignment.

@@ -6,7 +6,6 @@ import {
 	type SaveProjectInput,
 	WsRpcError,
 } from "../../../contracts/ws-rpc.js";
-import type { DaemonLifecycleContext } from "../../../daemon/daemon-lifecycle.js";
 import type { DaemonStatus } from "../../../daemon/daemon-types.js";
 import {
 	formatKeepAwakeCommand,
@@ -75,14 +74,6 @@ const sortedStatusProjects = (
 ): DaemonStatus["projects"] =>
 	projects.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
 
-const getOnboardingPort = (
-	server: DaemonLifecycleContext["onboardingServer"],
-): number | null => {
-	if (server == null) return null;
-	const addr = server.address();
-	return typeof addr === "object" && addr != null ? addr.port : null;
-};
-
 export const DaemonHandleLive: Layer.Layer<
 	DaemonHandleTag,
 	never,
@@ -130,9 +121,7 @@ export const DaemonHandleLive: Layer.Layer<
 		const unavailable = yield* DaemonStoreAvailability;
 
 		const port = settings.get.pipe(Effect.map((config) => config.port));
-		const onboardingPort = Effect.sync(() =>
-			getOnboardingPort(lifecycleContext.onboardingServer),
-		);
+		const onboardingPort = Effect.sync(() => lifecycleContext.onboardingPort);
 		// A new project stays unbound unless the caller picks an instance: the
 		// binding chooses the harness for new sessions, so a default here would
 		// override the default model's harness. The project picks an OpenCode

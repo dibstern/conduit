@@ -232,8 +232,9 @@ export const turnStripHandlers: StepHandler[] = [
 								}),
 							);
 					}, point);
+				// An answered lone question jumps to its log row; the dock answered it.
 				await expect(
-					world.page.locator(`[data-qa-entry="${tap.id}"]`),
+					world.page.locator(`[data-log-part="${tap.id}"]`),
 				).toBeFocused();
 				await world.page.getByTestId("surfacing-minimise-toggle").click();
 				await expect(
@@ -414,6 +415,8 @@ export const turnStripHandlers: StepHandler[] = [
 											multiSelect: false,
 										},
 									],
+									// Async, so no answer starts a Continuation: one Full log.
+									delivery: "async",
 								},
 							},
 							output: { _tag: "whole", text: "Continue" },

@@ -52,12 +52,14 @@ import type {
 	SessionInfo,
 	SessionPermissionMode,
 } from "../types.js";
+import { projectSockets } from "./environment-session.svelte.js";
 import {
+	composerAccounts,
 	getDriverTraits,
 	getInstanceTraits,
-	instanceState,
 } from "./instance.svelte.js";
 import { getDraftProject } from "./project-state.svelte.js";
+import { routeMachine } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
 import { onShellSynchronized } from "./session-list.svelte.js";
@@ -323,7 +325,7 @@ export function getModelCatalogForInstance(
 	instanceId: string,
 	project = selection.scope?.project ?? "",
 ) {
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(account) => account.id === instanceId,
 	)?.driver;
 	return providersFor(catalogScope(null, instanceId, project)).filter(
@@ -400,18 +402,20 @@ function readCatalogs(
 /** Mounted once by the shell; reads follow selection's scope. */
 export function watchCatalogs(): () => void {
 	return $effect.root(() => {
+		const machine = $derived(routeMachine());
+		$effect.pre(() => {
+			void machine?.phase;
+			return () => untrack(clearMachineDefaults);
+		});
 		const modelKey = $derived(catalogScope().key);
 		const commandKey = $derived(catalogScope().commandKey);
 		$effect(() => {
 			const key = modelKey;
-			const connected = getIsConnected();
+			const connected = getIsConnected(machine);
 			untrack(() => {
-				for (const held of Object.keys(modelCatalogs))
-					if (held !== key) delete modelCatalogs[held];
-				for (const held of Object.keys(agentCatalogs))
-					if (held !== key) delete agentCatalogs[held];
-				for (const held of Object.keys(draftModels))
-					if (held !== key) delete draftModels[held];
+				for (const catalog of [modelCatalogs, agentCatalogs, draftModels])
+					for (const held of Object.keys(catalog))
+						if (held !== key) delete catalog[held];
 				const scope = catalogScope();
 				draftModelKey = key;
 				if (connected && scope.project && selection.scope !== null)
@@ -420,7 +424,7 @@ export function watchCatalogs(): () => void {
 		});
 		$effect(() => {
 			const key = commandKey;
-			const connected = getIsConnected();
+			const connected = getIsConnected(machine);
 			untrack(() => {
 				for (const held of Object.keys(commandCatalogs))
 					if (held !== key) delete commandCatalogs[held];
@@ -430,7 +434,7 @@ export function watchCatalogs(): () => void {
 			});
 		});
 		const unsubscribe = onShellSynchronized(() => {
-			void refreshCatalogs();
+			if (!machine) void refreshCatalogs();
 		});
 		$effect(() => () => unsubscribe());
 		$effect(() => {
@@ -441,7 +445,7 @@ export function watchCatalogs(): () => void {
 					: null;
 			const instanceId = getEffectiveInstanceId();
 			untrack(() =>
-				viewDraftModels(instanceState.loaded ? project : null, instanceId),
+				viewDraftModels(composerAccounts().loaded ? project : null, instanceId),
 			);
 		});
 		$effect(() => () => viewDraftModels(null));
@@ -549,7 +553,7 @@ export function viewDraftModels(
 	const target =
 		projectSlug &&
 		instanceId &&
-		instanceState.loaded &&
+		composerAccounts().loaded &&
 		getInstanceTraits(instanceId)?.catalogSource === "server"
 			? { projectSlug, instanceId }
 			: null;
@@ -588,7 +592,7 @@ export function viewDraftModels(
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
 					Effect.flatMap(
-						clients.forProject(target.projectSlug),
+						projectSockets(clients, target.projectSlug),
 						({ subscriptions }) =>
 							Stream.runForEach(
 								subscriptions.draftModels(target.instanceId),
@@ -648,19 +652,24 @@ interface SessionPick {
 // A session has no pick here until its own GetModels reply arrives. Its
 // confirmed value and pending clicks live together, never in draft state.
 // Only GetModels replies write `pick`. A click stays in `choice` until a read
-// issued after the server acknowledged it lands (`settlesAtReadSeq`).
+// issued after the server acknowledged it lands (`settlesAtReadSeq`). A newer
+// click keeps the acknowledged value `beneath` it, to show if it is refused.
+type SessionChoice = {
+	[Field in keyof SessionPick]?: {
+		value: SessionPick[Field];
+		clickId: number;
+		settlesAtReadSeq?: number;
+		beneath?: { value: SessionPick[Field]; settlesAtReadSeq: number };
+	};
+};
 const sessionPicks = $state<
 	Record<
 		string,
 		{
 			pick: SessionPick | undefined;
-			choice: {
-				[Field in keyof SessionPick]?: {
-					value: SessionPick[Field];
-					clickId: symbol;
-					settlesAtReadSeq?: number;
-				};
-			};
+			choice: SessionChoice;
+			/** The newest click the server acknowledged, by field. */
+			acknowledged: { [Field in keyof SessionPick]?: number };
 			readSeq: number;
 			appliedReadSeq: number;
 		}
@@ -673,6 +682,7 @@ function sessionPickState(sessionId: string) {
 	return (sessionPicks[sessionId] ??= {
 		pick: undefined,
 		choice: {},
+		acknowledged: {},
 		readSeq: sessionReadSequences.get(sessionId) ?? 0,
 		appliedReadSeq: 0,
 	});
@@ -695,7 +705,7 @@ export function getSessionDriver(
 	sessionId: string,
 ): ProviderDriverKind | undefined {
 	const instanceId = getSessionInstanceId(sessionId);
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	if (driver) return driver;
@@ -715,9 +725,9 @@ function driverForProvider(
 		.flatMap((catalog) => catalog.providers)
 		.find((entry) => entry.id === provider)?.instanceId;
 	return (
-		instanceState.instances.find((instance) => instance.id === instanceId)
+		composerAccounts().instances.find((instance) => instance.id === instanceId)
 			?.driver ??
-		instanceState.instances.find(
+		composerAccounts().instances.find(
 			(instance) => getDriverTraits(instance.driver)?.runsOpenCodeServer,
 		)?.driver ??
 		"opencode"
@@ -748,8 +758,9 @@ function nextSessionRead(sessionId: string): number {
 
 /** The server's acknowledgement replaces the click's values. They show until
  *  a read issued after it lands, such as the catalog refresh that follows a
- *  switch; an earlier read may predate the switch on the server. A newer
- *  click keeps its fields. */
+ *  switch; an earlier read may predate the switch on the server. They go
+ *  beneath a newer click's fields, and a field a newer click was already
+ *  acknowledged for keeps that value: replies can land out of click order. */
 export function followSessionPickChange(
 	sessionId: string,
 	click: UndoChoice,
@@ -758,18 +769,25 @@ export function followSessionPickChange(
 	const clickId = click.clickId;
 	return (patch) => {
 		if (!state?.pick || !clickId || sessionPicks[sessionId] !== state) return;
-		for (const field of Object.keys(patch) as (keyof SessionPick)[]) {
-			const owner = state.choice[field]?.clickId;
-			if (owner && owner !== clickId) continue;
-			Object.assign(state.choice, {
-				[field]: {
-					value: patch[field],
-					clickId,
-					settlesAtReadSeq: state.readSeq + 1,
-				},
-			});
-		}
+		for (const field of Object.keys(patch) as (keyof SessionPick)[])
+			acknowledgeChoice(state, field, patch[field], clickId);
 	};
+}
+
+function acknowledgeChoice<Field extends keyof SessionPick>(
+	state: ReturnType<typeof sessionPickState>,
+	field: Field,
+	value: SessionPick[Field] | undefined,
+	clickId: number,
+): void {
+	const shown = state.choice[field];
+	const newest = state.acknowledged[field] ?? 0;
+	if (newest > clickId && shown?.clickId !== clickId) return;
+	state.acknowledged[field] = Math.max(newest, clickId);
+	const acknowledged = { value, settlesAtReadSeq: state.readSeq + 1 };
+	if (shown && shown.clickId !== clickId)
+		Object.assign(shown, { beneath: acknowledged });
+	else Object.assign(state.choice, { [field]: { ...acknowledged, clickId } });
 }
 
 function refreshSessionPick(sessionId: string): void {
@@ -779,25 +797,54 @@ function refreshSessionPick(sessionId: string): void {
 		.catch(() => undefined);
 }
 
+function pushChoice<Field extends keyof SessionPick>(
+	choice: SessionChoice,
+	field: Field,
+	value: SessionPick[Field] | undefined,
+	clickId: number,
+): void {
+	const shown = choice[field];
+	const beneath =
+		shown?.settlesAtReadSeq === undefined ? shown?.beneath : shown;
+	Object.assign(choice, { [field]: { value, clickId, beneath } });
+}
+
+function dropChoice(
+	choice: SessionChoice,
+	field: keyof SessionPick,
+	{ beneath, clickId }: NonNullable<SessionChoice[keyof SessionPick]>,
+): void {
+	if (beneath) Object.assign(choice, { [field]: { ...beneath, clickId } });
+	else delete choice[field];
+}
+
+function settleChoices(choice: SessionChoice, readSeq: number): void {
+	const settled = (at = Infinity) => readSeq >= at;
+	for (const [field, shown] of Object.entries(choice)) {
+		if (settled(shown.settlesAtReadSeq))
+			delete choice[field as keyof SessionPick];
+		else if (settled(shown.beneath?.settlesAtReadSeq)) delete shown.beneath;
+	}
+}
+
+let sessionClicks = 0;
+
 function chooseSessionPick(
 	sessionId: string,
 	patch: Partial<SessionPick>,
 ): UndoChoice {
 	const state = sessionPicks[sessionId];
 	if (!state?.pick) return () => {};
-	const clickId = Symbol();
+	const clickId = ++sessionClicks;
 	const fields = Object.keys(patch) as (keyof SessionPick)[];
-	for (const field of fields) {
-		Object.assign(state.choice, {
-			[field]: { value: patch[field], clickId },
-		});
-	}
+	for (const field of fields)
+		pushChoice(state.choice, field, patch[field], clickId);
 	return Object.assign(
 		() => {
 			if (sessionPicks[sessionId] !== state) return;
 			for (const field of fields) {
-				if (state.choice[field]?.clickId === clickId)
-					delete state.choice[field];
+				const shown = state.choice[field];
+				if (shown?.clickId === clickId) dropChoice(state.choice, field, shown);
 			}
 			refreshSessionPick(sessionId);
 		},
@@ -1066,7 +1113,7 @@ export function getVisibleProviderGroups(): readonly Immutable<ProviderGroup>[] 
 /** Configured accounts are authoritative, including before models arrive.
  *  Driver defaults sort first (Claude, then OpenCode), ordinary accounts after. */
 export function getAvailableInstances(): InstanceOption[] {
-	const available = instanceState.instances.map((inst): InstanceOption => {
+	const available = composerAccounts().instances.map((inst): InstanceOption => {
 		const driver = inst.driver ?? "opencode";
 		return {
 			id: inst.id,
@@ -1080,7 +1127,7 @@ export function getAvailableInstances(): InstanceOption[] {
 			unavailableCode: inst.unavailableCode,
 			capabilities:
 				inst.capabilities ??
-				instanceState.providerCapabilities[driver] ??
+				composerAccounts().providerCapabilities[driver] ??
 				getDriverTraits(driver)?.sessionCapabilities,
 		};
 	});
@@ -1104,7 +1151,7 @@ export function getProviderGroupsForInstance(
 	projectSlug?: string,
 ): readonly Immutable<ProviderGroup>[] {
 	if (!instanceId) return [];
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	if (!driver) return [];
@@ -1144,8 +1191,10 @@ export function defaultInstanceFor(
 	const available = getAvailableInstances();
 	if (driver === "opencode") {
 		const { account } = openCodeStartSelection(
-			instanceState.instances,
-			new Map(instanceState.instances.map(({ id, status }) => [id, status])),
+			composerAccounts().instances,
+			new Map(
+				composerAccounts().instances.map(({ id, status }) => [id, status]),
+			),
 		);
 		return available.find((instance) => instance.id === account.id);
 	}
@@ -1197,7 +1246,7 @@ export function getSessionInstanceId(sessionId: string): string {
 }
 
 function draftDriver(instanceId: string | undefined): KnownProviderDriverKind {
-	const driver = instanceState.instances.find(
+	const driver = composerAccounts().instances.find(
 		(instance) => instance.id === instanceId,
 	)?.driver;
 	return isKnownDriverKind(driver) ? driver : "opencode";
@@ -1224,7 +1273,7 @@ function draftModelFits(
 function fillDraftDefault(): void {
 	if (
 		!serverDiscovery.defaultsLoaded ||
-		(!instanceState.loaded && draft.instanceId === null) ||
+		(!composerAccounts().loaded && draft.instanceId === null) ||
 		sessionState.currentId ||
 		draftModel
 	)
@@ -1621,11 +1670,7 @@ export function applyGetModelsResponse(
 				: null,
 		};
 		state.pick = pick;
-		for (const field of Object.keys(state.choice) as (keyof SessionPick)[]) {
-			const settlesAt = state.choice[field]?.settlesAtReadSeq;
-			if (settlesAt !== undefined && seq >= settlesAt)
-				delete state.choice[field];
-		}
+		settleChoices(state.choice, seq);
 	}
 	const previous = modelsFor(scope);
 	modelCatalogs[scope.key] = {
@@ -1840,7 +1885,7 @@ export function handleVisibilityInfo(msg: {
 // server's value was never overwritten, so there is nothing to restore.
 
 /** Drops the click it came from, unless a later one has taken the field over. */
-type UndoChoice = (() => void) & { readonly clickId?: symbol };
+type UndoChoice = (() => void) & { readonly clickId?: number };
 
 type ChoiceField = keyof typeof choice;
 
@@ -2051,6 +2096,11 @@ export function clearDiscoveryState(): void {
 	serverDiscovery.currentModelId = "";
 	serverDiscovery.currentProviderId = "";
 	serverDiscovery.sessionProviderIds = {};
+	clearMachineDefaults();
+}
+
+export function clearMachineDefaults(): void {
+	serverDiscovery.defaultSessionMode = "local";
 	serverDiscovery.defaultModelId = "";
 	serverDiscovery.defaultProviderId = "";
 	serverDiscovery.defaultVariant = "";

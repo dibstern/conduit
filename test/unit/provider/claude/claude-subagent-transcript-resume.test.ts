@@ -451,7 +451,9 @@ describe("Claude subagent transcripts across session contexts", () => {
 									event.type !== "tool.input_updated" &&
 									// 82tn.51: a rewind and its undo are head moves now.
 									event.type !== "session.rewound" &&
-									event.type !== "session.rewind_undone",
+									event.type !== "session.rewind_undone" &&
+									// c1sda.1: Session Workspace records session.workspace_reserved.
+									event.type !== "session.launch_reserved",
 							);
 							expect(liveEvents).toHaveLength(events.length);
 							yield* replayStore.appendBatch(liveEvents);

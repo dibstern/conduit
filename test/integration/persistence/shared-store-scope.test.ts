@@ -56,6 +56,7 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { backfillSessionPicks } from "../../../src/lib/domain/project-services/Services/session-pick.js";
@@ -787,9 +788,6 @@ describe("shared-store project scope", () => {
 			legacyOwnership: unused,
 			inspectRemoval: unused,
 			remove: unused,
-			inspectMissing: unused,
-			recreate: unused,
-			recreateAll: unused,
 			plan: unused,
 			materialize: unused,
 			undo: unused,
@@ -1178,6 +1176,7 @@ describe("shared-store project scope", () => {
 					}),
 					Effect.provide(AlertsLive),
 					Effect.provide(makeOverridesStateLive()),
+					Effect.provide(SessionEventBusLive),
 				),
 			),
 		);

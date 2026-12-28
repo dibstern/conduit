@@ -4,12 +4,13 @@ import {
 	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
 	BROWSER_STREAM_STALE,
+	type BrowserCodec,
 	type BrowserDriver,
 	type BrowserFrame,
 	BrowserStreamDown,
 	type BrowserStreamUp,
 	type BrowserTabEntry,
-	type BrowserTabId,
+	BrowserTabId,
 	type BrowserViewerKind,
 	type BrowserViewport,
 	type BrowserViewportPreset,
@@ -19,8 +20,18 @@ import {
 	BROWSER_VIEWPORT_MAX_PX,
 	BROWSER_VIEWPORT_MIN_PX,
 } from "../../contracts/page-constants.js";
+import { openViewer } from "../transport/environment-resources.js";
+import type { Profile } from "../transport/pairing.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { videoPictures } from "../utils/video-pictures.js";
+import {
+	localId,
+	ownerOf,
+	scopedId,
+	scopeFields,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import { sessionState } from "./session.svelte.js";
 import { sessionViewState } from "./session-view.svelte.js";
 
@@ -58,13 +69,36 @@ export const browserPlayer = $state({
  *  focused, so the full view can keep that field above the keyboard. */
 export const pageTapY = new SvelteMap<string, number>();
 
-/** The tabs this phone shows as the real app through the Preview Gate (This device), each by the
- *  gate address it was turned on at. In memory only: a reload shows the stream again. */
-export const onThisDevice = new SvelteMap<string, string>();
+/** What you picked with This device on each tab: the address its page loads from here, or `false` for
+ *  the stream. No pick shows a page you opened itself, and the agent's stream. In memory only, and
+ *  kept while a paired machine reconnects, which empties its tab list. */
+export const onThisDevice = new SvelteMap<string, string | false>();
 
 /** Takes a tab list frame. A tab the agent opens shows in its session's
  *  player, never in place of a Browser view you are looking at. */
-export function receiveBrowserTabs(tabs: readonly BrowserTabEntry[]): void {
+export function receiveBrowserTabs(
+	rows: readonly BrowserTabEntry[],
+	owner?: Profile,
+): void {
+	const tabs = owner
+		? rows.map((tab) =>
+				scopeFields(owner, tab, "sessionId", "tabId", "projectSlug"),
+			)
+		: rows;
+	selectNewTabs(tabs);
+	const prefix = owner && scopedId(owner, "");
+	const other = browserTabs.tabs.filter((tab) =>
+		prefix ? !tab.tabId.startsWith(prefix) : !!sessionRef(tab.tabId),
+	);
+	const next = [...other, ...tabs];
+	const live = new Set(next.map((t) => t.tabId));
+	for (const tab of browserTabs.tabs) {
+		if (live.has(tab.tabId)) continue;
+		forgetTab(tab);
+	}
+	browserTabs.tabs = next;
+}
+function selectNewTabs(tabs: readonly BrowserTabEntry[]) {
 	const listed = new Set(browserTabs.tabs.map(({ tabId }) => tabId));
 	for (const tab of tabs) {
 		if (listed.has(tab.tabId) || tab.driver !== "agent") continue;
@@ -74,7 +108,12 @@ export function receiveBrowserTabs(tabs: readonly BrowserTabEntry[]): void {
 			sessionViewState.rightPaneView === "browser";
 		if (!viewing) selectBrowserTab(tab.sessionId, tab.tabId);
 	}
-	browserTabs.tabs = tabs;
+}
+
+function forgetTab({ tabId, sessionId }: BrowserTabEntry) {
+	pageTapY.delete(tabId);
+	if (selectedTabs.get(sessionId) === tabId) selectedTabs.delete(sessionId);
+	minimisedPlayers.delete(sessionId);
 }
 
 const HARNESS_INK = new Map<string | undefined, string>([
@@ -150,13 +189,13 @@ export function navigateBrowserTab(
 }
 
 /**
- * A frame as a viewer holds it: its JPEG as a Blob in place of the bytes, for a canvas to
- * decode, and as an object URL of that Blob, for an img. `arrivedAt` is when it came, on
- * performance.now()'s clock.
+ * A frame as a viewer holds it: in place of the bytes, a JPEG's Blob for a canvas to decode
+ * and its object URL for an img, or a decoded video frame's bitmap. `arrivedAt` is when it
+ * came, on performance.now()'s clock.
  */
 export type ShownFrame = Omit<BrowserFrame, "data"> & {
-	readonly blob: Blob;
-	readonly src: string;
+	readonly picture: Blob | ImageBitmap;
+	readonly src: string | undefined;
 	readonly arrivedAt: number;
 };
 type StreamSlots = {
@@ -167,14 +206,32 @@ type StreamSlots = {
 } & { frame?: ShownFrame };
 type ViewerReport = Extract<
 	BrowserStreamUp,
-	{ _tag: "viewerTheme" | "viewerSize" | "wantStats" }
+	{ _tag: "viewerTheme" | "viewerSize" | "wantStats" | "decodes" }
 >;
+
+// Constrained Baseline, which every phone with WebCodecs decodes in hardware.
+const H264_BASELINE = { codec: "avc1.42E01F", optimizeForLatency: true };
+
+/** The picture codecs this browser decodes: JPEG always, H.264 where WebCodecs has it. */
+// A browser without WebCodecs throws on VideoDecoder, which reads as JPEG only.
+const decodable = (): Promise<readonly BrowserCodec[]> =>
+	Promise.resolve()
+		.then(() => VideoDecoder.isConfigSupported(H264_BASELINE))
+		.then(
+			({ supported }) => (supported ? ["jpeg", "h264"] : ["jpeg"]),
+			() => ["jpeg"],
+		);
 
 /** An up message's fields, the tag left to the viewer. */
 type PageInput<T extends BrowserStreamUp["_tag"]> = Omit<
 	Extract<BrowserStreamUp, { _tag: T }>,
 	"_tag"
 >;
+
+// A Blob has no close; checking for it keeps ImageBitmap out of places that lack it.
+const release = (picture: Blob | ImageBitmap | undefined) => {
+	if (picture !== undefined && "close" in picture) picture.close();
+};
 
 const decodeDown = Schema.decodeUnknownOption(
 	Schema.fromJsonString(BrowserStreamDown),
@@ -208,7 +265,11 @@ export class BrowserViewer {
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
 	#socket: WebSocket | null = null;
 	#redial: ReturnType<typeof setTimeout> | undefined;
-	#closed = false;
+	readonly #lifetime = new AbortController();
+	readonly #machine: ReturnType<typeof ownerOf>;
+	// Decodes the tab's H.264 frames, from the first one; a viewer sent none never has one.
+	#video: ReturnType<typeof videoPictures> | undefined;
+	#showing = Promise.resolve();
 	/** The pinch not yet sent: the latest point, scaled by every step since the last one went. */
 	#pinch: PageInput<"pinch"> = { x: 0, y: 0, scale: 1, source: "touch" };
 	#pinchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -234,8 +295,20 @@ export class BrowserViewer {
 
 	constructor(tabId: string, viewer: BrowserViewerKind = "full") {
 		this.#tabId = tabId;
+		this.#machine = ownerOf(tabId);
+		this.#machine?.signal.addEventListener("abort", () => this.close(), {
+			once: true,
+			signal: this.#lifetime.signal,
+		});
 		this.#viewer = viewer;
 		this.#dial();
+	}
+
+	/** Tells the tab which picture codecs this browser decodes; a viewer that never asks gets JPEG. */
+	decodeVideo(): void {
+		void decodable().then((codecs) =>
+			this.#report({ _tag: "decodes", codecs }),
+		);
 	}
 
 	#dial(): void {
@@ -244,6 +317,20 @@ export class BrowserViewer {
 		for (const copy of this.#copies)
 			copy.reject(new Error("The page disconnected before it copied"));
 		this.#copies = [];
+		const machine = this.#machine;
+		if (machine) {
+			const lifetime = this.#lifetime.signal;
+			void openViewer(
+				machine,
+				BrowserTabId.make(localId(this.#tabId)),
+				this.#viewer,
+				lifetime,
+			).then(
+				(socket) => this.#attach(socket),
+				() => this.#retry(),
+			);
+			return;
+		}
 		const url = new URL(BROWSER_STREAM_PATH, location.href);
 		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
 		url.search = new URLSearchParams({
@@ -251,13 +338,28 @@ export class BrowserViewer {
 			viewer: this.#viewer,
 			format: BROWSER_STREAM_FORMAT,
 		}).toString();
-		const socket = new WebSocket(url);
+		this.#attach(new WebSocket(url));
+	}
+
+	#retry() {
+		if (this.#lifetime.signal.aborted) return;
+		this.connection = "reconnecting";
+		this.#redial = setTimeout(() => this.#dial(), REDIAL_MS);
+	}
+
+	#attach(socket: WebSocket) {
+		if (this.#lifetime.signal.aborted) {
+			socket.close();
+			return;
+		}
 		socket.binaryType = "arraybuffer";
 		socket.onopen = () => {
+			if (socket !== this.#socket || this.#lifetime.signal.aborted) return;
 			this.connection = "open";
 			for (const report of this.#reports.values()) this.#send(report);
 		};
 		socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+			if (socket !== this.#socket || this.#lifetime.signal.aborted) return;
 			const message =
 				typeof data === "string"
 					? decodeDown(data)
@@ -267,18 +369,7 @@ export class BrowserViewer {
 			// The acks time the link, so the daemon sends as many frames as it carries and no more.
 			if (down._tag === "frame" || down._tag === "probe")
 				this.#send({ _tag: "ack", seq: down.seq });
-			if (down._tag === "frame") {
-				const { data: jpeg, ...header } = down;
-				// Blob takes only an unshared buffer, which a copy is.
-				const blob = new Blob([jpeg.slice()], { type: "image/jpeg" });
-				this.#forgetFrame();
-				this.slots.frame = {
-					...header,
-					blob,
-					src: URL.createObjectURL(blob),
-					arrivedAt: performance.now(),
-				};
-			}
+			if (down._tag === "frame") this.#show(down);
 			// Every copy gets its own reply, in the order they were sent.
 			else if (down._tag === "copied") this.#copies.shift()?.resolve(down.text);
 			else if (down._tag !== "probe")
@@ -286,7 +377,12 @@ export class BrowserViewer {
 				(this.slots as Record<string, BrowserStreamDown>)[down._tag] = down;
 		};
 		socket.onclose = ({ code }) => {
-			if (this.#closed) return;
+			if (this.#lifetime.signal.aborted || socket !== this.#socket) return;
+			this.#socket = null;
+			this.#video?.close();
+			this.#video = undefined;
+			clearTimeout(this.#pinchTimer);
+			this.#pinchTimer = undefined;
 			// The server closes 4404 once the tab is gone, and 4426 to a page built for another format; no redial helps.
 			if (code === 4404 || code === BROWSER_STREAM_STALE) {
 				this.connection = code === 4404 ? "gone" : "stale";
@@ -294,15 +390,43 @@ export class BrowserViewer {
 					copy.reject(new Error("The page closed before it copied"));
 				return;
 			}
-			this.connection = "reconnecting";
-			this.#redial = setTimeout(() => this.#dial(), REDIAL_MS);
+			this.#retry();
 		};
 		this.#socket = socket;
 	}
 
-	/** The shown frame's object URL holds its JPEG until revoked. */
+	// Frames show in the order they came, though a video frame takes a while to decode.
+	#show({ data, ...header }: BrowserFrame): void {
+		const socket = this.#socket;
+		const arrivedAt = performance.now();
+		const picture: Promise<Blob | ImageBitmap | undefined> =
+			header.codec === "h264"
+				? (this.#video ??= videoPictures(() =>
+						this.#send({ _tag: "keyframe" }),
+					)).decode(header.seq, data, header.key)
+				: // Blob takes only an unshared buffer, which a copy is.
+					Promise.resolve(new Blob([data.slice()], { type: "image/jpeg" }));
+		this.#showing = this.#showing
+			.then(() => picture)
+			.then((shown) => {
+				if (socket !== this.#socket || this.#lifetime.signal.aborted)
+					return release(shown);
+				if (shown === undefined) return;
+				this.#forgetFrame();
+				this.slots.frame = {
+					...header,
+					picture: shown,
+					src: shown instanceof Blob ? URL.createObjectURL(shown) : undefined,
+					arrivedAt,
+				};
+			});
+	}
+
+	/** The shown frame holds its JPEG's object URL until revoked, and its bitmap until closed. */
 	#forgetFrame(): void {
-		if (this.slots.frame) URL.revokeObjectURL(this.slots.frame.src);
+		const shown = this.slots.frame;
+		if (shown?.src !== undefined) URL.revokeObjectURL(shown.src);
+		release(shown?.picture);
 	}
 
 	/** Redial at once instead of waiting out the pause; a dial already under way has no pause to skip. */
@@ -314,7 +438,10 @@ export class BrowserViewer {
 
 	/** Input is dropped while the socket is down. */
 	#send(message: BrowserStreamUp): void {
-		if (this.#socket?.readyState === WebSocket.OPEN)
+		if (
+			!this.#lifetime.signal.aborted &&
+			this.#socket?.readyState === WebSocket.OPEN
+		)
 			this.#socket.send(JSON.stringify(message));
 	}
 
@@ -434,11 +561,14 @@ export class BrowserViewer {
 	}
 
 	close(): void {
-		this.#closed = true;
+		this.#lifetime.abort();
+		for (const copy of this.#copies.splice(0))
+			copy.reject(new Error("Viewer closed"));
 		clearTimeout(this.#redial);
 		clearTimeout(this.#pinchTimer);
 		this.#redial = undefined;
 		this.#socket?.close();
+		this.#video?.close();
 		this.#forgetFrame();
 	}
 }

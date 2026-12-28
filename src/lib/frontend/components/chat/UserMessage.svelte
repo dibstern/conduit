@@ -17,6 +17,8 @@
 	import { selection } from "../../stores/selection.svelte.js";
 	import { SvelteSet } from "svelte/reactivity";
 	import type { UserMessage } from "../../types.js";
+	import AttachmentImage from "./AttachmentImage.svelte";
+	import { imageSource } from "../../transport/environment-resources.js";
 	import { openMediaViewer } from "../../stores/ui.svelte.js";
 	import {
 		discoveryState,
@@ -41,11 +43,13 @@
 
 	let {
 		message,
+		project,
 		onDismissCutOff,
 		sessionId,
 		fork,
 	}: {
 		message: UserMessage;
+		project?: string | undefined;
 		/** Present where the conversation's Head can move: edit and branch switch need it. */
 		sessionId?: string | undefined;
 		/** Present when the conversation branched at this message. */
@@ -121,14 +125,16 @@
 		{#if message.attachments?.length}
 			<div data-testid="user-message-attachments" class="mt-[8px] flex min-w-0 flex-wrap items-start gap-[8px] max-md:col-span-2">
 				{#each shownImages as attachment (attachment.id)}
-					{@const url = attachment.source.attachmentHash !== undefined ? `/p/${encodeURIComponent(selection.scope?.project ?? "")}/attachments/${attachment.source.attachmentHash}` : attachment.source.url}
+					{@const image = attachment.source.attachmentHash !== undefined ? imageSource(project ?? selection.scope?.project ?? "",attachment.source.attachmentHash) : {src:attachment.source.url}}
+					<AttachmentImage {...image}>{#snippet children(url)}
 					{#if failedImages.has(url)}
 						<FileAttachmentChip testid="user-message-image-unavailable" name={attachment.name} detail="image unavailable" />
 					{:else}
-						<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View image ${attachment.name}`} class="rounded-[10px] cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: url }, event.currentTarget)}>
+						<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View image ${attachment.name}`} class="rounded-[10px] cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", ...image }, event.currentTarget)}>
 							<img src={url} alt={attachment.name} class="size-[48px] rounded-[10px] bg-bg-raised object-cover" onerror={() => failedImages.add(url)} />
 						</Button>
 					{/if}
+					{/snippet}</AttachmentImage>
 				{/each}
 				{#if shownImages.length < images.length}
 					<Button variant="ghost" size="content" ariaLabel={`Show ${images.length - shownImages.length} more images`} class="size-[48px] rounded-[10px] bg-bg-raised text-[13px] font-semibold text-text-muted" onclick={() => { showAllImages = true; }}>+{images.length - shownImages.length}</Button>

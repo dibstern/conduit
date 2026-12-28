@@ -41,6 +41,7 @@ import {
 	saveGlobalSettings,
 } from "../../../daemon/global-settings.js";
 import { getRecent } from "../../../daemon/recent-projects.js";
+import { SERVER_BUILD_ID } from "../../../env.js";
 import { formatErrorDetail } from "../../../errors.js";
 import { getLogLevel } from "../../../logger.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
@@ -49,13 +50,11 @@ import {
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
 import { CodexAccountResources } from "../../../provider/codex/codex-account-resources.js";
-import { discoverCodex } from "../../../provider/codex/codex-discovery.js";
 import { answerConduitTool } from "../../../provider/conduit-tools.js";
 import { CursorAccountResources } from "../../../provider/cursor/cursor-account-resources.js";
 import {
 	getRestartAvailable,
 	isServerSupervised,
-	SERVER_BUILD_ID,
 } from "../../../server/build-update.js";
 import { daemonSettingsSetters } from "../../../server/ws-rpc/settings.js";
 import {
@@ -122,10 +121,10 @@ import {
 	type InstanceManagerStateTag,
 	type PollerFibersTag,
 	removeInstance,
-	requestManagedOpenCodeShutdown,
 	startHealthPoller,
 	updateInstance,
 } from "../Services/instance-manager-service.js";
+import { KeeperLink, ShutdownSignalTag } from "../Services/keeper-link.js";
 import { McpAccess, type McpAccessError } from "../Services/mcp-access.js";
 import {
 	isSurfacingLoopback,
@@ -153,6 +152,7 @@ import { SessionDirectory } from "../Services/session-directory.js";
 import { subscribeDaemonShell } from "../Services/shell-subscription.js";
 import { Usage } from "../Services/usage.js";
 import type { UserAvatar } from "../Services/user-avatar.js";
+import { EnvironmentAccessTag } from "./environment-access-layer.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
 import {
@@ -208,6 +208,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		);
 		// The daemon lends its one alert feed; handler-only fixtures get an idle one.
 		const timeline = yield* Effect.serviceOption(FolderTimeline);
+		const environments = yield* Effect.serviceOption(EnvironmentAccessTag);
 		const sharedAlerts = yield* Effect.serviceOption(AlertsTag);
 		const alerts = Option.isSome(sharedAlerts)
 			? sharedAlerts.value
@@ -220,6 +221,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const bus = yield* DaemonEventBusTag;
 		const watcher = yield* PortWatcher;
 		const handle = yield* DaemonHandleTag;
+		const link = yield* KeeperLink;
+		const stepDown = yield* ShutdownSignalTag;
 		const openCodeInstances = yield* OpenCodeInstancesTag;
 		const projects = yield* ProjectServices;
 		const usage = yield* Usage;
@@ -319,6 +322,11 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			readonly list: "instances" | "projects" | "serverStatus";
 			readonly changed: Queue.Queue<void>;
 		}>();
+		const wake = (list: "instances" | "projects" | "serverStatus") => {
+			for (const subscriber of listSubscribers)
+				if (subscriber.list === list)
+					Queue.offerUnsafe(subscriber.changed, undefined);
+		};
 		// Moves when the cross-project session lists went stale; a tab refetches
 		// them when it sees a new value (conduit-test-ni8.16.2).
 		let sessionsRevision = 0;
@@ -350,9 +358,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 								: undefined;
 				if (list !== undefined)
 					return Effect.gen(function* () {
-						for (const subscriber of listSubscribers)
-							if (subscriber.list === list)
-								Queue.offerUnsafe(subscriber.changed, undefined);
+						wake(list);
 						if (event._tag === "InstancesChanged")
 							for (const project of yield* allProjects) {
 								const opened = yield* projects.opened(project.slug);
@@ -364,6 +370,18 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}).pipe(Effect.provide(context));
 				return Effect.void;
 			}),
+			Effect.forkScoped,
+		);
+		// Moves each time a restart this generation asked for failed in Warm-up,
+		// so the tab that asked stops waiting on it (conduit-test-sxfe9.14).
+		let restartFailures = 0;
+		yield* link.replaceFailed.pipe(
+			Stream.runForEach(() =>
+				Effect.sync(() => {
+					restartFailures++;
+					wake("serverStatus");
+				}),
+			),
 			Effect.forkScoped,
 		);
 		const run = <A, E>(
@@ -449,37 +467,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					newSessionProject: slug,
 				}));
 			});
-		const codexAccountLock = yield* Semaphore.make(1);
-		// A deleted Codex account is a choice to keep, not a gap to refill.
-		const codexAccountKnown = Effect.gen(function* () {
-			const { accounts, deleted } = yield* (yield* AccountDirectory).snapshot;
-			return [...accounts, ...deleted].some(({ driver }) => driver === "codex");
-		});
-		const ensureCodexAccount = codexAccountLock.withPermits(1)(
-			Effect.gen(function* () {
-				if (yield* codexAccountKnown) return;
-				const discovered = yield* discoverCodex().pipe(
-					Effect.catch((failure) =>
-						Effect.logDebug(
-							"Codex default account discovery unavailable",
-							failure,
-						).pipe(Effect.as(undefined)),
-					),
-				);
-				if (!discovered?.signedIn) return;
-				if (yield* codexAccountKnown) return;
-				yield* addInstance({ name: "Codex", driver: "codex" });
-				yield* PubSub.publish(bus, DaemonEvent.InstancesChanged());
-			}).pipe(
-				Effect.catch((failure) =>
-					Effect.logWarning(
-						"Codex default account could not be added",
-						failure,
-					),
-				),
-			),
-		);
-		yield* run(ensureCodexAccount).pipe(Effect.forkIn(yield* Effect.scope));
 		const instanceList = (instanceId: string) =>
 			Effect.gen(function* () {
 				yield* PubSub.publish(bus, DaemonEvent.InstancesChanged());
@@ -629,21 +616,31 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						return drafts.subscribe(request.key);
 					}),
 				),
-			SubscribeInstances: () => {
-				const toWire = (
-					instances: Effect.Success<typeof discoverInstances>,
-				) => ({
-					instances: Array.from(instances),
-					providerCapabilities: PROVIDER_SESSION_CAPABILITIES,
-					providerTraits: PROVIDER_DRIVERS,
-				});
-				// Accounts show at once; Codex/Cursor availability probes can take seconds.
-				return followList(
-					"instances",
-					Effect.map(discoverInstances, toWire),
-					Effect.map(getInstances, toWire),
-				);
-			},
+			SubscribeInstances: () =>
+				Stream.unwrap(
+					Effect.map(Effect.serviceOption(RpcCaller), (source) => {
+						const caller = Option.getOrUndefined(source);
+						const paired =
+							!caller || (caller.kind === "browser" && caller.paired);
+						const toWire = (
+							instances: Effect.Success<typeof discoverInstances>,
+						) => ({
+							instances: paired
+								? instances.map(
+										({ env: _env, url: _url, configDir: _dir, ...row }) => row,
+									)
+								: Array.from(instances),
+							providerCapabilities: PROVIDER_SESSION_CAPABILITIES,
+							providerTraits: PROVIDER_DRIVERS,
+						});
+						// Accounts show at once; Codex/Cursor availability probes can take seconds.
+						return followList(
+							"instances",
+							Effect.map(discoverInstances, toWire),
+							Effect.map(getInstances, toWire),
+						);
+					}),
+				),
 			SubscribeUsage: () =>
 				usage.readings.pipe(Stream.map((readings) => ({ readings }))),
 			// Asks have no resume: a re-issue rebases on the pending set (82tn.13).
@@ -707,6 +704,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						buildId: SERVER_BUILD_ID,
 						restartAvailable: getRestartAvailable(),
 						sessionsRevision,
+						restartFailures,
 					})),
 				),
 			SubscribeDaemonSettings: () =>
@@ -753,6 +751,28 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				pageBrowser.changes.pipe(
 					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),
 				),
+			ManageEnvironment: ({ action }) =>
+				Effect.gen(function* () {
+					const caller = yield* RpcCaller;
+					const denied = new WsRpcError({
+						message:
+							"Environment administration requires the signed-in Tailscale host.",
+					});
+					if (
+						caller.kind !== "browser" ||
+						caller.paired ||
+						!caller.servedOrigin ||
+						Option.isNone(environments)
+					)
+						return yield* denied;
+					const host = yield* caller.servedOrigin;
+					if (!host) return yield* denied;
+					const result = yield* environments.value.admit(host, (store) =>
+						store.manage(action, host),
+					);
+					if (!result) return yield* denied;
+					return result;
+				}),
 			GetServerTime: () =>
 				Effect.map(Clock.currentTimeMillis, (now) => ({ now })),
 			GetStatus: () =>
@@ -906,16 +926,18 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							(error) => new WsRpcError({ message: error.message }),
 						),
 					),
+			// Answered once the step-down request is decided: a signal that came
+			// first keeps the children, and the server restarts.
 			Shutdown: () =>
-				run(
-					Effect.gen(function* () {
-						yield* requestManagedOpenCodeShutdown;
-						yield* settings.update((config) => ({
-							...config,
-							shuttingDown: true,
-						}));
-						return { ok: true as const };
-					}),
+				link.ask("stop").pipe(
+					Effect.andThen(Deferred.await(stepDown)),
+					Effect.flatMap(({ keepChildren }) =>
+						keepChildren
+							? new WsRpcError({
+									message: "The server is restarting, not stopping.",
+								})
+							: Effect.succeed({ ok: true as const }),
+					),
 				),
 			SetAgent: (request) =>
 				run(
@@ -928,15 +950,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}),
 				),
 			RestartWithConfig: () =>
-				run(
-					Effect.gen(function* () {
-						yield* settings.update((config) => ({
-							...config,
-							shuttingDown: true,
-						}));
-						return { ok: true as const };
-					}),
-				),
+				link.ask("replace").pipe(Effect.as({ ok: true as const })),
 			GetInstances: () =>
 				run(
 					discoverInstances.pipe(
@@ -1172,7 +1186,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						if (
 							caller.kind === "browser" &&
 							!caller.secure &&
-							!isSurfacingLoopback(caller.ip)
+							(caller.paired || !isSurfacingLoopback(caller.ip))
 						) {
 							return yield* new WsRpcError({
 								message: "Saving a TypeSafe key requires TLS or loopback",

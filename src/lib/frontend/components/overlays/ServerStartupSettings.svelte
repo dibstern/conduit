@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { serverStatus } from "../../stores/server-status.svelte.js";
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		server: { serverStatus },
+	} = target;
 	import SettingsRow from "../ui/SettingsRow.svelte";
 
 	// Read-only on purpose: changing port or host from a browser can strand that browser.

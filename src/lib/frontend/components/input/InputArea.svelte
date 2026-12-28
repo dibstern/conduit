@@ -10,7 +10,7 @@
 	import { AccountIdSchema, getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { accountLimit } from "../../../contracts/account-limit.js";
 	import { tick, untrack } from "svelte";
-	import { failureLine, toastFailure } from "../../transport/rpc-errors.js";
+	import { failureLine, isPromptSettled, toastFailure } from "../../transport/rpc-errors.js";
 	import { refreshInputDraftAttachments } from "../../stores/input-draft.js";
 	import { dismiss } from "../../actions/use-dismiss.svelte.js";
 	import Button from "../ui/Button.svelte";
@@ -25,6 +25,10 @@
 	import FilePicker from "../ui/FilePicker.svelte";
 	import TwoRowComposerLayout from "../ui/TwoRowComposerLayout.svelte";
 	import EditComposer from "./EditComposer.svelte";
+	import AnswerComposer from "./AnswerComposer.svelte";
+	import QuestionDock from "./QuestionDock.svelte";
+	import { answerState, dockedRequests } from "../../stores/answering.svelte.js";
+	import { docks } from "../../utils/question-outcome.js";
 	import AttachMenu from "./AttachMenu.svelte";
 	// biome-ignore lint/style/useImportType: CommandMenu is used as a value for bind:this
 	import CommandMenu from "./CommandMenu.svelte";
@@ -48,7 +52,8 @@
 	import { openSideThreads } from "../session/side-threads.svelte.js";
 	import { currentChat, getSessionPhase, isProcessing, launchErrors, registerInputDraft } from "../../stores/chat.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
+	import { usageClock } from "../../stores/usage.svelte.js";
+ const clock=$derived(usageClock());
 	import { approvals } from "../../stores/composer-settings.svelte.js";
 	import { getClaudeAccounts } from "../../stores/claude-accounts.svelte.js";
 	import { dismissGoalMet, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
@@ -75,19 +80,20 @@
 	import { findSession, isSessionSnoozed, sessionState } from "../../stores/session.svelte.js";
 	import { messageMove } from "../../stores/message-move.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
-	import { permissionsState } from "../../stores/permissions.svelte.js";
-	import { getCurrentRoute, getCurrentSessionId } from "../../stores/router.svelte.js";
+	import { answerKey } from "../../stores/permissions.svelte.js";
+	import { getCurrentRoute, getCurrentSessionId, routeMachine } from "../../stores/router.svelte.js";
 	import { connectionState } from "../../transport/connection-status.svelte.js";
 	import { createComposerDraft, draftReturns } from "../../stores/composer-draft/runner.svelte.js";
 	import { draftKeyId } from "../../stores/composer-draft/state.js";
 	import { fade } from "svelte/transition";
-	import { getDraftProject, projectState } from "../../stores/project.svelte.js";
-	import { getDriverTraits, getInstanceById, instanceState } from "../../stores/instance.svelte.js";
+	import { getDraftProject, composerProjects } from "../../stores/project-state.svelte.js";
+	import { getDriverTraits, getInstanceById, composerAccounts } from "../../stores/instance.svelte.js";
 	import { requestTranscriptFollow, sessionViewState, setKeyboardHandoff } from "../../stores/session-view.svelte.js";
 	import { hasInlineComposer, hasOneRowComposer } from "../../utils/duo-pose.js";
 	import { prepareHandoff } from "../../utils/composer-handoff.js";
 	import { showToast, uiState } from "../../stores/ui.svelte.js";
-	import { composerAccountId, usageState } from "../../stores/usage.svelte.js";
+	import { composerAccountId, viewedUsage } from "../../stores/usage.svelte.js";
+ const usageState=$derived(viewedUsage());
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { composerPreferences, isContextWarning } from "../../stores/composer-preferences.svelte.js";
 	import { composerPickerState } from "../../stores/composer-picker.svelte.js";
@@ -101,7 +107,7 @@
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import { plural } from "../../utils/turns.js";
 	import type { FileAttachment } from "../../utils/file-attach.js";
-	import type { SessionPermissionMode } from "../../types.js";
+	import type { QuestionRequest, SessionPermissionMode } from "../../types.js";
 	import type { InputDelivery, SteerBlocker } from "../../../contracts/stored-event.js";
 	import type { ResumePlan } from "../../transport/ws-rpc.js";
 	import type { WorktreeInfo } from "../../../shared-types.js";
@@ -276,16 +282,16 @@
 		return () => requestDraftPreWarm();
 	});
 	const composerProjectSlug = $derived(currentSession ? currentSession.projectSlug : getDraftProject() ?? "");
-	const composerProject = $derived(projectState.projects.find((project) => project.slug === composerProjectSlug));
+	const composerProject = $derived(composerProjects().find((project) => project.slug === composerProjectSlug));
 	const composerDirectory = $derived(composerProject ? effectiveWorkingDirectory(composerProject.folders[0], workspacePlacement(currentSession)) : undefined);
 	const accountId = $derived(composerAccountId(currentSession));
 	const composerInstance = $derived(getAvailableInstances().find((instance) => instance.id === accountId));
 	// Wait for accounts and session placement before showing settings. Catalog
 	// loading belongs to the picker, which must stay available to switch accounts.
-	const offline = $derived(["connecting", "disconnected", "error"].includes(connectionState.status));
+	const offline = $derived(routeMachine() ? routeMachine()?.phase !== "Online" : ["connecting", "disconnected", "error"].includes(connectionState.status));
 	const routeSessionId = $derived(getCurrentSessionId());
 	const settingsPending = $derived(
-		offline || (!sessionState.currentId && !instanceState.loaded) || (routeSessionId !== null && sessionState.currentId !== routeSessionId),
+		offline || (!sessionState.currentId && !composerAccounts().loaded) || (routeSessionId !== null && sessionState.currentId !== routeSessionId),
 	);
 	const composerDriver = $derived(composerInstance?.driver);
 	const composerTraits = $derived(getDriverTraits(composerDriver));
@@ -297,9 +303,25 @@
 	);
 	// An edit of a sent message takes the composer over; this composer and its draft wait underneath.
 	const edit = $derived(messageMove.current?.kind === "edit" && messageMove.current.sessionId === sessionState.currentId ? messageMove.current : undefined);
+	// A question asked alone docks above the composer. A blocking one takes the composer over
+	// to answer it; an async one waits in strip form over the normal composer until expanded.
+	const dock = $derived(dockedRequests(sessionState.currentId).filter(docks));
+	const docked = $derived(dock[0]);
+	const answering = $derived(docked && (docked.delivery !== "async" || answerState(docked).form === "expanded") ? docked : undefined);
+	const dockAsker = $derived(docked && docked.sessionId !== sessionState.currentId ? findSession(docked.sessionId)?.title : undefined);
+	// The dock's last failed send, shown until the next one.
+	let answerError = $state<{ key: string; message: string } | null>(null);
+	function reportAnswer(key: string, sending: Promise<void>, fallback: string) {
+		answerError = null;
+		void sending.catch((error) => {
+			// A settled ask leaves the dock, taking any inline error with it.
+			if (isPromptSettled(error)) return toastFailure("Answer not sent")(error);
+			answerError = { key, message: failureLine(error, fallback) };
+		});
+	}
 	const composerNotices: Partial<Record<SessionPermissionMode, string>> | undefined = $derived(composerPresentation?.composerNotice);
 	const composerNotice = $derived(composerNotices?.[approvals.current?.mode ?? "ask"]);
-	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? instanceState.providerCapabilities[composerDriver ?? ""]?.supportsWorktree);
+	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? composerAccounts().providerCapabilities[composerDriver ?? ""]?.supportsWorktree);
 	const usageReading = $derived(claudeAccounts.readingOf(accountId));
 	const usageWindows = $derived(usageReading?.harness === "codex" ? usageReading.windows : usageReading ? planUsageWindows(usageReading) : []);
 	let sendMenuOpen = $state(false);
@@ -369,7 +391,7 @@
 
 	const commandMatch = $derived(extractCommandQuery(composerDraft.text, cursorPos));
 	// An edit takes the composer over; these menus would write the draft waiting underneath.
-	const commandMenuVisible = $derived(!edit && commandMatch !== null);
+	const commandMenuVisible = $derived(!edit && !answering && commandMatch !== null);
 	const commandQuery = $derived(commandMatch?.query ?? "");
 	const conduitCommandNames = new Set<string>(
 		conduitCommands.flatMap((command) => [command.name, ...command.aliases]),
@@ -428,7 +450,7 @@
 
 	const atQuery = $derived(extractAtQuery(composerDraft.text, cursorPos));
 	const fileMenuVisible = $derived(
-		!edit && !commandMenuVisible && atQuery !== null,
+		!edit && !answering && !commandMenuVisible && atQuery !== null,
 	);
 	const fileQuery = $derived(atQuery?.query ?? "");
 	const filteredFiles = $derived(
@@ -491,11 +513,9 @@
 			? `Send at ${sendAtTime}`
 			: sendMode === "switch" && switchTarget
 				? `Send on ${switchTarget.name}`
-			: permissionsState.pendingQuestions.some((question) => question.sessionId === sessionState.currentId && question.delivery !== "async")
-				? "Reply"
-				: working
-					? "Queue message"
-					: "Send",
+			: working
+				? "Queue message"
+				: "Send",
 	);
 	/** Whether a send could steer the running turn, from the server's inbox arm:
 	 *  hidden (undefined) when idle or the provider can't steer, disabled while a
@@ -558,7 +578,8 @@
 	const inlineComposer = $derived(hasInlineComposer(sessionViewState.pose));
 	/** The one-row composer's expand button opens the keyboard's two-row composer without the keyboard; send, Escape or a tap outside folds it back. */
 	let controlsOpen = $state(false);
-	const collapsedRow = $derived(oneRow && !sessionViewState.keyboardOpen && !controlsOpen);
+	// An open question keeps the composer expanded.
+	const collapsedRow = $derived(oneRow && !sessionViewState.keyboardOpen && !controlsOpen && !answering);
 	/** Field and controls on one row, however long the draft: the one-row composer until it opens, the inline one always. */
 	const singleIconRow = $derived(collapsedRow || inlineComposer);
 	// The Duo composers, and unfolded landscape's one-row composer while the
@@ -1283,6 +1304,10 @@
 	</div>
 {/snippet}
 
+{#snippet questionDock(request: QuestionRequest)}
+	<QuestionDock {request} more={dock.length - 1} asker={dockAsker} error={answerError?.key === answerKey(request) ? answerError.message : null} overEdit={Boolean(edit)} onsend={(sending, fallback) => reportAnswer(answerKey(request), sending, fallback)} />
+{/snippet}
+
 <!-- File Menu (above input when "@" is typed) -->
 {#if fileMenuVisible}
 	<div id="file-menu-wrap" class="relative w-full max-w-[760px] mx-auto px-4">
@@ -1339,7 +1364,8 @@
 		{#if readOnlySubagent}
 			<p data-testid="subagent-readonly-notice" class="px-[6px] pt-2 text-[11px] text-text-muted">{composerPresentation?.subagentNotice}</p>
 		{:else if edit}
-			<EditComposer move={edit} enterSends={!isMobile()} />
+			{#if docked}{@render questionDock(docked)}{/if}
+			<EditComposer move={edit} enterSends={!isMobile()} joined={docked !== undefined} />
 		{:else}
 
 		{#if !sessionState.currentId && routeSessionId === null && sessionViewState.compact}
@@ -1463,7 +1489,14 @@
 				</div>
 			</ComposerStrip>
 		{/if}
-		<ComposerFrame id="input-row" compact={sessionViewState.compact} words={composerControls === "words"} goal={goal.border}>
+		{#if answering}
+			{@render questionDock(answering)}
+			{#key answerKey(answering)}
+				<AnswerComposer request={answering} parked={composerDraft.text.trim() !== "" || draftAttachments.length > 0} enterSends={!isMobile()} onsend={(sending, fallback) => reportAnswer(answerKey(answering), sending, fallback)} onmessage={answering.sessionId === sessionState.currentId ? (text) => sendMessage(text) : undefined} />
+			{/key}
+		{:else}
+		{#if docked}{@render questionDock(docked)}{/if}
+		<ComposerFrame id="input-row" compact={sessionViewState.compact} words={composerControls === "words"} goal={goal.border} joined={docked !== undefined}>
 			{#if shownDraftAttachments.length > 0}
 				<PastePreview images={shownDraftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}
@@ -1757,6 +1790,7 @@
 		{/if}
 		{#if !sessionState.currentId && routeSessionId === null && !sessionViewState.compact}
 			<div class="pt-2"><NewSessionContext bind:worktree={draftWorktree} bind:newWorktree={draftNewWorktree} bind:worktreeBase={draftWorktreeBase} bind:worktreeFromOrigin={draftWorktreeFromOrigin} bind:modeChosen={draftModeChosen} sessionModeDefault={draftSessionMode} focusComposer={() => textareaEl?.focus()} /></div>
+		{/if}
 		{/if}
 		{/if}
 	</div>

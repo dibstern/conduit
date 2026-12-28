@@ -367,7 +367,7 @@ describe("Claude runners survive server replacement through built dist", () => {
 			if (restart) {
 				expect(stored.turns.map(({ state }) => state)).toEqual(["completed"]);
 				expect(stored.ends).toEqual([{ outcome: "completed" }]);
-				proveCrashMatrixCell(
+				await proveCrashMatrixCell(
 					"claude/journal/finished",
 					harness.daemonStorePath(),
 					sessionId,
@@ -469,7 +469,11 @@ describe("Claude runners survive server replacement through built dist", () => {
 					mark["kind"] === "enqueue" && mark["prompt"] === "restart-stream",
 			),
 		).toHaveLength(1);
-		proveCrashMatrixCell("inherited-key", harness.daemonStorePath(), sessionId);
+		await proveCrashMatrixCell(
+			"inherited-key",
+			harness.daemonStorePath(),
+			sessionId,
+		);
 	}, 90_000);
 
 	it.each([
@@ -1927,7 +1931,8 @@ if (/claude-session-runner\\.(js|ts)$/.test(process.argv[1] ?? "")) {
 		expect(harness.signalOwnedRunner(runner.pid, "SIGSTOP")).toBe(true);
 		try {
 			await harness.disconnectParent();
-			expect(() => process.kill(runner.pid, 0)).toThrow();
+			// Not kill(pid, 0): on Linux that still succeeds until an ended runner is reaped.
+			expect(harness.remainingRunnerPids()).toEqual([]);
 			mkdirSync("test-results", { recursive: true });
 			writeFileSync(
 				"test-results/85kb-9-parent-disconnect.json",

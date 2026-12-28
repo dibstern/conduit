@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { LEDGER_ENDS_SQL } from "./run-ledger-log.js";
 import { RUN_STATUS_OF_SESSION } from "./run-status.js";
 
@@ -106,12 +106,20 @@ export const crashMatrixInvariants = (
 };
 
 /** Proves one matrix cell's invariants and records them for the artifact. */
-export const proveCrashMatrixCell = (
+export const proveCrashMatrixCell = async (
 	cell: string,
 	storePath: string,
 	sessionId: string,
 	delivered: readonly string[] = [],
 ) => {
+	// A Run may end while the daemon still finishes a probe of it. That effect's owner settles its
+	// row; an orphan's row stays, and fails the invariant below.
+	// test-waits-allow polling: the daemon settles the row in its own process.
+	await vi
+		.waitFor(() => expect(read(storePath, sessionId).unowned).toEqual([]), {
+			timeout: 5_000,
+		})
+		.catch(() => undefined);
 	const invariants = crashMatrixInvariants(storePath, sessionId, delivered);
 	const held = Object.values(invariants).every(Boolean);
 	mkdirSync(CELLS, { recursive: true });

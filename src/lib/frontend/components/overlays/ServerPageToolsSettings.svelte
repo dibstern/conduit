@@ -1,11 +1,11 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { daemonSettings, pageTools, rpc } = target;
 	import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../contracts/page-constants.js";
 	import { clock } from "../../stores/clock.svelte.js";
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
-	import { pageTools } from "../../stores/page-tools.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
@@ -20,7 +20,7 @@
 	const browserToolsOn = $derived(daemonSettings.settings?.browserTools ?? false);
 	const megabytes = (bytes: number) => Math.round(bytes / 1e6);
 	const startsIn = (at: number) => {
-		const seconds = Math.max(0, Math.round((at - clock.now) / 1000));
+		const seconds = Math.max(0, Math.round((at - (target.machine?.clock ?? clock).now) / 1000));
 		return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 	};
 	const describe = ({ browser, bundled: { version, bytes } }: NonNullable<typeof pageTools.settings>): Browser => {

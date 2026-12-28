@@ -54,7 +54,9 @@
 				"launch_kind": null,
 				"launch_started_at": null,
 				"launch_ready_at": null,
-				"launch_branch": null
+				"launch_branch": null,
+				"worktree_markers": "[]",
+				"new_worktree": null
 			}
 		],
 		"turns": [
@@ -797,7 +799,9 @@
 				"launch_kind": null,
 				"launch_started_at": null,
 				"launch_ready_at": null,
-				"launch_branch": null
+				"launch_branch": null,
+				"worktree_markers": "[]",
+				"new_worktree": null
 			}
 		],
 		"turns": [
@@ -1117,7 +1121,9 @@
 				"launch_kind": null,
 				"launch_started_at": null,
 				"launch_ready_at": null,
-				"launch_branch": null
+				"launch_branch": null,
+				"worktree_markers": "[]",
+				"new_worktree": null
 			}
 		],
 		"turns": [

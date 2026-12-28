@@ -13,7 +13,7 @@
  * 3. Frames reach the wrong turn: a token's frames go to the query or session its call arrived
  *    on; frames whose call never arrived are `unmatched`, never sent elsewhere.
  * 4. Steps race main: each step runs its action, then advances a fake clock past the stack's
- *    polls, draining ready work between ticks, so a step's work never lands in the next one.
+ *    polls one timer at a time, draining ready work after each, so a step's work never lands in the next one.
  * 5. Teardown calls (a closing query's interrupt) count as unanswered: calls are judged after the
  *    last step settles, before the stack closes.
  */
@@ -542,8 +542,9 @@ export function replayTrace(
 
 			// Failure 4: steps run on the fake clock faked above. A step first
 			// moves it to the step's trace time, then 600ms past its action, beyond the reactor's 500ms
-			// polls (orchestration-side-effect-reactor.ts 291), in 5ms ticks, draining the stack's ready
-			// work before each tick, so whatever a step's timers release lands in that step.
+			// polls (orchestration-side-effect-reactor.ts 291), one due timer at a time, draining the stack's
+			// ready work after each, so whatever a step's timers release lands in that step. Moving in
+			// fixed 5ms steps instead made a 30s jump thousands of passes, which a busy machine starved.
 			// Ready work: Effect's scheduler queues setImmediate, and the stack's fs calls finish on
 			// libuv's pool, so drained once neither is pending. fs/promises readFile and writeFile
 			// (FSReqCallback) are listed by no getActiveResourcesInfo, so fileCallbacks counts them.
@@ -561,10 +562,15 @@ export function replayTrace(
 			});
 			const settle = (until: number) =>
 				Effect.gen(function* () {
-					while (Date.now() < until) {
+					yield* drain;
+					let due = Date.now() >= until;
+					if (!due) setTimeout(() => (due = true), until - Date.now());
+					while (!due) {
+						vi.advanceTimersToNextTimer();
 						yield* drain;
-						vi.advanceTimersByTime(5);
 					}
+					// The timers due at this same instant that were set after the one above.
+					vi.advanceTimersByTime(0);
 					yield* drain;
 				});
 			let ingesting: Fiber.Fiber<unknown, unknown> | undefined;

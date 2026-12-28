@@ -1,32 +1,55 @@
 // Pending permission requests and user questions.
 
 import { SvelteMap } from "svelte/reactivity";
-import type { Approval } from "../../shared-types.js";
+import { type Approval, PermissionId } from "../../shared-types.js";
 import {
 	type Change,
 	emptySubscription,
 	reduce,
 	type SubscriptionState,
 } from "../transport/subscription-state.js";
-import type {
-	AskUserQuestion,
-	PermissionRequest,
-	QuestionRequest,
-} from "../types.js";
+import type { PermissionRequest, QuestionRequest } from "../types.js";
+import {
+	machines,
+	ownedKeys,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import { sessionState } from "./session.svelte.js";
 
 // Every pending entry is a request reported by the approvals subscription
 // (ni8.9), its only writer. The client half is the answers this page sent
-// (sendAnswer). Which option the user has highlighted lives in the card
-// component until it is submitted.
+// (sendAnswer). The answer in progress lives in the answering store
+// (answering.svelte.ts) until it is submitted.
 
-export const permissionsState = $state({
-	pendingPermissions: [] as (PermissionRequest & { id: string })[],
-	pendingQuestions: [] as QuestionRequest[],
-});
+let approvals = $state.raw<SubscriptionState<Approval>>(emptySubscription());
 
-// The authoritative copy; the two lists above are views of it.
-let approvals: SubscriptionState<Approval> = emptySubscription();
+export function approvalKey(id: string, sessionId: string | null) {
+	const owner = sessionId ? sessionRef(sessionId) : undefined;
+	return owner ? scopedId(owner, id) : id;
+}
+function allApprovals(): Approval[] {
+	const rows = [...approvals.rows.values()];
+	for (const machine of machines.values()) {
+		const key = (id: string) => scopedId(machine.profile, id);
+		for (const item of machine.approvals.rows.values()) {
+			const common = {
+				sessionId: key(item.sessionId),
+				...(item.toolUseId ? { toolUseId: key(item.toolUseId) } : {}),
+			};
+			rows.push(
+				item._tag === "permission"
+					? {
+							...item,
+							...common,
+							requestId: PermissionId.make(key(item.requestId)),
+						}
+					: { ...item, ...common, toolId: key(item.toolId) },
+			);
+		}
+	}
+	return rows;
+}
 
 const approvalId = (approval: Approval): string =>
 	approval._tag === "permission" ? approval.requestId : approval.toolId;
@@ -80,15 +103,26 @@ const toQuestion = (
 	})),
 });
 
-const publish = (next: SubscriptionState<Approval>): void => {
-	approvals = next;
-	const rows = [...next.rows.values()];
-	permissionsState.pendingPermissions = rows.flatMap((approval) =>
-		approval._tag === "permission" ? [toPermission(approval)] : [],
-	);
-	permissionsState.pendingQuestions = rows.flatMap((approval) =>
-		approval._tag === "question" ? [toQuestion(approval)] : [],
-	);
+const rows = $derived(allApprovals());
+let pendingPermissions = $derived(
+	rows.flatMap((row) => (row._tag === "permission" ? [toPermission(row)] : [])),
+);
+let pendingQuestions = $derived(
+	rows.flatMap((row) => (row._tag === "question" ? [toQuestion(row)] : [])),
+);
+export const permissionsState = {
+	get pendingPermissions() {
+		return pendingPermissions;
+	},
+	set pendingPermissions(value) {
+		pendingPermissions = value;
+	},
+	get pendingQuestions() {
+		return pendingQuestions;
+	},
+	set pendingQuestions(value) {
+		pendingQuestions = value;
+	},
 };
 
 /**
@@ -100,7 +134,7 @@ export function applyApprovalEnvelope(change: Change<Approval>): Approval[] {
 	const before = approvals;
 	const next = reduce(before, change, approvalId);
 	if (next === before) return [];
-	publish(next);
+	approvals = next;
 	return [...next.rows].flatMap(([id, approval]) =>
 		before.rows.has(id) ||
 		(approval._tag === "question" && approval.delivery === "async")
@@ -111,8 +145,10 @@ export function applyApprovalEnvelope(change: Change<Approval>): Approval[] {
 
 /** The pending question correlated to a tool call by id, never by wording. */
 export function pendingQuestionFor(
-	toolId: string,
+	id: string,
+	sessionId: string | null = sessionState.currentId,
 ): QuestionRequest | undefined {
+	const toolId = approvalKey(id, sessionId);
 	return (
 		permissionsState.pendingQuestions.find((q) => q.toolUseId === toolId) ??
 		permissionsState.pendingQuestions.find((q) => q.toolId === toolId)
@@ -121,7 +157,7 @@ export function pendingQuestionFor(
 
 /** Whether an approval is still waiting on the user. */
 export function isApprovalPending(id: string): boolean {
-	return approvals.rows.has(id);
+	return rows.some((row) => approvalId(row) === id);
 }
 
 export type ApprovalAnswer =
@@ -151,6 +187,10 @@ export const answerKey = (
 		? request.requestId
 		: (request.toolUseId ?? request.toolId);
 
+export function clearMachineAnswers(prefix: string) {
+	for (const key of ownedKeys(answers.keys(), prefix)) answers.delete(key);
+}
+
 export const answerFor = (key: string) => answers.get(key);
 
 /** Send one answer per ask. A refused or lost send forgets it, so the card
@@ -163,7 +203,9 @@ export function sendAnswer(
 	if (answers.has(key)) return Promise.resolve();
 	answers.set(key, { answer, sent: false });
 	return send().then(
-		() => void answers.set(key, { answer, sent: true }),
+		() => {
+			if (answers.has(key)) answers.set(key, { answer, sent: true });
+		},
 		(error: unknown) => {
 			answers.delete(key);
 			throw error;
@@ -257,55 +299,14 @@ export function getRemotePermissions(
 	);
 }
 
-/** Build the answer payload for a question response.
- *  Keys are numeric string indices ("0", "1", ...) — NOT the question text.
- */
-export function buildAnswerPayload(
-	selections: Map<number, string>,
-	questions: AskUserQuestion[],
-): Record<string, string> {
-	const answers: Record<string, string> = {};
-	for (const [idx, value] of selections) {
-		if (idx < questions.length) {
-			answers[String(idx)] = value;
-		}
-	}
-	return answers;
-}
-
-/** Check if all questions can be auto-submitted (single option each). */
-export function shouldAutoSubmit(questions: AskUserQuestion[]): boolean {
-	return questions.every(
-		(q) => q.options.length === 1 && !q.multiSelect && !q.custom,
-	);
-}
-
-/** Check if all required questions have been answered. */
-export function isValidSubmission(
-	selections: Map<number, string>,
-	questions: AskUserQuestion[],
-): boolean {
-	for (let i = 0; i < questions.length; i++) {
-		if (!selections.has(i)) return false;
-	}
-	return true;
-}
-
-/** Format a question header for display. */
-export function formatQuestionHeader(header: string): string {
-	// Capitalize first letter
-	if (!header) return "";
-	return header.charAt(0).toUpperCase() + header.slice(1);
-}
-
 /** Clear all pending items (e.g. on disconnect).
  *  Cross-session indicators need no clearing: they are on the session rows, and
  *  the next snapshot replaces them wholesale. */
 export function clearAll(): void {
-	publish(emptySubscription());
+	approvals = emptySubscription();
 }
 
 /** Clear all permissions state (when the approvals feed stops). */
 export function clearAllPermissions(): void {
-	publish(emptySubscription());
+	approvals = emptySubscription();
 }

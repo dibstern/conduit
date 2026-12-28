@@ -4,10 +4,8 @@
 // 2. a folder reads its project root's publication instead of its worktree's;
 // 3. a shared folder with no publication drops out of the session's folders;
 // 4. a malformed publication fails the read instead of reading as absent;
-// 5. a missing workspace takes a later folder's path, the wrong reason or canRecreate,
-//    or a single folder grows a folders list;
-// 6. an owned checkout reached through a symlink reads its target's publication;
-// 7. a project read without SQL fails, or invents git for a project with no publication.
+// 5. an owned checkout reached through a symlink reads its target's publication;
+// 6. a project read without SQL fails, or invents git for a project with no publication.
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -24,7 +22,6 @@ import { SqlClient } from "effect/sql";
 import { afterAll, expect } from "vitest";
 import {
 	readPublishedSessionGit,
-	readPublishedWorkspaceMissing,
 	withPublishedProjectGit,
 } from "../../../src/lib/persistence/effect/session-git-publication.js";
 
@@ -33,7 +30,7 @@ const app = `${ROOT}/app`;
 const lib = `${ROOT}/lib`;
 const appWorktree = `${ROOT}/worktrees/app`;
 
-type Publication = { git?: unknown; missing?: unknown };
+type Publication = { git?: unknown };
 
 const store = <A, E>(
 	publications: Record<string, Publication | string>,
@@ -48,7 +45,7 @@ const store = <A, E>(
 		yield* sql`CREATE TABLE sessions (id TEXT, project_id TEXT, workspace TEXT,
 			launch_started_at INTEGER, launch_ready_at INTEGER)`;
 		yield* sql`CREATE TABLE session_git_published (directory TEXT, git TEXT,
-			workspace_missing TEXT, version INTEGER)`;
+			version INTEGER)`;
 		yield* sql`CREATE TABLE events (sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 			project_id TEXT, session_id TEXT, type TEXT, data TEXT)`;
 		yield* sql`INSERT INTO sessions (id, project_id, workspace) VALUES ('s', 'p',
@@ -61,9 +58,9 @@ const store = <A, E>(
 				value === undefined ? null : JSON.stringify(value);
 			yield* typeof publication === "string"
 				? sql`INSERT INTO session_git_published VALUES
-					(${directory}, ${publication}, ${publication}, 1)`
+					(${directory}, ${publication}, 1)`
 				: sql`INSERT INTO session_git_published VALUES (${directory},
-					${json(publication.git)}, ${json(publication.missing)}, 1)`;
+					${json(publication.git)}, 1)`;
 		}
 		return yield* read;
 	}).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" })));
@@ -82,16 +79,7 @@ describe("readPublishedSessionGit", () => {
 				yield* store(published, readPublishedSessionGit("unknown", [app])),
 			).toBeUndefined();
 			expect(
-				yield* store(
-					published,
-					readPublishedWorkspaceMissing("unknown", [app]),
-				),
-			).toBeUndefined();
-			expect(
 				yield* store(published, readPublishedSessionGit("s")),
-			).toBeUndefined();
-			expect(
-				yield* store(published, readPublishedWorkspaceMissing("s")),
 			).toBeUndefined();
 		}),
 	);
@@ -155,9 +143,6 @@ describe("readPublishedSessionGit", () => {
 				yield* store({ [app]: "{" }, readPublishedSessionGit("s", [app])),
 			).toBeUndefined();
 			expect(
-				yield* store({ [app]: "{" }, readPublishedWorkspaceMissing("s", [app])),
-			).toBeUndefined();
-			expect(
 				yield* store(
 					{ [app]: { git: { branch: "main" } } },
 					readPublishedSessionGit("s", [app]),
@@ -208,63 +193,6 @@ describe("readPublishedSessionGit", () => {
 	});
 });
 
-describe("readPublishedWorkspaceMissing", () => {
-	it.effect(
-		"reads the first missing folder, refused by any that cannot be recreated",
-		() =>
-			Effect.gen(function* () {
-				const first = {
-					path: appWorktree,
-					branch: "conduit/one",
-					canRecreate: true,
-				};
-				const second = {
-					path: `${ROOT}/worktrees/lib`,
-					canRecreate: false,
-					reason: "not-owned",
-				};
-				expect(
-					yield* store(
-						{ [appWorktree]: { missing: first }, [lib]: { missing: second } },
-						readPublishedWorkspaceMissing("s", [app, lib]),
-						{ workspace: conduitWorkspace({ [app]: appWorktree }) },
-					),
-				).toEqual({
-					path: appWorktree,
-					branch: "conduit/one",
-					canRecreate: false,
-					reason: "not-owned",
-					folders: [
-						{ folder: app, ...first },
-						{ folder: lib, ...second },
-					],
-				});
-			}),
-	);
-
-	it.effect("reads one folder's own reason, without a folders list", () =>
-		Effect.gen(function* () {
-			const missing = {
-				path: appWorktree,
-				canRecreate: true,
-				reason: "branch-missing",
-			};
-			expect(
-				yield* store(
-					{ [app]: { missing } },
-					readPublishedWorkspaceMissing("s", [app]),
-				),
-			).toEqual(missing);
-			expect(
-				yield* store(
-					{ [app]: { missing: { path: appWorktree, canRecreate: true } } },
-					readPublishedWorkspaceMissing("s", [app]),
-				),
-			).toStrictEqual({ path: appWorktree, canRecreate: true });
-		}),
-	);
-});
-
 describe("withPublishedProjectGit", () => {
 	const dir = mkdtempSync(join(tmpdir(), "project-publication-"));
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -287,7 +215,7 @@ describe("withPublishedProjectGit", () => {
 					{
 						[app]: { git: { branch: "main" } },
 						[lib]: { git: { branch: "dev" } },
-						[dir]: { missing: { path: dir, canRecreate: true } },
+						[dir]: {},
 					},
 					withPublishedProjectGit(projects),
 				),

@@ -1,5 +1,30 @@
 // Routes: /auth, /setup, / (session list), /draft/:draftId, /s/:sessionId.
 
+import {
+	localId,
+	machines,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
+
+export const ENVIRONMENT_PARAM = "env";
+export function routeMachine() {
+	const env = getCurrentSearchParams().get(ENVIRONMENT_PARAM);
+	return env === null ? undefined : machines.get(env);
+}
+export function unavailableEnvironment() {
+	const env = getCurrentSearchParams().get(ENVIRONMENT_PARAM);
+	if (env === null) return;
+	const machine = machines.get(env);
+	if (!machine) return "Pair this machine to open this link.";
+	if (machine.phase !== "Online")
+		return `${machine.profile.name} · ${machine.phase}`;
+	return undefined;
+}
+function routeId(id: string) {
+	const machine = routeMachine();
+	return machine ? scopedId(machine.profile, id) : id;
+}
 export type Route =
 	| { page: "auth" }
 	| { page: "setup" }
@@ -51,7 +76,12 @@ export const DIFF_REVEAL_PARAM = "diffReveal";
  * works.
  */
 function carryScope(pathname: string, search: string): string {
-	if (search || pathname === routerState.path) return search;
+	if (
+		search ||
+		pathname === routerState.path ||
+		getCurrentSearchParams().has(ENVIRONMENT_PARAM)
+	)
+		return search;
 	const current = new URLSearchParams(routerState.search);
 	const carried = new URLSearchParams();
 	for (const key of [SCOPE_PARAM, STATUS_PARAM, GROUP_PARAM]) {
@@ -103,20 +133,21 @@ export const routerState = $state({
 export function getCurrentRoute(): Route {
 	const path = routerState.path;
 
-	if (path === "/auth" || path === "/auth/") {
+	if (/^\/auth\/?$/.test(path)) {
 		return { page: "auth" };
 	}
 	if (path === "/setup" || path === "/setup/") {
 		return { page: "setup" };
 	}
 
+	if (unavailableEnvironment()) return { page: "chat" };
 	// A draft is a session that does not exist yet: created on first send.
 	if (path === "/new" || path === "/new/") {
 		return { page: "chat", draft: true };
 	}
 	const draftMatch = path.match(/^\/draft\/([^/]+)\/?$/);
 	if (draftMatch?.[1]) {
-		return { page: "chat", draft: true, draftId: draftMatch[1] };
+		return { page: "chat", draft: true, draftId: routeId(draftMatch[1]) };
 	}
 
 	// Legacy session links remain readable until App normalizes the address.
@@ -126,7 +157,7 @@ export function getCurrentRoute(): Route {
 		if (sessionId === undefined) return { page: "chat" };
 		return {
 			page: "chat",
-			sessionId,
+			sessionId: routeId(sessionId),
 		};
 	}
 
@@ -182,13 +213,25 @@ export function getCurrentSearchParams(): URLSearchParams {
  * Session addresses are independent of their owning project.
  */
 export function getSessionHref(sessionId: string): string {
-	return `/s/${sessionId}`;
+	const ref = sessionRef(sessionId);
+	if (!ref) return `/s/${sessionId}`;
+	const params = new URLSearchParams({ env: ref.environmentId });
+	const current = getCurrentSearchParams();
+	if (
+		current.get(ENVIRONMENT_PARAM) === ref.environmentId &&
+		current.has(SCOPE_PARAM)
+	)
+		params.set(SCOPE_PARAM, current.get(SCOPE_PARAM) ?? "");
+	return `/s/${ref.id}?${params}`;
 }
 
 export function getDraftHref(draftId: string, projectSlug: string): string {
 	const params = getCurrentSearchParams();
-	params.set(DRAFT_PROJECT_PARAM, projectSlug);
-	return `/draft/${encodeURIComponent(draftId)}?${params}`;
+	const ref = sessionRef(projectSlug);
+	if (ref) params.set(ENVIRONMENT_PARAM, ref.environmentId);
+	else params.delete(ENVIRONMENT_PARAM);
+	params.set(DRAFT_PROJECT_PARAM, localId(projectSlug));
+	return `/draft/${encodeURIComponent(localId(draftId))}?${params}`;
 }
 
 /** Whether this history entry was pushed from the app's session-list route. */

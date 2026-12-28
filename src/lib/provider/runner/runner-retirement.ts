@@ -1875,7 +1875,6 @@ export const makeRunnerRetirement = (
 		const holdKey = (
 			run: Pick<OwnerSend, "sessionId" | "runId" | "commandId">,
 		) => JSON.stringify([run.sessionId, run.runId, run.commandId]);
-		let recovering = false;
 		let closing = false;
 		const retirementOf = (runnerId: string): RunnerRetirement | undefined => {
 			const state = stops.state(runnerId);
@@ -2402,26 +2401,6 @@ export const makeRunnerRetirement = (
 						}),
 					),
 				),
-			/** A whole-manager recovery holds back upgrades until it exits. */
-			recovering: <A, E, R>(
-				sessionIds: ReadonlySet<string> | undefined,
-				body: Effect.Effect<A, E, R>,
-			): Effect.Effect<A, E, R> =>
-				sessionIds
-					? body
-					: Effect.suspend(() => {
-							recovering = true;
-							return body;
-						}).pipe(
-							Effect.ensuring(
-								Effect.sync(() => {
-									recovering = false;
-								}),
-							),
-						),
-			get inRecovery() {
-				return recovering;
-			},
 			get closing() {
 				return closing;
 			},
@@ -2750,6 +2729,9 @@ export const stopRegisteredRunners = (
 								connectRunner({
 									...registration,
 									driverKind: registration.driverKind ?? "claude",
+									// A suspended runner never answers. This one is stopping either
+									// way, so skip the longer wait that spares a live session.
+									helloTimeoutMs: 2_000,
 									deps: { workspaceRoot, daemonConfigDir: configDir },
 									runFork: (effect) =>
 										runFork(effect.pipe(Effect.interruptible)),

@@ -1,9 +1,13 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		daemonSettings,
+		rpc,
+		server: { serverStatus },
+	} = target;
 	import { tick } from "svelte";
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
-	import { serverStatus } from "../../stores/server-status.svelte.js";
 	import { SetPinRejected } from "../../transport/ws-rpc.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import Button from "../ui/Button.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
@@ -42,6 +46,7 @@
 			error = "PINs don't match.";
 			return;
 		}
+		if (target.machine && !window.confirm("Changing the PIN disconnects paired devices. Continue?")) return;
 		saving = true;
 		let wrongPin = false;
 		try {

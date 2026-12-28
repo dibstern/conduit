@@ -16,7 +16,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as nodePty from "node-pty";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { PtyHostClient as HostClient } from "../../../src/lib/terminal/pty-host-client.js";
 import { isRecord } from "../../../src/lib/utils.js";
 import {
@@ -351,6 +351,36 @@ describe("PTY host process survival", () => {
 		evidence["shellAliveAfterClose"] = false;
 		evidence["assertionsCompleted"] = true;
 	}, 60_000);
+
+	it("ends a closed terminal's shell even when the shell ignores the hangup", async () => {
+		harness = await ProcessHarness.start({ dist: DIST });
+		const shell = join(harness.root, "ignores-hangup.sh");
+		writeFileSync(
+			shell,
+			"#!/bin/sh\ntrap '' HUP\necho ready\nwhile :; do sleep 1; done\n",
+			{ mode: 0o755 },
+		);
+		const session = await (await connect()).create({
+			cwd: harness.projectDir,
+			shell,
+		});
+		onTestFinished(() => {
+			if (alive(session.pty.pid)) process.kill(session.pty.pid, "SIGKILL");
+		});
+		const exited = new Promise<number>((done) => session.onExit(done));
+		await new Promise<void>((ready) =>
+			session.onData((data) => {
+				if (data.includes("ready")) ready();
+			}),
+		);
+		const closer = await (await connect()).attach(
+			session.pty.id,
+			harness.projectDir,
+		);
+		closer.upstream.close(1000, "closed");
+		await exited;
+		evidence = { shellPid: session.pty.pid, exited: true };
+	});
 
 	it("expires an idle host after startup without any socket peers", async () => {
 		harness = await ProcessHarness.start({ dist: DIST });

@@ -9,12 +9,8 @@ import {
 	closeFileViewer,
 	openFileViewer,
 } from "../../stores/session-view.svelte.js";
-import {
-	applyGetFileContentResponse,
-	fileBrowserListeners,
-} from "../../stores/ws-listeners.js";
 import { mockFileContent } from "../../stories/mocks.js";
-import { connectedSocket } from "../../stories/sockets.js";
+import { connectedSocket, replyRpc } from "../../stories/sockets.js";
 import { viewProjectStatus } from "../../transport/connection-status.svelte.js";
 import { loadHighlighter } from "../../utils/load-highlighter.js";
 import FileViewerHost from "./__fixtures__/FileViewerHost.svelte";
@@ -23,18 +19,29 @@ const truncatedFileContent = "export const migrationBaseline = true;\n".repeat(
 	1_500,
 );
 
+let cleanup: (() => void) | undefined;
 async function showFile(response: {
 	path: string;
 	content: string;
 	binary?: boolean;
 }): Promise<void> {
-	await waitFor(() => {
-		expect(fileBrowserListeners.size).toBeGreaterThan(0);
-	});
-	applyGetFileContentResponse({
+	cleanup?.();
+	const restoreSocket = connectedSocket("storybook");
+	const restoreContent = replyRpc("GetFileContent", () => ({
 		projectSlug: "storybook",
 		...response,
-	});
+	}));
+	routerState.path = "/";
+	routerState.search = "?project=storybook";
+	fileTreeState.scope = "storybook";
+	openFileViewer(response.path);
+	cleanup = () => {
+		restoreContent();
+		restoreSocket();
+		routerState.search = "";
+		closeFileViewer();
+		clearFileTreeState();
+	};
 	// The viewer highlights once the lazy highlighter loads. A cold load under
 	// load outlasts waitFor's one second, so wait on the load itself.
 	await loadHighlighter();
@@ -51,6 +58,10 @@ const meta = {
 	},
 	beforeEach: () => {
 		localStorage.removeItem("file-viewer-font-size");
+		return () => {
+			cleanup?.();
+			cleanup = undefined;
+		};
 	},
 } satisfies Meta<typeof FileViewerHost>;
 

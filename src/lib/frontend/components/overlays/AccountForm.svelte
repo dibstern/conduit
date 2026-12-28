@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const { getCachedInstances, getDriverTraits } = target;
 	import { isKnownDriverKind } from "../../../contracts/provider-instance.js";
-	import { getCachedInstances, getDriverTraits } from "../../stores/instance.svelte.js";
 	import { PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
 	import Button from "../ui/Button.svelte";
 	import SegmentedControl from "../ui/SegmentedControl.svelte";

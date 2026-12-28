@@ -3,7 +3,8 @@
  * steps by one of four adapters (Local, Existing, Scratch, New worktree).
  * Each adapter's `reserve` only reads: its intent is plain data naming everything
  * the launch will claim. `materialize` writes the intent. `undo` removes whatever
- * part of it exists, from the intent alone, and may run again.
+ * part of it exists, from the intent alone, and may run again. Only Session
+ * Workspace calls these.
  */
 import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +39,8 @@ export const reserveNewWorktree = (
 		readonly folders: readonly string[];
 		readonly base?: string | undefined;
 		readonly fromOrigin?: boolean | undefined;
+		/** The session's earlier checkouts, which New worktree retires or reopens. */
+		readonly claims?: readonly SessionWorktreeOwnership[] | undefined;
 	},
 	report?: LaunchStepReport,
 ) =>
@@ -54,6 +57,7 @@ export const reserveNewWorktree = (
 			undefined,
 			report,
 			plan.fromOrigin,
+			plan.claims,
 		);
 		return {
 			kind: "new-worktree",
@@ -85,6 +89,18 @@ export const materialize = (
 	}
 };
 
+const removeScratchFolder = (directory: string) =>
+	Effect.try(() => {
+		try {
+			rmdirSync(directory);
+		} catch (cause) {
+			// Missing is done; anything inside is not this launch's to delete.
+			const code = cause instanceof Error && "code" in cause && cause.code;
+			if (!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(String(code)))
+				throw cause;
+		}
+	});
+
 export const undo = (
 	intent: WorkspaceIntent,
 ): Effect.Effect<
@@ -97,18 +113,7 @@ export const undo = (
 		case "existing":
 			return Effect.void;
 		case "scratch":
-			return Effect.try(() => {
-				try {
-					rmdirSync(intent.directory);
-				} catch (cause) {
-					// Missing is done; anything inside is not this launch's to delete.
-					const code = cause instanceof Error && "code" in cause && cause.code;
-					if (
-						!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(String(code))
-					)
-						throw cause;
-				}
-			});
+			return removeScratchFolder(intent.directory);
 		case "new-worktree":
 			return Effect.flatMap(WorktreeServiceTag, (worktrees) =>
 				worktrees.undo(intent.worktree),

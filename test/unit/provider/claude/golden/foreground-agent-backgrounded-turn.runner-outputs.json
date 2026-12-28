@@ -1674,28 +1674,6 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
-			"providerRefs": {
-				"providerMessageId": "f9e39cc5-222a-47b1-b0bd-6c8f3c3f09b8",
-				"providerToolUseId": "toolu_01Hr35iPX5WuYH6NUADXimph"
-			},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": "f9e39cc5-222a-47b1-b0bd-6c8f3c3f09b8",
-				"partId": "toolu_01Hr35iPX5WuYH6NUADXimph",
-				"result": null,
-				"outcome": "succeeded"
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
 			"type": "evidence.tasks_snapshot",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -1838,28 +1816,6 @@
 					"outputFile": "/private/tmp/claude-501/-private-var-folders-w8-dy5dn1nx2pl4xn0hhtlj4ybh0000gn-T-conduit-fg-capture-ItSyCe/02d99f8b-a73e-486e-ac4a-3e50a12a8907/tasks/bzg4bjihj.output",
 					"summary": "Monitor \"wait for background sleep task to print f-done\" stream ended"
 				}
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-713d579d2b33d5100f01d764",
-			"providerRefs": {
-				"providerMessageId": "e8e680c2-6b7e-427f-bc95-2c0eae2ce529",
-				"providerToolUseId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ"
-			},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": "e8e680c2-6b7e-427f-bc95-2c0eae2ce529",
-				"partId": "toolu_01SEPAo3KiVMEHAkDqeS52PJ",
-				"result": null,
-				"outcome": "succeeded"
 			}
 		}
 	},
@@ -2240,28 +2196,6 @@
 					"taskTotalTokens": 24992,
 					"taskToolUses": 5
 				}
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "tool.completed",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {
-				"providerMessageId": "c99cb4f8-1c5d-424f-ac71-7a55122d5820",
-				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva"
-			},
-			"rawSource": {
-				"kind": "claude.sdk.translator"
-			},
-			"data": {
-				"messageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
-				"partId": "toolu_0183YenCXWVWywuLKM1XrPva",
-				"result": null,
-				"outcome": "succeeded"
 			}
 		}
 	},

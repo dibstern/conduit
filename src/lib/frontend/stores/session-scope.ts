@@ -3,7 +3,13 @@
 // browser back and a refresh all read it from there, which is what stops the
 // chip and the typed text from ever disagreeing.
 
-import { projectState } from "./project-state.svelte.js";
+import {
+	machineFor,
+	machines,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
+import { projectDisplayName } from "./project-state.svelte.js";
 import {
 	GROUP_PARAM,
 	getCurrentSearchParams,
@@ -47,24 +53,27 @@ export function setSessionGrouping(grouping: SessionGrouping): void {
 }
 
 export function getSessionScope(): string | null {
-	return getCurrentSearchParams().get(SCOPE_PARAM) || null;
+	const scope = getCurrentSearchParams().get(SCOPE_PARAM);
+	if (!scope) return null;
+	const [, id, slug] = /^~([a-f0-9-]{36})~([^~]+)$/.exec(scope) ?? [];
+	const machine = id && machines.get(id);
+	return machine && slug ? scopedId(machine.profile, slug) : scope;
 }
 
 export function getSessionScopeLabel(scope: string | null): string {
 	if (scope === null) return "All projects";
-	return (
-		projectState.projects.find((project) => project.slug === scope)?.title ||
-		scope
-	);
+	const ref = sessionRef(scope);
+	if (!ref) return projectDisplayName(scope);
+	return `${machineFor(ref)?.profile.name ?? "Unavailable"} · ${ref.id}`;
 }
 
 /** Pushes a history entry, so browser back undoes a scope change. */
 export function setSessionScope(scope: string | null): void {
-	const params = getCurrentSearchParams();
-	if (scope === null) params.delete(SCOPE_PARAM);
-	else params.set(SCOPE_PARAM, scope);
-	const query = params.toString();
-	navigate(query ? `${routerState.path}?${query}` : routerState.path);
+	const ref = sessionRef(scope ?? "");
+	setArrangementParam(
+		SCOPE_PARAM,
+		ref ? `~${ref.environmentId}~${ref.id}` : scope,
+	);
 }
 
 const SCOPE_TOKEN = /(^|\s)project:(\S+)(\s|$)/i;

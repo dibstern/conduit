@@ -1,6 +1,10 @@
 <!-- Desktop dialog with a section rail; phone sections push full-screen pages. -->
 
 <script lang="ts">
+	import SettingsScope from "./SettingsScope.svelte";
+	import Select from "../ui/Select.svelte";
+	import { machines, type Machine } from "../../transport/environments.svelte.js";
+	import { routeMachine, unavailableEnvironment } from "../../stores/router.svelte.js";
 	import { tick, untrack } from "svelte";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { uiState, markTerminalSettingsSeen } from "../../stores/ui.svelte.js";
@@ -47,6 +51,18 @@
 	let contentEl = $state<HTMLDivElement>();
 	let surfacingPage = $state<{ title: string; back: () => void } | null>(null);
 	let providerPage = $state<{ title: string; back: () => void } | null>(null);
+	let target = $state.raw<Machine | null>();
+	const machine = $derived(target ?? undefined);
+	const unavailable = $derived(
+		target === null || (!!machine && (machines.get(machine.id) !== machine || machine.phase !== "Online")),
+	);
+	const canEdit = $derived(!unavailable && (!machine || machine.rights?.administrative));
+	const projectSelected = $derived(!unavailableEnvironment() && routeMachine() === target);
+	function choose(next: Machine | null | undefined) {
+		target = next;
+		providerPage = null;
+		surfacingPage = null;
+	}
 	let contentHeight = $state(548);
 	const shown = $derived(section ?? "general");
 	const listHidden = $derived(sessionViewState.compact && section !== null);
@@ -56,6 +72,7 @@
 
 	$effect(() => {
 		if (!visible) return;
+		choose(untrack(() => routeMachine() ?? (unavailableEnvironment() ? null : undefined)));
 		section = initialTab ?? (untrack(() => sessionViewState.compact) ? null : "general");
 		providerPage = null;
 		void scrollContent(initialAnchor);
@@ -127,7 +144,20 @@
 			{/if}
 		</div>
 
-		<div class="flex flex-1 min-h-0">
+		{#if machines.size || target!==undefined}
+<div class="flex items-center gap-3 px-4 py-2 text-[13px]">
+<span>Machine</span>
+<Select size="sm" aria-label="Settings machine" value={machine?.id??(target===null?"unknown":"local")} onchange={(e)=>choose(e.currentTarget.value==="local"?undefined:machines.get(e.currentTarget.value)??null)}>
+<option value="local">This computer</option>
+{#if target===null}<option disabled value="unknown">Unknown machine</option>{/if}
+{#if machine && !machines.has(machine.id)}<option disabled value={machine.id}>{machine.profile.name} · Removed</option>{/if}
+{#each machines.values() as item (item.id)}
+<option value={item.id}>{item.profile.name} · {item.phase}</option>
+{/each}
+</Select>
+</div>
+{/if}
+<div class="flex flex-1 min-h-0">
 			<!-- Manual activation on phone keeps arrow keys from pushing a page. -->
 			{#if !listHidden}
 				<div class="shrink-0 overflow-y-auto {sessionViewState.compact ? 'flex-1 px-[14px] pt-[var(--settings-section-gap)] pb-[20px]' : 'w-[172px] px-[8px] py-[10px] border-r border-settings-separator bg-settings-rail'}">
@@ -146,9 +176,9 @@
 							{#if option.value === "terminal" && !uiState.terminalSettingsSeen}
 								<Badge variant="accent" size="xs" data-testid="settings-terminal-new">New</Badge>
 							{/if}
-							{#if option.value === "usage" && alert}
+							{#if !target && option.value === "usage" && alert}
 								<span data-testid="settings-usage-dot" class="inline-block size-[7px] shrink-0 rounded-full {alert.level === 'limited' ? 'bg-fill-red' : 'bg-fill-amber'}"></span>
-							{:else if option.value === "server" && unhealthyInstance}
+							{:else if !target && option.value === "server" && unhealthyInstance}
 								<span data-testid="settings-server-dot" class="inline-block size-[7px] shrink-0 rounded-full {instanceStatusColor(unhealthyInstance.status)}"></span>
 							{/if}
 							{#if sessionViewState.compact}
@@ -165,12 +195,20 @@
 					{#if !sessionViewState.compact}
 						<div class="mb-[16px] flex flex-wrap items-baseline gap-x-[10px]">
 							<h2 class="text-[17px] font-semibold tracking-[-0.01em] text-text">{sectionLabel}</h2>
-							{#if shown === "usage"}<p class="text-[12.5px] text-text-dimmer">This computer's accounts</p>{/if}
+							{#if shown === "usage"}<p class="text-[12.5px] text-text-dimmer">{machine?.profile.name??"This computer"}'s accounts</p>{/if}
 							{#if shown === "surfacing"}<p class="text-[12.5px] text-text-dimmer">Which mid-turn messages surface, and how</p>{/if}
 						</div>
 					{/if}
 					<div class="flex flex-col">
-					{#if shown === "general"}
+					{#if shown==="archived"}
+<ArchivedSettingsTab {onClose}/>
+{:else if !canEdit}
+<p role="status">{unavailable?"This machine is unavailable.":"Allow administrative access on this machine to edit its settings."}</p>
+{:else}
+{#key machine?.signal}
+<SettingsScope {machine}>
+{#if shown === "general"}
+{#if machine}<p>Appearance, composer and notification preferences apply to this device.</p>{/if}
 						<AvatarSettings />
 						<AppearanceSettingsTab />
 						<ComposerSettingsTab />
@@ -179,7 +217,9 @@
 						<DebugSettingsTab />
 					{:else if shown === "terminal"}
 						<TerminalSettingsTab />
-					{:else if shown === "models"}
+					{:else if (shown==="models"||shown==="claude") && !projectSelected}
+<p>Open a project on the selected machine to edit its settings.</p>
+{:else if shown === "models"}
 						<VisibilitySettingsTab />
 					{:else if shown === "providers"}
 						<ProvidersSettingsTab onPageChange={(page) => { providerPage = page; void scrollContent(); }} />
@@ -187,12 +227,13 @@
 						<ClaudeSettingsTab />
 					{:else if shown === "surfacing"}
 						<SurfacingSettingsTab onPageChange={(page) => { surfacingPage = page; void scrollContent(); }} />
-					{:else if shown === "archived"}
-						<ArchivedSettingsTab {onClose} />
 					{:else if shown === "usage"}
 						<UsageSettingsTab />
 					{:else if shown === "server"}
 						<ServerSettingsTab {onClose} onOpenUsage={() => openSection("usage")} />
+{/if}
+</SettingsScope>
+{/key}
 					{/if}
 					</div>
 				</div>

@@ -816,9 +816,47 @@ export function isBackgroundLaunch(
 	ctx: Pick<ClaudeSessionContext, "tasks">,
 	toolUseId: string,
 ): boolean {
-	for (const task of ctx.tasks?.facts.values() ?? [])
-		if (task.toolUseId === toolUseId && task.background) return true;
-	return false;
+	return backgroundTask(ctx, toolUseId) !== undefined;
+}
+
+function backgroundTask(
+	ctx: Pick<ClaudeSessionContext, "tasks">,
+	toolUseId: string,
+) {
+	for (const [taskId, task] of ctx.tasks?.facts ?? [])
+		if (task.toolUseId === toolUseId && task.background)
+			return { taskId, task };
+	return undefined;
+}
+
+/** Records that a background tool's result was only its launch. */
+function recordBackgroundLaunch(
+	ctx: Pick<ClaudeSessionContext, "tasks">,
+	toolUseId: string,
+): boolean {
+	const found = backgroundTask(ctx, toolUseId);
+	if (!found) return false;
+	ctx.tasks?.facts.set(found.taskId, {
+		...found.task,
+		backgroundCall: { toolUseId, ended: false },
+	});
+	return true;
+}
+
+/** Claims the end of a background tool call. Claude reports one end twice, as
+ *  task_updated then task_notification, and only the first ends the call. */
+export function claimBackgroundEnd(
+	ctx: Pick<ClaudeSessionContext, "tasks">,
+	toolUseId: string,
+): boolean {
+	const found = backgroundTask(ctx, toolUseId);
+	const call = found?.task.backgroundCall;
+	if (!found || (call?.ended && call.toolUseId === toolUseId)) return false;
+	ctx.tasks?.facts.set(found.taskId, {
+		...found.task,
+		backgroundCall: { toolUseId, ended: true },
+	});
+	return true;
 }
 
 /** What names a task, from its stored record or its latest metadata. */
@@ -1324,13 +1362,9 @@ export class ClaudeEventTranslator {
 				message.patch.is_backgrounded === true,
 			);
 			// A foreground tool waits for its notification's summary or its result.
-			if (isBackgroundLaunch(ctx, task.toolUseId))
-				yield* this.endTaskTool(
-					ctx,
-					task.toolUseId,
-					claudeTaskOutcome(message.patch.status),
-					null,
-				);
+			const outcome = claudeTaskOutcome(message.patch.status);
+			if (outcome && claimBackgroundEnd(ctx, task.toolUseId))
+				yield* this.endTaskTool(ctx, task.toolUseId, outcome, null);
 		});
 	}
 
@@ -1488,7 +1522,10 @@ export class ClaudeEventTranslator {
 			const result = this.findInFlightTool(toolUseId, ctx)
 				? message.summary || "Task completed"
 				: null;
-			if (result !== null || isBackgroundLaunch(ctx, toolUseId))
+			const ends = isBackgroundLaunch(ctx, toolUseId)
+				? claimBackgroundEnd(ctx, toolUseId)
+				: result !== null;
+			if (ends)
 				yield* this.endTaskTool(
 					ctx,
 					toolUseId,
@@ -1562,6 +1599,8 @@ export class ClaudeEventTranslator {
 		metadata: Record<string, unknown>,
 		messageId: string,
 	): Effect.Effect<void, EventSinkError> {
+		const launched = backgroundTask(ctx, parentToolUseId)?.task.backgroundCall;
+		if (launched?.toolUseId === parentToolUseId) return Effect.void;
 		const tool = this.findInFlightTool(parentToolUseId, ctx);
 		if (!tool)
 			return this.startBackgroundBashTool(
@@ -2100,7 +2139,7 @@ export class ClaudeEventTranslator {
 			const resultContent = toolResultText(tool.toolName, block.content);
 			const path = this.workspaceMove(ctx, message, block, tool, single);
 			this.deleteInFlightTool(tool.itemId, ctx);
-			if (!block.is_error && isBackgroundLaunch(ctx, tool.itemId))
+			if (!block.is_error && recordBackgroundLaunch(ctx, tool.itemId))
 				return yield* this.push(
 					ctx,
 					makeProviderRuntimeEvent("tool.running", ctx.sessionId, {

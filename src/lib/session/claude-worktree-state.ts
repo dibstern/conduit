@@ -24,6 +24,13 @@ export const CLAUDE_WORKTREE_EVENTS = new Set<CanonicalEventType>([
 	"turn.interrupted",
 ]);
 
+/** Moves Conduit makes under a Claude session, which the agent's next declaration must acknowledge. */
+export const CONDUIT_MOVES: ReadonlySet<string | undefined> = new Set([
+	"user",
+	"missing",
+	"new-worktree",
+]);
+
 const workspaceResult = Schema.Struct({
 	path: Schema.String,
 	entered: Schema.Boolean,
@@ -58,7 +65,7 @@ export function projectClaudeWorktreeState(
 			// Old resets have no path. Keep them decodable without guessing one.
 			const path = event.data.path ?? Object.values(event.data.worktrees)[0];
 			if (path === undefined) return previous;
-			if (event.data.cause === "user" || event.data.cause === "missing") {
+			if (CONDUIT_MOVES.has(event.data.cause)) {
 				pending = {
 					sequence: event.sequence,
 					path,

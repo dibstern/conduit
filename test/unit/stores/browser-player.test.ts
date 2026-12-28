@@ -37,6 +37,8 @@ const tab = (
 	driverEpoch: 0,
 	appearance: "page",
 	viewport: { _tag: "fill" },
+	yours: null,
+	frameable: false,
 });
 
 const docs = tab("docs", "s1", "user");

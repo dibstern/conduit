@@ -1,35 +1,62 @@
 <script module lang="ts">
-	import { selection } from "../../stores/selection.svelte.js";
 	import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
-	import { rpc } from "../../transport/ws-rpc-client.js";
-
-	// Saves stay ordered across Settings tab mounts.
-	let usageLimitsSaves: Promise<void> = Promise.resolve();
-	let usageLimitsPending = $state(0);
-
-	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting): Promise<UsageLimitsSetting> {
-		++usageLimitsPending;
-		const request = usageLimitsSaves.then(() => rpc("SetUsageLimitsSetting", { usageLimits }));
-		usageLimitsSaves = request.then(() => { --usageLimitsPending; }, () => { --usageLimitsPending; });
-		const result = await request;
-		return result.usageLimits;
+	import type { Machine } from "../../transport/environments.svelte.js";
+	class SaveQueue {
+		pending = $state(0);
+		tail: Promise<void> = Promise.resolve();
+	}
+	const queues = new WeakMap<Machine, SaveQueue>();
+	const local = new SaveQueue();
+	function queueFor(machine: Machine | undefined) {
+		if (!machine) return local;
+		const queue = queues.get(machine) ?? new SaveQueue();
+		queues.set(machine, queue);
+		return queue;
 	}
 </script>
 
 <script lang="ts">
+	import { useSettings } from "../../stores/settings-target.svelte.js";
+	const target = useSettings();
+	const {
+		getCachedInstances,
+		getDriverTraits,
+		getInstanceById,
+		applyUsageLimitsSetting,
+		orderedSettingsUsageAccounts,
+		usageState,
+		daemonSettings,
+	} = target;
+	const { rpc } = target;
+	import { selection } from "../../stores/selection.svelte.js";
+	import { localId, scopedId } from "../../stores/environment-session.svelte.js";
+	import { routeMachine, unavailableEnvironment } from "../../stores/router.svelte.js";
+	const saves = queueFor(target.machine);
+	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting) {
+		++saves.pending;
+		const request = saves.tail.then(async () => {
+			const { usageLimits: saved } = await rpc("SetUsageLimitsSetting", { usageLimits });
+			// The answer can beat the settings frame. Without it here, the tab reloads the old value.
+			if (daemonSettings.settings) daemonSettings.settings = { ...daemonSettings.settings, usageLimits: saved };
+			return saved;
+		});
+		const finish = () => {
+			--saves.pending;
+		};
+		saves.tail = request.then(finish, finish);
+		return request;
+	}
 	import { accountLimit } from "../../../contracts/account-limit.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { UsageReading, UsageWindow } from "../../../contracts/limit-recovery.js";
 	import { getClaudeAccounts } from "../../stores/claude-accounts.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { getEffectiveInstanceId } from "../../stores/discovery.svelte.js";
-	import { getCachedInstances, getDriverTraits, getInstanceById } from "../../stores/instance.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { findSession } from "../../stores/session.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
-	import { applyUsageLimitsSetting, orderedSettingsUsageAccounts, usageAlert, usageState } from "../../stores/usage.svelte.js";
-	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
+	import { usageAlert } from "../../stores/usage.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { usageDisplay, usageForecastDuration, usageForecastTime, usageForecastWindow, usagePaceLine, usageResetTime, usageWindowLimited } from "../../utils/continuation.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
@@ -42,19 +69,26 @@
 	import UsageForecast from "./UsageForecast.svelte";
 	import UsageLimitsSettings from "./UsageLimitsSettings.svelte";
 
-	const project = $derived(projectState.projects.find((item) => item.slug === selection.scope?.project));
-	const refreshSlug = $derived(project?.slug ?? projectState.projects[0]?.slug);
-	const claudeAccounts = $derived(getClaudeAccounts(refreshSlug ?? ""));
+	const sameMachine=$derived(!unavailableEnvironment()&&target.machine===routeMachine());
+	const projects = $derived(target.machine?.projects ?? projectState.projects);
+	const project = $derived(sameMachine && selection.scope?.project ? localId(selection.scope.project) : undefined);
+	const refreshSlug = $derived(projects.find((p) => p.slug === project)?.slug ?? projects[0]?.slug);
+	const claudeAccounts = $derived(
+		getClaudeAccounts(
+			target.machine && refreshSlug ? scopedId(target.machine.profile, refreshSlug) : (refreshSlug ?? ""),
+		),
+	);
+	const defaultAccountId = $derived(sameMachine ? getEffectiveInstanceId() : undefined);
 	const accounts = $derived(orderedSettingsUsageAccounts().filter((account) => account.harness === "claude"));
 	const cursorAccounts = $derived(getCachedInstances().filter((account) => getDriverTraits(account.driver)?.usageHarness === "cursor"));
 	const several = $derived(accounts.length > 1);
 	const single = $derived(accounts[0]);
-	const sessionId = $derived(getCurrentSessionId());
+	const sessionId = $derived(sameMachine?getCurrentSessionId():undefined);
 	const sessionAccountId = $derived(sessionId ? findSession(sessionId)?.accountId : undefined);
-	const currentAccountId = $derived(sessionAccountId ?? getEffectiveInstanceId());
+	const currentAccountId = $derived(sessionAccountId ?? defaultAccountId);
 	const forecastAccount = $derived(sessionId
 		? accounts.find((account) => account.accountId === sessionAccountId)
-		: accounts.find((account) => account.accountId === getEffectiveInstanceId()) ?? accounts.reduce<UsageReading | undefined>((fullest, account) =>
+		: accounts.find((account) => account.accountId === defaultAccountId) ?? accounts.reduce<UsageReading | undefined>((fullest, account) =>
 			!fullest || (usageDisplay(account, "off", now).binding?.utilization ?? -1) > (usageDisplay(fullest, "off", now).binding?.utilization ?? -1) ? account : fullest, undefined));
 	let expandedAccounts = $state<string[]>([]);
 	/** Phone only: whether the account order shows its drag handles. */
@@ -67,18 +101,18 @@
 	const refreshAllBusy = $derived(refreshing || accounts.some((account) => account.checking));
 	let keychainPending = $state<string | null>(null);
 	let keychainErrors = $state<Record<string, string | undefined>>({});
-	const now = $derived(clock.now);
+	const now = $derived((target.machine?.clock??clock).now);
 	// A failed read is not an update.
 	const readAt = $derived(Math.min(...accounts.filter((account) => !readFailed(account)).map((account) => account.readAt).filter((at) => at > 0)));
 	const updated = $derived(Number.isFinite(readAt) ? Math.floor(Math.max(0, now - readAt) / 60_000) : null);
 	const updatedLabel = $derived(updated === null ? "not read yet" : updated === 0 ? "just now" : `${updated}m ago`);
-	const nameOf = (account: UsageReading) => claudeAccounts.nameOf(account.accountId, account.accountId);
+	const nameOf = (account: UsageReading) => getInstanceById(account.accountId)?.name??account.accountId;
 
 	$effect(() => {
 		const loaded = daemonSettings.settings?.usageLimits;
 		if (!loaded) return;
 		confirmed = loaded;
-		if (!pending && usageLimitsPending === 0) {
+		if (!pending && saves.pending === 0) {
 			setting = loaded;
 			applyUsageLimitsSetting(loaded);
 		}
@@ -180,7 +214,7 @@
 	}
 
 	const headline = $derived.by((): { text: string; limited: boolean; warning?: boolean; bold?: string } => {
-		const defaultAccount = accounts.find((account) => account.accountId === (sessionId ? sessionAccountId : getEffectiveInstanceId())) ?? single;
+		const defaultAccount = accounts.find((account) => account.accountId === (sessionId ? sessionAccountId : defaultAccountId)) ?? single;
 		const alert = usageAlert(accounts, usageState.limits.warnAt);
 		if (alert?.level === "limited") {
 			const limited = alert.account;
@@ -252,7 +286,7 @@
 {#snippet subheader()}
 	<div data-testid="usage-settings-subheader" class="text-[12px] text-text-dimmer {several ? 'md:ml-auto' : 'text-right'}">
 		{#if !several && !hasPlanData(single)}Claude{:else}
-		<span>{several ? `${accounts.length} accounts` : single?.planLabel ?? claudeAccounts.nameOf(undefined)} · updated {updatedLabel} · </span>
+		<span>{several ? `${accounts.length} accounts` : single?.planLabel ?? "Claude"} · updated {updatedLabel} · </span>
 		<TextButton class="max-md:min-h-[44px] max-md:min-w-[44px]" tone="dimmer" underline="always" data-testid="usage-settings-refresh" disabled={refreshAllBusy || !refreshSlug} aria-busy={refreshAllBusy} onclick={refresh}>{several ? "Refresh all" : "Refresh"}</TextButton>
 		{/if}
 	</div>

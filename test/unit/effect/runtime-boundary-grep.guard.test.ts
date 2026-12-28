@@ -25,7 +25,7 @@ const allowedRuntimeBoundaries: readonly AllowedRuntimeBoundary[] = [
 	},
 	{
 		path: "src/lib/domain/daemon/Layers/preview-gate-layer.ts",
-		linePattern: /Effect\.runPromise\s*\(/,
+		linePattern: /Effect\.runPromiseWith\s*\(/,
 		reason:
 			"Preview Gate admits each proxied request from a node:http callback",
 	},
@@ -139,9 +139,9 @@ const allowedPlainErrorThrows: readonly AllowedPlainThrow[] = [
 	{
 		path: "src/lib/provider/runner/process-table.ts",
 		snippetPattern:
-			/throw new Error\(\s*(?:["`](?:sysctl |unexpected kinfo_proc|localtime_r failed|native start-time self-check failed|proc boot_id is invalid|proc btime is invalid|proc self-check failed: incompatible stat or USER_HZ)|process\.execArgv\.includes\("--no-experimental-ffi"\))/,
+			/throw new Error\(\s*(?:["`](?:sysctl |unexpected kinfo_proc|proc_listpids failed|localtime_r failed|native start-time self-check failed|proc boot_id is invalid|proc btime is invalid|proc self-check failed: incompatible stat or USER_HZ)|process\.execArgv\.includes\("--no-experimental-ffi"\))/,
 		reason:
-			"native process-table failures never leave the module: reads become unknown, setup falls back to ps with one warning",
+			"native process-table failures never leave the module: reads become unknown, a listening scan fails with ProcessTableError, setup falls back to ps with one warning",
 	},
 	{
 		path: "src/lib/domain/daemon/Services/public-address.ts",
@@ -1825,7 +1825,7 @@ describe("Effect runtime boundary grep", () => {
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const optionsStart = source.indexOf("export interface DaemonLiveOptions");
 		const makeDaemonStart = source.indexOf(
-			"export const makeDaemonLive",
+			"export const makeDaemonGenerationLive",
 			optionsStart,
 		);
 		expect(optionsStart).toBeGreaterThanOrEqual(0);
@@ -1858,7 +1858,7 @@ describe("Effect runtime boundary grep", () => {
 			"export interface DaemonLiveOptions",
 		);
 		const makeDaemonStart = daemonLayers.indexOf(
-			"export const makeDaemonLive",
+			"export const makeDaemonGenerationLive",
 			optionsStart,
 		);
 		expect(optionsStart).toBeGreaterThanOrEqual(0);

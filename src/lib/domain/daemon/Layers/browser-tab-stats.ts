@@ -1,10 +1,13 @@
 // A viewer's Stream stats: for each frame it drew, how long it took from
 // Chromium's paint to the viewer's screen and where that time went, and when
-// Chromium painted. No clock is shared with the viewer: it acks a frame
-// as the frame arrives, so the ack less half a round trip is when it arrived,
-// and its drawn report says how long the frame then waited to be drawn.
+// Chromium painted, what the viewer's link was measured to carry, which
+// codecs the viewer decodes and which it is sent. No clock
+// is shared with the viewer: it acks a frame as the frame arrives, so the ack
+// less half the link's round trip is when it arrived, and its drawn report says
+// how long the frame then waited to be drawn.
 
 import type {
+	BrowserCodec,
 	BrowserStreamDown,
 	BrowserStreamStats,
 } from "../../../contracts/browser.js";
@@ -24,13 +27,13 @@ type Drawn = BrowserStreamStats["drawn"][number];
 export class StreamStats {
 	#on = false;
 	#frames = new Map<number, Timing>();
-	// Probes on the way, by seq: a probe's ack is the link's round trip.
+	// Probes on the way, by seq and when they went: a frame's probe shares its seq.
 	#probes = new Map<number, number>();
 	#drawn: Drawn[] = [];
 	#paints: number[] = [];
-	// The shortest round trip since the last report: the link with nothing queued on it.
-	#roundTrip: number | undefined;
-	#fastest: number | undefined;
+	// What the viewer said it decodes and why it gets no video; they stay while stats are off.
+	#viewer: Pick<BrowserStreamStats, "decodes" | "videoOff"> = {};
+	#codec: Pick<BrowserStreamStats, "codec"> = {};
 
 	/** Off forgets everything, so turning stats back on starts clean. */
 	want(on: boolean) {
@@ -40,8 +43,6 @@ export class StreamStats {
 		this.#probes.clear();
 		this.#drawn = [];
 		this.#paints = [];
-		this.#roundTrip = undefined;
-		this.#fastest = undefined;
 	}
 
 	/** The tab's frame `seq`, painted at `paintedAt`, is ready to send. */
@@ -54,6 +55,7 @@ export class StreamStats {
 	sent(messages: readonly BrowserStreamDown[], now: number) {
 		if (!this.#on) return;
 		for (const message of messages) {
+			if (message._tag === "frame") this.#codec = { codec: message.codec };
 			if (message._tag === "probe") this.#probes.set(message.seq, now);
 			const timing =
 				message._tag === "frame" ? this.#frames.get(message.seq) : undefined;
@@ -67,25 +69,23 @@ export class StreamStats {
 
 	// A frame's probe goes just ahead of it under the same seq, so its ack comes first.
 	acked(seq: number, now: number) {
-		const probeSentAt = this.#probes.get(seq);
-		if (probeSentAt !== undefined) return this.#tripped(seq, now - probeSentAt);
+		if (this.#probes.delete(seq)) return;
 		const timing = this.#frames.get(seq);
 		if (timing?.sent !== undefined && timing.ackedAt === undefined)
 			this.#frames.set(seq, { ...timing, ackedAt: now });
 	}
 
-	#tripped(seq: number, trip: number) {
-		this.#probes.delete(seq);
-		this.#fastest = Math.min(this.#fastest ?? trip, trip);
-		this.#roundTrip = Math.min(this.#roundTrip ?? trip, trip);
-	}
-
-	/** The viewer drew frame `seq` `heldMs` after it arrived. */
-	drawn(seq: number, heldMs: number, now: number) {
+	/** The viewer drew frame `seq` `heldMs` after it arrived, over a link with `roundTripMs`. */
+	drawn(
+		seq: number,
+		heldMs: number,
+		now: number,
+		roundTripMs: number | undefined,
+	) {
 		const timing = this.#frames.get(seq);
 		if (timing?.sent === undefined || timing.ackedAt === undefined) return;
 		this.#frames.delete(seq);
-		const arrivedAt = timing.ackedAt - (this.#roundTrip ?? 0) / 2;
+		const arrivedAt = timing.ackedAt - (roundTripMs ?? 0) / 2;
 		this.#drawn.push({
 			at: now,
 			bytes: timing.sent.bytes,
@@ -96,8 +96,22 @@ export class StreamStats {
 		});
 	}
 
-	/** What changed since the last report, or nothing while stats are off. */
-	report(now: number): readonly BrowserStreamStats[] {
+	decodes(codecs: readonly BrowserCodec[]) {
+		this.#viewer = { ...this.#viewer, decodes: codecs };
+	}
+
+	videoOff(reason: string) {
+		this.#viewer = { ...this.#viewer, videoOff: reason };
+	}
+
+	/** What changed since the last report, with what the `viewer` link was measured to carry and the viewer decodes, or nothing while stats are off. */
+	report(
+		now: number,
+		viewer: Pick<
+			BrowserStreamStats,
+			"roundTripMs" | "bytesPerMs" | "budgetBytes" | "videoKbps" | "keyframes"
+		>,
+	): readonly BrowserStreamStats[] {
 		if (!this.#on) return [];
 		this.#forget(now - FORGET_MS);
 		const stats: BrowserStreamStats = {
@@ -107,15 +121,12 @@ export class StreamStats {
 			onTheWay: [...this.#frames.values()].filter(
 				({ sent, ackedAt }) => sent !== undefined && ackedAt === undefined,
 			).length,
-			...(this.#roundTrip === undefined
-				? {}
-				: { roundTripMs: this.#roundTrip }),
+			...viewer,
+			...this.#viewer,
+			...this.#codec,
 		};
 		this.#drawn = [];
 		this.#paints = [];
-		// The next report's round trip starts from this one's fastest, so a link that slows shows it.
-		this.#roundTrip = this.#fastest ?? this.#roundTrip;
-		this.#fastest = undefined;
 		return [stats];
 	}
 

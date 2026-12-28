@@ -74,6 +74,22 @@ export const Small: Story = {
 	},
 };
 
+/** The Question strip's option chip: a 24px pill of 12px text that never wraps. */
+export const Chip: Story = {
+	args: { variant: "chip", size: "chip", children: label("PostgreSQL") },
+	play: ({ canvasElement }) => {
+		const button = within(canvasElement).getByRole("button", {
+			name: "PostgreSQL",
+		});
+		const style = getComputedStyle(button);
+		expect(style.height).toBe("24px");
+		expect(style.paddingInlineStart).toBe("10px");
+		expect(style.fontSize).toBe("12px");
+		expect(style.fontWeight).toBe("500");
+		expect(style.whiteSpace).toBe("nowrap");
+	},
+};
+
 export const SuccessSoft: Story = {
 	args: { variant: "success-soft", children: label("Allow") },
 };

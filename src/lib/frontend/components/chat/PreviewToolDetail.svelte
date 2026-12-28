@@ -94,6 +94,8 @@
 	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
+	import AttachmentImage from "./AttachmentImage.svelte";
+	import { imageSource } from "../../transport/environment-resources.js";
 	import { openMediaViewer } from "../../stores/ui.svelte.js";
 
 	let { preview, project }: { preview: PagePreview; project: string } = $props();
@@ -114,7 +116,7 @@
 				theme,
 				part: tiles.length > 1 ? ` ${index + 1}/${tiles.length}` : "",
 				cut: load.cut && index === tiles.length - 1,
-				src: `/p/${encodeURIComponent(project)}/attachments/${tile.attachmentHash}`,
+				image: imageSource(project, tile.attachmentHash),
 			}));
 		}),
 	);
@@ -132,10 +134,12 @@
 		<div class="flex gap-[10px] overflow-x-auto p-[12px]">
 			{#each shots as shot (shot.theme + shot.part)}
 				<div class="flex flex-none flex-col gap-[5px]">
-					<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View the ${shot.theme} screenshot${shot.part}`} class="preview-frame relative cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: shot.src }, event.currentTarget)}>
-						<img src={shot.src} alt="" class="block h-[64px] w-[128px] bg-bg object-cover object-left-top md:h-[100px] md:w-[200px]" />
+					<AttachmentImage {...shot.image}>{#snippet children(src)}
+					<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View the ${shot.theme} screenshot${shot.part}`} class="preview-frame relative cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", ...shot.image }, event.currentTarget)}>
+						<img {src} alt="" class="block h-[64px] w-[128px] bg-bg object-cover object-left-top md:h-[100px] md:w-[200px]" />
 						{#if shot.cut}<span class="preview-cut" aria-hidden="true"></span>{/if}
 					</Button>
+					{/snippet}</AttachmentImage>
 					<span class="flex items-center gap-[5px] text-[11.5px] text-text-muted"><Icon name={shot.theme === "light" ? "sun" : "moon"} size={12} />{shot.theme === "light" ? "Light" : "Dark"}{shot.part}</span>
 				</div>
 			{/each}

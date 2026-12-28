@@ -3,8 +3,10 @@
 </script>
 
 <script lang="ts">
+	import {useSettings} from "../../stores/settings-target.svelte.js";
+	const target=useSettings();
+	const {server:{loadServerStatus}}=target;
 	import { onMount, tick } from "svelte";
-	import { loadServerStatus } from "../../stores/server-status.svelte.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import ServerStatusSettings from "./ServerStatusSettings.svelte";
 	import InstancesSettingsTab from "./InstancesSettingsTab.svelte";

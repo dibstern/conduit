@@ -38,6 +38,13 @@ import {
 	followSessionModelSettings,
 	refreshCatalogs,
 } from "./discovery.svelte.js";
+import { sidebarSearch } from "./environment-search.svelte.js";
+import {
+	localId,
+	machineFor,
+	ownedKeys,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import { goalDetails } from "./goal.svelte.js";
 import { markSessionDeleted, selection } from "./selection.svelte.js";
 import type { SessionGrouping, SessionStatusFilter } from "./session-scope.js";
@@ -85,7 +92,7 @@ export function runtimeRoot(id: string): {
 	let root = id;
 	for (
 		let up = parentOf(root);
-		root.startsWith("claude-subagent-") && up && !seen.has(up);
+		localId(root).startsWith("claude-subagent-") && up && !seen.has(up);
 		up = parentOf(root)
 	) {
 		seen.add(up);
@@ -94,8 +101,13 @@ export function runtimeRoot(id: string): {
 	return { id: root, row: knownRow(root) };
 }
 
-const knownRow = (id: string): SessionInfo | undefined =>
-	serverSessions.get(id) ?? familyApplied.rows.get(id);
+function knownRow(id: string): SessionInfo | undefined {
+	const ref = sessionRef(id);
+	return (
+		(ref ? machineFor(ref)?.onlineRow(ref.id) : serverSessions.get(id)) ??
+		familyApplied.rows.get(id)
+	);
+}
 
 /** The live background tasks of id's Claude runtime. */
 export function rootBackgroundTasks(id: string): readonly BackgroundTask[] {
@@ -113,11 +125,6 @@ const clientSession = $state({
 	} | null,
 	searchQuery: "",
 	searchIncludeArchived: false,
-	searchResults: null as SessionInfo[] | null,
-	searchSettledCounts: undefined as ListDaemonSessionsResponse["settledCounts"],
-	searchCursor: null as ListDaemonSessionsResponse["nextCursor"],
-	searchHasMore: false,
-	searchLoading: false,
 	now: serverNow(),
 });
 
@@ -147,17 +154,20 @@ export const sessionState = {
 	get familySessions(): readonly Immutable<SessionInfo>[] {
 		return familySessions;
 	},
+	get searchSettledCounts() {
+		return sidebarSearch.local?.settledCounts;
+	},
 	get searchResults(): readonly SessionInfo[] | null {
-		return clientSession.searchResults;
+		return sidebarSearch.local?.rows ?? null;
 	},
 	get searchCursor() {
-		return clientSession.searchCursor;
+		return sidebarSearch.local?.cursor ?? null;
 	},
 	get searchHasMore() {
-		return clientSession.searchHasMore;
+		return sidebarSearch.local?.more ?? false;
 	},
 	get searchLoading() {
-		return clientSession.searchLoading;
+		return sidebarSearch.local?.loading ?? false;
 	},
 	get now() {
 		return clientSession.now;
@@ -202,10 +212,7 @@ export function leaveDeletedSession(
 	change: Extract<Change<SessionInfo>, { _tag: "remove" }>,
 ): void {
 	const { id, returnedTo, projectSlug } = change;
-	if (clientSession.searchResults)
-		clientSession.searchResults = clientSession.searchResults.filter(
-			(row) => row.id !== id,
-		);
+	sidebarSearch.remove(id);
 	if (returnedTo) handleDraftReturned({ session: id }, returnedTo);
 	markSessionDeleted(
 		id,
@@ -500,20 +507,22 @@ export function sessionMatchesStatus(
 	}
 }
 
+// Only live local roots have the app shell's pick and turn observers.
+// All other open sessions follow their own family subscription.
+const followsFamily = (row: SessionInfo) =>
+	row.parentID !== undefined ||
+	row.archivedAt != null ||
+	sessionRef(row.id) !== undefined;
+
 /** Apply one family feed change. Versioned, so a late row cannot regress. */
 export function applyFamilyChange(change: Change<SessionInfo>): void {
 	const next = reduce(familyApplied, change, (row) => row.id);
 	if (next === familyApplied) return;
 	const previousRows = familyApplied.rows;
-	// Children and archived roots have no shell row; their family owns settings.
 	const currentId = sessionState.currentId;
 	const viewed = currentId === null ? undefined : next.rows.get(currentId);
 	const previous = viewed && previousRows.get(viewed.id);
-	if (
-		viewed &&
-		(viewed.parentID !== undefined || viewed.archivedAt != null) &&
-		viewed !== previous
-	) {
+	if (viewed && followsFamily(viewed) && viewed !== previous) {
 		followSessionModelSettings(viewed, previous);
 	}
 	familyApplied = next;
@@ -522,26 +531,18 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 		clearSessionChatState(change.id);
 		deleteTurn(change.id);
 	}
-	// Children and archived roots follow status here while live roots use shell.
 	if (change._tag === "snapshot") {
 		// A bounded rebase can omit a child that finished while disconnected.
 		for (const row of previousRows.values()) {
-			if (
-				(row.parentID === undefined && row.archivedAt == null) ||
-				next.rows.has(row.id)
-			)
-				continue;
+			if (!followsFamily(row) || next.rows.has(row.id)) continue;
 			followSessionTurn(row.id, undefined, row);
 		}
 		for (const row of next.rows.values()) {
-			if (row.parentID === undefined && row.archivedAt == null) continue;
+			if (!followsFamily(row)) continue;
 			followSessionTurn(row.id, row, previousRows.get(row.id));
 		}
 	}
-	if (
-		change._tag === "upsert" &&
-		(change.item.parentID !== undefined || change.item.archivedAt != null)
-	)
+	if (change._tag === "upsert" && followsFamily(change.item))
 		followSessionTurn(
 			change.item.id,
 			change.item,
@@ -557,119 +558,41 @@ export function resetSessionFamily(): void {
 /** Rows shown per browse page and requested per search page. */
 export const DAEMON_SESSION_PAGE_SIZE = 30;
 
-/** The query the server is currently answering. Distinct from
- *  sessionState.searchQuery, which is what the user has typed this instant:
- *  the debounce means they disagree, and paging must repeat the committed one. */
-let activeSearch: {
-	query: string;
-	roots: boolean;
-	scope: string | null;
-	includeArchived: boolean;
-} | null = null;
-let daemonSearchToken = 0;
-
-/** Runs a fresh cross-project title search, replacing any earlier results. */
 export async function searchSessions(
 	query: string,
 	roots: boolean,
 ): Promise<void> {
-	const trimmed = query.trim();
-	if (!trimmed) {
+	if (!query.trim()) {
 		clearSessionSearch();
 		return;
 	}
-	daemonSearchToken += 1;
-	activeSearch = {
-		query: trimmed,
+	await sidebarSearch.start({
+		kind: "search",
+		query: query.trim(),
 		roots,
 		scope: getSessionScope(),
+		limit: DAEMON_SESSION_PAGE_SIZE,
 		includeArchived: clientSession.searchIncludeArchived,
-	};
-	clientSession.searchCursor = null;
-	clientSession.searchHasMore = false;
-	// Results are left on screen until the new page lands. Blanking them first
-	// makes every keystroke flash the list through its "no match" state.
-	await runSearchPage(daemonSearchToken, true);
+	});
 }
-
-/** Appends the next page of the active search. */
 export async function loadMoreSearchResults(): Promise<void> {
-	if (
-		activeSearch === null ||
-		clientSession.searchCursor === null ||
-		!sessionState.searchHasMore ||
-		sessionState.searchLoading
-	) {
-		return;
-	}
-	await runSearchPage(daemonSearchToken, false);
+	const local = sidebarSearch.local;
+	if (local?.more) await local.fetch();
 }
-
-export function clearSessionSearch(): void {
-	daemonSearchToken += 1;
-	activeSearch = null;
-	clientSession.searchResults = null;
-	clientSession.searchSettledCounts = undefined;
-	clientSession.searchCursor = null;
-	clientSession.searchHasMore = false;
-	clientSession.searchLoading = false;
+export function clearSessionSearch() {
+	sidebarSearch.clear();
 	clientSession.searchIncludeArchived = false;
 }
-
 export async function setSearchIncludeArchived(value: boolean): Promise<void> {
 	clientSession.searchIncludeArchived = value;
-	if (!value && clientSession.searchResults) {
-		clientSession.searchResults = clientSession.searchResults.filter(
-			(session) => session.archivedAt == null,
-		);
-	}
-	if (activeSearch)
-		await searchSessions(activeSearch.query, activeSearch.roots);
+	if (clientSession.searchQuery.trim())
+		await searchSessions(clientSession.searchQuery, true);
 }
-
-async function runSearchPage(token: number, replace: boolean): Promise<void> {
-	const search = activeSearch;
-	const projectSlug = selection.scope?.project;
-	if (search === null || !projectSlug) return;
-	const cursor = replace ? null : sessionState.searchCursor;
-	clientSession.searchLoading = true;
-	try {
-		const response = await rpc("ListDaemonSessions", {
-			projectSlug,
-			roots: search.roots,
-			search: search.query,
-			limit: DAEMON_SESSION_PAGE_SIZE,
-			...(search.includeArchived ? { includeArchived: true } : {}),
-			...(search.scope === null ? {} : { scope: search.scope }),
-			...(cursor === null ? {} : { cursor }),
-		});
-		if (token !== daemonSearchToken) return;
-		applySearchResultsResponse(response, replace);
-	} catch {
-		// Keep the previous search page visible and allow a retry.
-	} finally {
-		if (token === daemonSearchToken) clientSession.searchLoading = false;
-	}
-}
-
 export function applySearchResultsResponse(
 	response: ListDaemonSessionsResponse,
 	replace = true,
 ): void {
-	const incoming = response.sessions;
-	if (replace) {
-		clientSession.searchResults = [...incoming];
-	} else {
-		const previous = sessionState.searchResults ?? [];
-		const seen = new Set(previous.map((row) => row.id));
-		clientSession.searchResults = [
-			...previous,
-			...incoming.filter((session) => !seen.has(session.id)),
-		];
-	}
-	clientSession.searchCursor = response.nextCursor;
-	clientSession.searchSettledCounts = response.settledCounts;
-	clientSession.searchHasMore = response.hasMore;
+	sidebarSearch.seed(response, replace);
 }
 
 /**
@@ -768,7 +691,7 @@ export function getSettledSessionCount(): { count: number; exact: boolean } {
 	const scope = getSessionScope();
 	const searching = sessionState.searchResults !== null;
 	const status = getSessionStatusFilter();
-	const totals = clientSession.searchSettledCounts;
+	const totals = sessionState.searchSettledCounts;
 	const queryReady = searching || sessionState.searchQuery.trim().length === 0;
 	if (searching && status === null && totals !== undefined) {
 		return {
@@ -861,6 +784,7 @@ export function groupSessionsByDate(
 
 /** Set the sidebar's immediate local filter while the server query debounces. */
 export function setSearchQuery(query: string): void {
+	sidebarSearch.cancel();
 	clientSession.searchQuery = query;
 	if (!query.trim()) clearSessionSearch();
 }
@@ -893,6 +817,20 @@ export async function reloadProviderSession(sessionId: string): Promise<void> {
 		commandId: crypto.randomUUID(),
 	});
 	await refreshCatalogs();
+}
+
+export function clearMachineSessions(prefix: string) {
+	for (const id of ownedKeys(
+		new Set([
+			...sessionMessages.keys(),
+			...sessionActivity.keys(),
+			...readMarks.keys(),
+		]),
+		prefix,
+	)) {
+		clearSessionChatState(id);
+		readMarks.delete(id);
+	}
 }
 
 /** Clear all session state (test and story reset). */

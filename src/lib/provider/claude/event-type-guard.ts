@@ -76,9 +76,21 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		reason:
 			"Root sessions are created by SessionManager; subagent sessions are seeded by Claude event persistence, outside SDK translation",
 	},
-	"session.launch_reserved": {
+	"session.workspace_reserved": {
 		produced: false,
-		reason: "Conduit-owned launch journal, appended only by Session Launch",
+		reason: "Session Workspace's Workspace Intent journal",
+	},
+	"session.workspace_undone": {
+		produced: false,
+		reason: "Session Workspace's Workspace Intent journal",
+	},
+	"session.new_worktree_requested": {
+		produced: false,
+		reason: "Session Workspace's New worktree journal",
+	},
+	"session.new_worktree_failed": {
+		produced: false,
+		reason: "Session Workspace's New worktree journal",
 	},
 	"session.launch_ready": {
 		produced: false,

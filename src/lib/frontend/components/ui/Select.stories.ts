@@ -24,7 +24,14 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
+// macOS moves its native arrow between versions, which turned every picture of
+// a select red with no code change. The arrow has to be ours.
+export const Default: Story = {
+	play: async ({ canvasElement }) => {
+		const select = within(canvasElement).getByRole("combobox");
+		await expect(getComputedStyle(select).appearance).toBe("none");
+	},
+};
 
 export const Small: Story = {
 	args: { size: "sm" },
@@ -54,6 +61,7 @@ export const Selection: Story = {
 // field, and it is a box-shadow painted outside the border box — so without a
 // story that forces the state, nothing in the suite would notice it vanishing.
 // The visual spec pads the capture root for any story whose id says "focus".
+// Scoped to the select: `true` would also ring the arrow, which never has focus.
 export const FocusVisible: Story = {
-	parameters: { pseudo: { focusVisible: true } },
+	parameters: { pseudo: { focusVisible: ["select"] } },
 };

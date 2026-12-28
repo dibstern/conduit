@@ -13,6 +13,11 @@ const artifactDirectory =
 	process.env["CONDUIT_TEST_ARTIFACT_DIR"] ??
 	join(tmpdir(), "conduit-integration-artifacts");
 
+/** A loaded machine takes seconds to send, record and answer a prompt. */
+const eventually = (check: () => void) =>
+	// test-waits-allow polling: the prompt, its rows and the abort surface only in the store and the mock's log.
+	vi.waitFor(check, { timeout: 10_000 });
+
 // An empty Stop returns unused reservations without aborting native work.
 // Explicit resume gets a fresh attempt, never the stopped reservation.
 it("an empty Stop resumes an unused input in a fresh cohort without native abort", async () => {
@@ -62,7 +67,7 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 				run_id: string;
 				attempt_count: number;
 			};
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(outbox()).toMatchObject({ status: "pending", attempt_count: 0 }),
 		);
 		const originalRun = outbox().run_id;
@@ -97,14 +102,12 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 				inputId,
 			}),
 		);
-		await vi.waitFor(
-			() =>
-				expect(outbox()).toMatchObject({ status: "running", attempt_count: 1 }),
-			{ timeout: 10_000 },
+		await eventually(() =>
+			expect(outbox()).toMatchObject({ status: "running", attempt_count: 1 }),
 		);
 		const freshRun = outbox().run_id;
 		expect(freshRun).not.toBe(originalRun);
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(
 				project.mock.requestBodies.filter(
 					(entry) => entry.path === `/session/${sessionId}/prompt_async`,
@@ -138,7 +141,7 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 			db
 				.prepare("SELECT status, started_at FROM provider_runs WHERE id = ?")
 				.get(freshRun) as { status: string; started_at: number | null };
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(run()).toMatchObject({
 				status: "running",
 				started_at: expect.any(Number),
@@ -173,7 +176,7 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 				properties: { sessionID: sessionId, status: { type: "idle" } },
 			},
 		]);
-		await vi.waitFor(() => expect(run().status).toBe("completed"));
+		await eventually(() => expect(run().status).toBe("completed"));
 		expect(outbox().status).toBe("completed");
 		expect(
 			db
@@ -284,7 +287,7 @@ it("a captured Stop holds a resumed input until native abort settles", async () 
 			sessionId,
 			commandId: activeInputId,
 		});
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(
 				project.mock.requestBodies.filter((entry) =>
 					entry.path.endsWith("/prompt_async"),
@@ -316,7 +319,7 @@ it("a captured Stop holds a resumed input until native abort settles", async () 
 				},
 			},
 		]);
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(
 				db
 					.prepare("SELECT status FROM provider_runs WHERE id = ?")
@@ -339,7 +342,7 @@ it("a captured Stop holds a resumed input until native abort settles", async () 
 		);
 		stopping = client.cancelSession(sessionId);
 		void stopping.catch(() => {});
-		await vi.waitFor(() =>
+		await eventually(() =>
 			expect(
 				project.mock.diagnostics.some(
 					(entry) =>
@@ -374,14 +377,12 @@ it("a captured Stop holds a resumed input until native abort settles", async () 
 		]);
 		await stopping;
 		await resuming;
-		await vi.waitFor(
-			() =>
-				expect(
-					project.mock.requestBodies.filter((entry) =>
-						entry.path.endsWith("/prompt_async"),
-					),
-				).toHaveLength(2),
-			{ timeout: 10_000 },
+		await eventually(() =>
+			expect(
+				project.mock.requestBodies.filter((entry) =>
+					entry.path.endsWith("/prompt_async"),
+				),
+			).toHaveLength(2),
 		);
 		const resumed = db
 			.prepare(

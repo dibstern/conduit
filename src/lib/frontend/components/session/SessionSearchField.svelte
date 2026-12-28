@@ -3,6 +3,7 @@
 <!-- stays project-only. The URL holds the scope (stores/session-scope.ts).  -->
 
 <script lang="ts">
+	import {machines,scopedId} from "../../stores/environment-session.svelte.js";
 	import { confirmRemoveProjects, projectState } from "../../stores/project.svelte.js";
 	import {
 		getSessionScope,
@@ -377,6 +378,15 @@
 					{/each}
 				</div>
 			{/if}
+			{#each machines.values() as machine (machine)}
+				<div class={group}>
+					{#each machine.projects as project (project.slug)}
+						<MenuRadioItem value={scopedId(machine.profile,project.slug)} density="touch">
+							{machine.profile.name} · {project.title || project.slug}
+						</MenuRadioItem>
+					{/each}
+				</div>
+			{/each}
 		</MenuRadioGroup>
 		{#if projectState.projects.length > 0 || onaddproject}
 			{#if !compact}<MenuSeparator />{/if}

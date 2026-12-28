@@ -265,6 +265,11 @@ describe("Beads pre-push hook", () => {
 		try {
 			makeStubBin(bin);
 			mkdirSync(join(sandbox, "scripts"));
+			// Local main is at the pushed commit, so the local main gate passes.
+			writeExecutable(
+				join(bin, "git"),
+				"#!/bin/sh\necho 1111111111111111111111111111111111111111\n",
+			);
 			writeFileSync(log, "");
 			if (gateExit !== undefined)
 				writeFileSync(

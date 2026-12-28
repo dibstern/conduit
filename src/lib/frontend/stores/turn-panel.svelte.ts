@@ -3,6 +3,8 @@ import { SvelteMap } from "svelte/reactivity";
 import type { CategorySet } from "../../contracts/category-set.js";
 import type { MessageSurfacingStatus } from "../../contracts/message-surfacing.js";
 import { assertNever } from "../../utils.js";
+import type { ToolMessage } from "../types.js";
+import { answersInDock } from "../utils/question-outcome.js";
 import { openAsk } from "../utils/surface-turn.js";
 import {
 	type PanelView,
@@ -11,6 +13,7 @@ import {
 	type SurfaceLevel,
 } from "../utils/turn-stops.js";
 import {
+	type Continuation,
 	isOpenHandBack,
 	type Turn,
 	type TurnPhase,
@@ -133,6 +136,57 @@ const choices = new SvelteMap<
 		opened: string | null;
 	}
 >();
+/** A Turn Waiting on a question opens Q&A, unless the Question dock answers it. */
+const liveDefault = (waiting: boolean, handBack?: ToolMessage): TurnChoice =>
+	waiting &&
+	!(handBack && answersInDock(handBack, pendingQuestionFor(handBack.id)))
+		? "qa"
+		: "log";
+/** Each Continuation's open state, keyed by its Turn and its own key. */
+const continuationsOpen = new SvelteMap<string, boolean>();
+
+const continuationOpenKey = (turnKey: string, key: string) =>
+	JSON.stringify([turnKey, key]);
+/** The reader's choice for a Continuation, else `fallback`. */
+const chosenOpen = (turnKey: string, key: string, fallback: boolean) =>
+	continuationsOpen.get(continuationOpenKey(turnKey, key)) ?? fallback;
+/** A landed reveal leaves its Continuation open. */
+function keepOpen(turnKey: string, key: string | undefined): void {
+	if (key) continuationsOpen.set(continuationOpenKey(turnKey, key), true);
+}
+const revealedPart = (reveal: PendingReveal | null) =>
+	reveal && targetId(reveal.target);
+/** The Continuation whose work holds a part, if any. */
+const continuationHolding = (
+	continuations: readonly Continuation[],
+	partId: string | null,
+): string | undefined =>
+	continuations.find(({ segment }) =>
+		segment.activity.some((part) => part.uuid === partId),
+	)?.key;
+const lastContinuation = (continuations: readonly Continuation[]) =>
+	continuations.at(-1)?.key;
+/** A running Turn keeps its last Continuation open by default. */
+const runningLast = (
+	phase: TurnPhase,
+	continuations: readonly Continuation[],
+	key: string,
+) => phase !== "settled" && lastContinuation(continuations) === key;
+/** The panel folds as settled once an Answer message follows the Turn's work. */
+const foldPhaseOf = (
+	continuations: readonly Continuation[],
+	phase: TurnPhase,
+): TurnPhase => (continuations.length > 0 ? "settled" : phase);
+const turnKeyOf = (sessionId: string | undefined, turnId: string) =>
+	JSON.stringify([sessionId ?? "", turnId]);
+/** This view's pending reveal, when it targets this Turn. */
+function pendingRevealFor(
+	viewId: symbol,
+	turnId: string,
+): PendingReveal | null {
+	const entry = pending.get(viewId);
+	return entry?.turnId === turnId ? entry : null;
+}
 const messageStops = [...SURFACE_LEVELS, "log"] as const;
 const logStops = ["log"] as const;
 
@@ -151,7 +205,10 @@ interface PanelInput {
 }
 
 export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
+	/** The Turn's own phase, for its strip label and clock. */
 	readonly phase: TurnPhase;
+	/** The phase the panel folds by: settled once an Answer message follows the work. */
+	readonly foldPhase: TurnPhase;
 	readonly hasHandBacks: boolean;
 	readonly hasTasks: boolean;
 	/** Whether the Tasks tab shows its Finished tasks. */
@@ -177,9 +234,12 @@ export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	showFinished(open: boolean): void;
 	/** Open one Tasks row in place, closing any other; null closes it. */
 	openRow(id: string | null): void;
-	hold(): void;
 	makeDefault(): Promise<void>;
 	resetLevel(): void;
+	/** Open while it holds a pending reveal, then by the reader's choice, else
+	 * while it is the running Turn's last Continuation. */
+	continuationOpen(key: string): boolean;
+	toggleContinuation(key: string): void;
 }
 
 export function createTurnPanel(
@@ -188,11 +248,8 @@ export function createTurnPanel(
 export function createTurnPanel(input: PanelInput): TurnPanelState;
 export function createTurnPanel(input: PanelInput): TurnPanelState {
 	const stops = $derived(input.jev ? messageStops : logStops);
-	const key = $derived(JSON.stringify([input.sessionId ?? "", input.turn.id]));
-	const reveal = $derived.by(() => {
-		const entry = pending.get(input.viewId);
-		return entry?.turnId === input.turn.id ? entry : null;
-	});
+	const key = $derived(turnKeyOf(input.sessionId, input.turn.id));
+	const reveal = $derived(pendingRevealFor(input.viewId, input.turn.id));
 	const revealStop = $derived.by(() => {
 		if (!reveal) return null;
 		return reveal.target.kind === "message"
@@ -208,46 +265,59 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		sessionSurfaceLevel(input.sessionId) ?? input.status.defaultLevel,
 	);
 	const log = $derived(turnLog(input.turn));
+	const foldPhase = $derived(foldPhaseOf(log.continuations, phase));
 	const parts = $derived(log.segment.activity);
-	const hasHandBacks = $derived(log.handBacks.length > 0);
+	// The Question dock answers every question, blocking or async, so Q&A holds plans.
+	const handBacks = $derived(
+		log.handBacks.filter(
+			(tool) => !answersInDock(tool, pendingQuestionFor(tool.id)),
+		),
+	);
+	const hasHandBacks = $derived(handBacks.length > 0);
+	const revealedIn = $derived(
+		continuationHolding(log.continuations, revealedPart(reveal)),
+	);
+	const continuationOpen = (continuation: string) =>
+		revealedIn === continuation ||
+		chosenOpen(
+			key,
+			continuation,
+			runningLast(phase, log.continuations, continuation),
+		);
 	const allRead = $derived(
 		parts.some((part) => part.type === "assistant") &&
 			parts.every(
 				(part) => part.type !== "assistant" || part.surfacingRead === true,
 			),
 	);
-	// An unanswered async question outlives its runner, so it keeps Q&A in view.
+	// A plan still waiting on the user keeps Q&A in view.
 	const openHandBack = $derived(
-		log.handBacks.some((tool) =>
-			isOpenHandBack(tool, pendingQuestionFor(tool.id)),
-		),
+		handBacks.some((tool) => isOpenHandBack(tool, pendingQuestionFor(tool.id))),
 	);
 	const collapsed = $derived(
 		turnMinimised(input.sessionId, input.turn.id) ??
-			(!((phase !== "settled" && hasHandBacks) || openHandBack) &&
+			(!((foldPhase !== "settled" && hasHandBacks) || openHandBack) &&
 				(!input.jev ||
 					input.status.turnsOpen === "minimised" ||
 					(input.status.turnsOpen === "auto" &&
-						phase === "settled" &&
+						foldPhase === "settled" &&
 						!input.newestSettledTurn &&
 						allRead &&
 						!openAsk(parts, input.categorySet, input.latestTurn)))),
 	);
 	const choice = $derived.by(() => {
 		const stored = choices.get(key);
-		switch (phase) {
+		switch (foldPhase) {
 			case "live":
 			case "waiting":
 				return stored?.live?.segment === input.turn.segments.length - 1 &&
 					(phase === "waiting" || stored.live.phase === "live")
 					? stored.live.choice
-					: phase === "waiting"
-						? "qa"
-						: "log";
+					: liveDefault(phase === "waiting", log.segment.handBack);
 			case "settled":
 				return stored?.settled ?? (openHandBack ? "qa" : null);
 			default:
-				return assertNever(phase);
+				return assertNever(foldPhase);
 		}
 	});
 	const view = $derived.by((): TurnPanel => {
@@ -296,21 +366,25 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	}
 	function pick(choice: TurnChoice) {
 		const previous = stored();
-		switch (phase) {
+		switch (foldPhase) {
 			case "live":
 			case "waiting":
 				choices.set(key, {
 					...previous,
 					// Tasks outlive the reply, so the pick stays when the Turn settles.
 					...(choice === "tasks" ? { settled: choice } : {}),
-					live: { choice, segment: input.turn.segments.length - 1, phase },
+					live: {
+						choice,
+						segment: input.turn.segments.length - 1,
+						phase: foldPhase,
+					},
 				});
 				return;
 			case "settled":
 				choices.set(key, { ...previous, settled: choice });
 				return;
 			default:
-				assertNever(phase);
+				assertNever(foldPhase);
 		}
 	}
 	function open() {
@@ -325,6 +399,9 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	return {
 		get phase() {
 			return phase;
+		},
+		get foldPhase() {
+			return foldPhase;
 		},
 		get hasHandBacks() {
 			return hasHandBacks;
@@ -360,6 +437,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 			if (!reveal || reveal.seq !== seq) return;
 			open();
 			pick(revealStop ?? "level");
+			keepOpen(key, revealedIn);
 			pending.delete(input.viewId);
 			receipts.get(seq)?.("landed");
 			receipts.delete(seq);
@@ -407,16 +485,18 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		openRow(opened) {
 			choices.set(key, { ...stored(), opened });
 		},
-		hold() {
-			// Answering changes what Auto sees, so the Turn keeps the view it was answered in.
-			setTurnMinimised(input.sessionId, input.turn.id, false);
-			pick("qa");
-		},
 		async makeDefault() {
 			if (input.sessionId) await makeSurfaceDefault(input.sessionId, saved);
 		},
 		resetLevel() {
 			if (input.sessionId) setSessionSurfaceLevel(input.sessionId, null);
+		},
+		continuationOpen,
+		toggleContinuation(continuation) {
+			continuationsOpen.set(
+				continuationOpenKey(key, continuation),
+				!continuationOpen(continuation),
+			);
 		},
 	};
 }

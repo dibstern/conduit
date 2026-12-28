@@ -206,8 +206,9 @@ export function showToast(
 					...(action ? { actions: [{ ...action, kind: "primary" }] } : {}),
 				}
 			: input;
+	const { signal, ...content } = card;
 	const toast: Toast = {
-		...card,
+		...content,
 		id: generateUuid(),
 		actions: card.actions ?? [],
 		variant: card.variant ?? "default",
@@ -228,11 +229,17 @@ export function showToast(
 		toast,
 	].slice(-2);
 
-	// Auto-dismiss
-	setTimeout(() => {
-		dismissToast(toast.id);
-	}, toast.duration);
+	expireToast(toast, signal);
 	return toast.id;
+}
+
+function expireToast(toast: Toast, signal?: AbortSignal) {
+	const dismiss = () => dismissToast(toast.id);
+	signal?.addEventListener("abort", dismiss, { once: true });
+	setTimeout(() => {
+		signal?.removeEventListener("abort", dismiss);
+		dismiss();
+	}, toast.duration);
 }
 
 export function dismissToast(id: string): void {
@@ -300,15 +307,22 @@ export function removeBanner(id: string): void {
 	uiState.banners = uiState.banners.filter((b) => b.id !== id);
 }
 
+import type { MediaResource } from "../transport/environment-resources.js";
 /** What the app-wide media viewer shows. */
 export type MediaItem =
-	| { kind: "image"; src: string }
+	| { kind: "image"; src: string; resource?: MediaResource | undefined }
 	| { kind: "diagram"; source: string }
 	/** src is the page route, without the theme fragment; sessionId owns the page's localhost servers. */
-	| { kind: "page"; src: string; title: string; sessionId: string | undefined };
+	| {
+			kind: "page";
+			resource?: MediaResource | undefined;
+			src: string;
+			title: string;
+			sessionId: string | undefined;
+	  };
 
 // Module-private so only openMediaViewer/closeMediaViewer can write it.
-let mediaViewer = $state<MediaItem | null>(null);
+let mediaViewer = $state.raw<MediaItem | null>(null);
 // The control that opened the viewer. Safari never focuses a clicked button, so it is passed in, not read from focus.
 // Kept after close: the dialog hands focus back once it has closed.
 let mediaViewerOpener: HTMLElement | null = null;

@@ -35,6 +35,7 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
+import { EnvironmentAction, EnvironmentManagement } from "./environment.js";
 import {
 	McpTokenAccessSchema,
 	McpTokenCeilingSchema,
@@ -58,7 +59,6 @@ import {
 	WorktreeCleanupReportSchema,
 	WorktreeCleanupSchema,
 	WorktreeCreationError,
-	WorktreeRecoveryError,
 } from "./worktree.js";
 
 // The single session type (ni8.5 T-1) is declared once, in shared-types, and
@@ -1286,6 +1286,14 @@ export const GetServerTime = Rpc.make("GetServerTime", {
 	error: WsRpcError,
 });
 
+export const ManageEnvironment = Rpc.make("ManageEnvironment", {
+	payload: Schema.TaggedStruct("ManageEnvironment", {
+		action: EnvironmentAction,
+	}),
+	success: EnvironmentManagement,
+	error: WsRpcError,
+});
+
 export class SetPinRejected extends Schema.TaggedError<SetPinRejected>()(
 	"SetPinRejected",
 	{
@@ -2324,25 +2332,6 @@ export const RenameSessionBranch = Rpc.make("RenameSessionBranch", {
 	error: Schema.Union([WsRpcError, WorktreeBranchRenameError]),
 });
 
-export const RecreateSessionWorktree = Rpc.make("RecreateSessionWorktree", {
-	payload: Schema.TaggedStruct("RecreateSessionWorktree", {
-		sessionId: NonEmptyString,
-	}),
-	success: Schema.Struct({ directory: Schema.String }),
-	error: Schema.Union([WsRpcError, WorktreeRecoveryError]),
-});
-
-export const ContinueSessionInMainFolder = Rpc.make(
-	"ContinueSessionInMainFolder",
-	{
-		payload: Schema.TaggedStruct("ContinueSessionInMainFolder", {
-			sessionId: NonEmptyString,
-		}),
-		success: Schema.Struct({ directory: Schema.String }),
-		error: Schema.Union([WsRpcError, WorkspaceMoveError]),
-	},
-);
-
 export const DismissWorkspaceHint = Rpc.make("DismissWorkspaceHint", {
 	payload: Schema.TaggedStruct("DismissWorkspaceHint", {
 		sessionId: NonEmptyString,
@@ -2597,6 +2586,15 @@ export const CancelContinuation = Rpc.make("CancelContinuation", {
 	payload: Schema.TaggedStruct("CancelContinuation", {
 		sessionId: NonEmptyString,
 		originId: Schema.optional(NonEmptyString),
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** Starts a New worktree for a session whose worktree closed, or retries a failed one. */
+export const RequestNewWorktree = Rpc.make("RequestNewWorktree", {
+	payload: Schema.TaggedStruct("RequestNewWorktree", {
+		sessionId: NonEmptyString,
 	}),
 	success: OkResponseSchema,
 	error: WsRpcError,
@@ -3786,6 +3784,7 @@ const wsRpcRequests = [
 	UpdateMessageSurfacing,
 	GetStatus,
 	GetServerTime,
+	ManageEnvironment,
 	SetPin,
 	SetKeepAwake,
 	SetKeepAwakeCommand,
@@ -3949,8 +3948,6 @@ const wsRpcRequests = [
 	InspectSessionWorktrees,
 	RenameSessionBranch,
 	MoveSessionWorkspace,
-	RecreateSessionWorktree,
-	ContinueSessionInMainFolder,
 	DismissWorkspaceHint,
 	OpenCodeUseWorktree,
 	OpenCodePageTool,
@@ -3970,6 +3967,7 @@ const wsRpcRequests = [
 	DismissCutOff,
 	ContinueSession,
 	CancelContinuation,
+	RequestNewWorktree,
 	PreviewContinuation,
 	QuotaForAccounts,
 	GetContinuationHandoff,
@@ -4434,14 +4432,20 @@ export const SubscribeUsage = Rpc.make("SubscribeUsage", {
 /**
  * The daemon's own facts (conduit-test-ni8.16.2), daemon-global like the
  * lists above: its protocol and build, whether a newer build is ready to
- * restart into, and a revision that moves whenever the cross-project session
- * lists went stale. One value on subscribe, then one per change.
+ * restart into, a revision that moves whenever the cross-project session
+ * lists went stale, and a count that moves whenever a restart it asked for
+ * failed, so it kept serving. One value on subscribe, then one per change.
  */
 export const ServerStatusSchema = Schema.Struct({
 	protocolVersion: Schema.Number,
 	buildId: Schema.String,
 	restartAvailable: Schema.Boolean,
 	sessionsRevision: Schema.Number,
+	// A server from before this field must still decode, or a newer page on it
+	// never learns it is stale.
+	restartFailures: Schema.Number.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(0)),
+	),
 });
 export type ServerStatus = typeof ServerStatusSchema.Type;
 

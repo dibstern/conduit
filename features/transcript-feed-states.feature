@@ -49,6 +49,7 @@ Scenario Outline: A new session's first send shows at once, never under a skelet
   And the conduit app is served with the connected mockup
   And the composer picker has the OpenCode catalog
   And session creation takes <createMs> ms
+  And the draft's promotion reaches this browser <promotionLagMs> ms after the create reply
   When I send <message> from the composer, watching the transcript for <watchMs> ms
   Then the sent message showed within <shownWithinMs> ms and stayed, with no loading skeleton
   When the server places the sent message in the new session
@@ -56,5 +57,6 @@ Scenario Outline: A new session's first send shows at once, never under a skelet
   And the messages region visually matches <baseline> at <threshold> percent
 
 Examples:
-  | createMs | message            | watchMs | shownWithinMs | baseline                   | threshold |
-  | 400      | Hello from a draft | 1200    | 100           | transcript-feed-first-send | 98        |
+  | createMs | promotionLagMs | message            | watchMs | shownWithinMs | baseline                   | threshold |
+  | 400      | 0              | Hello from a draft | 1200    | 100           | transcript-feed-first-send | 98        |
+  | 400      | 50             | Hello from a draft | 1200    | 100           | transcript-feed-first-send | 98        |

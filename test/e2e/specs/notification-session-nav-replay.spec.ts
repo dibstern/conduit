@@ -10,23 +10,10 @@
 
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { OpenCodeRecording } from "../fixtures/recorded/types.js";
 import { createSession } from "../helpers/e2e-harness.js";
-import { loadOpenCodeRecording } from "../helpers/recorded-loader.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
 import { mockWsRpc } from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
-
-/** Extract the session ID used in prompt_async calls from a recording. */
-function findTargetSessionId(recording: OpenCodeRecording): string | undefined {
-	for (const ix of recording.interactions) {
-		if (ix.kind === "rest" && ix.method === "POST") {
-			const match = /\/session\/([^/]+)\/prompt_async/.exec(ix.path);
-			if (match?.[1]) return match[1];
-		}
-	}
-	return undefined;
-}
 
 /** True when a received RPC frame carries an error alert for `sessionId`. */
 function isErrorAlertFor(frame: string, sessionId: string): boolean {
@@ -575,13 +562,9 @@ test.describe("Notification → session navigation (replay)", () => {
 			)
 			.toBe(true);
 
-		// The browser IS currently viewing this session (the target session
-		// from the chat-simple recording).
-		const recording = loadOpenCodeRecording("chat-simple");
-		const watchedSession = findTargetSessionId(recording);
-		expect(watchedSession).toBeTruthy();
-		if (!watchedSession) throw new Error("expected watched session");
-		const watchedId = watchedSession;
+		// The browser IS viewing this session: its route names it.
+		const watchedId = new URL(page.url()).pathname.split("/").at(-1);
+		if (!watchedId) throw new Error("expected watched session");
 
 		// The tab views the session through ViewSession (197cbb7c retired
 		// session_switched). Its success reply proves the server registered the

@@ -28,12 +28,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { Effect, Result as Either } from "effect";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -52,8 +50,11 @@ const SERVER = `const server = require("node:http").createServer((_, res) => res
 server.listen(0, "127.0.0.1", () =>
 	console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
 
-const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-const CLI = fileURLToPath(new URL("../../../src/bin/cli.ts", import.meta.url));
+// The built CLI, as the daemon here is: through tsx each cold start took ten times as long.
+const CLI = resolve(
+	process.env["CONDUIT_TEST_DIST"] ?? "dist",
+	"src/bin/cli.js",
+);
 
 let harness: ProcessHarness | undefined;
 const agents: ChildProcess[] = [];
@@ -100,14 +101,10 @@ const cliMark = async (
 	delete env["CONDUIT_SESSION_ID"];
 	delete env["CODEX_THREAD_ID"];
 	delete env["CONDUIT_OPENCODE_SESSION_ID"];
-	const cli = spawn(
-		process.execPath,
-		["--import", TSX, CLI, "server", "mark", ...args],
-		{
-			env: marker === undefined ? env : { ...env, CONDUIT_SESSION_ID: marker },
-			stdio: ["ignore", "pipe", "pipe"],
-		},
-	);
+	const cli = spawn(process.execPath, [CLI, "server", "mark", ...args], {
+		env: marker === undefined ? env : { ...env, CONDUIT_SESSION_ID: marker },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
 	let stdout = "";
 	let stderr = "";
 	cli.stdout.on("data", (chunk) => (stdout += chunk));
@@ -999,13 +996,17 @@ it("after a restart, one watcher serves a project no tab has opened: its session
 	const settledId = await coldTab.createSession("Settled");
 	await coldTab.setSettled(settledId, true);
 	await harness.shutdown();
-	// No tab opens the cold project after this restart.
+	// No tab opens the cold project after this restart; the sidebar lists its server regardless.
 	await harness.restart({ serviceEnvironment: ENVIRONMENT });
+	const home = await harness.connect();
+	await home.followSessions();
 
 	const live = await startAgent(liveId);
 	const doomed = await startAgent(settledId);
-	// The settled session's server exiting shows the watcher has scanned; the mark shares a scan.
 	const doomedExit = await doomed.exited;
+	// A mark skips the hold, so one sent before the scan's record would take its place.
+	const listed = listedOn(liveId, live.port);
+	await home.waitFor((frame) => listed(frame) !== undefined);
 	const mark = await cliMark(configDir, liveId, String(live.port), "--serving");
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	// The scan's records only: the mark adds its own declared one.

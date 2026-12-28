@@ -108,6 +108,7 @@ function fakeRunner(platform: NodeJS.Platform) {
 			files.set(path, content);
 		}),
 		loadConfig: vi.fn<ServiceRunner["loadConfig"]>(() => storedConfig),
+		readDaemonBuild: vi.fn<ServiceRunner["readDaemonBuild"]>(() => undefined),
 		writeDaemonConfig: vi.fn<ServiceRunner["writeDaemonConfig"]>(
 			async (config, dir) => {
 				storedConfig = Either.succeed(config);
@@ -203,6 +204,10 @@ describe("service unit generation", () => {
 		);
 		expect(unit).toContain("<string>dev.conduit.server</string>");
 		expect(unit).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+		// Without it launchd throttles the server and its browser to a quarter of the frames (gyl9e.7).
+		expect(unit).toContain(
+			"<key>ProcessType</key><string>Interactive</string>",
+		);
 		expect(unit).toMatch(
 			/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>/,
 		);
@@ -693,9 +698,7 @@ describe.each([
 	it("can stop a loaded service whose unit file is already missing", async () => {
 		const { runner, config } = fakeRunner(platform);
 		loaded(runner, platform);
-		runner.loadConfig.mockReturnValue(
-			Either.succeed({ ...defaultDaemonConfig(), pid: 42 }),
-		);
+		runner.readDaemonBuild.mockReturnValue({ buildId: "b", pid: 42 });
 		if (platform === "linux") {
 			// Reload can leave a running process with LoadState=not-found.
 			// Older systemd refuses disable --now when the unit file is missing.

@@ -5,7 +5,6 @@ import type {
 	WorktreeIntent,
 } from "../../../contracts/session-workspace.js";
 import type {
-	WorkspaceMissing,
 	WorktreeBranchRenameError,
 	WorktreeCleanup,
 	WorktreeCreationError,
@@ -24,6 +23,8 @@ export interface CreatedWorktrees {
 	readonly worktrees: Readonly<Record<string, string>>;
 	/** Checkout roots and original refs, retained by the canonical launch event. */
 	readonly ownership: readonly SessionWorktreeOwnership[];
+	/** The plan these were made from; `rollback` undoes by it. */
+	readonly intent: WorktreeIntent;
 }
 
 export type LaunchStepReport = (
@@ -94,29 +95,6 @@ export interface WorktreeService {
 		head: string,
 		changed: Effect.Effect<boolean, E, R>,
 	) => Effect.Effect<string | undefined, WorktreeRecoveryError | E, R>;
-	/** Read Git's registration, including prunable entries, without changing refs; fall back to the recorded branch only when Git has none. */
-	readonly inspectMissing: (
-		folder: WorktreeFolder,
-		directory?: string,
-		/** Recorded Project Folders can share a checkout created for any one of them. */
-		workspaceFolders?: readonly string[],
-		recordedBranch?: string,
-	) => Effect.Effect<WorkspaceMissing | undefined, WorktreeRecoveryError>;
-	/** Re-add an owned checkout from its existing branch; Git's registration takes precedence over recordedBranch. Never create a branch. */
-	readonly recreate: (
-		folder: WorktreeFolder,
-		directory?: string,
-		workspaceFolders?: readonly string[],
-		recordedBranch?: string,
-	) => Effect.Effect<string, WorktreeRecoveryError>;
-	/** Restore missing checkouts together, using recorded branches only when registrations lack them; keep present checkouts and all refs. */
-	readonly recreateAll: (
-		folders: readonly {
-			readonly folder: WorktreeFolder;
-			readonly directory: string;
-			readonly recordedBranch?: string;
-		}[],
-	) => Effect.Effect<void, WorktreeRecoveryError>;
 	/** Reads only: names the branch and paths `create` would claim, skipping any path already on disk. Fails as `create` does on bases and branch names. */
 	readonly plan: (
 		folders: readonly WorktreeFolder[],
@@ -124,6 +102,8 @@ export interface WorktreeService {
 		branchName?: string,
 		report?: LaunchStepReport,
 		fromOrigin?: boolean,
+		/** The session's earlier checkouts: their paths are skipped, and a surviving branch is checked out again. */
+		claims?: readonly SessionWorktreeOwnership[],
 	) => Effect.Effect<WorktreeIntent, WorktreeCreationError>;
 	/** Writes a planned launch's branches and checkouts. Failure undoes the intent. */
 	readonly materialize: (
@@ -147,7 +127,7 @@ export interface WorktreeService {
 		/** Start from each base branch's fetched upstream commit instead of the local one. */
 		fromOrigin?: boolean,
 	) => Effect.Effect<CreatedWorktrees, WorktreeCreationError>;
-	/** Undo an uncommitted launch; this is not the session deletion policy. */
+	/** Undo an uncommitted launch by its intent, as `undo` does; this is not the session deletion policy. */
 	readonly rollback: (
 		created: CreatedWorktrees,
 	) => Effect.Effect<void, WorktreeCreationError>;
@@ -160,7 +140,9 @@ export interface WorktreeService {
 	) => Effect.Effect<void, WorktreeCreationError>;
 	/** At startup: rolls back each held launch no session `owns`, then forgets them all. */
 	readonly recoverHeld: <E, R>(
-		owns: (created: CreatedWorktrees) => Effect.Effect<boolean, E, R>,
+		owns: (
+			created: Pick<CreatedWorktrees, "worktrees">,
+		) => Effect.Effect<boolean, E, R>,
 	) => Effect.Effect<void, never, R>;
 }
 
