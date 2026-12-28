@@ -22,6 +22,10 @@
 //     receives a request, an upgrade or a TLS hello (conduit-test-gna0v.6).
 // 12. The browser leaves while the Server has yet to accept, and the proxy
 //     keeps its connection open.
+// 13. A refused connection's reason is lost, or named for another port.
+// 14. A refusal outlives a later connection let through to the same endpoint,
+//     or a refused request, which the browser got an answer to, counts as one.
+// 15. Remembered refusals grow without bound, or the newest are forgotten.
 import { once } from "node:events";
 import {
 	createServer as createHttpServer,
@@ -32,12 +36,14 @@ import { connect, createServer, type Server, Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { Effect, PubSub } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PAGE_PROXY_MAX_KNOWN_REFUSALS } from "../../../src/lib/contracts/page-constants.js";
 import {
 	makeProxyCertificate,
 	type ProxyCertificate,
 } from "../../../src/lib/domain/daemon/Services/proxy-certificate.js";
 import {
 	type ProxyDecision,
+	type PublicProxy,
 	type PublicProxyRefusal,
 	publicProxy,
 } from "../../../src/lib/domain/daemon/Services/public-proxy.js";
@@ -184,6 +190,7 @@ const withProxy = (
 	body: (
 		proxy: number,
 		refusals: PublicProxyRefusal<string>[],
+		refusalOf: PublicProxy<string>["refusalOf"],
 	) => Promise<void>,
 	certificate?: ProxyCertificate,
 ) =>
@@ -205,7 +212,9 @@ const withProxy = (
 						Effect.forever,
 					),
 				);
-				yield* Effect.promise(() => body(proxy.port, refusals));
+				yield* Effect.promise(() =>
+					body(proxy.port, refusals, proxy.refusalOf),
+				);
 			}),
 		),
 	);
@@ -489,5 +498,56 @@ describe("publicProxy vouched connections", () => {
 		);
 		expect(checks).toBe(2);
 		expect(Buffer.concat(received)).toHaveLength(0);
+	});
+});
+
+describe("publicProxy refusalOf", () => {
+	const refused = (port: number) => ({
+		host: "127.0.0.1",
+		port,
+		reason: "nope",
+	});
+
+	it("names why an endpoint's newest connection was refused, until one is let through (13, 14)", async () => {
+		const server = await httpServer();
+		const decisions = new Map<number, ProxyDecision<Reason>>();
+		await withProxy(decisions, async (proxy, _refusals, refusalOf) => {
+			expect(
+				refusalOf({ host: "127.0.0.1", port: server.port }),
+			).toBeUndefined();
+			expect((await socks(proxy, server.port)).code).not.toBe(0);
+			expect(refusalOf({ host: "127.0.0.1", port: server.port })).toEqual(
+				refused(server.port),
+			);
+			expect(
+				refusalOf({ host: "127.0.0.1", port: server.port + 1 }),
+			).toBeUndefined();
+
+			decisions.set(server.port, checked());
+			const { socket } = await socks(proxy, server.port);
+			expect(
+				refusalOf({ host: "127.0.0.1", port: server.port }),
+			).toBeUndefined();
+			// The browser got an answer to this one: the connection stood.
+			socket.write(get("/a", "connection: close\r\n"));
+			expect((await readAll(socket)).toString()).toMatch(/^HTTP\/1\.1 403/);
+			expect(
+				refusalOf({ host: "127.0.0.1", port: server.port }),
+			).toBeUndefined();
+		});
+	});
+
+	it("forgets the endpoint refused longest ago past the cap (15)", async () => {
+		await withProxy(new Map(), async (proxy, _refusals, refusalOf) => {
+			const last = PAGE_PROXY_MAX_KNOWN_REFUSALS + 1;
+			for (let port = 1; port < last; port++) await socks(proxy, port);
+			await socks(proxy, 1);
+			await socks(proxy, last);
+			expect(refusalOf({ host: "127.0.0.1", port: 1 })).toEqual(refused(1));
+			expect(refusalOf({ host: "127.0.0.1", port: 2 })).toBeUndefined();
+			expect(refusalOf({ host: "127.0.0.1", port: last })).toEqual(
+				refused(last),
+			);
+		});
 	});
 });

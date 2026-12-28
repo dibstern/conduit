@@ -42,6 +42,10 @@ export interface PageBrowserLease<Reason extends string> {
 	readonly crashed: Effect.Effect<void>;
 	/** Connections the lease's proxy refused, from the moment of subscribing. */
 	readonly refusals: PublicProxy<PublicProxyRefusalReason | Reason>["refusals"];
+	/** Why the lease's proxy refused the newest connection to an endpoint, if it did. */
+	readonly refusalOf: PublicProxy<
+		PublicProxyRefusalReason | Reason
+	>["refusalOf"];
 }
 
 /** The queue was full, or no slot came free within `PAGE_BROWSER_MAX_QUEUE_WAIT_MS`. */

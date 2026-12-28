@@ -74,7 +74,7 @@ import {
 import { DaemonSettings } from "../Services/daemon-settings.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
 import { PageBrowser } from "../Services/page-browser.js";
-import type { PublicProxyRefusal } from "../Services/public-proxy.js";
+import type { PublicProxy } from "../Services/public-proxy.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import { SessionDirectory } from "../Services/session-directory.js";
 import { leaseSessionBrowserContext } from "../Services/session-network-policy.js";
@@ -94,6 +94,7 @@ import {
 	chooseOptions,
 	colorSchemeFor,
 	editableFocus,
+	endpointOf,
 	FIELDS_BINDING,
 	FIELDS_SHOWN,
 	FOCUS_BINDING,
@@ -103,17 +104,13 @@ import {
 	navigationReport,
 	onFrames,
 	type PageInput,
-	pageNavigation,
 	READ_REGION,
 	READ_SCROLL_MAP,
-	type RecentRefusals,
 	type Region,
 	type RegionRead,
 	readIn,
 	readOverscan,
 	recast,
-	refusalOf,
-	rememberRefusals,
 	type Screencast,
 	type ScrollMapRead,
 	SELECT_BINDING,
@@ -137,11 +134,8 @@ interface SessionContext {
 	readonly scope: Scope.Closeable;
 	readonly context: BrowserContext;
 	readonly tabIds: Set<BrowserTabId>;
-	// What the context's proxy refused, read when a navigation fails.
-	readonly refusals: PubSub.Subscription<PublicProxyRefusal<string>>;
-	readonly recent: RecentRefusals;
-	/** How many refusals had been seen when each top-level navigation started. */
-	readonly started: WeakMap<Request, number>;
+	/** What the context's proxy refused, read when a navigation fails. */
+	readonly refusalOf: PublicProxy<string>["refusalOf"];
 	// The credentials you signed in with, by origin, for every tab in the context.
 	readonly signIns: Map<string, SignIn>;
 	closed: boolean;
@@ -478,35 +472,18 @@ const pickOptions = async (
 	if (values !== null) await element.evaluate(chooseOptions, values);
 };
 
-const takeRefusals = (home: SessionContext) =>
-	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
-		Effect.map((refusals) => rememberRefusals(home.recent, refusals)),
-	);
-
-// Only a refusal that follows a navigation's start can explain its failure.
-const navigationStarted = (home: SessionContext, request: Request) =>
-	takeRefusals(home).pipe(
-		Effect.map(() => home.started.set(request, home.recent.seen)),
-	);
-
 // A top-level navigation that failed shows the URL it tried, and the policy's
-// refusal if that is why. The proxy reports a refusal before Chromium hears of
-// it, so the refusal is already waiting when the failure arrives.
+// refusal if that is why.
 const navigationFailed = (
 	r: Registry,
 	home: SessionContext,
 	request: Request,
 ) =>
-	takeRefusals(home).pipe(
-		Effect.map(() => failedPageNavigation(request)),
+	Effect.sync(() => failedPageNavigation(request)).pipe(
 		Effect.filterOrFail((failed) => failed),
 		Effect.andThen(() => tabShowing(r, request.frame().page())),
 		Effect.flatMap((tab) => {
-			tab.refused = refusalOf(
-				request.url(),
-				home.recent,
-				home.started.get(request) ?? 0,
-			);
+			tab.refused = home.refusalOf(endpointOf(request.url()));
 			return update(r, tab.entry.tabId, {
 				url: request.url(),
 				frameable: false,
@@ -1156,16 +1133,11 @@ const openContext = (r: Registry, sessionId: string) =>
 				scope,
 				context: lease.context,
 				tabIds: new Set(),
-				refusals: yield* lease.refusals,
-				recent: { seen: 0, byEndpoint: new Map() },
-				started: new WeakMap(),
+				refusalOf: lease.refusalOf,
 				signIns: new Map(),
 				closed: false,
 				crashed: false,
 			};
-			lease.context.on("request", (request) => {
-				if (pageNavigation(request)) r.run(navigationStarted(home, request));
-			});
 			lease.context.on("requestfailed", (request) =>
 				r.run(navigationFailed(r, home, request)),
 			);

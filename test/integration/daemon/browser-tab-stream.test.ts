@@ -45,7 +45,14 @@ import { createInterface } from "node:readline";
 import { Effect, Option, Schema, Stream } from "effect";
 import type { CDPSession, Page } from "playwright-core";
 import sharp from "sharp";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+} from "vitest";
 import { WebSocket } from "ws";
 import {
 	BROWSER_STREAM_FORMAT,
@@ -638,6 +645,8 @@ describe("Browser tab stream", () => {
 			expect(staleCode).toBe(BROWSER_STREAM_STALE);
 
 			// A viewer that stops reading neither delays the other nor queues past the cap.
+			// Few frames, for a slow machine: about 12 seconds paused reaches the cap and
+			// the daemon hangs up on it.
 			const b = await watch(port, tabId, "full");
 			await b.seen(is("frame"));
 			b.ws.pause();
@@ -645,7 +654,7 @@ describe("Browser tab stream", () => {
 			const bBeforePause = b.received.length;
 			await a.seen(
 				(message): message is BrowserStreamDown =>
-					message._tag === "frame" && a.frames(pausedAt).length >= 45,
+					message._tag === "frame" && a.frames(pausedAt).length >= 15,
 				pausedAt,
 			);
 			const whilePaused = a.frames(pausedAt);
@@ -697,17 +706,19 @@ describe("Browser tab stream", () => {
 			const stalledFrom = fast.received.length;
 			await fast.seen(
 				(message): message is BrowserStreamDown =>
-					message._tag === "frame" && fast.frames(stalledFrom).length >= 45,
+					message._tag === "frame" && fast.frames(stalledFrom).length >= 15,
 				stalledFrom,
 			);
 			// A hung page backs input up past the inbox; the copy behind it is still answered.
+			// The daemon can take 256 messages at once and hold 256 more, and the page
+			// can take some before it hangs, so many more than both are sent.
 			const hung = await run(BrowserTabs.use((tabs) => tabs.page(second)));
 			await hung.evaluate(() => {
 				setTimeout(() => {
 					for (;;);
 				});
 			});
-			for (let x = 0; x < 300; x++)
+			for (let x = 0; x < 1000; x++)
 				fast.send({
 					_tag: "pointer",
 					kind: "move",
@@ -885,6 +896,25 @@ describe("Browser tab stream", () => {
 			expect(whilePhone).toBe(382);
 
 			// A refused top-level navigation names the host and the reason.
+			// It leaves a page that repaints nonstop while the daemon, which shares
+			// this process, is busy: the page's frames then hold up the news that the
+			// load began until after the proxy refused it.
+			const busy = setInterval(() => {
+				const until = performance.now() + 40;
+				while (performance.now() < until);
+			}, 0);
+			onTestFinished(() => clearInterval(busy));
+			const beforeNoise = a.received.length;
+			await navigate(`http://localhost:${serverPort}/`);
+			await a.seen(
+				(
+					message,
+				): message is Extract<BrowserStreamDown, { _tag: "navigation" }> =>
+					message._tag === "navigation" &&
+					message.url === `http://localhost:${serverPort}/` &&
+					!message.loading,
+				beforeNoise,
+			);
 			const beforeRefused = a.received.length;
 			await navigate("http://169.254.169.254/latest/meta-data/");
 			const refusedNavigation = await a.seen(
@@ -894,6 +924,7 @@ describe("Browser tab stream", () => {
 					message._tag === "navigation" && message.refused !== undefined,
 				beforeRefused,
 			);
+			clearInterval(busy);
 			report["refusedNavigation"] = refusedNavigation;
 			expect(refusedNavigation.refused).toMatchObject({
 				host: "169.254.169.254",
