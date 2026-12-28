@@ -146,6 +146,13 @@ export async function runPtyHost(options: {
 			if (canExpire()) shutdown();
 		}, idleTimeoutMs);
 	};
+	/** A shell can ignore the hangup, and a closed terminal has no owner left to stop it. */
+	const hangUp = (terminal: Terminal): void => {
+		terminal.process.kill();
+		setTimeout(() => {
+			if (terminal.exitCode === null) terminal.process.kill("SIGKILL");
+		}, 2_000);
+	};
 	let done: () => void = () => {};
 	const stopped = new Promise<void>((resolveStopped) => {
 		done = resolveStopped;
@@ -372,7 +379,7 @@ export async function runPtyHost(options: {
 									message: `Terminal not attached: ${message.id}`,
 								});
 							const terminal = terminals.get(message.id);
-							if (terminal?.pty.status === "running") terminal.process.kill();
+							if (terminal?.pty.status === "running") hangUp(terminal);
 							terminals.delete(message.id);
 							attached.delete(message.id);
 							scheduleIdleShutdown();
