@@ -7,6 +7,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it } from "@effect/vitest";
@@ -20,6 +21,7 @@ import {
 	Layer,
 	Logger,
 	Option,
+	Queue,
 	Scheduler,
 	Scope,
 	Stream,
@@ -60,7 +62,9 @@ import {
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { connectClaudeRunner } from "../../../src/lib/provider/claude/claude-runner-connection.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
 import {
@@ -7036,6 +7040,147 @@ it.effect(
 				expect(
 					yield* f.sql`SELECT runner_id FROM claude_runner_cursors ORDER BY runner_id`,
 				).toEqual([{ runner_id: "131313131313" }]);
+			}),
+		),
+);
+
+// Task Runs a daemon start waits on for their runner (hyx7k.17), when that runner may never list:
+// 1. a serving row with no pid is skipped by recovery, so its runs stay open for good;
+// 2. a host the registry still locates is stopped because its row has no pid;
+// 3. a live runner that accepts the socket and never says hello holds its runs open for good;
+// 4. a slow runner's runs end while recovery still has attaches left.
+
+/** An open background Task Run the ledger holds for `runnerId`. */
+const openTaskRun = (sessionId: string, runnerId: string) =>
+	Effect.gen(function* () {
+		const commit = yield* makeCommitAndSignal;
+		const label = `${runnerId}:1`;
+		yield* commit([
+			canonicalEvent(
+				"evidence.process_started",
+				sessionId,
+				{ runnerId, label, reattached: false },
+				{ provider: "claude", createdAt: 1 },
+			),
+			canonicalEvent(
+				"evidence.task_event",
+				sessionId,
+				{
+					label,
+					position: 1,
+					key: { taskId: "t", runId: "r1" },
+					event: {
+						tag: "started",
+						taskType: "local_agent",
+						description: "Review",
+						backgrounded: true,
+						ambient: false,
+					},
+				},
+				{ provider: "claude", createdAt: 2 },
+			),
+		]);
+	});
+
+const taskRunOf = (sessionId: string) =>
+	Effect.map(loadLedgerView(sessionId), (view) => view?.taskRuns?.[0]);
+
+it.effect(
+	"hyx7k.17 a serving runner with no pid ends its Task Runs at the start, unless the registry locates its host",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* retirementFixture(false);
+				for (const [sessionId, runnerId] of [
+					["unspawned", "616161616161"],
+					["located", "626262626262"],
+				] as const) {
+					yield* f.sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES (${sessionId}, 'test-project', 'claude', 1, 1)`;
+					yield* f.sql`INSERT INTO claude_runner_cursors (runner_id, sequence, session_id, driver_kind, role) VALUES (${runnerId}, 0, ${sessionId}, 'claude', 'serving')`;
+					yield* openTaskRun(sessionId, runnerId);
+				}
+				const socketPath = join(dirname(f.socketPath), "626262626262");
+				writeFileSync(
+					`${socketPath}.json`,
+					JSON.stringify({
+						driverKind: "claude",
+						runnerId: "626262626262",
+						sessionId: "located",
+						socketPath,
+						buildId: runnerBuildId(),
+						pid: 100_062,
+						startTime: "original",
+						registeredAt: 1,
+					}),
+				);
+				f.processes.set(100_062, {
+					state: "running",
+					startTime: "original",
+					pgid: 100_062,
+				});
+				yield* f.manager.recoverEffect;
+				yield* TestClock.adjust("1 second");
+				expect(yield* taskRunOf("unspawned")).toMatchObject({
+					state: "ended",
+					outcome: "lost",
+					reason: "process ended",
+				});
+				expect(yield* taskRunOf("located")).toMatchObject({ state: "open" });
+				expect(f.attachments.map((options) => options.runnerId)).toContain(
+					"626262626262",
+				);
+			}),
+		),
+);
+
+it.effect(
+	"hyx7k.17 a live runner that never says hello ends its Task Runs only once recovery's attaches run out",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* retirementFixture(false);
+				yield* openTaskRun("s", "131313131313");
+				// The runner's process lives and accepts, and says nothing.
+				const peers: Socket[] = [];
+				const server = createServer((socket) => peers.push(socket));
+				yield* Effect.acquireRelease(
+					Effect.promise(
+						() =>
+							new Promise<void>((resolve) =>
+								server.listen(f.socketPath, resolve),
+							),
+					),
+					() =>
+						Effect.promise(() => {
+							for (const peer of peers) peer.destroy();
+							return new Promise((resolve) => server.close(resolve));
+						}),
+				);
+				const failures = yield* Queue.unbounded<string>();
+				vi.mocked(f.driver.connect).mockImplementation((options) =>
+					connectClaudeRunner({ ...options, helloTimeoutMs: 20 }).pipe(
+						Effect.tapError((failure) =>
+							Queue.offer(failures, failure.message),
+						),
+					),
+				);
+				yield* f.manager.recoverEffect.pipe(Effect.forkChild);
+				for (let attempt = 1; attempt <= 5; attempt++) {
+					expect(yield* Queue.take(failures)).toBe(
+						"Runner handshake timed out",
+					);
+					if (attempt < 5)
+						expect(yield* taskRunOf("s")).toMatchObject({ state: "open" });
+					yield* TestClock.adjust("4 seconds");
+				}
+				expect(peers).toHaveLength(5);
+				expect(yield* taskRunOf("s")).toMatchObject({
+					state: "ended",
+					outcome: "lost",
+					reason: "process ended",
+				});
+				f.processes.delete(100_088);
+				yield* TestClock.adjust("1 second");
 			}),
 		),
 );

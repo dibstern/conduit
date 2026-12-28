@@ -527,6 +527,37 @@ const logEndedTaskRuns = (
 	);
 };
 
+/**
+ * 3.4: a ledger effect's outcome names decide's token; any other names main's
+ * (commandId, transmission), and the host composes that transmission's token.
+ */
+const effectOutcome = ({
+	commandId,
+	transmission,
+	token,
+	outcome,
+}: Extract<
+	StoredEvent,
+	{ type: "evidence.effect_outcome" }
+>["data"]): LedgerCommand => ({
+	verb: "observe",
+	observation:
+		token === undefined
+			? {
+					tag: "Answer",
+					token: sendToken("tx", commandId, transmission),
+					kind: "effect_outcome",
+					transmission: { commandId, transmission },
+					outcome,
+				}
+			: {
+					tag: "Answer",
+					token: token as SendToken,
+					kind: "effect_outcome",
+					outcome,
+				},
+});
+
 export const commandFor = (
 	event: StoredEvent,
 	provider: ProviderKind,
@@ -830,6 +861,8 @@ export const commandFor = (
 						...(yield* silenceReading(event)),
 					},
 				};
+			case "evidence.daemon_started":
+				return { verb: "settle", settlement: { kind: "daemon_started" } };
 			case "evidence.hold_exhausted":
 				return {
 					verb: "settle",
@@ -838,29 +871,8 @@ export const commandFor = (
 						commandId: event.data.commandId,
 					},
 				};
-			case "evidence.effect_outcome": {
-				const { commandId, transmission, token, outcome } = event.data;
-				// 3.4: a ledger effect's outcome names decide's token; any other names main's
-				// (commandId, transmission), and the host composes that transmission's token.
-				return {
-					verb: "observe",
-					observation:
-						token === undefined
-							? {
-									tag: "Answer",
-									token: sendToken("tx", commandId, transmission),
-									kind: "effect_outcome",
-									transmission: { commandId, transmission },
-									outcome,
-								}
-							: {
-									tag: "Answer",
-									token: token as SendToken,
-									kind: "effect_outcome",
-									outcome,
-								},
-				};
-			}
+			case "evidence.effect_outcome":
+				return effectOutcome(event.data);
 			case "evidence.probe_result":
 				return {
 					verb: "observe",
@@ -1066,6 +1078,7 @@ const FOLDED = [
 	"evidence.process_started",
 	"evidence.process_lost",
 	"evidence.alarm_fired",
+	"evidence.daemon_started",
 	"evidence.effect_outcome",
 	"evidence.probe_result",
 	"evidence.turn_started",

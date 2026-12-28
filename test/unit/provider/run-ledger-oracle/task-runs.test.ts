@@ -69,6 +69,15 @@
  * - P12 evidence that came before its run was held, an older query's start or an early update, is
  *       replayed once the run opened: it dates the run earlier, so a replayed frame without a run
  *       id moves to it, or its parent changes.
+ *
+ * conduit-test-hyx7k.17: the daemon starts with a stored list. Written before the code:
+ * - S1  an off-list alarm fires between the daemon's start and the runner's next list, at the start
+ *       or after it, whether it came due while the daemon was down or not.
+ * - S2  a second start before that list fires it, or writes again.
+ * - S3  the reattach and its list do not settle the start: a named run stays checking, or an
+ *       omitted one keeps a stale deadline instead of a fresh 60 s.
+ * - S4  a start with no off-list alarm writes events, or moves another deadline.
+ * - S5  a runner that never returns keeps its runs open after its process_lost.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -183,6 +192,15 @@ function pair() {
 			// N11, LI4: a restart is the entries' refold and changes nothing anyone reads.
 			assert.deepEqual(actual.view(), before, "N11: restart changes no view");
 			assert.deepEqual(expected.view(), before, "N11: the oracle agrees");
+		},
+		/** The daemon was down for `ms`, then starts: its alarms due by now fire before any reattach. */
+		daemonStart(ms: number) {
+			this.restart();
+			now += ms;
+			step({ verb: "settle", settlement: { kind: "daemon_started" } });
+			const written = actual.lastEventCount;
+			step({ verb: "settle", settlement: { kind: "alarm_fired" } });
+			return written;
 		},
 		view: () => actual.view(),
 		get events() {
@@ -414,6 +432,53 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		const tasks = p.view().tasks;
 		assert(tasks.tag === "live");
 		expect(tasks.tasks.map(({ key }) => id(key))).toEqual(["p/-", "a/r1"]);
+	});
+
+	it("S1-S3: an alarm due at the daemon's start waits for the runner's next list, over a second start too", () => {
+		for (const named of [true, false]) {
+			const p = pair();
+			task(p, "r1:1", ...start("a", "r1"));
+			list(p, "r1:1", []);
+			expect(p.daemonStart(offList * 2)).toBeGreaterThan(0);
+			expect(runs(p.view()).get("a/r1")).toMatchObject({
+				state: "open",
+				checking: true,
+			});
+			expect(p.alarmAt).toBeUndefined();
+			expect(p.daemonStart(offList * 2)).toBe(0);
+			p.started("r1:1", true);
+			p.advance(offList * 2);
+			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+			list(p, "r1:1", named ? [keyOf("a", "r1")] : []);
+			expect(p.alarmAt).toBe(named ? undefined : p.now + offList);
+			p.advance(offList - 1);
+			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+			p.advance(1);
+			expect(runs(p.view()).get("a/r1")?.reason).toBe(
+				named ? undefined : "off list",
+			);
+		}
+	});
+
+	it("S4, S5: a start writes nothing without an off-list alarm, and a runner that never returns ends its runs", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", [keyOf("a", "r1")]);
+		expect(p.daemonStart(offList * 2)).toBe(0);
+		list(p, "r1:1", []);
+		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
+		expect(p.daemonStart(offList * 2)).toBe(0);
+		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
+		p.daemonStart(offList * 2);
+		p.step({
+			verb: "settle",
+			settlement: { kind: "process_lost", runnerId: "r1", retiredAt: p.now },
+		});
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "ended",
+			outcome: "lost",
+			reason: "process ended",
+		});
 	});
 
 	it("D: a same-label reattach after a restart waits for the catch-up list before any off-list alarm", () => {
@@ -883,7 +948,8 @@ describe("[hyx7k.16] a task fact applies once, by its runner's position", () => 
 
 // ---------------------------------------------------------------------------------------------
 // Generated traces: shuffled, duplicated and dropped evidence, mixed with alarms, replaced
-// queries, reattaches, a fresh process and daemon restarts.
+// queries, reattaches, a fresh process, daemon restarts, and daemon starts whose alarms, due while
+// it was down, come before the runner's reattach.
 
 const tasks = ["a", "b"] as const;
 const runIds = ["r1", "r2", "r3"] as const;
@@ -921,7 +987,8 @@ type Action =
 	  }
 	/** A frame delivered before, again at its own position; counted back from the latest. */
 	| { readonly t: "replay"; readonly back: number }
-	| { readonly t: "wait"; readonly ms: number };
+	/** `down`: the daemon stops, `ms` pass, and it starts with its runner yet to reattach. */
+	| { readonly t: "wait" | "down"; readonly ms: number };
 
 const taskArb = fc.constantFrom(...tasks);
 const runArb = fc.option(fc.constantFrom(...runIds), {
@@ -1008,6 +1075,13 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		weight: 3,
 		arbitrary: fc.constantFrom(1_000, 30_000, offList + 1).map((ms) => ({
 			t: "wait" as const,
+			ms,
+		})),
+	},
+	{
+		weight: 2,
+		arbitrary: fc.constantFrom(1_000, offList + 1).map((ms) => ({
+			t: "down" as const,
 			ms,
 		})),
 	},
@@ -1132,8 +1206,25 @@ function runTrace(actions: readonly Action[]) {
 	let runner = 1;
 	let querySeq = 1;
 	let unknown = false;
+	/** The daemon started and the runner has yet to reattach, which precedes anything it says. */
+	let detached = false;
 	const delivered: Delivered[] = [];
 	const labelNow = () => `r${runner}:${querySeq}`;
+	const reconnect = () => {
+		// D: a daemon restart reconnecting to the live process at the same label.
+		detached = false;
+		unknown = true;
+		p.started(labelNow(), true);
+	};
+	/** The actions no reattach need precede: the runner says nothing in them, or they are its start. */
+	const unattached = new Set<Action["t"]>([
+		"wait",
+		"down",
+		"restart",
+		"fresh",
+		"reattach",
+		"reconnect",
+	]);
 	const olderLabel = () =>
 		querySeq > 1
 			? `r${runner}:${querySeq - 1}`
@@ -1147,6 +1238,7 @@ function runTrace(actions: readonly Action[]) {
 	};
 	for (const action of actions) {
 		const before = runs(p.view());
+		if (detached && !unattached.has(action.t)) reconnect();
 		const wasUnknown = unknown;
 		let frame: Frame | undefined;
 		switch (action.t) {
@@ -1157,19 +1249,17 @@ function runTrace(actions: readonly Action[]) {
 				break;
 			case "reattach":
 				querySeq++;
-				unknown = true;
-				p.started(labelNow(), true);
+				reconnect();
 				break;
 			case "reconnect":
-				// D: a daemon restart reconnecting to the live process at the same label.
-				unknown = true;
-				p.started(labelNow(), true);
+				reconnect();
 				break;
 			case "fresh":
 				if (runner > 1) continue;
 				runner = 2;
 				querySeq = 1;
 				unknown = false;
+				detached = false;
 				p.started(labelNow());
 				for (const run of p.view().taskRuns ?? [])
 					assert.notEqual(run.state, "open", `N7: ${id(run.key)} stayed open`);
@@ -1179,6 +1269,11 @@ function runTrace(actions: readonly Action[]) {
 				break;
 			case "wait":
 				p.advance(action.ms);
+				break;
+			case "down":
+				detached = true;
+				unknown = true;
+				p.daemonStart(action.ms);
 				break;
 			case "replay": {
 				const item = delivered.at(-1 - (action.back % delivered.length));
@@ -1202,9 +1297,12 @@ function runTrace(actions: readonly Action[]) {
 		}
 		checkStep(before, p.view(), {
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
+			// S1: its alarms fire before the runner lists again.
+			...(action.t === "down" ? { alarm: { unknown: true } } : {}),
 			...(frame === undefined ? {} : { frame }),
 		});
 	}
+	if (detached) reconnect();
 	replayTable(p, delivered);
 	return p;
 }
@@ -1266,7 +1364,7 @@ function replayTable(p: Pair, delivered: readonly Delivered[]) {
 }
 
 describe("[hyx7k.4] Task Runs: generated evidence agrees with the oracle and keeps F2-F9", () => {
-	it("holds over shuffled, duplicated and dropped evidence, alarms, raises, reattaches, same-label reconnects, restarts and whole-table replays", () => {
+	it("holds over shuffled, duplicated and dropped evidence, alarms, raises, reattaches, same-label reconnects, restarts, daemon starts and whole-table replays", () => {
 		fc.assert(
 			fc.property(fc.array(actionArb, { maxLength: 40 }), (actions) => {
 				runTrace(actions);

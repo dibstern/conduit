@@ -2094,13 +2094,14 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								(registration.driverKind ?? "claude") === driver.driverKind &&
 								(!sessionIds || sessionIds.has(registration.sessionId)),
 						);
+						const located = new Set(discovered.map(({ runnerId }) => runnerId));
 						// Each recovery reads its caller's project scope; a per-session
 						// recovery owner scopes its own sessions.
 						const projectScope = deps.recoveryForSession
 							? Option.none()
 							: yield* Effect.serviceOption(PersistenceProjectTag);
 						const recovered = yield* stops
-							.recover((row) =>
+							.recover(located, (row) =>
 								Effect.gen(function* () {
 									if (
 										row.driverKind !== driver.driverKind ||

@@ -9,14 +9,26 @@
 // 7. one daemon scheduler over the shared store misses a project no tab has opened since a restart;
 // 8. or it fires a removed project's alarm (82tn.14: removal leaves that project's work alone);
 // 9. a later fire in a session rejects a permission its timeout already answered, again.
+// A daemon start (hyx7k.17), whose runners have yet to reattach and list their tasks again:
+// 10. an off-list alarm that came due while the daemon was down ends a live run lost at the start,
+//     or one still ahead does before a slow reattach;
+// 11. the start holds back a Stop's or a send's deadline that came due too;
+// 12. a second start before the list fires it after all, or records the start again;
+// 13. a start with no off-list alarm writes an event, once per stored session;
+// 14. a project registered only later in the daemon's life fires its stored alarm at once;
+// 15. the start's write fails and an alarm fires anyway;
+// 16. a run the runner's next list names stays checking, or one it omits ends before a fresh 60 s,
+//     or never;
+// 17. a runner that never comes back leaves its runs open for good.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
+import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
 import { makeRunLedgerSchedulerLive } from "../../../src/lib/domain/persistence/Services/run-ledger-scheduler.js";
 import { ENV } from "../../../src/lib/env.js";
 import {
@@ -31,6 +43,7 @@ import {
 	makePersistenceEffectLayer,
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 
@@ -69,7 +82,7 @@ const open = <A, E>(
 const inProject = (
 	commit: CommitAndSignal,
 	projectId: string,
-	events: ReturnType<typeof wakeThenStop>,
+	events: readonly CanonicalEvent[],
 ) =>
 	commit.write((project) =>
 		Effect.gen(function* () {
@@ -117,6 +130,142 @@ const wakeThenStop = (sessionId: string, deadlineAt: number) => [
 		},
 	),
 ];
+
+const listed = (
+	sessionId: string,
+	createdAt: number,
+	runs: readonly string[],
+): CanonicalEvent =>
+	canonicalEvent(
+		"evidence.tasks_snapshot",
+		sessionId,
+		{
+			label: `rn-${sessionId}:1`,
+			position: createdAt,
+			tasks: runs.map((taskId) => ({
+				key: { taskId, runId: "r1" },
+				taskType: "local_agent",
+				description: "Review",
+				ambient: false,
+			})),
+		},
+		{ provider: "claude", createdAt },
+	);
+
+/** A background Task Run its runner's list omits from `at`, so its off-list alarm is due at at + 60 s. */
+const offList = (sessionId: string, at: number): CanonicalEvent[] => [
+	makeSessionCreatedEvent(sessionId, { provider: "claude", createdAt: at - 3 }),
+	canonicalEvent(
+		"evidence.process_started",
+		sessionId,
+		{
+			runnerId: `rn-${sessionId}`,
+			label: `rn-${sessionId}:1`,
+			reattached: false,
+		},
+		{ provider: "claude", createdAt: at - 2 },
+	),
+	canonicalEvent(
+		"evidence.task_event",
+		sessionId,
+		{
+			label: `rn-${sessionId}:1`,
+			position: at - 1,
+			key: { taskId: "t", runId: "r1" },
+			event: {
+				tag: "started",
+				taskType: "local_agent",
+				description: "Review",
+				backgrounded: true,
+				ambient: false,
+			},
+		},
+		{ provider: "claude", createdAt: at - 1 },
+	),
+	listed(sessionId, at, []),
+];
+
+/** The runner's own reattach, at the label it had. */
+const reattached = (sessionId: string, createdAt: number) =>
+	canonicalEvent(
+		"evidence.process_started",
+		sessionId,
+		{
+			runnerId: `rn-${sessionId}`,
+			label: `rn-${sessionId}:1`,
+			reattached: true,
+		},
+		{ provider: "claude", createdAt },
+	);
+
+/** An OpenCode send of unknown delivery, whose recovery deadline follows `at`. */
+const unknownSend = (sessionId: string, at: number): CanonicalEvent[] => [
+	makeSessionCreatedEvent(sessionId, { provider: "opencode", createdAt: at }),
+	canonicalEvent(
+		"input.admitted",
+		sessionId,
+		{
+			sessionId,
+			inputId: "u1",
+			delivery: "queue",
+			request: { text: "hi", images: [] },
+		},
+		{ createdAt: at },
+	),
+	canonicalEvent(
+		"input.sent",
+		sessionId,
+		{ sessionId, inputId: "u1" },
+		{ createdAt: at },
+	),
+	canonicalEvent(
+		"run.requested",
+		sessionId,
+		{ runId: "run-1", inputId: "u1" },
+		{ createdAt: at, metadata: { runId: "run-1" } },
+	),
+	canonicalEvent(
+		"evidence.delivery_indeterminate",
+		sessionId,
+		{ runId: "run-1", commandId: "u1" },
+		{ createdAt: at },
+	),
+];
+
+const taskRun = (sessionId: string) =>
+	Effect.map(loadLedgerView(sessionId), (view) => view?.taskRuns?.[0]);
+
+/** The sessions each named event was stored for, in order. */
+const sessionsOf = (type: string) =>
+	Effect.flatMap(SqlClient.SqlClient, (sql) =>
+		Effect.map(
+			sql<{
+				session_id: string;
+			}>`SELECT session_id FROM events WHERE type = ${type} ORDER BY sequence`,
+			(rows) => rows.map((row) => row.session_id),
+		),
+	);
+
+/** Waits for the scheduler to have fired the session's alarm, however its commits fall. */
+const untilFired = (
+	commit: CommitAndSignal,
+	sessionId: string,
+): Effect.Effect<void, unknown, SqlClient.SqlClient> =>
+	Effect.suspend(() => {
+		const next = commit.committed();
+		return Effect.flatMap(sessionsOf("evidence.alarm_fired"), (fired) =>
+			fired.includes(sessionId)
+				? Effect.void
+				: Effect.andThen(next, untilFired(commit, sessionId)),
+		);
+	});
+
+const inTempFile = <A, E, R>(body: (file: string) => Effect.Effect<A, E, R>) =>
+	Effect.acquireUseRelease(
+		Effect.sync(() => mkdtempSync(join(tmpdir(), "run-ledger-scheduler-"))),
+		(dir) => body(join(dir, "events.db")),
+		(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+	);
 
 const observed = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
@@ -430,5 +579,211 @@ describe("Run Ledger alarm scheduler", () => {
 					}),
 				),
 			),
+	);
+});
+
+describe("Run Ledger alarm scheduler at a daemon start (hyx7k.17)", () => {
+	it.effect(
+		"holds a due off-list alarm for the runner's next list, and fires the Stop and send deadlines due with it",
+		() =>
+			inTempFile((file) =>
+				Effect.gen(function* () {
+					yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							yield* commit(offList("run", 1_000));
+							// One session with both: its Stop's deadline and its off-list alarm.
+							yield* commit([
+								...wakeThenStop("both", 40_000),
+								...offList("both", 1_000).slice(2),
+							]);
+							yield* commit(unknownSend("send", 1_000));
+							// Still ahead at the start, due before a slow reattach would come.
+							yield* commit(offList("ahead", 50_000));
+						}),
+					);
+					// The daemon is down while the first deadlines pass.
+					yield* TestClock.adjust(100_000);
+					yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							yield* untilFired(commit, "both");
+							yield* untilFired(commit, "send");
+							// Past "ahead"'s alarm too. A Stop due then is the fire to wait for.
+							yield* commit(wakeThenStop("later", 120_000));
+							yield* TestClock.adjust(20_000);
+							yield* untilFired(commit, "later");
+							// 10: no run ended; each shows as checking until its runner lists.
+							for (const sessionId of ["run", "both", "ahead"])
+								expect(yield* taskRun(sessionId), sessionId).toMatchObject({
+									state: "open",
+									checking: true,
+								});
+							// 11: the Stop's deadline forced its wake, and the send's asked again.
+							expect((yield* observed).forced).toEqual([
+								{ session_id: "both" },
+								{ session_id: "later" },
+							]);
+							expect(
+								(yield* sessionsOf("evidence.alarm_fired")).filter(
+									(id) => id === "run" || id === "ahead",
+								),
+							).toEqual([]);
+						}),
+					);
+				}),
+			),
+	);
+
+	it.effect(
+		"records the start once, only in a session whose off-list alarm waits, for a project not registered yet too",
+		() =>
+			inTempFile((file) =>
+				Effect.gen(function* () {
+					yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							yield* commit(offList("run", 1_000));
+							yield* inProject(commit, "later", offList("cold", 1_000));
+							// 13: nothing to hold back: a listed run, a paused one, and a Stop's deadline.
+							yield* commit([
+								...offList("listed", 1_000),
+								listed("listed", 1_001, ["t"]),
+							]);
+							yield* commit([
+								...offList("paused", 1_000),
+								canonicalEvent(
+									"evidence.task_event",
+									"paused",
+									{
+										label: "rn-paused:1",
+										position: 1_001,
+										key: { taskId: "t", runId: "r1" },
+										event: { tag: "updated", paused: true },
+									},
+									{ provider: "claude", createdAt: 1_001 },
+								),
+							]);
+							yield* commit(wakeThenStop("stop", 900_000));
+						}),
+					);
+					yield* TestClock.adjust(100_000);
+					const starts = [];
+					for (let start = 0; start < 2; start++)
+						starts.push(
+							yield* open(file, () => sessionsOf("evidence.daemon_started")),
+						);
+					// 12: a second start before the list has nothing left to record.
+					expect(starts).toEqual([
+						["cold", "run"],
+						["cold", "run"],
+					]);
+					// 14: the project registers, and the alarm stored for it stays held.
+					yield* open(
+						file,
+						(commit) =>
+							Effect.gen(function* () {
+								yield* inProject(
+									commit,
+									"later",
+									wakeThenStop("kick", 100_000),
+								);
+								yield* untilFired(commit, "kick");
+								for (const sessionId of ["run", "cold"])
+									expect((yield* taskRun(sessionId))?.state).toBe("open");
+							}),
+						["test-project", "later"],
+					);
+				}),
+			),
+	);
+
+	it.effect(
+		"after the reattach, keeps a run the new list names and ends one it omits 60 s from that list",
+		() =>
+			inTempFile((file) =>
+				Effect.gen(function* () {
+					yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							for (const id of ["named", "omitted", "gone"])
+								yield* commit(offList(id, 1_000));
+						}),
+					);
+					yield* TestClock.adjust(100_000);
+					yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							// The runners reattach a while after the start.
+							yield* TestClock.adjust(5_000);
+							yield* commit([
+								reattached("named", 105_000),
+								listed("named", 105_001, ["t"]),
+								reattached("omitted", 105_000),
+								listed("omitted", 105_001, []),
+								// 17: "gone" never returns; its runner is recorded lost.
+								canonicalEvent(
+									"evidence.process_lost",
+									"gone",
+									{ runnerId: "rn-gone", retiredAt: 105_002 },
+									{ provider: "claude", createdAt: 105_002 },
+								),
+							]);
+							expect(yield* taskRun("named")).toMatchObject({
+								state: "open",
+								checking: false,
+							});
+							expect(yield* taskRun("gone")).toMatchObject({
+								outcome: "lost",
+								reason: "process ended",
+							});
+							expect(
+								(yield* observed).rows.filter((row) => row.alarm_at !== null),
+							).toEqual([{ session_id: "omitted", alarm_at: 165_001 }]);
+							yield* TestClock.adjust(60_001);
+							yield* untilFired(commit, "omitted");
+							expect(yield* taskRun("omitted")).toMatchObject({
+								state: "ended",
+								outcome: "lost",
+								reason: "off list",
+							});
+							expect((yield* taskRun("named"))?.state).toBe("open");
+						}),
+					);
+				}),
+			),
+	);
+
+	it.effect("fires no alarm when the start's own write fails", () =>
+		inTempFile((file) =>
+			Effect.gen(function* () {
+				yield* open(file, (commit) =>
+					Effect.gen(function* () {
+						yield* commit(offList("run", 1_000));
+						const sql = yield* SqlClient.SqlClient;
+						yield* sql`CREATE TRIGGER refuse_start BEFORE INSERT ON events
+							WHEN NEW.type = 'evidence.daemon_started'
+							BEGIN SELECT RAISE(ABORT, 'store refused'); END`;
+					}),
+				);
+				yield* TestClock.adjust(100_000);
+				// 15: the daemon does not start, so it runs no scheduler over the unheld alarm.
+				const refused = yield* Effect.exit(open(file, () => Effect.void));
+				expect(Exit.isFailure(refused)).toBe(true);
+				yield* Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					yield* sql`DROP TRIGGER refuse_start`;
+					expect((yield* taskRun("run"))?.state).toBe("open");
+				}).pipe(
+					Effect.provide(makePersistenceEffectLayer(file, "test-project")),
+				);
+				// The next start holds it.
+				yield* open(file, () =>
+					Effect.gen(function* () {
+						expect(yield* sessionsOf("evidence.daemon_started")).toEqual([
+							"run",
+						]);
+						expect((yield* observed).rows).toEqual([
+							{ session_id: "run", alarm_at: null },
+						]);
+					}),
+				);
+			}),
+		),
 	);
 });

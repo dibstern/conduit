@@ -14,6 +14,7 @@ import {
 import {
 	eventChanges,
 	evolve,
+	hasOffListAlarm,
 	initialSessionLedgerState,
 	type LedgerEvent,
 	ledgerNoticed,
@@ -270,6 +271,24 @@ export const dueLedgerAlarms = (projectIds: readonly string[], dueBy: number) =>
 				AND s.project_id IN (SELECT value FROM json_each(${JSON.stringify(projectIds)}))
 			ORDER BY l.alarm_at, l.session_id`,
 	);
+
+/**
+ * 8.3 (hyx7k.17): the sessions with an off-list alarm waiting, due or not. Every project's: one
+ * registered later in the daemon's life would otherwise fire an alarm stored before its start.
+ */
+export const ledgerOffListAlarms = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	const armed = yield* sql<{ session_id: string; provider: string }>`
+		SELECT l.session_id, s.provider
+		FROM run_ledger_sessions l JOIN sessions s ON s.id = l.session_id
+		WHERE l.alarm_at IS NOT NULL ORDER BY l.session_id`;
+	return yield* Effect.filter(armed, ({ session_id }) =>
+		Effect.map(
+			loadLedger(session_id),
+			(ledger) => ledger !== undefined && hasOffListAlarm(ledger.state),
+		),
+	);
+});
 
 /**
  * 3.10: the prompts still pending in the named projects whose OpenCode session's ledger resolved

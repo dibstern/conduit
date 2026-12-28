@@ -8,8 +8,9 @@
  * ledger stop deadline from the session row with no U2 restore (L6). A commit that changes a row's
  * alarm wakes it (the arm's ledgerAlarmWakes). A fire that answers a permission at its timeout
  * records that answer and enqueues its delivery in the same write (3.10, AMENDMENT-2026-12-18).
- * Its one other append is an OpenCode prompt's resolution its ledger decided (3.10), woken by the
- * arm's ledgerResolutionWakes.
+ * It has two other appends: before its first fire, the daemon's start in each session where an
+ * off-list alarm waits, so that alarm waits for the runner's next list (8.3); and an OpenCode
+ * prompt's resolution its ledger decided (3.10), woken by the arm's ledgerResolutionWakes.
  */
 import { Clock, Effect, Layer, Queue } from "effect";
 import { SqlClient } from "effect/sql";
@@ -26,6 +27,7 @@ import {
 } from "../../../persistence/effect/run-ledger-arm.js";
 import {
 	dueLedgerAlarms,
+	ledgerOffListAlarms,
 	ledgerResolvedPrompts,
 	ledgerTimedOutPermissions,
 } from "../../../persistence/effect/run-ledger-store.js";
@@ -197,6 +199,24 @@ export const makeRunLedgerSchedulerLive = (
 				);
 				for (const row of due) fired.set(row.session_id, firedKey(row));
 			});
+			// 8.3 (hyx7k.17): no runner has listed its tasks to this daemon, so a stored off-list alarm
+			// must not fire on the list it held. Committed before the first step exists; a failure
+			// fails the daemon's start, since a later retry could undo a list that arrived meanwhile.
+			const offList = yield* ledgerOffListAlarms;
+			if (offList.length > 0) {
+				const createdAt = yield* Clock.currentTimeMillis;
+				const events = offList.map(({ session_id, provider }) =>
+					canonicalEvent(
+						"evidence.daemon_started",
+						session_id,
+						{},
+						{ provider, createdAt },
+					),
+				);
+				yield* commit.write((project) =>
+					Effect.flatMap(store.appendBatch(events), project),
+				);
+			}
 			yield* forkForever("Run Ledger alarm scheduler failed", step);
 			yield* forkLedgerResolutions(projects);
 		}),

@@ -306,6 +306,10 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		produced: false,
 		reason: "Run Ledger evidence: the main-side ledger alarm scheduler",
 	},
+	"evidence.daemon_started": {
+		produced: false,
+		reason: "Run Ledger evidence: the main-side ledger alarm scheduler's start",
+	},
 	"evidence.effect_outcome": {
 		produced: false,
 		reason: "Run Ledger evidence: the outbox writer of the effect's outcome",

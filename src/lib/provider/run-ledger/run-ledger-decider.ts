@@ -1145,8 +1145,8 @@ function deadlines(book: Book): Due[] {
  * 8.3 (hyx7k.4): an off-list run's alarm waits while it is paused or its runner's list is
  * Unknown (F9).
  */
-function offListAlarms(book: Book): Due[] {
-	return book.taskRuns.flatMap((run): Due[] =>
+function offListAlarms(book: Book): (Due & { readonly runnerId: string })[] {
+	return book.taskRuns.flatMap((run) =>
 		run.state === "Open" &&
 		run.checking !== undefined &&
 		run.pausedAt === undefined &&
@@ -1154,6 +1154,7 @@ function offListAlarms(book: Book): Due[] {
 			? [
 					{
 						...run.checking,
+						runnerId: run.runnerId,
 						fire: (fact, step) => endOffList(book, fact, step, run),
 					},
 				]
@@ -3223,9 +3224,32 @@ function reconnect(
 		runner.tasks.label !== runner.latest
 	)
 		return noop("an older label's process_started changes nothing (L1)");
-	runner.tasks = unknownTasks(settlement.label, runner.tasks);
+	awaitList(book, runner, settlement.label);
+	return changed;
+}
+
+/** F9: a runner's list is Unknown until it lists again, so its off-list alarms wait for that list. */
+function awaitList(
+	book: Book,
+	runner: { tasks: TaskState },
+	label: Label,
+): void {
+	runner.tasks = unknownTasks(label, runner.tasks);
 	book.snapshotEntry++;
 	openRetireGate(book);
+}
+
+/**
+ * F9 (hyx7k.17): the daemon started, and the lists it holds predate it. A runner with an off-list
+ * alarm waits for its next list, as at a reattach, or for its retirement; no other deadline moves.
+ */
+function daemonStarted(book: Book): Outcome {
+	const waiting = new Set(offListAlarms(book).map(({ runnerId }) => runnerId));
+	if (waiting.size === 0) return noop("no off-list alarm waits (8.3)");
+	for (const runnerId of waiting) {
+		const runner = book.runners.get(runnerId);
+		if (runner?.retired === false) awaitList(book, runner, runner.latest);
+	}
 	return changed;
 }
 
@@ -3285,6 +3309,45 @@ function retire(book: Book, runnerId: string, now: number): void {
 			interaction.resolved = true;
 }
 
+/** 8.2: records a server seen on its port, or nothing when that changes nothing. */
+function seeServer(
+	book: Book,
+	settlement: Extract<
+		Extract<LedgerCommand, { verb: "settle" }>["settlement"],
+		{ kind: "server_seen" }
+	>,
+): Outcome {
+	const { server } = settlement;
+	const entry = book.servers.get(server.port);
+	// 8.2: a declared entry keeps its source and role against later detection of its own
+	// ServerKey; a new ServerKey on the port starts as its observation says.
+	const kept =
+		entry !== undefined &&
+		sameServer(entry.key, server) &&
+		entry.source === "declared" &&
+		settlement.source === "detected"
+			? entry
+			: undefined;
+	const { source, role } = kept ?? {
+		source: settlement.source,
+		role: settlement.role ?? "serving",
+	};
+	const next: Server = {
+		key: server,
+		command: settlement.command,
+		cwd: settlement.cwd,
+		...(settlement.taskKey === undefined
+			? {}
+			: { taskKey: settlement.taskKey }),
+		source,
+		role,
+	};
+	if (JSON.stringify(entry) === JSON.stringify(next))
+		return noop("server unchanged");
+	book.servers.set(server.port, next);
+	return changed;
+}
+
 function settle(
 	book: Book,
 	fact: Fact,
@@ -3299,33 +3362,10 @@ function settle(
 			book.servers.delete(settlement.server.port);
 			return changed;
 		}
-		case "server_seen": {
-			const { server, source } = settlement;
-			const entry = book.servers.get(server.port);
-			// 8.2: a declared entry keeps its source and role against later detection of its own
-			// ServerKey; a new ServerKey on the port starts as its observation says.
-			const kept =
-				entry !== undefined &&
-				sameServer(entry.key, server) &&
-				entry.source === "declared" &&
-				source === "detected"
-					? entry
-					: undefined;
-			const next: Server = {
-				key: server,
-				command: settlement.command,
-				cwd: settlement.cwd,
-				...(settlement.taskKey === undefined
-					? {}
-					: { taskKey: settlement.taskKey }),
-				source: kept?.source ?? source,
-				role: kept?.role ?? settlement.role ?? "serving",
-			};
-			if (JSON.stringify(entry) === JSON.stringify(next))
-				return noop("server unchanged");
-			book.servers.set(server.port, next);
-			return changed;
-		}
+		case "server_seen":
+			return seeServer(book, settlement);
+		case "daemon_started":
+			return daemonStarted(book);
 		case "alarm_fired": {
 			// 3.7: every deadline an alarm recorded after it opened reaches fires once, in order.
 			const due = deadlines(book).filter(
@@ -4341,6 +4381,10 @@ export const timedOutPermissionIds = (state: SessionLedgerState) => {
 		),
 	);
 };
+
+/** 8.3 (hyx7k.17): an off-list alarm would fire here, so a daemon start is recorded first. */
+export const hasOffListAlarm = (state: SessionLedgerState) =>
+	offListAlarms(bookOf(state)).length > 0;
 
 /**
  * 3.10: the interactions this ledger holds resolved by a commit, session end or the host. Those of a

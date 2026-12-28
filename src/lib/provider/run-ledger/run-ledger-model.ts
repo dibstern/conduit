@@ -404,6 +404,8 @@ export type Settlement =
 			readonly label: Label;
 			readonly reattached: boolean;
 	  }
+	/** 8.3: the daemon started, so no runner has reattached and listed its tasks to it yet. */
+	| { readonly kind: "daemon_started" }
 	/**
 	 * Retires runnerId (L1, 3.3); one per (runnerId, retiredAt) (6.5). Its stop commit's
 	 * run.released events precede it in that transaction and fold first (4.5).

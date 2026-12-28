@@ -1665,7 +1665,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.retire": 23,
 			"lib.provider.run-ledger.run-ledger-decider.retryPending": 20,
 			"lib.provider.run-ledger.run-ledger-decider.sessionEnd": 19,
-			"lib.provider.run-ledger.run-ledger-decider.settle": 63,
+			"lib.provider.run-ledger.run-ledger-decider.settle": 53,
 			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
 			"lib.provider.run-ledger.run-ledger-decider.taskView": 13,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
@@ -1771,7 +1771,7 @@
 			"lib.provider.runner.runner-retirement.decideRunnerStop": 28,
 			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 108,
 			"lib.provider.runner.runner-retirement.makeRunnerRunLifecycle": 60,
-			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 239,
+			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 238,
 			"lib.provider.runner.runner-retirement.runRunnerKill": 13,
 			"lib.provider.runner.runner-retirement.stopRegisteredRunners": 19
 		},

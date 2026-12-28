@@ -676,6 +676,22 @@ export const decideRunnerStop = (
 	};
 };
 
+/**
+ * A serving row's host is gone: its process is, or it names none and no registration locates one,
+ * so nothing else would end its runs.
+ */
+const hostExited = (
+	{ runnerId, identity }: RunnerRow,
+	observed: ReturnType<ProcessTable["identify"]>,
+	located: ReadonlySet<string> | undefined,
+) =>
+	identity.pid === undefined
+		? located?.has(runnerId) === false
+		: sameProcess(
+				{ ...identity, pid: identity.pid },
+				observed.get(identity.pid),
+			) === "gone";
+
 /** One controller owns both the live Stop window and durable recovery retries. */
 export const makeRunnerStopReconciler = (options: {
 	readonly receipts:
@@ -1692,6 +1708,8 @@ export const makeRunnerStopReconciler = (options: {
 			requestStop,
 			release,
 			recover: (
+				/** The runners whose live host the registry locates. */
+				located?: ReadonlySet<string>,
 				recoverable?: (row: {
 					readonly sessionId: string;
 					readonly driverKind: string;
@@ -1724,15 +1742,8 @@ export const makeRunnerStopReconciler = (options: {
 								{ ...row, members: [] },
 								{ _tag: "CandidateAbandoned" },
 							);
-						else if (row.identity.pid !== undefined) {
-							if (
-								sameProcess(
-									{ ...row.identity, pid: row.identity.pid },
-									observed.get(row.identity.pid),
-								) === "gone"
-							)
-								registerStop({ ...row, members: [] }, { _tag: "Exited" });
-						}
+						else if (hostExited(row, observed, located))
+							registerStop({ ...row, members: [] }, { _tag: "Exited" });
 					}
 					return {
 						rows: [...rows.values()],
@@ -2381,9 +2392,9 @@ export const makeRunnerRetirement = (
 					: window;
 			},
 			recover: (
-				recoverable: Parameters<typeof stops.recover>[0],
+				...scope: Parameters<typeof stops.recover>
 			): ReturnType<typeof stops.recover> =>
-				stops.recover(recoverable).pipe(
+				stops.recover(...scope).pipe(
 					Effect.tap((recovered) =>
 						Effect.sync(() => {
 							for (const row of recovered.rows)

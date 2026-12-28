@@ -1397,6 +1397,8 @@ export const CanonicalEvents = {
 		Schema.Struct({ runnerId: Schema.String, retiredAt: Schema.Number }),
 	),
 	"evidence.alarm_fired": live(Schema.Struct({ alarmAt: Schema.Number })),
+	/** The daemon started with this session's off-list alarm waiting on its runner's list (8.3). */
+	"evidence.daemon_started": live(Schema.Struct({})),
 	/**
 	 * An effect's outcome, in the write that sets its outbox status (3.4). transmission is the
 	 * row's attempt_count, 0 when no claim reached it; token names a ledger effect's

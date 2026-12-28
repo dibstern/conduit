@@ -3297,6 +3297,32 @@ function settle(
 			for (const item of due) item.fire(settlement.reading);
 			return changed;
 		}
+		case "daemon_started": {
+			// hyx7k.17 (8.3, F9): the serving runner's list was told to the daemon before this one. If an
+			// off-list check runs on it, the list is Unknown from here; every other deadline stands.
+			const serving = world.current;
+			const runner = serving === null ? undefined : world.runners.get(serving);
+			const counting = world.taskRuns.some((run) => {
+				const { open, pausedAt } = foldTaskRun(run);
+				return (
+					run.runnerId === serving &&
+					run.checking !== undefined &&
+					open &&
+					pausedAt === undefined
+				);
+			});
+			if (
+				runner?.latest == null ||
+				!counting ||
+				runner.tasks.tag !== "Known" ||
+				runner.tasks.label !== runner.latest
+			)
+				return noop("no off-list check runs at the daemon's start (8.3)");
+			runner.tasks = unknownTasks(runner.latest, runner.tasks);
+			world.snapshotEntry++;
+			openRetireGate(world);
+			return changed;
+		}
 		case "hold_exhausted": {
 			const send = [...world.sends]
 				.reverse()
