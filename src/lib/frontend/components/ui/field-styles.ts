@@ -92,7 +92,8 @@ export type FieldChrome = keyof typeof FIELD_CHROME_CLASSES;
 // A select is a choice, not text entry, so it sits raised on the input fill
 // rather than recessed like `bordered` (the mockup's `.sel`). It has no
 // placeholder and no bare variant, hence one string rather than a union.
-export const SELECT_CHROME_CLASSES = `${BORDERED_CLASSES} bg-input-bg`;
+// `pr` clears the arrow Select.svelte draws, which dims with it through `peer`.
+export const SELECT_CHROME_CLASSES = `${BORDERED_CLASSES} peer appearance-none bg-input-bg pr-[26px]`;
 
 // Height-bearing controls (TextInput, Select). `sm` mirrors Button's sm;
 // `md` is literal px from the mockup's `.inp` and `.sel`. `min-h`, not `h`, so

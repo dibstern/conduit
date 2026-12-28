@@ -8,6 +8,7 @@
 		type FieldSize,
 	} from "./field-styles";
 	import { getFieldContext } from "./field-context";
+	import Icon from "./Icon.svelte";
 
 	type SelectProps = {
 		value?: string | number | undefined;
@@ -61,14 +62,22 @@
 	);
 </script>
 
-<select
-	{...rest}
-	id={inputId}
-	class={selectClass}
-	bind:value
-	aria-invalid={isInvalid || undefined}
-	aria-describedby={describedBy}
-	required={isRequired || undefined}
->
-	{@render children()}
-</select>
+<!-- The arrow is ours: the browser's own moves with each macOS version. -->
+<div class="relative">
+	<select
+		{...rest}
+		id={inputId}
+		class={selectClass}
+		bind:value
+		aria-invalid={isInvalid || undefined}
+		aria-describedby={describedBy}
+		required={isRequired || undefined}
+	>
+		{@render children()}
+	</select>
+	<Icon
+		name="chevron-down"
+		size={12}
+		class="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2 text-text-muted peer-disabled:opacity-50"
+	/>
+</div>
