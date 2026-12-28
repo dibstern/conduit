@@ -333,6 +333,14 @@ export class SSEStream implements SSEStreamPort {
 		}
 	}
 
+	/** Server keep-alives count as heartbeats; everything else is an event. */
+	private deliver(event: unknown): void {
+		const { type } = event as { type?: string };
+		if (type === "server.heartbeat" || type === "server.connected")
+			this.notify("heartbeat");
+		else this.notify("event", event);
+	}
+
 	/**
 	 * Effect-based consume loop that owns reconnection.
 	 *
@@ -412,19 +420,9 @@ export class SSEStream implements SSEStreamPort {
 							this.notify("connected");
 						}
 
-						const evt = event as { type?: string };
 						this.lastEventAt = Date.now();
 						armStaleTimer();
-
-						if (
-							evt.type === "server.heartbeat" ||
-							evt.type === "server.connected"
-						) {
-							this.notify("heartbeat");
-							continue;
-						}
-
-						this.notify("event", event);
+						this.deliver(event);
 					}
 				} finally {
 					clearTimeout(staleTimer);

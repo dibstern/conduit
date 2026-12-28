@@ -1522,7 +1522,7 @@
 			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 13
 		},
 		"src/lib/provider/opencode/sse-stream.ts": {
-			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27
+			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 26
 		},
 		"src/lib/provider/opencode/sse-wiring.ts": {
 			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 29,
@@ -1755,7 +1755,7 @@
 			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
 		},
 		"src/lib/provider/runner/runner-starter.ts": {
-			"lib.provider.runner.runner-starter.makeRunnerStarter": 510
+			"lib.provider.runner.runner-starter.makeRunnerStarter": 509
 		},
 		"src/lib/provider/runner/runner-stored-send.ts": {
 			"lib.provider.runner.runner-stored-send.replayStoredSend": 57
