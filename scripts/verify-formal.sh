@@ -25,8 +25,10 @@ run_check() { # skill
 	rc=$?
 	echo "$rc $((SECONDS - start))" >"$work/$1.rc"
 }
-for skill in "${skills[@]}"; do run_check "$skill" & done
+# macOS bash sometimes warns "child setpgid" here although the group exists.
+for skill in "${skills[@]}"; do { run_check "$skill" & } 2>/dev/null; done
 wait
+set +m
 
 bad=0
 for skill in "${skills[@]}"; do
