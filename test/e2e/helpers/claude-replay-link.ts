@@ -51,7 +51,13 @@ function link(
 		}
 	};
 	createInterface({ input: socket }).on("line", (line) => {
-		const frame: Frame = JSON.parse(line);
+		let frame: Frame;
+		try {
+			frame = JSON.parse(line);
+		} catch {
+			// A process that died part way through a write leaves half a line.
+			return void socket.destroy();
+		}
 		if ("method" in frame)
 			return void answer(frame.id, frame.method, frame.args);
 		const call = waiting.get(frame.id);
@@ -98,7 +104,7 @@ export async function serveClaudeReplay(
 				];
 				const canUseTool: CanUseTool = (tool, input, { signal, ...rest }) => {
 					signal.addEventListener("abort", () => call("abortTools"));
-					return call("canUseTool", tool, input, rest);
+					return call("canUseTool", tool, input, rest, signal.aborted);
 				};
 				query = sdk.query({
 					prompt: {
@@ -185,10 +191,13 @@ export const claudeSdk: ClaudeSdkSeam = {
 				tools = new AbortController();
 				return;
 			}
-			const [tool, input, rest] = args as Parameters<CanUseTool>;
+			const [tool, input, rest, aborted] = args as [
+				...Parameters<CanUseTool>,
+				boolean,
+			];
 			return options?.canUseTool?.(tool, input, {
 				...rest,
-				signal: tools.signal,
+				signal: aborted ? AbortSignal.abort() : tools.signal,
 			});
 		});
 		// What the replayer reads of the options; the rest need not travel.
@@ -212,7 +221,16 @@ export const claudeSdk: ClaudeSdkSeam = {
 				method === Symbol.asyncIterator
 					? () => query
 					: typeof method === "string" && method !== "then"
-						? (...args: readonly unknown[]) => call(method, ...args)
+						? (...args: readonly unknown[]) => {
+								const reply = call(method, ...args);
+								// An open socket would keep a runner alive after its last query.
+								if (method === "close")
+									reply.then(
+										() => socket.end(),
+										() => {},
+									);
+								return reply;
+							}
 						: undefined,
 		});
 		return query;

@@ -319,7 +319,12 @@ export async function createReplayHarness(
 				stopRegisteredRunners(options.projectDir ?? process.cwd(), configDir),
 			);
 	};
-	let project = await start(0);
+	// A failed setup returns no harness to stop, so it undoes the link itself.
+	const abandon = async (cause: unknown): Promise<never> => {
+		await stopReplay?.();
+		throw cause;
+	};
+	let project = await start(0).catch(abandon);
 	let stoppedProject: DaemonProject | undefined;
 	let mockStopped = false;
 
@@ -331,6 +336,11 @@ export async function createReplayHarness(
 		appPort,
 		claudeReplayer ? "claude" : "opencode",
 		claudeInstanceId,
+	).catch((cause) =>
+		stopProject().then(
+			() => abandon(cause),
+			() => abandon(cause),
+		),
 	);
 	if (!claudeReplayer) {
 		const connectedBy = Date.now() + 5_000;
