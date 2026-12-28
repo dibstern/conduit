@@ -518,6 +518,46 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		expect(joined(events).at(-1)).toEqual(["done", 2]);
 	});
 
+	it("opens a run whose start named no prompt with the prompt read before that start", async () => {
+		const { ctx, events } = session();
+		const early = [
+			said("u1", "go"),
+			transcript({
+				...said("a1", "", "assistant"),
+				message: {
+					role: "assistant",
+					content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }],
+				},
+			}),
+			said("n1", "a reminder, mid-run"),
+			said("a2", "gone", "assistant"),
+			said("u2", "a background task's notice"),
+		];
+		running(ctx, r1);
+		await read(ctx, early);
+		running(ctx, r1, { runId: "r2" });
+		await read(ctx, early);
+		expect(opened(events)).toEqual([
+			openedBy("u1", "r1"),
+			openedBy("u2", "r2"),
+		]);
+	});
+
+	it("opens the next run with a prompt read early after a compaction dropped the open run's", async () => {
+		const { ctx, events } = session();
+		running(ctx, r1);
+		await read(ctx, [said("u1", "go")]);
+		const compacted = [
+			said("c1", "This session is being continued"),
+			said("a1", "gone", "assistant"),
+			said("u2", "again"),
+		];
+		await read(ctx, compacted);
+		running(ctx, r1, r2);
+		await read(ctx, compacted);
+		expect(opened(events).at(-1)).toEqual(openedBy("u2", "r2"));
+	});
+
 	it("leaves the open run its own prompt when the next run's is the same", async () => {
 		const { ctx, events } = session();
 		running(ctx, r1);

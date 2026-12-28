@@ -33,6 +33,7 @@ import {
 	type ClaudeSubagentSdk,
 	type ClaudeSubagentTranscriptCursor,
 	commitClaudeSubagentTranscriptCursor,
+	isFinishedReply,
 	sessionMessageText,
 	stageSessionMessagesToEvents,
 } from "./claude-subagent-materializer.js";
@@ -379,11 +380,12 @@ function deliverChildMessagesEffect(
 		const early = promptsReadEarly(ctx, childSessionId, messages, cursor);
 		// Ownership holds its permit through reservation and every event push.
 		commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
-		for (const prompt of early) {
-			const run = runNamedBy(
-				unopenedTaskRuns(ctx, childSessionId),
-				sessionMessageText(prompt),
-			);
+		for (const { prompt, followsReply } of early) {
+			const unopened = unopenedTaskRuns(ctx, childSessionId);
+			const next = unopened[0];
+			const run =
+				runNamedBy(unopened, sessionMessageText(prompt)) ??
+				(followsReply && next?.prompt === undefined ? next : undefined);
 			if (run)
 				yield* openChildRunEffect(ctx, sink, childSessionId, prompt.uuid, run);
 		}
@@ -393,19 +395,28 @@ function deliverChildMessagesEffect(
 }
 
 /** The user messages delivered since the open Run's own prompt. A read can beat the start of the run
- *  one of them began, which left it on the Run before: that run opens with it once its start names it. */
+ *  one of them began, which left it on the Run before: that run opens with it once its start arrives.
+ *  A start that names no prompt takes the first that follows a finished reply, since the notices an
+ *  agent receives mid-run follow a tool call. A compaction can drop the Run's own prompt from the
+ *  read; every message then left came after it. */
 function promptsReadEarly(
 	ctx: ClaudeSessionContext,
 	childSessionId: string,
 	messages: readonly SessionMessage[],
 	delivered: ClaudeSubagentTranscriptCursor,
-): readonly SessionMessage[] {
-	const promptId = ctx.subagentRunIds?.get(childSessionId)?.promptId;
-	const opening = messages.findIndex(({ uuid }) => uuid === promptId);
-	if (opening < 0) return [];
-	return messages
-		.slice(opening + 1)
-		.filter(({ uuid }) => delivered.messageRoles.get(uuid) === "user");
+): readonly {
+	readonly prompt: SessionMessage;
+	readonly followsReply: boolean;
+}[] {
+	const open = ctx.subagentRunIds?.get(childSessionId);
+	if (!open) return [];
+	const own = messages.findIndex(({ uuid }) => uuid === open.promptId);
+	return messages.flatMap((prompt, index) => {
+		if (index <= own || delivered.messageRoles.get(prompt.uuid) !== "user")
+			return [];
+		const before = messages[index - 1];
+		return [{ prompt, followsReply: !!before && isFinishedReply(before) }];
+	});
 }
 
 /** The child's prompt opens the Run that owns its turn, naming the Task Run that launched it: the

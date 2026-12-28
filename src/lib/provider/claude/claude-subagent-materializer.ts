@@ -267,6 +267,22 @@ export function sessionMessageText({ message }: SessionMessage): string {
 		.join("\n");
 }
 
+/** An assistant's message that calls no tool, which ends its turn unless something continues it. */
+export function isFinishedReply({ type, message }: SessionMessage): boolean {
+	return (
+		type === "assistant" &&
+		!readContent(message).some(
+			(block) => isRecord(block) && isToolCall(block["type"]),
+		)
+	);
+}
+
+function isToolCall(type: unknown): boolean {
+	return (
+		type === "tool_use" || type === "server_tool_use" || type === "mcp_tool_use"
+	);
+}
+
 function shouldCreateTranscriptMessage(
 	role: MessageRole,
 	content: readonly unknown[],
@@ -359,11 +375,7 @@ function appendContentBlockEvents(input: {
 		return;
 	}
 
-	if (
-		type === "tool_use" ||
-		type === "server_tool_use" ||
-		type === "mcp_tool_use"
-	) {
+	if (isToolCall(type)) {
 		const partId =
 			typeof input.block["id"] === "string"
 				? input.block["id"]

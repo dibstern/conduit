@@ -3029,7 +3029,9 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   opens the Run of the start that named it, however late it is read. When a message holds two
   starts' prompts, the longer one names it. One that no unopened start
   named joins the open Run. It opens the next unopened start's only when that start named no prompt
-  or the child has no Run yet. A child whose task names no run id starts no Run; its messages still land. The runner
+  or the child has no Run yet. A prompt can also be read before its start arrives: once it does, the
+  prompt opens that start's Run and leaves the earlier one. If the start named none, that prompt is
+  the first one already read since the open Run's own that follows a finished reply. A child whose task names no run id starts no Run; its messages still land. The runner
   reports facts and settles nothing. Runner loss still settles a child's Run that names no Task Run
   (Codex, and children opened before this).
 - **A guess is not an outcome.** A Claude `task_notification` with a `reason` (`worker_restart` or
