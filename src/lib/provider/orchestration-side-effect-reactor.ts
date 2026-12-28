@@ -3468,16 +3468,24 @@ export class ProviderSideEffectReactor {
 			: null;
 		return this.options
 			.write((project) =>
-				// A control row's failure, reported as its effect_outcome (3.4, 3.12).
-				this.appendInWrite(project, row.project_key, [
-					controlOutcome(
-						row,
-						nextAttemptAt === null
-							? { tag: "permanent", code: errorCode }
-							: { tag: "retryable", retryAt: nextAttemptAt, code: errorCode },
-						updatedAt,
-					),
-				]),
+				Effect.gen({ self: this }, function* () {
+					// Only the claim that still holds the row reports: a removal's refusal may have ended it.
+					const [held] = yield* this.options
+						.sql`SELECT 1 AS held FROM provider_command_outbox
+				WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
+					AND status = 'running' AND attempt_count = ${row.attempt_count}`;
+					if (!held) return;
+					// A control row's failure, reported as its effect_outcome (3.4, 3.12).
+					yield* this.appendInWrite(project, row.project_key, [
+						controlOutcome(
+							row,
+							nextAttemptAt === null
+								? { tag: "permanent", code: errorCode }
+								: { tag: "retryable", retryAt: nextAttemptAt, code: errorCode },
+							updatedAt,
+						),
+					]);
+				}),
 			)
 			.pipe(Effect.mapError(storeFailure("markFailed")));
 	}
