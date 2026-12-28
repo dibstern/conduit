@@ -2936,23 +2936,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					yield* this.sinks.releaseSinkEffect(steer.eventSink);
 				}
 			}
-			yield* this.publishTaskFactsEffect(ctx, translator);
-		});
-	}
-
-	/** A final read, through an agent's transcript feed, cannot revive an ended or replaced stream. */
-	private publishTaskFactsEffect(
-		ctx: ClaudeSessionContext,
-		translator: ClaudeEventTranslator,
-	) {
-		return Effect.gen({ self: this }, function* () {
-			if (
-				ctx.tasks?.facts.size &&
-				!ctx.stopped &&
-				(yield* isCurrentSession(this.stateRef, ctx)) &&
-				!(yield* isStreamEnded(this.stateRef, ctx.sessionId))
-			)
-				yield* translator.publishTaskFacts(ctx);
 		});
 	}
 

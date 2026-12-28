@@ -360,7 +360,7 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	it.each(
 		losses.filter(({ back }) => back === "after the rest"),
 	)("ends two queries' runs the same with the $drops lost at every output, once $when, until the second has reported", async (how) => {
-		const first = recorded("task-runs-send-message-resume").slice(0, 15);
+		const first = recorded("task-runs-send-message-resume").slice(0, 12);
 		const second: readonly Fact[] = [
 			{ type: "evidence.tasks_snapshot", data: { label: "", tasks: [] } },
 			...recorded("task-runs-resume-turn"),

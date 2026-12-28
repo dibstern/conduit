@@ -630,13 +630,34 @@ const TOOL_DETAIL_FIELDS = new Map([
 	["Task", "subagent_type"],
 ]);
 
+/** The SDK's list as the task table holds it: plans are no tasks, and a listed task keeps its time. */
+function listedTasks(
+	ctx: ClaudeSessionContext,
+	message: SDKSystemLike & { subtype: "background_tasks_changed" },
+	now: number,
+): readonly ListedTask[] {
+	return message.tasks
+		.filter(
+			(task) => task.task_type !== "plan" && task.task_type !== "plan_mode",
+		)
+		.map((task) => ({
+			id: task.task_id,
+			...(task.run_id === undefined ? {} : { runId: task.run_id }),
+			type: task.task_type,
+			description: task.description,
+			...(task.ambient ? { ambient: true as const } : {}),
+			firstSeenAt:
+				ctx.tasks?.listed?.find(({ id }) => id === task.task_id)?.firstSeenAt ??
+				now,
+		}));
+}
+
 function publishedBackgroundTask(
 	ctx: ClaudeSessionContext,
 	task: ListedTask,
 ): PublishedTask {
 	const known = ctx.tasks?.facts.get(task.id);
 	const ancestorTaskIds = taskAncestors(ctx, task.id, known?.parentTaskId);
-	// Fields in a fixed order: the publish memo compares JSON.
 	return {
 		id: task.id,
 		...(task.runId === undefined ? {} : { runId: task.runId }),
@@ -866,9 +887,6 @@ export class ClaudeEventTranslator {
 	private readonly lastOutputAt = new WeakMap<ClaudeSessionContext, number>();
 	private bufferedWrites: Effect.Effect<void, EventSinkError>[] | undefined;
 	private announcedMessageIds = new Set<string>();
-	// The set last published, as JSON; undefined until this query's first SDK list. A translator
-	// lives for one query; the task table it publishes from outlives it.
-	private publishedTasks: string | undefined;
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
 	// reads re-count the whole prompt per tool round), so it wildly overstates
@@ -1322,55 +1340,12 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			const now = yield* Clock.currentTimeMillis;
-			const listed = message.tasks
-				.filter(
-					(task) => task.task_type !== "plan" && task.task_type !== "plan_mode",
-				)
-				.map((task) => ({
-					id: task.task_id,
-					...(task.run_id === undefined ? {} : { runId: task.run_id }),
-					type: task.task_type,
-					description: task.description,
-					...(task.ambient ? { ambient: true as const } : {}),
-					firstSeenAt:
-						ctx.tasks?.listed?.find(({ id }) => id === task.task_id)
-							?.firstSeenAt ?? now,
-				}));
+			const listed = listedTasks(ctx, message, now);
 			ctx.tasks?.list(listed);
-			yield* this.publishBackgroundTasks(ctx, listed);
-		});
-	}
-
-	/**
-	 * Ownership learns a listed task's detail, Child Session and parent after the SDK lists it,
-	 * so the runner calls this after ownership decisions. It publishes only a set the SDK has
-	 * listed whose facts changed since (conduit-test-hyx7k.2).
-	 */
-	publishTaskFacts(
-		ctx: ClaudeSessionContext,
-	): Effect.Effect<void, EventSinkError> {
-		const published = this.publishedTasks;
-		const listed = ctx.tasks?.listed;
-		return published === undefined || listed === undefined
-			? Effect.void
-			: this.publishBackgroundTasks(ctx, listed, published);
-	}
-
-	/** The live set with what ownership knows of each task now, unless that is `unchanged`. */
-	private publishBackgroundTasks(
-		ctx: ClaudeSessionContext,
-		listed: readonly ListedTask[],
-		unchanged?: string,
-	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			const tasks = listed.map((task) => publishedBackgroundTask(ctx, task));
-			const json = JSON.stringify(tasks);
-			if (json === unchanged) return;
-			this.publishedTasks = json;
 			const published = this.deps.onBackgroundTask?.({
 				sessionId: ctx.sessionId,
 				kind: "snapshot",
-				tasks,
+				tasks: listed.map((task) => publishedBackgroundTask(ctx, task)),
 			});
 			if (published) yield* published;
 		});

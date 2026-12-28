@@ -755,8 +755,8 @@ describe("in-process Claude session runner", () => {
 	});
 
 	// conduit-test-hyx7k.2 (F5): with subagents running, every routed message republished the
-	// unchanged list, and each copy was stored. Only a changed list publishes now.
-	it("publishes the task list only when it changes while subagents run", async () => {
+	// unchanged list, and each copy was stored. Only the SDK's own lists go out now.
+	it("sends only the SDK's own task lists while subagents run", async () => {
 		const trace = readFileSync(
 			join(
 				import.meta.dirname,
@@ -821,20 +821,9 @@ describe("in-process Claude session runner", () => {
 		// The query's end clears its tasks (CONTRACT.md 2825-2826).
 		expect(published.at(-1)).toEqual({ label: "", tasks: [] });
 		const listed = published.slice(0, -1);
-		// Ownership's later facts (detail, Child Session, parent) publish only when they change
-		// the set, so no publish repeats the one before it.
+		// Each SDK list goes out once, in order, and the runner sends none of its own.
 		expect(
-			listed.filter(
-				(data, i) => i > 0 && isDeepStrictEqual(data, listed[i - 1]),
-			),
-		).toEqual([]);
-		// Every SDK list is forwarded in order (no two in this trace list the same tasks).
-		expect(
-			listed
-				.map(({ tasks }) => tasks.map(({ key }) => key.taskId))
-				.filter(
-					(ids, i, all) => i === 0 || !isDeepStrictEqual(ids, all[i - 1]),
-				),
+			listed.map(({ tasks }) => tasks.map(({ key }) => key.taskId)),
 		).toEqual(
 			trace.flatMap((message) =>
 				message.type === "system" &&

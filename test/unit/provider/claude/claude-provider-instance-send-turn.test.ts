@@ -1092,9 +1092,10 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 		}
 	});
 
-	// conduit-test-hyx7k.2: the SDK can list a task before task_started ties it to its Task call.
-	// With no later list change, the facts that arrive after the listing must still be published.
-	it("publishes a listed task's Child Session and detail that arrive after its listing", async () => {
+	// Sol review of conduit-test-hyx7k.4: a list is the SDK's word on which runs are live. One sent
+	// again because ownership learned a task's Child Session or detail would name run-1 after run-2
+	// started, and the ledger would end the live run-2 lost for being off it.
+	it("sends no list of its own when a task's Child Session and detail arrive after its listing", async () => {
 		const parentSessionId = "parent-late-task-facts";
 		const parentClaudeSessionId = "sdk-parent-late-task-facts";
 		const sdkSubagentId = "task-late-facts";
@@ -1123,6 +1124,7 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 				tasks: [
 					{
 						task_id: sdkSubagentId,
+						run_id: "run-1",
 						task_type: "local_agent",
 						description: "Audit auth",
 					},
@@ -1141,6 +1143,7 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 				type: "system",
 				subtype: "task_started",
 				task_id: sdkSubagentId,
+				run_id: "run-2",
 				tool_use_id: taskToolUseId,
 				session_id: parentClaudeSessionId,
 				uuid: "00000000-0000-0000-0000-000000000643",
@@ -1177,20 +1180,31 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 					.mock.calls.flatMap(([event]) =>
 						event.type === "evidence.tasks_snapshot" ? [event.data] : [],
 					),
-			).toContainEqual({
-				label: "",
-				tasks: [
-					expect.objectContaining({
-						key: { taskId: sdkSubagentId },
-						detail: "explore",
-						childSessionId: claudeSubagentSessionId({
-							parentConduitSessionId: parentSessionId,
-							parentClaudeSessionId,
-							sdkSubagentId,
+			).toEqual([
+				{
+					label: "",
+					tasks: [
+						expect.objectContaining({
+							key: { taskId: sdkSubagentId, runId: "run-1" },
 						}),
-					}),
-				],
-			});
+					],
+				},
+				// The query's end clears its tasks.
+				{ label: "", tasks: [] },
+			]);
+			// The late facts did arrive.
+			expect(
+				getClaudeRuntimeSessionForTest(
+					instance,
+					parentSessionId,
+				)?.tasks?.facts.get(sdkSubagentId)?.childSessionId,
+			).toBe(
+				claudeSubagentSessionId({
+					parentConduitSessionId: parentSessionId,
+					parentClaudeSessionId,
+					sdkSubagentId,
+				}),
+			);
 		} finally {
 			await Effect.runPromise(instance.shutdownEffect());
 		}

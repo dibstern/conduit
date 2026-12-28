@@ -52,26 +52,6 @@
 					"firstSeenAt": 1700000000000,
 					"detail": "general-purpose",
 					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
-				}
-			]
-		}
-	},
-	{
-		"type": "evidence.tasks_snapshot",
-		"data": {
-			"label": "",
-			"tasks": [
-				{
-					"key": {
-						"taskId": "a2c8c023e24a0c9e2",
-						"runId": "0my6wsfz3-f6eab87d"
-					},
-					"taskType": "local_agent",
-					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"detail": "general-purpose",
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
 				},
 				{
 					"key": {
@@ -102,37 +82,6 @@
 				"ambient": false,
 				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ"
 			}
-		}
-	},
-	{
-		"type": "evidence.tasks_snapshot",
-		"data": {
-			"label": "",
-			"tasks": [
-				{
-					"key": {
-						"taskId": "a2c8c023e24a0c9e2",
-						"runId": "0my6wsfz3-f6eab87d"
-					},
-					"taskType": "local_agent",
-					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"detail": "general-purpose",
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
-				},
-				{
-					"key": {
-						"taskId": "bh04umrkm",
-						"runId": "0my6wsgxv-b289e621"
-					},
-					"taskType": "local_bash",
-					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
-				}
-			]
 		}
 	},
 	{
@@ -266,36 +215,6 @@
 		}
 	},
 	{
-		"type": "evidence.tasks_snapshot",
-		"data": {
-			"label": "",
-			"tasks": [
-				{
-					"key": {
-						"taskId": "a2c8c023e24a0c9e2",
-						"runId": "0my6wsp72-cf3d33ca"
-					},
-					"taskType": "local_agent",
-					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
-				},
-				{
-					"key": {
-						"taskId": "bh04umrkm",
-						"runId": "0my6wsgxv-b289e621"
-					},
-					"taskType": "local_bash",
-					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
-				}
-			]
-		}
-	},
-	{
 		"type": "evidence.task_event",
 		"data": {
 			"label": "",
@@ -343,37 +262,6 @@
 		}
 	},
 	{
-		"type": "evidence.tasks_snapshot",
-		"data": {
-			"label": "",
-			"tasks": [
-				{
-					"key": {
-						"taskId": "a2c8c023e24a0c9e2",
-						"runId": "0my6wsp72-cf3d33ca"
-					},
-					"taskType": "local_agent",
-					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"detail": "general-purpose",
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
-				},
-				{
-					"key": {
-						"taskId": "bh04umrkm",
-						"runId": "0my6wsgxv-b289e621"
-					},
-					"taskType": "local_bash",
-					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
-				}
-			]
-		}
-	},
-	{
 		"type": "evidence.task_event",
 		"data": {
 			"label": "",
@@ -385,36 +273,6 @@
 				"tag": "ended",
 				"outcome": "completed"
 			}
-		}
-	},
-	{
-		"type": "evidence.tasks_snapshot",
-		"data": {
-			"label": "",
-			"tasks": [
-				{
-					"key": {
-						"taskId": "a2c8c023e24a0c9e2",
-						"runId": "0my6wsp72-cf3d33ca"
-					},
-					"taskType": "local_agent",
-					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
-				},
-				{
-					"key": {
-						"taskId": "bh04umrkm",
-						"runId": "0my6wsgxv-b289e621"
-					},
-					"taskType": "local_bash",
-					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
-				}
-			]
 		}
 	},
 	{
