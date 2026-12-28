@@ -476,6 +476,20 @@ function sessionFailure(operation: string, cause: unknown): SessionFailure {
 	};
 }
 
+/**
+ * Claude Code runs a parent turn from here: its own output, or a finished task's report. A report
+ * with a reason only guesses that work was lost (8.3): it starts none, so no result would end one.
+ */
+const startsParentTurn = (message: SDKMessage): boolean =>
+	message.type === "system"
+		? message.subtype === "task_notification" &&
+			message.status !== "stopped" &&
+			message.reason === undefined
+		: (message.type === "assistant" ||
+				(message.type === "stream_event" &&
+					message.event.type === "message_start")) &&
+			message.parent_tool_use_id == null;
+
 class ClaudeRunnerPayload implements RunnerPayload {
 	readonly providerId = "claude";
 	private readonly sourceDeliveries = new WeakMap<
@@ -2655,21 +2669,14 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					continue;
 				}
 				const message = decision.message;
-				if (
-					(message.type === "system" &&
-						message.subtype === "task_notification" &&
-						message.status !== "stopped") ||
-					((message.type === "assistant" ||
-						(message.type === "stream_event" &&
-							message.event.type === "message_start")) &&
-						message.parent_tool_use_id == null)
-				) {
+				if (startsParentTurn(message)) {
 					// 2.1 row 215: a wake starts where turnInFlight sets with no send's run.
 					if (!ctx.turnInFlight && !ctx.currentRunId && !ctx.wakeTurn) {
 						ctx.wakeTurn = true;
 						yield* this.pushEvidenceEffect(ctx, "evidence.turn_started", {
 							label: "",
-							...(message.type === "system"
+							...(message.type === "system" &&
+							message.subtype === "task_notification"
 								? { wakeTask: taskRunKey(message) }
 								: {}),
 						});

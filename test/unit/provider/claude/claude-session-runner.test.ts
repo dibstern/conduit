@@ -1063,6 +1063,98 @@ describe("in-process Claude session runner", () => {
 		]);
 	});
 
+	// conduit-test-hyx7k.4: a resumed process closes a task it has no end for with a guess, and Claude
+	// Code starts no turn for it. A turn opened here would have no result to end it.
+	it.each([
+		"unfinished_at_resume",
+		"worker_restart",
+	])("starts no wake turn for a report that only guesses (%s)", async (reason) => {
+		const closed = Deferred.makeUnsafe<void>();
+		const messages = [
+			{
+				type: "stream_event",
+				parent_tool_use_id: null,
+				event: {
+					type: "content_block_start",
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: "tool-1",
+						name: "Agent",
+						input: {},
+						caller: { type: "direct" },
+					},
+				},
+			},
+			makeSuccessResult(),
+			{
+				type: "system",
+				subtype: "task_notification",
+				task_id: "agent-1",
+				run_id: "r01",
+				tool_use_id: "tool-1",
+				status: "failed",
+				reason,
+				output_file: "",
+				summary: "No record of its end",
+			},
+			// Last, so its evidence says the report was handled. The query stays open behind it.
+			{
+				type: "system",
+				subtype: "background_tasks_changed",
+				tasks: [
+					{ task_id: "shell-1", task_type: "local_bash", description: "Serve" },
+				],
+			},
+		].map(
+			(message, i) =>
+				({
+					...message,
+					session_id: "sdk-parent",
+					uuid: `00000000-0000-0000-0000-00000000080${i}`,
+				}) as unknown as SDKMessage,
+		);
+		const turns: boolean[] = [];
+		const evidence: string[] = [];
+		await Effect.runPromise(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const handled = yield* Deferred.make<void>();
+					const runner = yield* makeClaudeSessionRunner(
+						{
+							daemonConfigDir: getConfigDir(),
+							capabilitiesService,
+							queryFactory: () =>
+								Object.assign(createMockQuery([]), {
+									[Symbol.asyncIterator]: () =>
+										(async function* () {
+											yield* messages;
+											await Effect.runPromise(Deferred.await(closed));
+										})(),
+									close: () => Deferred.doneUnsafe(closed, Effect.void),
+								}),
+							onTurnStateChanged: (_sessionId, inFlight) =>
+								turns.push(inFlight),
+						},
+						(output) =>
+							Effect.gen(function* () {
+								if (output.type !== "event") return {};
+								evidence.push(output.event.type);
+								if (output.event.type === "evidence.tasks_snapshot")
+									yield* Deferred.succeed(handled, undefined);
+								return {};
+							}),
+					);
+					const admission = yield* makeRunnerAdmission(runner, "claude");
+					yield* admitRunnerCommand(admission, runner, send("turn-1"));
+					yield* Deferred.await(handled);
+					expect(turns.at(-1)).toBe(false);
+					expect(evidence).not.toContain("evidence.turn_started");
+				}),
+			).pipe(Effect.ensuring(Deferred.succeed(closed, undefined))),
+		);
+	});
+
 	it("sends turns, answers an approval and interrupts using only messages", async () => {
 		const outputs: SessionOutput[] = [];
 		const prompts: string[] = [];
