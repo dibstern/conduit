@@ -2,10 +2,7 @@
 // frame reaches the daemon; its evidence is dropped or stamped with the newer
 // querySeq; a dropped request hangs; cleanup is dropped; the old query's
 // earlier frames arrive after the new query's, live or replayed.
-import { mkdtempSync, rmSync } from "node:fs";
 import { Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { expect, it, vi } from "vitest";
@@ -24,12 +21,9 @@ import type {
 	SDKMessage,
 } from "../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../src/lib/provider/event-sink-errors.js";
-import { makeInProcessSessionRunner } from "../../../src/lib/provider/runner/in-process-session-runner.js";
-import * as ProcessTables from "../../../src/lib/provider/runner/process-table.js";
-import {
-	type RunnerLaunch,
-	type RunnerLaunchCallbacks,
-	runSessionRunner,
+import type {
+	RunnerLaunch,
+	RunnerLaunchCallbacks,
 } from "../../../src/lib/provider/runner/runner-host.js";
 import {
 	RUNNER_PROTOCOL_VERSION,
@@ -38,7 +32,6 @@ import {
 	runnerBuildId,
 } from "../../../src/lib/provider/runner/runner-protocol.js";
 import { RunnerSinkBindings } from "../../../src/lib/provider/runner/runner-sink-bindings.js";
-import { RunnerSpool } from "../../../src/lib/provider/runner/runner-spool.js";
 import {
 	currentRunnerQuery,
 	type NativeSessionRunner,
@@ -54,7 +47,7 @@ import {
 	makeErrorResult,
 	makeSuccessResult,
 } from "../../helpers/mock-sdk.js";
-import { makeTestProcessTable } from "../../helpers/runner-process-table.js";
+import { startRunnerHost } from "../../helpers/runner-host-fixture.js";
 import {
 	admitRunnerCommand,
 	makeRunnerAdmission,
@@ -140,6 +133,9 @@ const event = (
 const label = (frame: OutputFrame) =>
 	`${frame.output.type === "event" ? frame.output.event.eventId : frame.output.type}@${frame.querySeq}`;
 
+const isConfirmation = ({ output }: OutputFrame) =>
+	output.type === "event" && output.event.type === "evidence.tasks_confirmed";
+
 /** Waits until the outputs received so far satisfy `done`. */
 type UntilOutputs = (
 	done: (outputs: readonly OutputFrame[]) => boolean,
@@ -156,6 +152,8 @@ const withHost = (
 			output: SessionOutput,
 		) => Effect.Effect<SessionOutputReply, SessionFailure>;
 		readonly outputs: () => readonly OutputFrame[];
+		/** Every frame the daemon received, the host's own confirmations included. */
+		readonly frames: () => readonly OutputFrame[];
 		readonly untilOutputs: UntilOutputs;
 		readonly connect: (
 			acknowledgedSequence: number,
@@ -177,107 +175,8 @@ const withHost = (
 	},
 ) =>
 	Effect.gen(function* () {
-		const directory = mkdtempSync(join(tmpdir(), "query-fence-"));
-		const socketPath = join(directory, "r.sock");
-		const argv = Object.getOwnPropertyDescriptor(process, "argv");
-		const send = Object.getOwnPropertyDescriptor(process, "send");
-		const table = vi
-			.spyOn(ProcessTables, "makeProductionProcessTable")
-			.mockReturnValue(
-				makeTestProcessTable({
-					processes: new Map([
-						[
-							process.pid,
-							{
-								state: "running",
-								startTime: "host-fixture",
-								pgid: process.pid,
-							},
-						],
-					]),
-				}),
-			);
-		const exit = vi.spyOn(process, "exit").mockImplementation(() => {
-			throw new Error("Host fixture must never exit the test process");
-		});
-		const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-			throw new Error("Host fixture must never signal a PID");
-		});
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				if (argv) Object.defineProperty(process, "argv", argv);
-				if (send) Object.defineProperty(process, "send", send);
-				else Reflect.deleteProperty(process, "send");
-				vi.unstubAllEnvs();
-				exit.mockRestore();
-				kill.mockRestore();
-				table.mockRestore();
-				rmSync(directory, { recursive: true, force: true });
-			}),
-		);
-		for (const key of Object.keys(process.env))
-			if (key.startsWith("CONDUIT_TEST_RUNNER_")) vi.stubEnv(key, undefined);
-		vi.stubEnv("NODE_ENV", "test");
-		vi.stubEnv("CONDUIT_CONFIG_DIR", directory);
-		vi.stubEnv("CONDUIT_TEST_RUNNER_IDLE_MS", "null");
-		Object.defineProperty(process, "argv", {
-			...argv,
-			value: [process.execPath, "runner-host", socketPath, "session-1", "r-1"],
-		});
-		const listening = yield* Deferred.make<void>();
-		Object.defineProperty(process, "send", {
-			configurable: true,
-			writable: true,
-			value: (message: unknown) => {
-				if (
-					typeof message === "object" &&
-					message !== null &&
-					"type" in message &&
-					message.type === "listening"
-				)
-					Deferred.doneUnsafe(listening, Effect.void);
-				return true;
-			},
-		});
-		const launched = yield* Deferred.make<RunnerLaunchCallbacks>();
-		const ready = yield* Deferred.make<{
-			readonly emit: Emit;
-			readonly runner: NativeSessionRunner;
-		}>();
-		let serverDisconnected = Deferred.makeUnsafe<void>();
-		const disconnect = RunnerSpool.prototype.disconnect;
-		const disconnected = vi
-			.spyOn(RunnerSpool.prototype, "disconnect")
-			.mockImplementation(function (this: RunnerSpool, peer) {
-				disconnect.call(this, peer);
-				Deferred.doneUnsafe(serverDisconnected, Effect.void);
-			});
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => disconnected.mockRestore()),
-		);
-		const host = yield* Effect.forkChild(
-			Effect.scoped(
-				runSessionRunner("claude", (callbacks) =>
-					Deferred.succeed(launched, callbacks).pipe(
-						Effect.as({
-							makeRunner: (_config, emit) =>
-								makePayload(callbacks, emit).pipe(
-									Effect.tap((runner) =>
-										Deferred.succeed(ready, { emit, runner }),
-									),
-								),
-							upgradeState: () => ({}),
-							acceptCommand: () => {},
-							executeEffect: (runner, command) =>
-								runner.executeNativeEffect(command),
-						} satisfies RunnerLaunch),
-					),
-				),
-			),
-		);
-		yield* Effect.addFinalizer(() => Fiber.interrupt(host));
-		yield* Effect.raceFirst(Deferred.await(listening), Fiber.join(host));
-		const callbacks = yield* Deferred.await(launched);
+		const host = yield* startRunnerHost(makePayload);
+		const { directory, socketPath, callbacks } = host;
 		const received: OutputFrame[] = [];
 		let arrived = Deferred.makeUnsafe<void>();
 		let current: { client: RunnerSocket; closed: Deferred.Deferred<void> } =
@@ -332,22 +231,23 @@ const withHost = (
 				yield* Deferred.await(replayed);
 			});
 		const disconnectClient = () =>
-			Effect.gen(function* () {
-				serverDisconnected = Deferred.makeUnsafe<void>();
-				current.client.destroy();
-				yield* Deferred.await(current.closed);
-				yield* Deferred.await(serverDisconnected);
-			});
+			host.closing(
+				Effect.suspend(() => {
+					current.client.destroy();
+					return Deferred.await(current.closed);
+				}),
+			);
 		yield* connect(0, true);
 		yield* Effect.addFinalizer(() => disconnectClient());
-		const { emit, runner } = yield* Deferred.await(ready);
+		const { emit, runner } = yield* host.ready;
 		yield* body({
 			callbacks,
 			runner,
 			emit,
 			emitUnder: (query, output) =>
 				emit(output).pipe(Effect.provideService(currentRunnerQuery, query)),
-			outputs: () => received,
+			outputs: () => received.filter((frame) => !isConfirmation(frame)),
+			frames: () => received,
 			untilOutputs: (done) =>
 				Effect.gen(function* () {
 					while (!done(received)) yield* Deferred.await(arrived);
@@ -355,8 +255,7 @@ const withHost = (
 			connect,
 			disconnect: disconnectClient,
 		});
-		expect(exit).not.toHaveBeenCalled();
-		expect(kill).not.toHaveBeenCalled();
+		expect(host.untouched()).toBe(true);
 	});
 
 it("drops a replaced query's output at capture and passes its evidence under its own querySeq", async () => {
@@ -458,6 +357,54 @@ it("delivers every frame a query emitted before its replacement ahead of the new
 	);
 });
 
+it("confirms its tasks once per connection, behind every undelivered fact", async () => {
+	const kind = (frame: OutputFrame) =>
+		isConfirmation(frame) ? `confirmed@${frame.querySeq}` : label(frame);
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(
+				({ callbacks, emitUnder, frames, untilOutputs, connect, disconnect }) =>
+					Effect.gen(function* () {
+						const query = {};
+						callbacks.queryStarted(query);
+						yield* untilOutputs((seen) => seen.some(isConfirmation));
+						yield* emitUnder(query, event("a-1", "text.delta"));
+						expect(frames().map(kind)).toEqual(["confirmed@0", "a-1@0"]);
+						const acknowledged = frames().at(-1)?.sequence ?? 0;
+
+						// The connection drops with the backlog and its confirmation unacknowledged.
+						yield* disconnect();
+						yield* emitUnder(query, event("a-2", "text.delta"));
+						let before = frames().length;
+						yield* connect(acknowledged, false);
+						yield* untilOutputs((seen) => seen.length === before + 2);
+						expect(frames().slice(before).map(kind)).toEqual([
+							"a-2@0",
+							"confirmed@0",
+						]);
+						const dropped = frames().at(-1);
+
+						// Both come again in their order, then this connection's own confirmation.
+						yield* disconnect();
+						yield* emitUnder(query, event("a-3", "text.delta"));
+						before = frames().length;
+						yield* connect(acknowledged, true);
+						yield* untilOutputs((seen) => seen.length === before + 4);
+						const again = frames().slice(before);
+						expect(again.map(kind)).toEqual([
+							"a-2@0",
+							"confirmed@0",
+							"a-3@0",
+							"confirmed@0",
+						]);
+						expect(again[1]).toEqual(dropped);
+						expect(again[3]).not.toEqual(dropped);
+					}),
+			),
+		),
+	);
+});
+
 it("keeps a coalesced delta with the query that produced it", async () => {
 	await Effect.runPromise(
 		Effect.scoped(
@@ -481,116 +428,6 @@ it("keeps a coalesced delta with the query that produced it", async () => {
 						.pipe(Effect.provideService(currentRunnerQuery, replacement));
 					expect(outputs().map(label)).toEqual(["a-1@0", "b-1@1"]);
 				}),
-			),
-		),
-	);
-});
-
-// conduit-test-hyx7k.16: the Run Ledger tells a replayed task fact from a new one by its position,
-// so a runner may skip a position but never reuse one or send them out of order. Ways it could: the
-// counter restarts with a replaced query; a fact dropped here takes a position another one also
-// gets; the first attach's repeat of the set is numbered as a new fact.
-it("numbers a runner's task facts once across a replaced query, and repeats the set at its own position", async () => {
-	const query = { replaced: {}, replacement: {} };
-	const sinks = Deferred.makeUnsafe<RunnerSinkBindings>();
-	const push = (
-		bindings: RunnerSinkBindings,
-		from: object,
-		eventId: string,
-		type: "evidence.tasks_snapshot" | "evidence.task_event",
-	) =>
-		bindings
-			.makeSessionSink("sink-1", "session-1")
-			.push({
-				...event(eventId, "text.delta").event,
-				type,
-				data:
-					type === "evidence.tasks_snapshot"
-						? { label: "", tasks: [] }
-						: {
-								label: "",
-								position: 0,
-								key: { taskId: "agent-1", runId: "r1" },
-								event: { tag: "updated", description: eventId },
-							},
-			})
-			.pipe(Effect.provideService(currentRunnerQuery, from));
-	await Effect.runPromise(
-		Effect.scoped(
-			withHost(
-				({ callbacks, outputs, untilOutputs }) =>
-					Effect.gen(function* () {
-						const bindings = yield* Deferred.await(sinks);
-						// The backlog's set, then the first attach's repeat of it.
-						yield* untilOutputs((frames) => frames.length === 2);
-						yield* push(bindings, query.replaced, "a-1", "evidence.task_event");
-						callbacks.queryStarted(query.replacement);
-						// Numbered by the runner, then dropped by its host.
-						yield* push(
-							bindings,
-							query.replaced,
-							"a-late",
-							"evidence.task_event",
-						);
-						yield* push(
-							bindings,
-							query.replacement,
-							"b-1",
-							"evidence.task_event",
-						);
-						yield* push(
-							bindings,
-							query.replacement,
-							"b-set",
-							"evidence.tasks_snapshot",
-						);
-						const positions = outputs().map(({ output, querySeq }) => [
-							output.type === "event" && isRecord(output.event.data)
-								? output.event.data["position"]
-								: undefined,
-							querySeq,
-						]);
-						expect(positions).toEqual([
-							[1, 0],
-							[1, 0],
-							[2, 0],
-							[4, 1],
-							[5, 1],
-						]);
-						expect(
-							new Set(
-								outputs().map(({ output }) =>
-									output.type === "event" ? output.event.eventId : "",
-								),
-							).size,
-						).toBe(5);
-					}),
-				(callbacks, emit) =>
-					Effect.gen(function* () {
-						const unused = () =>
-							Effect.die("The fence fixture takes no commands");
-						const runner = yield* makeInProcessSessionRunner(
-							(bindings) =>
-								Deferred.succeed(sinks, bindings).pipe(
-									Effect.as({
-										sendTurn: unused,
-										interrupt: unused,
-										applySettings: unused,
-										endSession: () => Effect.void,
-										shutdown: () => Effect.void,
-									}),
-								),
-							emit,
-						);
-						callbacks.queryStarted(query.replaced);
-						yield* push(
-							yield* Deferred.await(sinks),
-							query.replaced,
-							"a-set",
-							"evidence.tasks_snapshot",
-						).pipe(Effect.orDie);
-						return runner;
-					}),
 			),
 		),
 	);

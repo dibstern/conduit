@@ -230,27 +230,14 @@ export const observe = (
 		now,
 	);
 
-/** Task evidence as a runner's provider code reports it, before the runner stamps its position. */
-export type Unstamped<E = Unsolicited> = E extends {
-	readonly kind: "tasks_snapshot" | "task_event";
-}
-	? Omit<E, "position">
-	: E;
-
-/** Evidence as the runner sends it: a task fact at its position, anything else as it is. */
-export const placed = (evidence: Unstamped, position: number): Unsolicited =>
-	evidence.kind === "tasks_snapshot" || evidence.kind === "task_event"
-		? { ...evidence, position }
-		: evidence;
-
-export const unsolicited = (d: Driver, evidence: Unstamped, label = "r1:1") =>
+export const unsolicited = (d: Driver, evidence: Unsolicited, label = "r1:1") =>
 	step(d, {
 		verb: "observe",
 		observation: {
 			tag: "Unsolicited",
 			label,
 			eventId: `u-${d.next()}`,
-			...placed(evidence, d.next()),
+			...evidence,
 		},
 	});
 

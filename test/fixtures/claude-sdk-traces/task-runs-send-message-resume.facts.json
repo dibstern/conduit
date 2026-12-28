@@ -1,0 +1,474 @@
+[
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsfz3-f6eab87d"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsfz3-f6eab87d"
+			},
+			"event": {
+				"tag": "started",
+				"taskType": "local_agent",
+				"subagentType": "general-purpose",
+				"description": "count one",
+				"backgrounded": true,
+				"ambient": false,
+				"toolCallId": "toolu_01Jt1b4DRi4yDi2YmHdrsxcz"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsfz3-f6eab87d"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"detail": "general-purpose",
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsfz3-f6eab87d"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"detail": "general-purpose",
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "bh04umrkm",
+				"runId": "0my6wsgxv-b289e621"
+			},
+			"event": {
+				"tag": "started",
+				"taskType": "local_bash",
+				"description": "long sleep",
+				"backgrounded": true,
+				"ambient": false,
+				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsfz3-f6eab87d"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"detail": "general-purpose",
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "b18h4f0ce",
+				"runId": "0my6wsk2l-d3b4fd3c"
+			},
+			"event": {
+				"tag": "started",
+				"taskType": "local_bash",
+				"description": "Create directory one and sleep 5 seconds",
+				"backgrounded": false,
+				"ambient": false,
+				"toolCallId": "toolu_017TzvvE9y2E3TLUe8fisfuB",
+				"parentTaskId": "a2c8c023e24a0c9e2"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "b18h4f0ce",
+				"runId": "0my6wsk2l-d3b4fd3c"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsfz3-f6eab87d"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsfz3-f6eab87d"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsp72-cf3d33ca"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"detail": "general-purpose",
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsp72-cf3d33ca"
+			},
+			"event": {
+				"tag": "started",
+				"taskType": "local_agent",
+				"subagentType": "general-purpose",
+				"description": "count one",
+				"backgrounded": true,
+				"ambient": false,
+				"toolCallId": "toolu_01CCTa1G5dgJSDF6My8kwGwg"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsp72-cf3d33ca"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "bzse9g8jn",
+				"runId": "0my6wst87-9e561ab2"
+			},
+			"event": {
+				"tag": "started",
+				"taskType": "local_bash",
+				"description": "Create directory two and sleep 4 seconds",
+				"backgrounded": false,
+				"ambient": false,
+				"toolCallId": "toolu_01VcvFxUKCdybRMAX2ziaX4x",
+				"parentTaskId": "a2c8c023e24a0c9e2"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "bzse9g8jn",
+				"runId": "0my6wst87-9e561ab2"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsp72-cf3d33ca"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsp72-cf3d33ca"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"detail": "general-purpose",
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "a2c8c023e24a0c9e2",
+				"runId": "0my6wsp72-cf3d33ca"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "completed"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "a2c8c023e24a0c9e2",
+						"runId": "0my6wsp72-cf3d33ca"
+					},
+					"taskType": "local_agent",
+					"ambient": false,
+					"description": "count one",
+					"firstSeenAt": 1700000000000,
+					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+				},
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": [
+				{
+					"key": {
+						"taskId": "bh04umrkm",
+						"runId": "0my6wsgxv-b289e621"
+					},
+					"taskType": "local_bash",
+					"ambient": false,
+					"description": "long sleep",
+					"firstSeenAt": 1700000000000,
+					"detail": "sleep 300"
+				}
+			]
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "bh04umrkm",
+				"runId": "0my6wsgxv-b289e621"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "stopped"
+			}
+		}
+	},
+	{
+		"type": "evidence.task_event",
+		"data": {
+			"label": "",
+			"key": {
+				"taskId": "bh04umrkm",
+				"runId": "0my6wsgxv-b289e621"
+			},
+			"event": {
+				"tag": "ended",
+				"outcome": "stopped"
+			}
+		}
+	},
+	{
+		"type": "evidence.tasks_snapshot",
+		"data": {
+			"label": "",
+			"tasks": []
+		}
+	}
+]

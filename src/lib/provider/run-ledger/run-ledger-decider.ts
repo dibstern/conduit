@@ -377,9 +377,7 @@ const backgroundRuns = (book: Book, runnerId: string | null): Task[] =>
 	book.taskRuns
 		.filter(
 			(run) =>
-				run.runnerId === runnerId &&
-				run.state === "Open" &&
-				run.positions.backgrounded !== undefined,
+				run.runnerId === runnerId && run.state === "Open" && run.backgrounded,
 		)
 		.map((run) =>
 			ledgerTask({
@@ -406,82 +404,19 @@ const runnerRuns = (book: Book, runnerId: string) =>
 	book.taskRuns.filter(
 		(run) => run.runnerId === runnerId && run.state === "Open",
 	);
-/** A runner's runs of a task opened by `position` in its order (hyx7k.16). */
-const runsOpenedBy = (
-	book: Book,
-	runnerId: string,
-	taskId: string,
-	position: number,
-) =>
-	book.taskRuns.filter(
-		(run) =>
-			run.runnerId === runnerId &&
-			run.key.taskId === taskId &&
-			run.positions.opened <= position,
-	);
-/**
- * 8.3: the run a frame names. A run id names its held run. A bare task id names its runner's latest
- * run of that task opened before the frame, so a replay never reaches a newer run (hyx7k.16).
- */
-const namedRun = (
-	book: Book,
-	runnerId: string,
-	key: TaskKey,
-	position: number,
-) =>
+/** 8.3: the run a frame names: its run id's, or with none its runner's latest run of the task. */
+const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
 	key.runId !== undefined
 		? heldRun(book, key)
-		: latestOf(runsOpenedBy(book, runnerId, key.taskId, position));
-/** hyx7k.16: a changeable fact yields only to a later position than the one it came from. */
-const isLater = (
-	run: TaskRun,
-	fact: keyof TaskRun["positions"],
-	position: number,
-) => position > (run.positions[fact] ?? -1);
-/**
- * What a frame must change in its runner's runs to be written. A fact it only repeats is not worth
- * an event (F5), so its later position is kept only when the same frame changes something else.
- */
-const runFacts = (book: Book) =>
-	book.taskRuns.map(({ positions, ...run }) => {
-		const { opened, ended, backgrounded } = positions;
-		return [run, opened, ended, backgrounded, Object.keys(positions)];
-	});
-function setFact<
-	Name extends
-		| "taskType"
-		| "subagentType"
-		| "description"
-		| "ambient"
-		| "pausedMs",
->(
-	run: TaskRun,
-	position: number,
-	fact: Name,
-	value: TaskRun[Name] | undefined,
-): void {
-	if (value === undefined || !isLater(run, fact, position)) return;
-	run[fact] = value;
-	run.positions[fact] = position;
-}
-const setBackgrounded = (run: TaskRun, position: number) => {
-	run.positions.backgrounded = Math.min(
-		run.positions.backgrounded ?? position,
-		position,
-	);
-};
-/**
- * Evidence that names a run by its id and could have opened it dates its opening. An update or an
- * older query's start could not, so its replay never moves an earlier bare frame onto the run.
- */
-const setOpened = (run: TaskRun, position: number) => {
-	run.positions.opened = Math.min(run.positions.opened, position);
-};
+		: latestOf(
+				book.taskRuns.filter(
+					(run) => run.runnerId === runnerId && run.key.taskId === key.taskId,
+				),
+			);
 function addRun(
 	book: Book,
 	now: number,
 	runnerId: string,
-	position: number,
 	key: TaskKey,
 ): TaskRun {
 	const run: TaskRun = {
@@ -490,7 +425,7 @@ function addRun(
 		taskType: "",
 		description: "",
 		ambient: false,
-		positions: { opened: position },
+		backgrounded: false,
 		openedAt: now,
 		state: "Open",
 	};
@@ -1142,14 +1077,13 @@ function deadlines(book: Book): Due[] {
 }
 
 /**
- * 8.3 (hyx7k.4): an off-list run's alarm waits while it is paused or its runner's list is
- * Unknown (F9).
+ * 8.3 (hyx7k.4): an off-list run's alarm waits while its runner's list is Unknown (F9). A paused
+ * run has none: Claude delists a task when it pauses.
  */
 function offListAlarms(book: Book): (Due & { readonly runnerId: string })[] {
 	return book.taskRuns.flatMap((run) =>
 		run.state === "Open" &&
 		run.checking !== undefined &&
-		run.pausedAt === undefined &&
 		listKnown(book, run.runnerId)
 			? [
 					{
@@ -2148,6 +2082,11 @@ const evidenceTable: EvidenceTable = {
 		produces: never,
 		merge: unsolicitedOnly,
 	},
+	tasks_confirmed: {
+		class: "background",
+		produces: never,
+		merge: unsolicitedOnly,
+	},
 	task_event: { class: "background", produces: never, merge: unsolicitedOnly },
 	turn_started: {
 		class: "background",
@@ -2337,40 +2276,24 @@ type ListedTask = Extract<
  * 8.3: a snapshot replaces its label's set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
  * serving is derived from linked servers at view time (taskView). conduit-test-hyx7k.2 (F5): the
  * list its label already holds changes nothing the task view reads (D45), so it writes nothing.
- * hyx7k.16: a list no later than the runner's last one keeps the set and only settles an Unknown.
  */
 function replaceTasks(
 	book: Book,
 	fact: Fact,
 	step: Step,
-	runner: { tasks: TaskState; listed?: number | undefined },
+	runner: { tasks: TaskState },
 	label: Label,
-	{
-		position,
-		tasks: listed,
-	}: Extract<Evidence, { readonly kind: "tasks_snapshot" }>,
+	listed: readonly ListedTask[],
 	unchanged: (diagnostic: string) => Outcome,
 ): Outcome {
 	const fresh = runner.tasks.tag !== "Known" || runner.tasks.label !== label;
-	const held = lastKnown(runner.tasks);
-	const before = JSON.stringify([runFacts(book), held]);
+	const before = JSON.stringify([book.taskRuns, lastKnown(runner.tasks)]);
 	const { runnerId } = splitLabel(label);
-	const superseded = position !== undefined && position <= (runner.listed ?? 0);
-	let tasks = held;
-	if (superseded) {
-		mergeLateList(book, runnerId, position, listed);
-		if (fresh) restartChecks(book, runnerId, fact.now);
-	} else {
-		// Without a position no order places the list among its runner's runs, so it names none.
-		tasks = (
-			position === undefined
-				? listed
-				: listRuns(book, fact.now, runnerId, position, listed, fresh)
-		).map(ledgerTask);
-		step.delisted.push(...delisted(runner.tasks, label, listed));
-		runner.listed = position ?? runner.listed;
-	}
-	if (!fresh && JSON.stringify([runFacts(book), tasks]) === before)
+	const tasks = listRuns(book, fact.now, runnerId, listed, fresh).map(
+		ledgerTask,
+	);
+	step.delisted.push(...delisted(runner.tasks, label, listed));
+	if (!fresh && JSON.stringify([book.taskRuns, tasks]) === before)
 		return unchanged("task list unchanged (F5)");
 	runner.tasks = { tag: "Known", label, tasks };
 	book.snapshotEntry++;
@@ -2378,22 +2301,26 @@ function replaceTasks(
 	return changed;
 }
 
-/** F12: a list a later one superseded still tells the runs it names by id what it knew of them. */
-function mergeLateList(
+/** hyx7k.16: all the runner had to report has landed, so an Unknown list's last known set stands. */
+function confirmTasks(
 	book: Book,
-	runnerId: string,
-	position: number,
-	listed: readonly ListedTask[],
-): void {
-	for (const entry of listed) {
-		const run = heldRun(book, entry.key);
-		if (run?.runnerId !== runnerId) continue;
-		setOpened(run, position);
-		mergeListed(run, entry, position);
-	}
+	fact: Fact,
+	label: Label,
+	older: boolean,
+	unchanged: (diagnostic: string) => Outcome,
+): Outcome {
+	const { runnerId } = splitLabel(label);
+	const runner = book.runners.get(runnerId);
+	if (runner?.retired !== false || older || listKnown(book, runnerId))
+		return unchanged("a confirmation settles only an Unknown list (8.3)");
+	runner.tasks = { tag: "Known", label, tasks: lastKnown(runner.tasks) };
+	restartChecks(book, runnerId, fact.now);
+	book.snapshotEntry++;
+	openRetireGate(book);
+	return changed;
 }
 
-/** A list that settles an Unknown restarts the 60 s its runner's checking runs wait off-list. */
+/** What settles an Unknown list restarts the 60 s its runner's checking runs wait off-list. */
 function restartChecks(book: Book, runnerId: string, now: number): void {
 	for (const run of runnerRuns(book, runnerId))
 		if (run.checking !== undefined) run.checking = offListCheck(book, now);
@@ -2403,14 +2330,14 @@ function restartChecks(book: Book, runnerId: string, now: number): void {
 const listOrder = (entry: ListedTask) => entry.key.runId ?? "\uffff";
 
 /**
- * 8.3 (hyx7k.4): a runner's latest list. A run it names takes its facts and stops checking; one
- * it omits starts. Returns the entries that stay in the snapshot set: bare task ids of no run.
+ * 8.3 (hyx7k.4): a runner's latest list. A run it names takes its facts and stops checking; a
+ * background run it omits starts, unless paused. Returns the entries that stay in the snapshot
+ * set: bare task ids of no open run.
  */
 function listRuns(
 	book: Book,
 	now: number,
 	runnerId: string,
-	position: number,
 	listed: readonly ListedTask[],
 	fresh: boolean,
 ): ListedTask[] {
@@ -2421,160 +2348,144 @@ function listRuns(
 			Number(listOrder(a) > listOrder(b)) - Number(listOrder(a) < listOrder(b)),
 	);
 	for (const entry of entries) {
-		const run = listedRun(book, now, runnerId, position, entry.key);
+		const run = listedRun(book, now, runnerId, entry.key);
 		if (run === undefined) {
-			if (inSnapshotSet(book, runnerId, position, entry.key)) plain.push(entry);
+			if (entry.key.runId === undefined) plain.push(entry);
 			continue;
 		}
 		// A bare id naming a run this list already named adds nothing to it.
 		if (named.has(run)) continue;
 		named.add(run);
-		mergeListed(run, entry, position);
+		mergeListed(run, entry);
 		run.checking = undefined;
 	}
 	if (fresh) restartChecks(book, runnerId, now);
 	for (const run of runnerRuns(book, runnerId))
-		if (!named.has(run) && inBackgroundBefore(run, position))
+		if (!named.has(run) && run.backgrounded && run.pausedAt === undefined)
 			run.checking ??= offListCheck(book, now);
 	return plain;
 }
 
-/** A list omits only a run already open, in the background, when it came. */
-const inBackgroundBefore = ({ positions }: TaskRun, position: number) =>
-	positions.opened < position &&
-	(positions.backgrounded ?? position) < position;
-
 /**
  * The run a list entry names. A run id names its held run, or opens a new one unless late. A bare
- * entry says its task was live, so it names the task's latest run live at the list's position.
+ * entry says its task is live, so it names the task's latest open run.
  */
 function listedRun(
 	book: Book,
 	now: number,
 	runnerId: string,
-	position: number,
 	key: TaskKey,
 ): TaskRun | undefined {
 	if (key.runId === undefined)
 		return latestOf(
-			runsOpenedBy(book, runnerId, key.taskId, position).filter(
-				(run) =>
-					run.state === "Open" || (run.positions.ended ?? position) > position,
-			),
+			runnerRuns(book, runnerId).filter((run) => run.key.taskId === key.taskId),
 		);
 	const held = heldRun(book, key);
-	if (held !== undefined) {
-		if (held.runnerId !== runnerId) return undefined;
-		setOpened(held, position);
-		return held;
-	}
-	return late(book, key)
-		? undefined
-		: addRun(book, now, runnerId, position, key);
+	if (held !== undefined) return held.runnerId === runnerId ? held : undefined;
+	return late(book, key) ? undefined : addRun(book, now, runnerId, key);
 }
 
-/** A bare entry with no run stays in the set, unless a run opened since has taken its task (A). */
-const inSnapshotSet = (
-	book: Book,
-	runnerId: string,
-	position: number,
-	key: TaskKey,
-) =>
-	key.runId === undefined &&
-	!book.taskRuns.some(
-		(run) =>
-			run.runnerId === runnerId &&
-			run.key.taskId === key.taskId &&
-			run.positions.opened > position,
-	);
-
-type DisplayFacts = Pick<
-	ListedTask,
-	"taskType" | "subagentType" | "description" | "ambient"
->;
-function mergeDisplay(run: TaskRun, facts: DisplayFacts, position: number) {
-	setFact(run, position, "taskType", facts.taskType);
-	setFact(run, position, "subagentType", facts.subagentType);
-	setFact(run, position, "description", facts.description);
-	setFact(run, position, "ambient", facts.ambient);
+/** The last to arrive wins, on an ended run too. */
+function mergeDisplay(
+	run: TaskRun,
+	facts: Pick<
+		ListedTask,
+		"taskType" | "subagentType" | "description" | "ambient"
+	>,
+): void {
+	run.taskType = facts.taskType;
+	run.subagentType = facts.subagentType ?? run.subagentType;
+	run.description = facts.description;
+	run.ambient = facts.ambient;
 }
-function mergeListed(run: TaskRun, entry: DisplayFacts, position: number) {
-	mergeDisplay(run, entry, position);
-	setBackgrounded(run, position);
+function mergeListed(run: TaskRun, entry: ListedTask): void {
+	mergeDisplay(run, entry);
+	run.backgrounded = true;
+}
+/** What an update and an end both carry. The provider's paused total wins over the ledger's clock. */
+function mergeReport(
+	run: TaskRun,
+	{ description, pausedMs }: Exclude<TaskRunEvent, { readonly tag: "started" }>,
+): void {
+	run.description = description ?? run.description;
+	run.pausedMs = pausedMs ?? run.pausedMs;
 }
 
-/**
- * 8.3 (hyx7k.4): one run's own evidence. started merges into its runner's run from any label, and
- * opens one only from a live label, with a run id, never late; updated changes only an open run;
- * ended is a fact from any label. Only a real outcome crosses runners, whose positions do not
- * compare (hyx7k.16).
- */
+type TaskEvent = Extract<Evidence, { readonly kind: "task_event" }>;
+
 function taskEvent(
 	book: Book,
 	fact: Fact,
 	runnerId: string,
 	older: boolean,
-	{ position, key, event }: Extract<Evidence, { readonly kind: "task_event" }>,
+	reported: TaskEvent,
 	unchanged: (diagnostic?: string) => Outcome,
 ): Outcome {
-	const before = JSON.stringify(runFacts(book));
-	const run = namedRun(book, runnerId, key, position);
-	if (event.tag === "ended")
-		endRun(book, fact.now, runnerId, position, key, run, event);
-	else if (event.tag === "updated") {
-		if (run?.runnerId === runnerId && run.state === "Open" && !older)
-			updateRun(run, fact.now, position, event);
-	} else if (key.runId !== undefined)
-		startRun(book, fact.now, runnerId, older, position, key, run, event);
-	return JSON.stringify(runFacts(book)) === before
+	const before = JSON.stringify(book.taskRuns);
+	const shown = JSON.stringify(backgroundRuns(book, runnerId));
+	applyTaskFact(book, fact, runnerId, older, reported);
+	// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
+	if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
+		book.snapshotEntry++;
+		openRetireGate(book);
+	}
+	return JSON.stringify(book.taskRuns) === before
 		? unchanged("task fact changes no run (8.3, F4)")
 		: changed;
 }
 
-function mergeStart(
-	run: TaskRun,
-	event: Extract<TaskRunEvent, { readonly tag: "started" }>,
-	position: number,
+/**
+ * 8.3 (hyx7k.4): one run's own evidence, in the order its runner reported it. started opens a run,
+ * or merges into the one it names; updated changes only a held run; ended ends one. From another
+ * runner or a replaced query only a real outcome applies.
+ */
+function applyTaskFact(
+	book: Book,
+	fact: Fact,
+	runnerId: string,
+	older: boolean,
+	{ key, event }: TaskEvent,
 ): void {
-	mergeDisplay(run, event, position);
-	if (event.backgrounded) setBackgrounded(run, position);
-	run.toolCallId ??= event.toolCallId;
-}
-
-/** A start that could have opened its run dates it, and its parent with it: the earliest wins. */
-function dateStart(
-	run: TaskRun,
-	{ parentTaskId }: Extract<TaskRunEvent, { readonly tag: "started" }>,
-	position: number,
-): void {
-	setOpened(run, position);
-	if (
-		parentTaskId !== undefined &&
-		(run.parent === undefined || position < run.parent.position)
-	)
-		run.parent = { taskId: parentTaskId, position };
+	const run = namedRun(book, runnerId, key);
+	const own = !older && (run === undefined || run.runnerId === runnerId);
+	if (event.tag === "ended") {
+		if (run !== undefined || key.runId !== undefined)
+			endRun(
+				book,
+				fact.now,
+				run ?? addRun(book, fact.now, runnerId, key),
+				event,
+				own,
+			);
+	} else if (event.tag === "updated") {
+		if (own && run !== undefined) updateRun(run, fact.now, event);
+	} else if (own) startRun(book, fact.now, runnerId, key, run, event);
 }
 
 /**
- * A start tells its runner's run what it knows, and opens a new one unless it is late or its query
- * was replaced. A bare entry the runner's list holds for the task hands the new run its facts (A).
+ * A start tells the run it names what it knows, and opens a new one unless it is late or names no
+ * run id. A bare entry the runner's list holds for the task hands the new run its facts (A).
  */
 function startRun(
 	book: Book,
 	now: number,
 	runnerId: string,
-	older: boolean,
-	position: number,
 	key: TaskKey,
 	held: TaskRun | undefined,
 	event: Extract<TaskRunEvent, { readonly tag: "started" }>,
 ): void {
-	if (held === undefined && (older || late(book, key))) return;
-	const run = held ?? addRun(book, now, runnerId, position, key);
-	if (run.runnerId !== runnerId) return;
+	if (key.runId === undefined || (held === undefined && late(book, key)))
+		return;
+	const run = held ?? addRun(book, now, runnerId, key);
 	if (held === undefined) handOff(book, run);
-	if (!older) dateStart(run, event, position);
-	mergeStart(run, event, position);
+	mergeDisplay(run, event);
+	run.backgrounded ||= event.backgrounded;
+	run.toolCallId ??= event.toolCallId;
+	// F14: a nested run's parent is its parent task's latest run when its start came.
+	if (event.parentTaskId !== undefined)
+		run.parent ??= namedRun(book, runnerId, {
+			taskId: event.parentTaskId,
+		})?.key;
 }
 
 /** Moves a task's bare entry from its runner's list, Known or stale, to its run (its list's facts). */
@@ -2584,7 +2495,7 @@ function handOff(book: Book, run: TaskRun): void {
 	const tasks = lastKnown(runner.tasks);
 	const entry = tasks.find(({ key }) => key.taskId === run.key.taskId);
 	if (entry === undefined) return;
-	mergeListed(run, entry, runner.listed ?? 0);
+	mergeListed(run, entry);
 	const rest: TaskState = {
 		tag: "Known",
 		label: runner.tasks.label,
@@ -2594,70 +2505,42 @@ function handOff(book: Book, run: TaskRun): void {
 		runner.tasks.tag === "Known" ? rest : unknownTasks(rest.label, rest);
 }
 
+/** Only an open run pauses. Its pause clock runs until the provider reports its own total. */
 function updateRun(
 	run: TaskRun,
 	now: number,
-	position: number,
 	event: Extract<TaskRunEvent, { readonly tag: "updated" }>,
 ): void {
-	setFact(run, position, "description", event.description);
-	if (event.backgrounded) setBackgrounded(run, position);
-	setFact(run, position, "pausedMs", event.pausedMs);
-	setPaused(run, now, position, event);
-}
-
-/** The pause clock: the provider's total is authoritative; without one the ledger times pauses. */
-function setPaused(
-	run: TaskRun,
-	now: number,
-	position: number,
-	{ paused }: Extract<TaskRunEvent, { readonly tag: "updated" }>,
-): void {
-	if (paused === undefined || !isLater(run, "paused", position)) return;
-	run.positions.paused = position;
-	if (paused) run.pausedAt ??= now;
-	else {
-		// The provider's total, this frame's or a later one, already counts this pause.
-		if (run.pausedAt !== undefined && isLater(run, "pausedMs", position)) {
-			foldPause(run, now);
-			run.positions.pausedMs = position;
-		}
-		run.pausedAt = undefined;
-	}
+	run.backgrounded ||= event.backgrounded ?? false;
+	if (run.state === "Open" && event.paused === true) {
+		run.pausedAt ??= now;
+		run.checking = undefined;
+	} else if (event.paused === false) foldPause(run, now);
+	mergeReport(run, event);
 }
 
 /**
  * C: a real outcome is final (F3), and lost yields to one; a run the ledger never saw is recorded
- * ended (F12). An end that changes nothing, a replay included, leaves the wake's task attribution
- * alone; one that applies is the latest ended task, a wake Run's wakeTask when its turn_started
- * names none (8.3).
+ * ended (F12). An end that changes nothing leaves the wake's task attribution alone; one that
+ * applies is the latest ended task, a wake Run's wakeTask when its turn_started names none (8.3).
  */
 function endRun(
 	book: Book,
 	now: number,
-	runnerId: string,
-	position: number,
-	key: TaskKey,
-	named: TaskRun | undefined,
+	run: TaskRun,
 	event: Extract<TaskRunEvent, { readonly tag: "ended" }>,
+	own: boolean,
 ): void {
-	if (named === undefined && key.runId === undefined) return;
-	if (named?.state === "Ended" && named.outcome !== "lost") return;
-	const run = named ?? addRun(book, now, runnerId, position, key);
-	const own = run.runnerId === runnerId;
-	if (own && run.state === "Open") run.positions.ended = position;
-	foldPause(run, now);
-	run.state = "Ended";
-	run.outcome = event.outcome;
-	run.error = event.error;
-	run.reason = undefined;
-	run.checking = undefined;
-	if (own) {
-		setOpened(run, position);
-		setFact(run, position, "description", event.description);
-		setFact(run, position, "pausedMs", event.pausedMs);
+	if (run.outcome === undefined || run.outcome === "lost") {
+		foldPause(run, now);
+		run.state = "Ended";
+		run.outcome = event.outcome;
+		run.error = event.error;
+		run.reason = undefined;
+		run.checking = undefined;
+		book.lastNotified = run.key;
 	}
-	book.lastNotified = key;
+	if (own) mergeReport(run, event);
 }
 
 /** 3.4, 3.10, 8.3: evidence no send produced, under the label it names. */
@@ -2694,7 +2577,7 @@ function unsolicited(
 	// L1 item 4: a retired runner's labels are older, as is one below its latest querySeq.
 	const older = runner.retired || querySeq < splitLabel(runner.latest).querySeq;
 	// 8.4, L5, D44: a label newer than its live runner's latest raises it, ending the old label's
-	// scope; its tasks are unknown until its first snapshot.
+	// scope; its tasks are unknown until it lists or confirms them.
 	let raised = false;
 	if (!runner.retired && querySeq > splitLabel(runner.latest).querySeq) {
 		decideLostWork(book, runner.latest);
@@ -2722,26 +2605,13 @@ function unsolicited(
 				step,
 				runner,
 				label,
-				observation,
+				observation.tasks,
 				unchanged,
 			);
-		case "task_event": {
-			// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
-			const shown = JSON.stringify(backgroundRuns(book, runnerId));
-			const outcome = taskEvent(
-				book,
-				fact,
-				runnerId,
-				older,
-				observation,
-				unchanged,
-			);
-			if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
-				book.snapshotEntry++;
-				openRetireGate(book);
-			}
-			return outcome;
-		}
+		case "tasks_confirmed":
+			return confirmTasks(book, fact, label, older, unchanged);
+		case "task_event":
+			return taskEvent(book, fact, runnerId, older, observation, unchanged);
 		case "turn_started": {
 			if (older) return unchanged("older label gives no wake Run (L1.4)");
 			const inputRun = activeInputRun(book);
@@ -3205,7 +3075,7 @@ function observe(
 
 /**
  * D (F9): a reattach at its runner's latest label, the daemon restarted under a live process,
- * leaves that runner's Known list Unknown, so no off-list alarm runs before its catch-up list.
+ * leaves that runner's Known list Unknown, so no off-list alarm runs before it lists or confirms.
  * Any other start at or below the runner's latest label is an older label's, and changes nothing.
  */
 function reconnect(
@@ -3228,7 +3098,7 @@ function reconnect(
 	return changed;
 }
 
-/** F9: a runner's list is Unknown until it lists again, so its off-list alarms wait for that list. */
+/** F9: a runner's list is Unknown until it lists or confirms, and its off-list alarms wait. */
 function awaitList(
 	book: Book,
 	runner: { tasks: TaskState },
@@ -3241,7 +3111,7 @@ function awaitList(
 
 /**
  * F9 (hyx7k.17): the daemon started, and the lists it holds predate it. A runner with an off-list
- * alarm waits for its next list, as at a reattach, or for its retirement; no other deadline moves.
+ * alarm waits as at a reattach, or for its retirement; no other deadline moves.
  */
 function daemonStarted(book: Book): Outcome {
 	const waiting = new Set(offListAlarms(book).map(({ runnerId }) => runnerId));
@@ -3447,7 +3317,7 @@ function settle(
 					book.runners.get(other)?.retired !== true
 				)
 					retire(book, other, fact.now);
-			// 8.3: a fresh launch has no tasks; a reattach's are unknown until its snapshot.
+			// 8.3: a fresh launch has no tasks; a reattach's are unknown until it lists or confirms them.
 			book.runners.set(runnerId, {
 				latest: settlement.label,
 				retired: false,
@@ -4216,15 +4086,11 @@ export const ledgerNoticed = (state: SessionLedgerState) =>
 	);
 
 /** 8.3 (hyx7k.4): an open run is checking while off its list or while that list is Unknown. */
-/** F14: a nested run's parent is its parent task's latest run when its start came. */
-const parentKey = (book: Book, { runnerId, parent }: TaskRun) =>
-	parent && namedRun(book, runnerId, parent, parent.position)?.key;
 function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 	const open = run.state === "Open";
-	const parent = parentKey(book, run);
 	return {
 		key: run.key,
-		...(parent === undefined ? {} : { parent }),
+		...(run.parent === undefined ? {} : { parent: run.parent }),
 		...(run.toolCallId === undefined ? {} : { toolCallId: run.toolCallId }),
 		taskType: run.taskType,
 		kind: ledgerTask({
@@ -4240,7 +4106,7 @@ function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 		paused: run.pausedAt !== undefined,
 		pausedMs: run.pausedMs ?? 0,
 		...(run.pausedAt === undefined ? {} : { pausedAt: run.pausedAt }),
-		backgrounded: run.positions.backgrounded !== undefined,
+		backgrounded: run.backgrounded,
 		ambient: run.ambient,
 		...(run.outcome === undefined ? {} : { outcome: run.outcome }),
 		...(run.reason === undefined ? {} : { reason: run.reason }),

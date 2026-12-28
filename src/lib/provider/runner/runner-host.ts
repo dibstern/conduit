@@ -386,14 +386,6 @@ export const runSessionRunner = (
 		const querySeqs = new WeakMap<object, number>();
 		const tasks = makeRunnerTaskTable();
 		const spool = new RunnerSpool(`${socketPath}.spool`, () => querySeq);
-		// 8.3: the last task snapshot, empty included, so an attaching server learns the set without
-		// another SDK message.
-		let tasksSnapshot:
-			| {
-					readonly output: Extract<SessionOutput, { type: "event" }>;
-					readonly querySeq: number;
-			  }
-			| undefined;
 		let activeCommands = 0;
 		let activeOutputs = 0;
 		let revision = 0;
@@ -493,7 +485,6 @@ export const runSessionRunner = (
 				// 8.3 (CONTRACT.md 2813-2814): a replaced query's task and idle caches no longer hold.
 				if (replaced) {
 					querySeq++;
-					tasksSnapshot = undefined;
 					tasks.markListsUnknown();
 				}
 				currentQuery = query;
@@ -670,17 +661,6 @@ export const runSessionRunner = (
 																	"The query that produced this output was replaced",
 																),
 															);
-												if (
-													output.type === "event" &&
-													output.event.type === "evidence.tasks_snapshot"
-												)
-													// Under its own querySeq: a replaced query's set is not the new one's (6.1).
-													tasksSnapshot = {
-														output,
-														querySeq: origin
-															? (querySeqs.get(origin) ?? querySeq)
-															: querySeq,
-													};
 												idle?.activity(output);
 												activeOutputs++;
 												reportUpgradeState();
@@ -856,26 +836,27 @@ export const runSessionRunner = (
 						const firstAttachment = !attached;
 						attached = true;
 						spool.attach(peer, message.acknowledgedSequence);
-						// The server lost its in-memory level state, even for acked outputs.
-						// Replay the current snapshot after the backlog, with a fresh sequence.
-						// Receipt-failure retries on this connection only need the backlog.
+						// 8.3: once per connection, behind every undelivered fact: this runner's tasks are as
+						// it last reported them. A receipt-failure retry replays only the backlog.
 						if (firstAttachment)
 							runFork(
-								Effect.suspend(() =>
-									tasksSnapshot
-										? spool.emit(
-												{
-													...tasksSnapshot.output,
-													event: {
-														...tasksSnapshot.output.event,
-														eventId: createEventId(),
-														createdAt: Date.now(),
-													},
-												},
-												tasksSnapshot.querySeq,
-											)
-										: Effect.void,
-								).pipe(Effect.orDie),
+								spool
+									.emit({
+										type: "event",
+										// No send produced it.
+										sinkId: "",
+										event: {
+											eventId: createEventId(),
+											type: "evidence.tasks_confirmed",
+											providerId: driverKind,
+											sessionId,
+											providerRefs: {},
+											rawSource: { kind: "conduit.runner-host" },
+											createdAt: Date.now(),
+											data: { label: "" },
+										},
+									})
+									.pipe(Effect.orDie),
 							);
 						reportedQuiescent = undefined;
 						reportUpgradeState();

@@ -161,6 +161,7 @@ export type Unsolicited = Extract<
 	{
 		readonly kind:
 			| "tasks_snapshot"
+			| "tasks_confirmed"
 			| "task_event"
 			| "turn_started"
 			| "turn_ended"
@@ -256,20 +257,19 @@ export const Evidence = Schema.Union([
 		]),
 	}),
 	// background work (section 8)
-	/** Only a list with a position names Task Runs: `position` is task_event's. */
 	Schema.Struct({
 		kind: kind("tasks_snapshot"),
-		position: Schema.optionalKey(Schema.Number),
 		tasks: Schema.Array(SnapshotTask),
 	}),
+	/** hyx7k.16: a connection's backlog has landed, so its runner's last list stands. */
+	Schema.Struct({ kind: kind("tasks_confirmed") }),
 	/**
 	 * 8.3 (hyx7k.4): one Task Run's provider evidence, by task id and the provider's run id. A
 	 * runner's list is tasks_snapshot; the ledger alone decides what each fact does to the run.
-	 * `position` (hyx7k.16) orders one runner's task facts; a replay keeps it.
+	 * hyx7k.16: a runner's task facts arrive once each, in the order it reported them.
 	 */
 	Schema.Struct({
 		kind: kind("task_event"),
-		position: Schema.Number,
 		key: TaskKey,
 		event: TaskRunEvent,
 	}),

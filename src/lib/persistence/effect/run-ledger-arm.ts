@@ -487,10 +487,8 @@ const silenceNote = (
 /** The event's command for the decider, or undefined for an event it does not fold. */
 /** 8.2: the decider folds only a snapshot's 8.2 fields; the rest is display. */
 const snapshotFacts = ({
-	position,
 	tasks,
 }: EventPayloadMap["evidence.tasks_snapshot"]) => ({
-	...(position === undefined ? {} : { position }),
 	tasks: tasks.map(({ key, taskType, subagentType, description, ambient }) => ({
 		key,
 		taskType,
@@ -888,10 +886,9 @@ export const commandFor = (
 					verb: "observe",
 					observation: {
 						tag: "Unsolicited",
-						label: event.data.label,
 						eventId: event.eventId,
 						kind: "turn_started",
-						...(event.data.wakeTask ? { wakeTask: event.data.wakeTask } : {}),
+						...event.data,
 					},
 				};
 			case "evidence.tasks_snapshot":
@@ -906,6 +903,16 @@ export const commandFor = (
 						...snapshotFacts(event.data),
 					},
 				};
+			case "evidence.tasks_confirmed":
+				return {
+					verb: "observe",
+					observation: {
+						tag: "Unsolicited",
+						label: event.data.label,
+						eventId: event.eventId,
+						kind: "tasks_confirmed",
+					},
+				};
 			case "evidence.task_event":
 				// 8.3 (hyx7k.4): one Task Run's evidence, a fact the ledger alone applies.
 				return {
@@ -915,7 +922,6 @@ export const commandFor = (
 						label: event.data.label,
 						eventId: event.eventId,
 						kind: "task_event",
-						position: event.data.position,
 						key: event.data.key,
 						event: event.data.event,
 					},
@@ -1085,6 +1091,7 @@ const FOLDED = [
 	"evidence.turn_ended",
 	"evidence.command_receipt",
 	"evidence.tasks_snapshot",
+	"evidence.tasks_confirmed",
 	"evidence.task_event",
 	"evidence.interaction_resolved",
 	"evidence.delivery_indeterminate",
@@ -1279,13 +1286,14 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 								wake(sessionId, view.tasks, snapshot, view);
 						},
 					});
-				// The display of a first hand-over's live tasks: its latest stored snapshot.
+				// The display of a first hand-over's tasks, live or last known: its latest stored snapshot.
+				// The runner sends no list again after a restart (8.3), so nothing later restores it.
 				const storedSnapshot = (
 					sessionId: string,
 					tasks: LedgerView["tasks"],
 					upTo = Number.MAX_SAFE_INTEGER,
 				) =>
-					tasks.tag !== "live"
+					tasks.tag === "none"
 						? Effect.succeed(undefined)
 						: sql<{ data: string; created_at: number }>`
 								SELECT data, created_at FROM events WHERE session_id = ${sessionId}

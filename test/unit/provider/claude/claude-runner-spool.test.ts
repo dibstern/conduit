@@ -272,6 +272,35 @@ describe("Claude runner output spool", () => {
 		);
 	});
 
+	// CONTRACT 8.3: a confirmation is no work, so waiting for its receipt never delays an idle exit.
+	it("holds no work for an unacknowledged confirmation, only for the outputs beside it", async () => {
+		const { spool } = fixture();
+		await Effect.runPromise(
+			Effect.gen(function* () {
+				yield* Effect.forkChild(
+					spool.emit({
+						type: "event",
+						sinkId: "",
+						event: {
+							eventId: "evt_confirmed",
+							type: "evidence.tasks_confirmed",
+							providerId: "claude",
+							sessionId: "session",
+							providerRefs: {},
+							rawSource: { kind: "conduit.runner-host" },
+							createdAt: 1,
+							data: { label: "" },
+						},
+					}),
+					{ startImmediately: true },
+				);
+				expect(spool.hasHeldWork).toBe(false);
+				yield* spool.emit(statusOutput("idle"));
+				expect(spool.hasHeldWork).toBe(true);
+			}),
+		);
+	});
+
 	it("removes cancelled drain listeners before a later acknowledgement", async () => {
 		const { spool, connection } = fixture();
 		spool.attach(connection, 0);

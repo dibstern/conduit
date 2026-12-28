@@ -265,8 +265,6 @@ export class FakeProvider {
 		readonly parent: string;
 		readonly issue: IssuedEffect;
 	}[] = [];
-	/** hyx7k.16: one count over every runner's task facts, so each runner's own are in order. */
-	private positions = 0;
 	/** Each input main last sent as a steer, to the Run it sent it into (3.9); every host reads main's issues. */
 	private readonly steerParents = new Map<string, string>();
 	/** Direct steers a retryable outcome answered (3.6, CONTRACT.md 692-698): main tries each again into its open parent. */
@@ -371,6 +369,8 @@ export class FakeProvider {
 		}
 	>();
 	private taskState: "unknown" | readonly TaskDescription[] = [];
+	/** The latest list, kept while the tasks are unknown: a confirmation says it stands (8.3). */
+	private listedTasks: readonly TaskDescription[] = [];
 	private taskVersion = 0;
 	/**
 	 * hyx7k.4 (8.3): `runner/task/run` keys of Task Runs the ledger may hold open. A superset (a
@@ -1781,8 +1781,8 @@ export class FakeProvider {
 			if (settlement.kind === "process_started") {
 				const runner = runnerOf(settlement.label);
 				// D (hyx7k.4): a daemon restart reconnecting to the live process at its latest label, settled
-				// or only named by evidence, drops the task cache, so its tasks are unknown until the
-				// catch-up snapshot (8.3).
+				// or only named by evidence, drops the task cache, so its tasks are unknown until it
+				// lists or confirms them (8.3).
 				if (
 					settlement.reattached &&
 					settlement.label === this.label &&
@@ -1829,6 +1829,7 @@ export class FakeProvider {
 				this.turnFinished = false;
 				this.taskState =
 					settlement.reattached && this.supportsTasks() ? "unknown" : [];
+				this.listedTasks = [];
 				this.taskVersion++;
 				// H3: the feeder transmits a pending send only while it is still live.
 				const live = (effect: IssuedEffect) =>
@@ -2047,7 +2048,13 @@ export class FakeProvider {
 			)
 				return;
 			if (observation.kind === "tasks_snapshot" && this.supportsTasks()) {
-				this.taskState = observation.tasks;
+				this.taskState = this.listedTasks = observation.tasks;
+				this.taskVersion++;
+			} else if (
+				observation.kind === "tasks_confirmed" &&
+				this.taskState === "unknown"
+			) {
+				this.taskState = this.listedTasks;
 				this.taskVersion++;
 			} else if (observation.kind === "turn_started") {
 				// Every unsolicited turn is outstanding work of its own, a new wake Run's or one joined to
@@ -3807,6 +3814,9 @@ export class FakeProvider {
 			label,
 			eventId: this.eventId(),
 		} as const;
+		// 8.3: the runner host's word, sent once per connection.
+		if (action.variant === 46 && action.input % 2 === 0)
+			return { ...base, kind: "tasks_confirmed" };
 		switch (action.variant % 51) {
 			case 48:
 				return { ...base, kind: "activity" };
@@ -3855,7 +3865,6 @@ export class FakeProvider {
 					? {
 							...base,
 							kind: "task_event",
-							position: ++this.positions,
 							key: task.key,
 							event: events[(action.variant - 23) % 5] ?? {
 								tag: "ended",
@@ -3904,7 +3913,6 @@ export class FakeProvider {
 				return {
 					...base,
 					kind: "tasks_snapshot",
-					position: ++this.positions,
 					tasks:
 						action.variant === 46
 							? []

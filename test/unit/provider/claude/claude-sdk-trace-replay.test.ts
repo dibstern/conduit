@@ -126,13 +126,19 @@ function emittedParts(events: readonly ProviderRuntimeEvent[]): Part[] {
 		if (event.type !== "text.delta" && event.type !== "thinking.delta") {
 			continue;
 		}
-		const data = event.data as { partId: string; text: string };
-		const existing = byPart.get(data.partId);
+		const data = event.data as {
+			messageId: string;
+			partId: string;
+			text: string;
+		};
+		// Part ids start over with each turn, so a part is its message's.
+		const key = `${data.messageId}/${data.partId}`;
+		const existing = byPart.get(key);
 		if (existing) {
 			existing.text += data.text;
 			continue;
 		}
-		byPart.set(data.partId, {
+		byPart.set(key, {
 			kind: event.type === "text.delta" ? "text" : "thinking",
 			text: data.text,
 		});
@@ -142,10 +148,14 @@ function emittedParts(events: readonly ProviderRuntimeEvent[]): Part[] {
 
 /** The assistant text the SDK itself reported, read straight off the trace:
  *  content_block_deltas for the main chain, and snapshot text for frames that
- *  only ever arrive as snapshots: subagents carry a parent_tool_use_id, and
- *  local slash-command replies (e.g. "Goal set: ...") carry model "<synthetic>". */
+ *  only ever arrive as snapshots: subagents carry a parent_tool_use_id, local
+ *  slash-command replies (e.g. "Goal set: ...") carry model "<synthetic>", and a
+ *  trace captured with partial messages off has no deltas at all. */
 function streamedParts(rawLines: readonly unknown[]): Part[] {
 	const parts: { kind: Part["kind"]; text: string }[] = [];
+	const streamed = rawLines.some(
+		(raw) => isRecord(raw) && raw["type"] === "stream_event",
+	);
 	let open = new Map<number, { kind: Part["kind"]; text: string }>();
 	for (const raw of rawLines) {
 		if (!isRecord(raw)) continue;
@@ -155,7 +165,9 @@ function streamedParts(rawLines: readonly unknown[]): Part[] {
 				: undefined;
 		if (
 			message &&
-			(raw["parent_tool_use_id"] != null || message["model"] === "<synthetic>")
+			(!streamed ||
+				raw["parent_tool_use_id"] != null ||
+				message["model"] === "<synthetic>")
 		) {
 			const content = message?.["content"];
 			if (!Array.isArray(content)) continue;
@@ -296,10 +308,7 @@ describe("Claude SDK captured-trace replay", () => {
 					taskId: frame.task_id,
 					...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
 				});
-				// The runner fills the label and position (hyx7k.16).
-				const { position, ...evidence } = reported;
-				expect(position).toBe(0);
-				return [evidence];
+				return [reported];
 			});
 			const expected = join(
 				TRACES_DIR,

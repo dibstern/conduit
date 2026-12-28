@@ -52,14 +52,15 @@ const declares = (
 	Effect.map(tools?.enabled ?? Effect.succeed(false), (on) => on || undefined);
 
 /**
- * 2.1 row 215, 8.2, 8.3, 8.5: wake evidence, task snapshots, Task Run evidence and native command
- * receipts are labelled by their runner and the querySeq the host stamped on their frame (6.1).
+ * 2.1 row 215, 8.2, 8.3, 8.5: wake, task and native command evidence is labelled by its runner and
+ * the querySeq the host stamped on its frame (6.1).
  */
 const labelEvidence = (output: SessionOutput, label: string): SessionOutput =>
 	output.type === "event" &&
 	(output.event.type === "evidence.turn_started" ||
 		output.event.type === "evidence.turn_ended" ||
 		output.event.type === "evidence.tasks_snapshot" ||
+		output.event.type === "evidence.tasks_confirmed" ||
 		output.event.type === "evidence.task_event" ||
 		output.event.type === "evidence.command_receipt")
 		? {

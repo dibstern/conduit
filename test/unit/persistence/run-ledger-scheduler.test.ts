@@ -141,7 +141,6 @@ const listed = (
 		sessionId,
 		{
 			label: `rn-${sessionId}:1`,
-			position: createdAt,
 			tasks: runs.map((taskId) => ({
 				key: { taskId, runId: "r1" },
 				taskType: "local_agent",
@@ -170,7 +169,6 @@ const offList = (sessionId: string, at: number): CanonicalEvent[] => [
 		sessionId,
 		{
 			label: `rn-${sessionId}:1`,
-			position: at - 1,
 			key: { taskId: "t", runId: "r1" },
 			event: {
 				tag: "started",
@@ -654,7 +652,6 @@ describe("Run Ledger alarm scheduler at a daemon start (hyx7k.17)", () => {
 									"paused",
 									{
 										label: "rn-paused:1",
-										position: 1_001,
 										key: { taskId: "t", runId: "r1" },
 										event: { tag: "updated", paused: true },
 									},

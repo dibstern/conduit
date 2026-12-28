@@ -7067,7 +7067,6 @@ const openTaskRun = (sessionId: string, runnerId: string) =>
 				sessionId,
 				{
 					label,
-					position: 1,
 					key: { taskId: "t", runId: "r1" },
 					event: {
 						tag: "started",

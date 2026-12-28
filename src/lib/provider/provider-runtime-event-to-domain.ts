@@ -683,6 +683,11 @@ export function translateProviderRuntimeEventToDomain(
 				),
 			);
 
+		case "evidence.tasks_confirmed":
+			return singleEvent(event, state, "evidence.tasks_confirmed", {
+				label: stringField(data["label"]) ?? "",
+			});
+
 		case "evidence.task_event":
 			return singleEvent(
 				event,

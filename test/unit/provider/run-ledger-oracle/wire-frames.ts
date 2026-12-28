@@ -271,6 +271,8 @@ function claudeFrames(
 			return evidence.outcome.tag === "failed"
 				? [{ tag: "fail", code: evidence.outcome.code }]
 				: runnerHeld;
+		case "tasks_confirmed":
+			return "the runner host says it, not the provider (8.3)";
 		case "tasks_snapshot":
 			return [
 				{
@@ -474,6 +476,7 @@ function openCodeFrames(
 				}),
 			];
 		case "input_declined":
+		case "tasks_confirmed":
 		case "tasks_snapshot":
 		case "task_event":
 		case "turn_started":

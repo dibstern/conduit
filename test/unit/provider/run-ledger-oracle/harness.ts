@@ -691,6 +691,7 @@ export const observationKinds = {
 	effect_outcome: 0,
 	probe_result: 0,
 	tasks_snapshot: 0,
+	tasks_confirmed: 0,
 	task_event: 0,
 	turn_started: 0,
 	command_lifecycle: 0,

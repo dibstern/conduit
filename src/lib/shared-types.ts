@@ -483,7 +483,7 @@ export const SessionInfoSchema = Schema.Struct({
 	backgroundWork: Schema.optional(BackgroundWorkSchema),
 	/** The live tasks behind backgroundWork, oldest first. */
 	backgroundTasks: Schema.optional(Schema.Array(BackgroundTaskSchema)),
-	/** A reattached runner's tasks are unknown until its catch-up list arrives (8.3). */
+	/** A reattached runner's tasks are unknown until it lists or confirms them (8.3). */
 	tasksChecking: Schema.optional(Schema.Literal(true)),
 	/** While checking, the last known tasks, shown greyed: never live, never stoppable. */
 	staleTasks: Schema.optional(Schema.Array(BackgroundTaskSchema)),

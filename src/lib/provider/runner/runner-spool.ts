@@ -36,7 +36,15 @@ export class RunnerSpool {
 	}
 
 	get hasHeldWork(): boolean {
-		return this.retained.size > 0 || this.pendingInteractions.size > 0;
+		if (this.pendingInteractions.size > 0) return true;
+		// 8.3: an unacknowledged confirmation is no work, so it never delays an idle exit.
+		for (const { output } of this.retained.values())
+			if (
+				output.type !== "event" ||
+				output.event.type !== "evidence.tasks_confirmed"
+			)
+				return true;
+		return false;
 	}
 
 	get pendingOutputs(): readonly {

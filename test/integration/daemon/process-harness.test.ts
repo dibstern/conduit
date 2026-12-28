@@ -217,10 +217,9 @@ describe("foreground daemon process harness", () => {
 		}
 	}, 60_000);
 
-	// 8.3: a fresh launch has no tasks; a reattach is unknown until the catch-up snapshot. L1
-	// (CONTRACT.md 350-353): a reattach at the same querySeq changes nothing, so only one whose
-	// query was replaced reads as checking.
-	it("reads a reattached runner's tasks as checking until its catch-up list", async () => {
+	// 8.3: a fresh launch has no tasks; a reattach is unknown until the runner confirms that every
+	// fact it held has gone out.
+	it("reads a reattached runner's tasks as checking until it confirms them", async () => {
 		harness = await ProcessHarness.start({ restartProof: true });
 		let browser = await harness.connect();
 		const sessionId = await browser.createSession("Background checking proof");
@@ -231,6 +230,7 @@ describe("foreground daemon process harness", () => {
 			backgroundTasks: [],
 			tasksChecking: false,
 		};
+		const checking: State = { ...none, tasksChecking: true };
 		const stateOf = (row: Record<string, unknown>) =>
 			({
 				backgroundWork: row["backgroundWork"] ?? null,
@@ -296,7 +296,7 @@ describe("foreground daemon process harness", () => {
 				holdCatchUp
 					? {
 							serviceEnvironment: {
-								CONDUIT_TEST_HOLD_RUNNER_OUTPUT: "evidence.tasks_snapshot",
+								CONDUIT_TEST_HOLD_RUNNER_OUTPUT: "evidence.tasks_confirmed",
 							},
 						}
 					: {},
@@ -312,9 +312,9 @@ describe("foreground daemon process harness", () => {
 				{ id: "restart-background-task", kind: "shell" },
 			]);
 			const launched = states["launched"] ?? none;
-			// The same query reattached: the stored list shows while its catch-up is held.
+			// The same query reattached: checking while its confirmation is held.
 			await restart(true);
-			await settle("same-query", same(launched));
+			await settle("same-query", same(checking));
 			await restart(false);
 			await settle("caught-up", same(launched));
 			// The query ends and the next send starts another in the same runner.
@@ -323,9 +323,9 @@ describe("foreground daemon process harness", () => {
 			await settle("ended", same(none), ending);
 			// Failure modes (lane audit 193-196): 193. the new query keeps the ended query's
 			// certainty instead of starting Unknown under its own label; 194. the new query lists
-			// nothing, so the session reads as checking until a task starts; 195. the host replays
-			// the ended query's list under its old label, which the ledger ignores, so a reattach
-			// reads as checking for good; 196. the new query's list carries the replaced one's
+			// nothing, so the session reads as checking until a task starts; 195. the host confirms
+			// under the ended query's label, which the ledger ignores, so a reattach reads as
+			// checking for good; 196. the new query's list carries the replaced one's
 			// tasks. The SDK lists nothing when a CLI process starts (sdk.d.ts
 			// background_tasks_changed), so a new query's list is empty under its own label.
 			const sending = browser.frames.length;
@@ -347,10 +347,10 @@ describe("foreground daemon process harness", () => {
 			expect(replaced?.tasks).toEqual(0);
 			expect(ended?.label).toMatch(/:\d+$/);
 			expect(querySeqOf(replaced?.label)).toBe(querySeqOf(ended?.label) + 1);
-			// Reattached after its query was replaced: the list is the new query's (L1, CONTRACT.md
-			// 350-353), so it shows while the catch-up is held and after it lands.
+			// Reattached after its query was replaced: the confirmation is the new query's, so it
+			// settles the tasks once it lands.
 			await restart(true);
-			await settle("replaced-query", same(none));
+			await settle("replaced-query", same(checking));
 			await restart(false);
 			await settle("replaced-caught-up", same(none));
 		} finally {
@@ -362,7 +362,7 @@ describe("foreground daemon process harness", () => {
 		}
 	});
 
-	it("retains one background snapshot across replay retries on the same connection", async () => {
+	it("sends one task confirmation across replay retries on the same connection", async () => {
 		harness = await ProcessHarness.start({ restartProof: true });
 		const browser = await harness.connect();
 		const sessionId = await browser.createSession("Background replay retries");
@@ -417,7 +417,7 @@ describe("foreground daemon process harness", () => {
 							(frame) =>
 								frame.type === "output" &&
 								frame.output.type === "event" &&
-								frame.output.event.type === "evidence.tasks_snapshot",
+								frame.output.event.type === "evidence.tasks_confirmed",
 						),
 					).toBe(true);
 				},
@@ -449,7 +449,7 @@ describe("foreground daemon process harness", () => {
 					sequences = retained.flatMap((frame) =>
 						frame.type === "output" &&
 						frame.output.type === "event" &&
-						frame.output.event.type === "evidence.tasks_snapshot"
+						frame.output.event.type === "evidence.tasks_confirmed"
 							? [frame.sequence]
 							: [],
 					);

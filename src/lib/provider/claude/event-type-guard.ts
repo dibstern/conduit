@@ -322,6 +322,10 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 	"evidence.turn_ended": { produced: true },
 	"evidence.command_receipt": { produced: true },
 	"evidence.tasks_snapshot": { produced: true },
+	"evidence.tasks_confirmed": {
+		produced: false,
+		reason: "Run Ledger evidence: the runner host, once per connection",
+	},
 	"evidence.task_event": { produced: true },
 	"evidence.interaction_resolved": {
 		produced: false,

@@ -193,7 +193,7 @@ const isPlanTask = (type: string | undefined) =>
 /**
  * 8.3 (hyx7k.4): a task frame as its Task Run's evidence, keyed by the frame's own task and run
  * id, never a fallback; the ledger alone decides what it changes. Undefined for a frame that
- * reports no run fact. The runner stamps the position, the daemon the label.
+ * reports no run fact. The daemon stamps the label.
  */
 export function claudeTaskRunEvidence(
 	message: SDKMessage,
@@ -220,7 +220,6 @@ function runEvidence(
 	return (
 		event && {
 			label: "",
-			position: 0,
 			key: {
 				taskId: frame.task_id,
 				...(frame.run_id === undefined ? {} : { runId: frame.run_id }),

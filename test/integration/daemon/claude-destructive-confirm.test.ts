@@ -761,9 +761,9 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		proof["restart refresh: confirmed"] = endRows(fixture, sessionId);
 	});
 
-	// Audit 2: a reattach that sends no snapshot. L1 (CONTRACT.md 351-353) makes a reattach at the same
-	// querySeq an older label that changes nothing, so the tasks stay the stored ones, not unknown.
-	it("still asks after a restart whose reattached runner sends no snapshot, with the tasks the store last saw", async () => {
+	// Audit 2: a reattach whose confirmation never lands leaves the tasks unknown (8.3), and an ask
+	// over unknown tasks names none (8.4).
+	it("still asks after a restart whose reattached runner has confirmed nothing yet, naming no tasks", async () => {
 		const { fixture, browser } = await start();
 		const { sessionId, queryId } = await startTurn(fixture, browser);
 		const cursor = browser.frames.length;
@@ -776,7 +776,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		await fixture.restart({
 			serviceEnvironment: {
 				CONDUIT_TEST_STOP_ABORT_WAIT_MS: String(STOP_WAIT_MS),
-				CONDUIT_TEST_HOLD_RUNNER_OUTPUT: "evidence.tasks_snapshot",
+				CONDUIT_TEST_HOLD_RUNNER_OUTPUT: "evidence.tasks_confirmed",
 			},
 		});
 		const after = await fixture.connect();
@@ -786,7 +786,8 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			await row(after, sessionId, 0, (message) => Boolean(confirmOf(message))),
 		);
 		proof["no snapshot: asked"] = asked;
-		expect(asked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(asked?.snapshotEntry).toBeGreaterThan(0);
+		expect(asked?.tasks).toBeUndefined();
 		// test-waits-allow real-wait: nothing destroying is an absence past the deadline.
 		await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS));
 		expect(closedQueries(fixture, queryId)).toEqual([]);
@@ -814,7 +815,8 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			return found;
 		});
 		proof["no snapshot: lost work"] = lost;
-		expect(lost[0]).toMatch(/^Background work ended: .*\(shell\)/);
+		// 8.4 L5: over unknown tasks the notice names none either.
+		expect(lost[0]).toBe("Background work may have been lost");
 	});
 
 	it("asks when a task starts after the Stop", async () => {

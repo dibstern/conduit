@@ -1,22 +1,24 @@
 import type { Evidence } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 
-// conduit-test-hyx7k.16 (8.3): what one Task Run should show, computed from the facts it was
-// given. The run keeps every distinct fact it accepted and this fold sorts them by position, so
-// neither the order they were delivered in nor a replay can matter. The ledger under test keeps
-// no facts: it decides field by field, as each arrives.
+// conduit-test-hyx7k.16 (8.3): what one Task Run should show, folded from the facts it was given in
+// the order they arrived. The ledger under test keeps no facts: it decides as each one arrives.
 
 type TaskKey = Extract<Evidence, { kind: "task_event" }>["key"];
 type ListEntry = Extract<Evidence, { kind: "tasks_snapshot" }>["tasks"][number];
 type RunEvent = Extract<Evidence, { kind: "task_event" }>["event"];
 
 export interface RunFact {
-	/** Where the fact stands among its runner's; absent for another runner's, which has no place. */
-	readonly position?: number;
 	/** When the ledger received it: the provider dates no pause. */
 	readonly at: number;
-	/** The evidence named the run by its id and could have opened it, so the run opened by then. */
-	readonly dates: boolean;
-	readonly says: RunEvent | ({ readonly tag: "listed" } & ListEntry);
+	/** From the run's own runner, at its current query; otherwise only an outcome counts. */
+	readonly own: boolean;
+	/** The run its start's parent task named when the start came. */
+	readonly parent?: TaskKey | undefined;
+	readonly says:
+		| RunEvent
+		| ({ readonly tag: "listed" } & ListEntry)
+		/** The ledger's own verdict. */
+		| { readonly tag: "lost"; readonly reason: "off list" | "process ended" };
 }
 
 export interface TaskRunRec {
@@ -24,8 +26,6 @@ export interface TaskRunRec {
 	readonly runnerId: string;
 	readonly openedAt: number;
 	readonly facts: RunFact[];
-	/** The ledger's own verdicts, layered over the facts. */
-	lost?: { readonly reason: "off list" | "process ended"; readonly at: number };
 	checking?: { readonly at: number; readonly opened: number };
 }
 
@@ -34,78 +34,62 @@ interface Said {
 	readonly subagentType?: string;
 	readonly description?: string;
 	readonly ambient?: boolean;
-	readonly toolCallId?: string;
 }
 
-export function foldTaskRun(run: TaskRunRec) {
-	const placed = run.facts
-		.flatMap((fact) =>
-			fact.position === undefined ? [] : [{ ...fact, position: fact.position }],
-		)
-		.sort((a, b) => a.position - b.position);
-	const said = placed.map(({ says }): Said => says);
+export function foldTaskRun({ facts }: TaskRunRec) {
+	const own = facts.filter((fact) => fact.own).map(({ says }) => says);
+	const described = own.map((says): Said => (says.tag === "lost" ? {} : says));
 	const last = <Name extends keyof Said>(name: Name) =>
-		said
-			.map((facts) => facts[name])
+		described
+			.map((said) => said[name])
 			.filter((value) => value !== undefined)
 			.at(-1);
-	const end = run.facts.find(({ says }) => says.tag === "ended");
-	const closedAt = run.lost?.at ?? end?.at;
-	const background = placed.find(
-		({ says }) =>
-			says.tag === "listed" || (says.tag !== "ended" && says.backgrounded),
-	);
-	const child = placed.find(
-		({ dates, says }) =>
-			dates && says.tag === "started" && says.parentTaskId !== undefined,
-	);
+	const end = facts
+		.map(({ says }) => says)
+		.find((says) => says.tag === "ended");
+	const lost = facts
+		.map(({ says }) => says)
+		.find((says) => says.tag === "lost");
 	return {
-		opened: Math.min(
-			...placed.filter(({ dates }) => dates).map(({ position }) => position),
-		),
-		/** The end's place while the end itself closed the run, not a lost verdict before it. */
-		endedAt: run.lost === undefined ? end?.position : undefined,
-		open: closedAt === undefined,
-		outcome:
-			end?.says.tag === "ended"
-				? end.says.outcome
-				: run.lost && ("lost" as const),
-		reason: end === undefined ? run.lost?.reason : undefined,
+		open: end === undefined && lost === undefined,
+		outcome: end?.outcome ?? (lost && ("lost" as const)),
+		reason: end === undefined ? lost?.reason : undefined,
 		taskType: last("taskType") ?? "",
 		subagentType: last("subagentType"),
 		description: last("description") ?? "",
 		ambient: last("ambient") ?? false,
-		backgroundedAt: background?.position,
-		toolCallId: said.find(({ toolCallId }) => toolCallId !== undefined)
-			?.toolCallId,
-		child:
-			child?.says.tag === "started" && child.says.parentTaskId !== undefined
-				? { taskId: child.says.parentTaskId, position: child.position }
-				: undefined,
-		...pauses(placed, closedAt),
+		backgrounded: own.some(
+			(says) =>
+				says.tag === "listed" ||
+				((says.tag === "started" || says.tag === "updated") &&
+					says.backgrounded === true),
+		),
+		toolCallId: own
+			.flatMap((says) => (says.tag === "started" ? [says.toolCallId] : []))
+			.find((id) => id !== undefined),
+		parent: facts.find(({ parent }) => parent !== undefined)?.parent,
+		...pauses(facts),
 	};
 }
 
 /**
  * The time paused: the provider's latest total, plus each pause after it from one frame's arrival
- * to the next's. A pause still open when the run closed ends there, unless the end gives a total.
+ * to the next's. Only an open run pauses, and whatever closes it ends its pause.
  */
-function pauses(placed: readonly RunFact[], closedAt: number | undefined) {
-	let total = 0;
+function pauses(facts: readonly RunFact[]) {
+	let total: number | undefined;
 	let since: number | undefined;
-	const until = (at: number) => {
-		if (since !== undefined) total += Math.max(0, at - since);
-		since = undefined;
-	};
-	for (const { at, says } of placed) {
-		if (says.tag !== "updated") continue;
-		if (says.pausedMs !== undefined) total = says.pausedMs;
-		if (says.paused === true) since ??= at;
-		else if (says.paused === false && says.pausedMs === undefined) until(at);
-		else if (says.paused === false) since = undefined;
+	let open = true;
+	for (const { at, own, says } of facts) {
+		const closes = says.tag === "ended" || says.tag === "lost";
+		const resumes = says.tag === "updated" && says.paused === false;
+		if (since !== undefined && (closes || resumes)) {
+			total = (total ?? 0) + at - since;
+			since = undefined;
+		}
+		if (closes) open = false;
+		if (open && says.tag === "updated" && says.paused) since ??= at;
+		if (own && "pausedMs" in says) total = says.pausedMs ?? total;
 	}
-	if (closedAt !== undefined) until(closedAt);
-	const end = placed.find(({ says }) => says.tag === "ended")?.says;
-	if (end?.tag === "ended" && end.pausedMs !== undefined) total = end.pausedMs;
 	return { pausedMs: total, pausedAt: since };
 }

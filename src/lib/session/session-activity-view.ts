@@ -59,7 +59,7 @@ export interface SessionActivityFacts {
 	};
 	/** The session's Task Runs, in every state. */
 	readonly runs: readonly TaskRunView[];
-	/** 8.3: its runner's list is Unknown until the catch-up snapshot, with or without runs. */
+	/** 8.3: its runner's list is Unknown until it lists or confirms, with or without runs. */
 	readonly listUnknown?: true;
 	/** 8.7: the session's servers, each linked to the run that serves it when known. */
 	readonly servers: readonly {
@@ -176,7 +176,7 @@ export interface SessionTasks {
 	readonly work?: BackgroundWork;
 	/** The open runs, in the order they opened: the header counts these. */
 	readonly tasks: readonly BackgroundTask[];
-	/** 8.3: a reattached runner's runs, unknown until its catch-up snapshot. */
+	/** 8.3: a reattached runner's runs, unknown until it lists or confirms. */
 	readonly checking?: true;
 	/** While checking, the last known runs, shown greyed: never live, never work. */
 	readonly stale?: readonly BackgroundTask[];

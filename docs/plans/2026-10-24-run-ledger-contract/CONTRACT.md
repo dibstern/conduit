@@ -2934,60 +2934,62 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 
 ### 8.3 Task certainty and wake Runs
 
-- A fresh launch has no tasks (`Known`, empty). A reattach is `Unknown` until the catch-up snapshot,
-  and stays `Unknown` for a CLI declared not to send snapshots. A provider that reports no
+- A fresh launch has no tasks (`Known`, empty). A reattach is `Unknown` until the runner's next list
+  or its confirmation (below), whichever comes first. A provider that reports no
   background tasks (OpenCode, Cursor, 8.1) is `Known`, empty, for every label, reattach included.
   An empty `Known` derives no tasks. Cursor starts no unsolicited turn (cursor-runner-payload.ts
   262-264, 314 at 1ba91324).
 - **Daemon start.** A list `Known` before the daemon started counts as `Unknown` until its runner
-  reattaches and lists again, so an off-list alarm that came due while the daemon was down never
+  reattaches and lists or confirms, so an off-list alarm that came due while the daemon was down never
   ends a run the runner still has. The scheduler settles this through the ledger before its first
   fire: one `evidence.daemon_started` for each session where an off-list alarm waits, due or not,
   and none for any other session. A start that cannot record it fails. Send and stop deadlines do
-  not read the list, so those due at the start fire then. The runner's next list restarts the 60 s
-  for a run it omits. A runner that never lists ends its runs at its retirement (process ended):
+  not read the list, so those due at the start fire then. The runner's next list or
+  confirmation restarts the 60 s of each run still checking. A runner that sends neither ends its
+  runs at its retirement (process ended):
   its process is gone, its row names no process and no registration locates its host, or it is
   alive and every recovery attach failed, a hello that never came included.
-- The runner host keeps the latest snapshot even when empty, with its label, and replays it after
-  the backlog on every attach.
+- **Delivery owns order.** The runner's spool sends a runner's outputs in the order it emitted them,
+  keeps each until its receipt is stored, and after a dropped connection or a daemon restart sends
+  again only what has none, in the same order. The daemon stores each once. So the ledger applies a
+  live runner's task facts in the order they arrive and keeps no position. One exception: facts a
+  runner had not delivered when it died are gone.
+- **Confirmation.** Once per connection, behind every output the runner had not delivered, the host
+  both providers share sends `evidence.tasks_confirmed`: nothing is missing, so the runner's last
+  list stands. It names no tasks, and the host keeps no list to send again. From the runner's
+  current query it ends `Unknown` and restarts the 60 s of each run still checking; when the tasks
+  are already `Known`, or from an earlier query, it changes nothing, so one delivered twice is
+  harmless. It settles the snapshot set of Codex and older builds the same way (until
+  conduit-test-hyx7k.12). It is not runner activity and never delays an idle exit.
 - The host's idle check uses the same reducer, and resets to `Unknown` when the query is replaced.
   Host idle is `Open{commands} | Draining{tokens} | Exiting`; sets keyed by command or token replace
   the turns counter, and the host's task and idle caches are invalidated on query replacement.
 - Snapshots replace the set, and so does a `process_started` settlement; an effect's outcome (an
   `end_session` success) never does. For a label whose snapshots carry run ids (Claude), per-task
   evidence (`evidence.task_event`) has authority over **Task Runs**, keyed `{taskId, runId}`: a
-  `started` with a run id opens one (with none it opens nothing), `updated` changes only an open
-  one, and `ended` ends it with the provider's outcome, which is final; a lost run yields to it. A
-  resume keeps the task id under a new run id, so it opens a new Task Run. The ledger alone decides
+  `started` with a run id opens one (with none it opens nothing), `updated` changes only
+  one the ledger holds, open or ended, and `ended` ends it with the provider's outcome, which is
+  final; a lost run yields to it. A resume keeps the task id under a new run id, so it opens a new Task Run. The ledger alone decides
   a Task Run's state, outcome and reason. An open Task Run its label's `Known` list omits, with no
   outcome yet, is **checking**, not gone: it keeps counting, and ends lost only when its alarm
   fires with no outcome. Task evidence skips the message ownership hold. Entries with no run id
   (Codex, older runner builds) stay on the per-label snapshot set, so each label's tasks live in
   exactly one place; for them per-task events only name lost work, show outcomes and identify the
   waking task, and a task is gone only when a later snapshot omits it.
-- **Task evidence carries its runner's position.** The runner numbers each task fact it emits, every
-  query's together, and a replay keeps its number. The host stores and replays the stamped output,
-  so a replaced query leaves gaps, never a reused or reordered position. The ledger decides by
-  position, never by comparing a fact with what it already shows:
-  - A changeable fact of a Task Run (description, type, ambient, paused, paused total,
-    backgrounded) changes only by a later position than the one it came from. A fact that changes
-    nothing is not written, so its position is not kept.
-  - A run opened at the earliest position of the evidence that names it by run id and could have
-    opened it: a current label's `started`, a list, or its end. A list that opens a run may precede
-    the run's `started`; that earlier position then becomes the run's opening.
-    Its parent is its parent task's latest run at the earliest such `started`.
-  - A frame with no run id names its runner's latest run of the task opened by the frame's
-    position, never a newer one, and nothing when there is none. A list's entry with no run id names
-    the latest such run that was live at the list's position.
-  - A real outcome ends its run, or replaces lost, from any position: there is no watermark per
-    runner.
-  - A list at or before its runner's last one never replaces the set, opens a run or starts a check.
-    It adds what it knew of the runs it names by id, settles an `Unknown` set and restarts the 60 s
-    off-list wait of the runs then checking. An unchanged list writes nothing. A later list omits
-    every background run opened before it that it does not name.
-  - Positions compare only within one runner. From another runner only a real outcome applies.
-  - A list with no position (an older runner build) replaces the snapshot set and names no run. A
-    position alone never opens a Task Run; only a run id does.
+- **Task facts apply in the order they arrive.** Delivery keeps that order; what the provider itself
+  repeats, drops, sends late or reorders is settled by these rules:
+  - State is guarded. The first real outcome is final, lost yields to a real outcome, and nothing
+    reopens a run.
+  - Every other fact (description, type, ambient, backgrounded, paused, paused total) is last to
+    arrive wins, from the run's own runner, and still applies after the run ended. Only an open run
+    pauses. A fact that changes nothing writes nothing.
+  - A list replaces its runner's previous one. A run id it names that the ledger does not hold opens
+    a run, a background run it omits is checking, and an unchanged list writes nothing.
+  - A frame with no run id names its runner's latest run of the task, open or ended, and changes
+    nothing when there is none. A list's entry with no run id names the latest open one; one that
+    names no run stays in the snapshot set, unless a run opened since has taken its task.
+  - A nested run's parent is its parent task's latest run when its `started` arrives.
+  - From another runner, a retired one or an earlier query only a real outcome applies.
 - Older-label evidence follows L1.4 (3.4): recorded only where it changes a join, never authority,
   liveness or a wake Run.
 - **Wake executions (D47).** An unsolicited `turn_started` names no send, so the execution it
@@ -3026,7 +3028,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback); conduit-test-hyx7k.16 (a task fact carries its runner's position, so a replay changes nothing and a frame with no run id never reaches a run opened after it); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 
@@ -3048,7 +3050,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   `retire` for the rest, a restart being a retire, then main's relaunch (3.13). It reads the same tasks as above: by H1 a step's
   address now is the current process, pending or a runner not started (no tasks), or retired. A
   confirm releases it, and so does any decision after which those tasks are neither live nor
-  unknown: a snapshot, a `process_started`, or the current process retiring. The step is addressed by L2 when it issues,
+  unknown: a snapshot, a confirmation (8.3), a `process_started`, or the current process retiring.
+  The step is addressed by L2 when it issues,
   so every release issues the same effects: released by the current process retiring, a Run-less
   `end_session` goes to pending (L2 case 3, D32). Everything the step decides happens when it
   issues, not when it is gated; its Run's end follows by 3.8 (5.1). A step that belongs to a Run
@@ -3059,7 +3062,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   confirm. `PendingConfirm`'s labels,
   tasks and `snapshotEntry` are views of now.
 - `snapshotEntry` is the 1-based count of changes to what the task view reads (D45): `tasks_snapshot`
-  evidence, `process_started` settlements, and the decision that raises the current process's
+  evidence, a confirmation that ends `Unknown` (8.3), `process_started` settlements, and the
+  decision that raises the current process's
   latest `querySeq` (a query replacement, after which tasks are unknown), excluding older labels.
   A `tasks_snapshot` equal to the list its label already holds changes nothing, so it counts
   nothing and decides no event (conduit-test-hyx7k.2). Any of them that leaves a pending confirm open refreshes `snapshotEntry` only (D3), so a

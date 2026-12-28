@@ -337,7 +337,7 @@ describe("Claude on the Run Ledger", () => {
 		});
 	});
 
-	it("keeps the session and sidebar rows unstamped across a restart that changes nothing", async () => {
+	it("reads the same sidebar row after a restart that changes nothing", async () => {
 		const { fixture, browser } = await start();
 		const sessionId = await browser.createSession(
 			"Claude ledger quiet restart",
@@ -346,16 +346,16 @@ describe("Claude on the Run Ledger", () => {
 		const rows = () => {
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			try {
-				return {
-					session: db
-						.prepare("SELECT version FROM sessions WHERE id = ?")
-						.get(sessionId),
-					sidebar: db
-						.prepare(
-							"SELECT version, row FROM session_sidebar WHERE session_id = (SELECT root_id FROM sessions WHERE id = ?)",
-						)
-						.get(sessionId),
-				};
+				const { version: _version, ...row } = JSON.parse(
+					(
+						db
+							.prepare(
+								"SELECT row FROM session_sidebar WHERE session_id = (SELECT root_id FROM sessions WHERE id = ?)",
+							)
+							.get(sessionId) as { row: string }
+					).row,
+				) as Record<string, unknown>;
+				return row;
 			} finally {
 				db.close();
 			}
@@ -365,7 +365,8 @@ describe("Claude on the Run Ledger", () => {
 		const cursor = fixture.marks.length;
 		await fixture.restart();
 		// The restart reports the surviving runner reattached (CONTRACT.md 2121-2125) and projects
-		// that report before the runner's attach mark; nothing a browser reads has changed.
+		// that report before the runner's attach mark. The tasks read as checking until the runner
+		// confirms them (8.3), so the version moves; what the row says is the same again after.
 		await fixture.waitForMark(
 			(mark) => mark.kind === "runner-started" && mark.sessionId === sessionId,
 			cursor,

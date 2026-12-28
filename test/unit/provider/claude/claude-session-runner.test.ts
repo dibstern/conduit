@@ -364,10 +364,10 @@ async function sendOnFreshQueries(
 								const { event } = roundTrip(output);
 								events.push(event);
 								if (event.type === "evidence.tasks_snapshot")
-									cleared =
-										(
-											event.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
-										).tasks.length === 0;
+									cleared = isDeepStrictEqual(event.data, {
+										label: "",
+										tasks: [],
+									});
 								if (settled(events)) Deferred.doneUnsafe(done, Effect.void);
 							}
 							return output.type === "read-subagent-transcript"
@@ -732,7 +732,6 @@ describe("in-process Claude session runner", () => {
 						);
 					expect(taskLists()).toContainEqual({
 						label: "",
-						position: expect.any(Number),
 						tasks: [
 							{
 								key: { taskId: "background-1" },
@@ -747,7 +746,7 @@ describe("in-process Claude session runner", () => {
 						type: "end-session",
 						sessionId: "session-1",
 					});
-					expect(taskLists().at(-1)).toMatchObject({ label: "", tasks: [] });
+					expect(taskLists().at(-1)).toEqual({ label: "", tasks: [] });
 					expect(ensureClaudeSubagentSession).not.toHaveBeenCalled();
 				}),
 			),
@@ -819,18 +818,13 @@ describe("in-process Claude session runner", () => {
 				: [],
 		);
 		// The query's end clears its tasks (CONTRACT.md 2825-2826).
-		expect(published.at(-1)).toEqual({
-			label: "",
-			position: expect.any(Number),
-			tasks: [],
-		});
+		expect(published.at(-1)).toEqual({ label: "", tasks: [] });
 		const listed = published.slice(0, -1);
 		// Ownership's later facts (detail, Child Session, parent) publish only when they change
 		// the set, so no publish repeats the one before it.
 		expect(
 			listed.filter(
-				({ tasks }, i) =>
-					i > 0 && isDeepStrictEqual(tasks, listed[i - 1]?.tasks),
+				(data, i) => i > 0 && isDeepStrictEqual(data, listed[i - 1]),
 			),
 		).toEqual([]);
 		// Every SDK list is forwarded in order (no two in this trace list the same tasks).
@@ -977,21 +971,22 @@ describe("in-process Claude session runner", () => {
 		expect(firstSeen(events)).toEqual([T0, T1]);
 	});
 
+	const fixture = (name: string) =>
+		readFileSync(
+			join(import.meta.dirname, "../../../fixtures/claude-sdk-traces", name),
+			"utf8",
+		);
+
 	// conduit-test-hyx7k.4: every task frame is its Task Run's evidence, reported as it arrives.
 	// No frame here has a launching row, so ownership holds them all: the evidence skips the hold.
 	it("reports each task frame's run evidence past the ownership hold", async () => {
-		const fixture = (name: string) =>
-			readFileSync(
-				join(import.meta.dirname, "../../../fixtures/claude-sdk-traces", name),
-				"utf8",
-			);
 		const trace = fixture("task-runs-resume-turn.jsonl")
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as object);
-		const expected = (
-			JSON.parse(fixture("task-runs-resume-turn.evidence.json")) as object[]
-		).map((evidence) => ({ ...evidence, position: expect.any(Number) }));
+		const expected: unknown[] = JSON.parse(
+			fixture("task-runs-resume-turn.evidence.json"),
+		);
 		const runEvidence = (events: readonly RunnerEvent[]) =>
 			events.flatMap((event) =>
 				event.type === "evidence.task_event" ? [event.data] : [],
@@ -1011,6 +1006,29 @@ describe("in-process Claude session runner", () => {
 					: [],
 			),
 		).toContainEqual({ taskId: "a7f3c9e2b4d6a8f01", runId: "r02" });
+	});
+
+	// The lists too, between the run evidence as the runner sent them. The first is a real capture.
+	it.each([
+		"task-runs-send-message-resume",
+		"task-runs-resume-turn",
+	])("reports the task facts of %s in the order Claude sent them", async (name) => {
+		const trace = fixture(`${name}.jsonl`)
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		const expected: unknown[] = JSON.parse(fixture(`${name}.facts.json`));
+		const facts = (events: readonly RunnerEvent[]) =>
+			events.flatMap(({ type, data }) =>
+				type === "evidence.task_event" || type === "evidence.tasks_snapshot"
+					? [{ type, data }]
+					: [],
+			);
+		const events = await sendOnFreshQueries(
+			[{ at: T0, messages: trace }],
+			(events) => facts(events).length === expected.length,
+		);
+		expect(facts(events)).toEqual(expected);
 	});
 
 	it("sends turns, answers an approval and interrupts using only messages", async () => {

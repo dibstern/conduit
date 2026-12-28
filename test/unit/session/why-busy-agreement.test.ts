@@ -356,7 +356,7 @@ describe("Why busy agrees with the busy indicator", () => {
 				canonicalEvent(
 					"evidence.task_event",
 					"root",
-					{ label: "rn:1", position: createdAt, key: { taskId, runId }, event },
+					{ label: "rn:1", key: { taskId, runId }, event },
 					claude(createdAt),
 				);
 			const agent = (description: string, toolCallId: string) =>
@@ -394,7 +394,6 @@ describe("Why busy agrees with the busy indicator", () => {
 					"root",
 					{
 						label: "rn:1",
-						position: 4_001,
 						tasks: agents.map((name) => ({
 							key: { taskId: name, runId: name === "docs" ? "r02" : "r01" },
 							taskType: "local_agent",
@@ -469,7 +468,7 @@ describe("Why busy agrees with the busy indicator", () => {
 					canonicalEvent(
 						"evidence.tasks_snapshot",
 						"root",
-						{ label: "rn:1", position: createdAt, tasks },
+						{ label: "rn:1", tasks },
 						claude(createdAt),
 					);
 				const key = { taskId: "audit", runId: "r01" };
@@ -491,7 +490,6 @@ describe("Why busy agrees with the busy indicator", () => {
 						"root",
 						{
 							label: "rn:1",
-							position: 2_000,
 							key,
 							event: {
 								tag: "started",

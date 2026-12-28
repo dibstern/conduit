@@ -6,9 +6,10 @@
  *       Session Activity reads it (session-activity tests). Covered here only as N8.
  * - F2  an ended run reopens: "no ended run reopens" after every generated step.
  * - F3  a real outcome is overwritten: "a real outcome never changes" after every generated step.
- * - F4  repeated evidence or a replay changes state or writes events: the generated "dup" step
- *       repeats the last evidence and must write nothing; "restart" refolds and must change nothing.
- * - F5  an unchanged task list writes events: every generated list is repeated as a dup.
+ * - F4  a fact the provider says twice changes state or writes events: the generated "repeat" step
+ *       says an earlier frame twice and the second must write nothing; "restart" refolds and must
+ *       change nothing.
+ * - F5  an unchanged task list writes events: "repeat" says lists twice too.
  * - F6  a run ends lost without a reason: every lost run names one of the reasons this ticket can
  *       produce (off list, process ended).
  * - F7  the Restart Note misfires: an off-list loss records no lost work (the unit case).
@@ -17,13 +18,14 @@
  *       model holds the runner Unknown, and alarmAt omits its runs (the unit case).
  * - F10 a process dies while Stopping: Stopping is .7; out of scope.
  * - F11 the session reads working with only paused or monitoring runs: session-activity tests.
- * - F12 the same evidence in another order changes the final outcome: the shuffle property.
+ * - F12 the order the provider reports a run's outcome and other facts in changes its final outcome:
+ *       the shuffle property.
  * - F13 the launch row shows the tool input's description: the run keeps the provider's (unit).
  * - F14 a nested run is missing from its parent's counts: the run names its parent run (unit).
  * New:
  * - N1  task_started without run_id opens a run.
  * - N2  a late started (a run id below the task's latest held) opens a run.
- * - N3  a frame without run_id touches a run other than its task's latest open run.
+ * - N3  a frame without run_id touches a run other than its task's latest.
  * - N4  updated opens a run the ledger does not hold.
  * - N5  a paused run's off-list alarm fires.
  * - N6  a list naming a checking run leaves it checking.
@@ -37,38 +39,25 @@
  *       plain-path's "a Task Run joining ... makes an earlier confirm stale".
  * Review round 1 (also written before the code):
  * - N13 a same-label reattach after a restart keeps its list Known, so a persisted alarm fires
- *       before the catch-up list (D).
- * - N14 a late list naming a task's earlier run checks or ends its later run, and a runless
- *       entry for a task with an open run shows twice and arms its alarm (A).
- * - N15 a list and a start for one run lose facts depending on their order, or a later list's
- *       ambient flag is ignored (B).
- * - N16 a replayed end, or a runless end with no open run, writes events (C).
+ *       before the runner lists or confirms (D).
+ * - N14 a runless entry for a task with an open run shows twice and arms its alarm (A).
+ * - N15 a list and a start for one run lose facts, or a later list's ambient flag is ignored (B).
+ * - N16 a repeated end, or a runless end with no run, writes events (C).
  * - N17 a pause without the provider's total loses its paused time (the pause clock).
  * Review round 2 (also written before the code):
  * - N18 a terminal task_updated drops the provider's paused total or description, so the ledger's
  *       measured pause wins over the provider's.
  *
- * conduit-test-hyx7k.16: every task fact carries its runner's position. Written before the code:
- * - P1  a replayed frame without a run id reaches a run opened after it (finding 2).
- * - P2  a replayed list or start restores a fact a later one changed, and writes events (finding 3).
- * - P3  a replayed pause or resume moves the pause clock, or leaves a running task paused (finding 4).
- * - P4  a per-runner watermark drops a real outcome that arrives after a later fact (F3, F12).
- * - P5  a run first seen in a list, its earlier start still to come, takes a later position than its
- *       own frames, or a frame from before it (question 2).
- * - P6  positions of two runners are compared: a second runner's facts replace the owner's, or its
- *       frame without a run id reaches the owner's run (question 3).
- * - P7  a bare list entry handed to the run that starts after it overwrites that start, or makes the
- *       run seem opened before frames that precede it (question 4).
- * - P8  a list replayed at its own position opens a run, clears or starts a check on a Known list,
- *       replaces a newer set, or fails to settle an Unknown list and restart its waits.
- * - P9  a list equal to the last writes nothing, so its position is not kept: its replay then shows
- *       an ended run's bare entry again, or checks a run backgrounded after it.
- * - P10 a list without a position (an older runner's) opens runs, or stops replacing the set.
- * - P11 a second frame of one run loses its fact because the first carried a different one: each
- *       fact has its own last position, never the run.
- * - P12 evidence that came before its run was held, an older query's start or an early update, is
- *       replayed once the run opened: it dates the run earlier, so a replayed frame without a run
- *       id moves to it, or its parent changes.
+ * conduit-test-hyx7k.16: the runner delivers each fact once, in order, so facts apply as they arrive.
+ * Written before the code:
+ * - P1  a fact that arrives after the run ended (description, paused total) is dropped, or changes
+ *       the outcome.
+ * - P2  a fact the provider says again is taken for the old one: A, B, A ends at B.
+ * - P3  another runner's facts, or an earlier query's, change a run beyond a real outcome.
+ * - P4  a bare list entry handed to the run that starts after it overwrites that start.
+ * - P5  a confirmation changes a Known list, counts from an earlier query, drops the list the ledger
+ *       holds, or leaves a check its old deadline.
+ * - P6  a runner that never listed its tasks stays Unknown after a confirmation.
  *
  * conduit-test-hyx7k.17: the daemon starts with a stored list. Written before the code:
  * - S1  an off-list alarm fires between the daemon's start and the runner's next list, at the start
@@ -95,7 +84,6 @@ import type {
 	Unsolicited,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { driver, referenceImplementation } from "./harness.js";
-import { placed, type Unstamped } from "./scenarios.js";
 
 type Listed = Extract<Unsolicited, { kind: "tasks_snapshot" }>["tasks"];
 const offList = 60_000;
@@ -103,9 +91,9 @@ const realOutcomes = new Set(["completed", "failed", "stopped"]);
 const reasons = new Set(["off list", "process ended"]);
 
 /** The oracle and the decider in lockstep: every step agrees on its decision and view (3.1). */
-function pair() {
-	const expected = driver(referenceImplementation, "claude", "reference");
-	const actual = driver(decider, "claude", "reference");
+function pair(provider: "claude" | "codex" = "claude") {
+	const expected = driver(referenceImplementation, provider, "reference");
+	const actual = driver(decider, provider, "reference");
 	const publicStep = (decision: Decision<unknown>, view: LedgerView) =>
 		decision.tag === "Rejected"
 			? { tag: decision.tag, view }
@@ -120,10 +108,7 @@ function pair() {
 				};
 	let now = 100;
 	let serial = 0;
-	const positions = new Map<string, number>();
-	let last: LedgerCommand | undefined;
 	const step = (command: LedgerCommand) => {
-		last = command;
 		const want = expected.step(command, now);
 		const got = actual.step(command, now);
 		assert.deepEqual(
@@ -133,36 +118,16 @@ function pair() {
 		);
 		return got;
 	};
-	/** Each runner counts its own facts from one, whichever of its queries they come from. */
-	const nextPosition = (label: string) => {
-		const runner = label.split(":")[0] ?? label;
-		const next = (positions.get(runner) ?? 0) + 1;
-		positions.set(runner, next);
-		return next;
-	};
-	/** One new observation, stamped as its runner would: by default with the next position. */
-	const observe = (
-		label: string,
-		evidence: Unstamped,
-		at = nextPosition(label),
-	): LedgerCommand => ({
-		verb: "observe",
-		observation: {
-			tag: "Unsolicited",
-			label,
-			eventId: `e${++serial}`,
-			...placed(evidence, at),
-		},
-	});
-	/** The same evidence at its own position, re-emitted under a new event id as a host does. */
-	const replay = (command: LedgerCommand | undefined) => {
-		assert(command?.verb === "observe", "only evidence is replayed");
-		assert(command.observation.tag === "Unsolicited");
-		return step({
+	const observe = (label: string, evidence: Unsolicited) =>
+		step({
 			verb: "observe",
-			observation: { ...command.observation, eventId: `e${++serial}` },
+			observation: {
+				tag: "Unsolicited",
+				label,
+				eventId: `e${++serial}`,
+				...evidence,
+			},
 		});
-	};
 	const started = (label: string, reattached = false) =>
 		step({
 			verb: "settle",
@@ -172,12 +137,7 @@ function pair() {
 	return {
 		step,
 		observe,
-		replay,
 		started,
-		/** The last command stepped, to replay later. */
-		get last() {
-			return last;
-		},
 		get now() {
 			return now;
 		},
@@ -218,13 +178,8 @@ const keyOf = (taskId: string, runId?: string): TaskKey =>
 const id = ({ taskId, runId }: TaskKey) => `${taskId}/${runId ?? "-"}`;
 const runs = (view: LedgerView) =>
 	new Map((view.taskRuns ?? []).map((run) => [id(run.key), run]));
-const task = (
-	p: Pair,
-	label: string,
-	key: TaskKey,
-	event: TaskRunEvent,
-	at?: number,
-) => p.step(p.observe(label, { kind: "task_event", key, event }, at));
+const task = (p: Pair, label: string, key: TaskKey, event: TaskRunEvent) =>
+	p.observe(label, { kind: "task_event", key, event });
 const start = (
 	taskId: string,
 	runId: string | undefined,
@@ -253,10 +208,151 @@ const listed = (keys: readonly TaskKey[]): Listed =>
 		description: `${key.taskId} ${key.runId ?? ""}`,
 		ambient: false,
 	}));
-const snapshot = (p: Pair, label: string, tasks: Listed, at?: number) =>
-	p.step(p.observe(label, { kind: "tasks_snapshot", tasks }, at));
-const list = (p: Pair, label: string, keys: readonly TaskKey[], at?: number) =>
-	snapshot(p, label, listed(keys), at);
+const snapshot = (p: Pair, label: string, tasks: Listed) =>
+	p.observe(label, { kind: "tasks_snapshot", tasks });
+const list = (p: Pair, label: string, keys: readonly TaskKey[]) =>
+	snapshot(p, label, listed(keys));
+const confirm = (p: Pair, label: string) =>
+	p.observe(label, { kind: "tasks_confirmed" });
+const shown = (view: LedgerView) => {
+	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
+	return view.tasks.tag === "live"
+		? view.tasks.tasks.map(({ key }) => id(key))
+		: [];
+};
+
+describe("[hyx7k.16] task facts apply in the order they arrive", () => {
+	it("task_updated after the end changes description and paused total, and leaves the outcome", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		task(
+			p,
+			"r1:1",
+			keyOf("a", "r1"),
+			update({ description: "renamed", pausedMs: 7 }),
+		);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "ended",
+			outcome: "completed",
+			description: "renamed",
+			pausedMs: 7,
+		});
+	});
+
+	it("description A, B, A from the provider ends at A", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", { description: "A" }));
+		for (const description of ["B", "A"]) {
+			task(p, "r1:1", keyOf("a", "r1"), update({ description }));
+			expect(runs(p.view()).get("a/r1")?.description).toBe(description);
+		}
+	});
+
+	it("a frame without a run id names its task's latest run, ended or not", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", keyOf("a"), end("completed"));
+		task(p, "r1:1", keyOf("a"), update({ description: "renamed" }));
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			outcome: "completed",
+			description: "renamed",
+		});
+	});
+
+	it("another runner's report changes no fact of a run but a real outcome", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }));
+		p.started("r2:1");
+		const before = p.view().taskRuns;
+		task(p, "r2:1", ...start("a", "r1", { description: "other" }));
+		task(p, "r2:1", keyOf("a", "r1"), update({ description: "other" }));
+		task(p, "r2:1", keyOf("a"), end("failed"));
+		list(p, "r2:1", [keyOf("a", "r1")]);
+		expect(p.view().taskRuns).toEqual(before);
+		task(p, "r2:1", keyOf("a", "r1"), {
+			...end("completed"),
+			description: "other",
+			pausedMs: 7,
+		});
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			outcome: "completed",
+			description: "a r1",
+			pausedMs: 0,
+		});
+	});
+
+	it("a run that starts after its bare list entry takes the entry's facts, then its start's win", () => {
+		const p = pair();
+		snapshot(p, "r1:1", [
+			{
+				key: keyOf("a"),
+				taskType: "local_bash",
+				subagentType: "Explore",
+				description: "listed",
+				ambient: true,
+			},
+		]);
+		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }));
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			description: "a r1",
+			taskType: "local_agent",
+			ambient: false,
+			backgrounded: true,
+		});
+		const tasks = p.view().tasks;
+		assert(tasks.tag === "live");
+		expect(tasks.tasks).toMatchObject([{ subagentType: "Explore" }]);
+	});
+
+	it("a confirmation says the list the ledger holds stands, and restarts the 60 s of a checking run", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", [keyOf("p")]);
+		p.advance(offList - 1);
+		p.restart();
+		p.started("r1:1", true);
+		expect(p.view().tasks.tag).toBe("unknown");
+		confirm(p, "r1:1");
+		expect(shown(p.view())).toEqual(["p/-", "a/r1"]);
+		expect(p.alarmAt).toBe(p.now + offList);
+		// Delivered again behind a lost ack, by which time the tasks are Known.
+		p.advance(1_000);
+		confirm(p, "r1:1");
+		expect(p.events).toBe(0);
+		p.advance(offList - 1_000);
+		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
+	});
+
+	it("a confirmation from an earlier query changes nothing", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", []);
+		p.started("r1:2", true);
+		confirm(p, "r1:1");
+		expect(p.events).toBe(0);
+		expect(p.view().tasks.tag).toBe("unknown");
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it.each([
+		"claude",
+		"codex",
+	] as const)("a %s runner that never listed a task, or listed one before the restart, is Known once it confirms", (provider) => {
+		const p = pair(provider);
+		p.daemonStart(1_000);
+		p.started("r1:1", true);
+		expect(p.view().tasks.tag).toBe("unknown");
+		confirm(p, "r1:1");
+		expect(shown(p.view())).toEqual([]);
+		list(p, "r1:1", [keyOf("p")]);
+		p.daemonStart(1_000);
+		p.started("r1:1", true);
+		expect(p.view().tasks.tag).toBe("unknown");
+		confirm(p, "r1:1");
+		expect(shown(p.view())).toEqual(["p/-"]);
+	});
+});
 
 describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 	it("N1, N2: a start without run_id or below the task's latest run opens nothing", () => {
@@ -287,7 +383,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		});
 	});
 
-	it("N3: a frame without run_id applies to its task's latest open run, or to nothing", () => {
+	it("N3: a frame without run_id applies to its task's latest run, or to nothing", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		task(p, "r1:1", ...start("a", "r2"));
@@ -297,8 +393,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		task(p, "r1:1", keyOf("a"), { tag: "ended", outcome: "completed" });
 		expect(runs(p.view()).get("a/r2")?.outcome).toBe("completed");
 		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
-		// The latest run is ended, so a second bare frame, or a replay of the first, finds no open
-		// run and never reaches r1 (F4).
+		// The latest run keeps its first outcome, and a second bare end never reaches r1 (F4).
 		task(p, "r1:1", keyOf("a"), { tag: "ended", outcome: "failed" });
 		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
 		expect(p.events).toBe(0);
@@ -374,7 +469,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(p.alarmAt).toBeUndefined();
 	});
 
-	it("N5: a paused run gets no alarm until it resumes", () => {
+	it("N5: a paused run gets no alarm, and once it resumes only a list that omits it starts one", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		list(p, "r1:1", []);
@@ -384,16 +479,18 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		p.advance(offList * 2);
 		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
 		task(p, "r1:1", keyOf("a", "r1"), { tag: "updated", paused: false });
-		expect(p.alarmAt).toBeDefined();
+		expect(p.alarmAt).toBeUndefined();
 		p.advance(1);
-		expect(runs(p.view()).get("a/r1")?.outcome).toBe("lost");
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		list(p, "r1:1", [keyOf("p")]);
+		expect(p.alarmAt).toBe(p.now + offList);
 	});
 
 	it("F9, N10: while the list is Unknown runs keep their state and the alarm waits; the next Known list starts a fresh 60 s", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		list(p, "r1:1", []);
-		p.step(p.observe("r1:2", { kind: "activity" }));
+		p.observe("r1:2", { kind: "activity" });
 		expect(runs(p.view()).get("a/r1")).toMatchObject({
 			state: "open",
 			checking: true,
@@ -469,6 +566,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
 		expect(p.daemonStart(offList * 2)).toBe(0);
 		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
+		list(p, "r1:1", [keyOf("p")]);
 		p.daemonStart(offList * 2);
 		p.step({
 			verb: "settle",
@@ -481,7 +579,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		});
 	});
 
-	it("D: a same-label reattach after a restart waits for the catch-up list before any off-list alarm", () => {
+	it("D: a same-label reattach after a restart waits for a list or a confirmation before any off-list alarm", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		list(p, "r1:1", []);
@@ -500,83 +598,59 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(p.alarmAt).toBeUndefined();
 	});
 
-	it("A: a late list naming a task's earlier run neither checks nor ends its later run", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"), 1);
-		task(p, "r1:1", ...start("a", "r2"), 3);
-		task(p, "r1:1", keyOf("a", "r1"), end("stopped"), 4);
-		list(p, "r1:1", [keyOf("a", "r2")], 5);
-		list(p, "r1:1", [keyOf("a", "r1")], 2);
-		expect(runs(p.view()).get("a/r2")).toMatchObject({
-			state: "open",
-			checking: false,
-		});
-		expect(p.alarmAt).toBeUndefined();
-		p.advance(offList);
-		expect(runs(p.view()).get("a/r2")?.state).toBe("open");
-	});
-
-	it("A: a runless list entry is its task's open run, in either order, and shows once", () => {
-		const shown = [true, false].map((startFirst) => {
+	it("A: a runless list entry is its task's open run, whether the list or the start came first", () => {
+		for (const startFirst of [true, false]) {
 			const p = pair();
-			if (startFirst) task(p, "r1:1", ...start("a", "r1"), 1);
-			list(p, "r1:1", [keyOf("a")], 2);
-			if (!startFirst) task(p, "r1:1", ...start("a", "r1"), 1);
-			const tasks = p.view().tasks;
-			assert(tasks.tag === "live");
-			expect(tasks.tasks.map(({ key }) => id(key))).toEqual(["a/r1"]);
+			if (startFirst) task(p, "r1:1", ...start("a", "r1"));
+			list(p, "r1:1", [keyOf("a")]);
+			if (!startFirst) task(p, "r1:1", ...start("a", "r1"));
+			expect(shown(p.view())).toEqual(["a/r1"]);
 			expect(runs(p.view()).get("a/r1")?.checking).toBe(false);
 			expect(p.alarmAt).toBeUndefined();
-			list(p, "r1:1", [keyOf("a")], 3);
+			list(p, "r1:1", [keyOf("a")]);
+			list(p, "r1:1", [keyOf("a")]);
 			expect(p.events).toBe(0);
-			return { runs: p.view().taskRuns, tasks: p.view().tasks };
-		});
-		expect(shown[0]).toEqual(shown[1]);
+		}
 		// A later run's end the ledger never saw start leaves r1 the open run a bare entry names.
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		task(p, "r1:1", keyOf("a", "r3"), { tag: "ended", outcome: "completed" });
 		list(p, "r1:1", [keyOf("a")]);
-		const tasks = p.view().tasks;
-		assert(tasks.tag === "live");
-		expect(tasks.tasks.map(({ key }) => id(key))).toEqual(["a/r1"]);
+		expect(shown(p.view())).toEqual(["a/r1"]);
 	});
 
-	it("B: list and start facts merge in either order, and a later list's ambient flag wins", () => {
+	it("B: a list and a start for one run merge, the last to say a fact winning", () => {
 		const entry = {
 			key: keyOf("a", "r1"),
 			taskType: "local_agent",
 			description: "listed",
 			ambient: true,
 		};
-		const merged = [true, false].map((listFirst) => {
+		for (const listFirst of [true, false]) {
 			const p = pair();
-			const listIt = () => snapshot(p, "r1:1", [entry], 3);
-			task(p, "r1:1", ...start("b", "r1"), 1);
-			if (listFirst) listIt();
-			task(p, "r1:1", ...start("a", "r1", { parentTaskId: "b" }), 2);
-			if (!listFirst) listIt();
-			return { p, run: runs(p.view()).get("a/r1") };
-		});
-		expect(merged[0]?.run).toEqual(merged[1]?.run);
-		expect(merged[0]?.run).toMatchObject({
-			state: "open",
-			description: "listed",
-			ambient: true,
-			toolCallId: "call-a-r1",
-			parent: keyOf("b", "r1"),
-			checking: false,
-		});
-		const p = merged[0]?.p;
-		assert(p);
-		snapshot(p, "r1:1", [{ ...entry, ambient: false }], 4);
-		expect(p.events).toBeGreaterThan(0);
-		expect(runs(p.view()).get("a/r1")?.ambient).toBe(false);
-		snapshot(p, "r1:1", [{ ...entry, ambient: false }], 5);
-		expect(p.events).toBe(0);
+			task(p, "r1:1", ...start("b", "r1"));
+			if (listFirst) snapshot(p, "r1:1", [entry]);
+			task(p, "r1:1", ...start("a", "r1", { parentTaskId: "b" }));
+			if (!listFirst) snapshot(p, "r1:1", [entry]);
+			expect(runs(p.view()).get("a/r1")).toMatchObject({
+				state: "open",
+				description: listFirst ? "a r1" : "listed",
+				ambient: !listFirst,
+				toolCallId: "call-a-r1",
+				parent: keyOf("b", "r1"),
+				checking: false,
+			});
+			snapshot(p, "r1:1", [{ ...entry, ambient: false }]);
+			expect(runs(p.view()).get("a/r1")).toMatchObject({
+				description: "listed",
+				ambient: false,
+			});
+			snapshot(p, "r1:1", [{ ...entry, ambient: false }]);
+			expect(p.events).toBe(0);
+		}
 	});
 
-	it("C: replayed ends write nothing, and a bare end with no open run writes nothing", () => {
+	it("C: repeated ends write nothing, and a bare end with no run writes nothing", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		task(p, "r1:1", ...start("b", "r1"));
@@ -662,294 +736,11 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 	});
 });
 
-describe("[hyx7k.16] a task fact applies once, by its runner's position", () => {
-	/** Replays each command at its own position: nothing is written and nothing anyone reads moves. */
-	const replaysAreSilent = (
-		p: Pair,
-		commands: readonly (LedgerCommand | undefined)[],
-	) => {
-		const view = p.view();
-		for (const command of commands) {
-			p.replay(command);
-			expect(p.events).toBe(0);
-			expect(p.view()).toEqual(view);
-		}
-	};
-
-	it("P1, finding 2: a replayed end without a run id never reaches a run opened after it", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		task(p, "r1:1", keyOf("a"), end("completed"));
-		const bareEnd = p.last;
-		expect(runs(p.view()).get("a/r1")?.outcome).toBe("completed");
-		task(p, "r1:1", ...start("a", "r2"));
-		replaysAreSilent(p, [bareEnd]);
-		expect(runs(p.view()).get("a/r2")?.state).toBe("open");
-	});
-
-	it.each<[string, string, readonly [TaskKey, TaskRunEvent]]>([
-		["an older query's start", "r1:1", start("a", "r2")],
-		["an update", "r1:2", [keyOf("a", "r2"), update({ description: "Y" })]],
-	])("P12: %s refused before its run opened never dates that run", (_name, label, refused) => {
-		const p = pair();
-		task(p, "r1:2", ...start("a", "r1"));
-		task(p, label, ...refused);
-		const early = p.last;
-		task(p, "r1:2", keyOf("a"), end("completed"));
-		const bareEnd = p.last;
-		task(p, "r1:2", ...start("a", "r2"));
-		p.replay(early);
-		replaysAreSilent(p, [bareEnd, early]);
-		expect(runs(p.view()).get("a/r2")?.state).toBe("open");
-	});
-
-	it("P12: an older query's start, replayed once its run opened, never moves the run's parent", () => {
-		const p = pair();
-		task(p, "r1:2", ...start("b", "r1"));
-		const child = start("a", "r1", { parentTaskId: "b" });
-		task(p, "r1:1", ...child);
-		const refused = p.last;
-		task(p, "r1:2", ...start("b", "r2"));
-		task(p, "r1:2", ...child);
-		const parent = keyOf("b", "r2");
-		expect(runs(p.view()).get("a/r1")?.parent).toEqual(parent);
-		const view = p.view();
-		p.replay(refused);
-		expect(p.view()).toEqual(view);
-		replaysAreSilent(p, [refused]);
-	});
-
-	it("P2, finding 3: a replayed list or start never restores what a later fact changed", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", { description: "W" }));
-		const started = p.last;
-		snapshot(p, "r1:1", [
-			{
-				key: keyOf("a", "r1"),
-				taskType: "local_agent",
-				description: "X",
-				ambient: false,
-			},
-		]);
-		const listX = p.last;
-		task(p, "r1:1", keyOf("a", "r1"), update({ description: "Y" }));
-		replaysAreSilent(p, [listX, started, listX]);
-		expect(runs(p.view()).get("a/r1")?.description).toBe("Y");
-	});
-
-	it("P3, finding 4: replaying a pause and its resume moves nothing", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		p.advance(1_000);
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
-		const paused = p.last;
-		p.advance(4_000);
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
-		const resumed = p.last;
-		expect(runs(p.view()).get("a/r1")?.pausedMs).toBe(4_000);
-		p.advance(5_000);
-		replaysAreSilent(p, [paused]);
-		expect(runs(p.view()).get("a/r1")?.paused).toBe(false);
-		p.advance(5_000);
-		replaysAreSilent(p, [resumed, paused, resumed]);
-		expect(runs(p.view()).get("a/r1")?.pausedMs).toBe(4_000);
-	});
-
-	it("P3: a replayed paused total never replaces time the ledger measured after it", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
-		p.advance(100);
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
-		task(p, "r1:1", keyOf("a", "r1"), update({ pausedMs: 100 }));
-		const total = p.last;
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
-		p.advance(50);
-		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
-		replaysAreSilent(p, [total]);
-		expect(runs(p.view()).get("a/r1")?.pausedMs).toBe(150);
-	});
-
-	it("P4: a real outcome at an earlier position still ends its run, or replaces lost", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"), 1);
-		task(p, "r1:1", keyOf("a", "r1"), update({ description: "later" }), 9);
-		task(p, "r1:1", keyOf("a", "r1"), end("failed"), 5);
-		expect(runs(p.view()).get("a/r1")?.outcome).toBe("failed");
-		task(p, "r1:1", ...start("b", "r1"), 10);
-		list(p, "r1:1", [], 12);
-		p.advance(offList);
-		expect(runs(p.view()).get("b/r1")?.outcome).toBe("lost");
-		task(p, "r1:1", keyOf("b", "r1"), end("completed"), 11);
-		expect(runs(p.view()).get("b/r1")).toMatchObject({ outcome: "completed" });
-	});
-
-	it("P5, question 2: a run a list opened takes its earlier start's position when that arrives", () => {
-		const p = pair();
-		list(p, "r1:1", [keyOf("a", "r2")], 8);
-		task(p, "r1:1", ...start("a", "r2"), 3);
-		task(p, "r1:1", keyOf("a"), end("completed"), 4);
-		expect(runs(p.view()).get("a/r2")?.outcome).toBe("completed");
-	});
-
-	it("P5, question 2: until that start arrives, an earlier frame without a run id names no newer run", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"), 1);
-		list(p, "r1:1", [keyOf("a", "r2")], 8);
-		task(p, "r1:1", keyOf("a"), update({ description: "renamed" }), 2);
-		expect(runs(p.view()).get("a/r1")?.description).toBe("renamed");
-		expect(runs(p.view()).get("a/r2")?.description).toBe("a r2");
-		task(p, "r1:1", keyOf("b"), end("completed"), 9);
-		expect(p.events).toBe(0);
-	});
-
-	it("P6, question 3: another runner's report changes no fact of a run but a real outcome", () => {
-		const p = pair();
-		for (const at of [1, 2, 3])
-			task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }), at);
-		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }), 4);
-		task(p, "r1:1", ...start("b", "r1"), 5);
-		p.started("r2:1");
-		const before = p.view().taskRuns;
-		// The second runner counts from one again, and far past the first.
-		for (const at of [1, 90]) {
-			task(p, "r2:1", ...start("a", "r1", { description: "other" }), at);
-			task(
-				p,
-				"r2:1",
-				keyOf("a", "r1"),
-				update({ description: "other" }),
-				at + 1,
-			);
-			task(p, "r2:1", keyOf("a"), end("failed"), at + 2);
-			list(p, "r2:1", [keyOf("a", "r1")], at + 3);
-			expect(p.view().taskRuns).toEqual(before);
-		}
-		task(
-			p,
-			"r2:1",
-			keyOf("a", "r1"),
-			{ ...end("completed"), description: "other", pausedMs: 7 },
-			2,
-		);
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			outcome: "completed",
-			description: "a r1",
-			pausedMs: 0,
-		});
-	});
-
-	it("P7, question 4: a bare entry's facts keep their list's position in the run that takes it", () => {
-		const p = pair();
-		const entry = {
-			key: keyOf("a"),
-			taskType: "local_bash",
-			subagentType: "Explore",
-			description: "listed",
-			ambient: true,
-		};
-		snapshot(p, "r1:1", [entry]);
-		const handedOff = p.last;
-		task(p, "r1:1", keyOf("a"), end("stopped"));
-		const early = p.last;
-		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }));
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			description: "a r1",
-			taskType: "local_agent",
-			ambient: false,
-			backgrounded: true,
-		});
-		const tasks = p.view().tasks;
-		assert(tasks.tag === "live");
-		expect(tasks.tasks).toMatchObject([{ subagentType: "Explore" }]);
-		// The end came after the list but before the run: it is not this run's.
-		replaysAreSilent(p, [early, handedOff]);
-	});
-
-	it("P8: a replayed list opens nothing and moves no check while its list is Known", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		list(p, "r1:1", [keyOf("a", "r1"), keyOf("p")]);
-		const both = p.last;
-		task(p, "r1:1", ...start("b", "r1"));
-		list(p, "r1:1", [keyOf("b", "r1")]);
-		replaysAreSilent(p, [both]);
-		expect(runs(p.view()).get("a/r1")?.checking).toBe(true);
-		expect(runs(p.view()).get("b/r1")?.checking).toBe(false);
-	});
-
-	it("P8, F9: a replayed list settles its Unknown list, restarts its waits and changes no run fact", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		task(p, "r1:1", ...start("c", "r1"));
-		list(p, "r1:1", [keyOf("c", "r1")]);
-		const catchUp = p.last;
-		task(p, "r1:1", ...start("b", "r1"));
-		task(p, "r1:1", keyOf("c", "r1"), update({ description: "renamed" }));
-		const before = runs(p.view());
-		p.advance(offList - 1);
-		p.restart();
-		p.started("r1:1", true);
-		expect(p.alarmAt).toBeUndefined();
-		p.replay(catchUp);
-		expect(runs(p.view())).toEqual(before);
-		expect(p.alarmAt).toBe(p.now + offList);
-		p.advance(offList);
-		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
-		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
-	});
-
-	it("P9: the replay of a list that wrote nothing stays silent once its tasks have moved on", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		list(p, "r1:1", [keyOf("a"), keyOf("c")]);
-		list(p, "r1:1", [keyOf("a"), keyOf("c")]);
-		expect(p.events).toBe(0);
-		const repeated = p.last;
-		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
-		task(p, "r1:1", ...start("b", "r1"));
-		task(p, "r1:1", ...start("c", "r1"));
-		replaysAreSilent(p, [repeated]);
-	});
-
-	it("P10: a list without a position replaces its runner's set and opens no run", () => {
-		const p = pair();
-		const bare = (keys: readonly TaskKey[]) =>
-			p.step({
-				verb: "observe",
-				observation: {
-					tag: "Unsolicited",
-					label: "r1:1",
-					eventId: `bare-${id(keys[0] ?? keyOf("none"))}`,
-					kind: "tasks_snapshot",
-					tasks: listed(keys),
-				},
-			});
-		bare([keyOf("p"), keyOf("a", "r1")]);
-		expect(p.view().taskRuns).toBeUndefined();
-		bare([keyOf("q")]);
-		const tasks = p.view().tasks;
-		assert(tasks.tag === "live");
-		expect(tasks.tasks.map(({ key }) => id(key))).toEqual(["q/-"]);
-	});
-
-	it("P11: each fact has its own last position, so an earlier frame with another fact still counts", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }), 1);
-		task(p, "r1:1", keyOf("a", "r1"), update({ description: "later" }), 5);
-		task(p, "r1:1", keyOf("a", "r1"), update({ backgrounded: true }), 3);
-		task(p, "r1:1", keyOf("a", "r1"), update({ description: "earlier" }), 4);
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			description: "later",
-			backgrounded: true,
-		});
-	});
-});
-
 // ---------------------------------------------------------------------------------------------
-// Generated traces: shuffled, duplicated and dropped evidence, mixed with alarms, replaced
-// queries, reattaches, a fresh process, daemon restarts, and daemon starts whose alarms, due while
-// it was down, come before the runner's reattach.
+// Generated traces: what the provider says is repeated, missing, late and out of order, with and
+// without run ids. The runner delivers every fact once and in order (8.3), so no trace delivers one
+// twice. Mixed in are confirmations, alarms, replaced queries, reattaches, a fresh process, daemon
+// restarts, and daemon starts whose alarms, due while it was down, come before the runner's reattach.
 
 const tasks = ["a", "b"] as const;
 const runIds = ["r1", "r2", "r3"] as const;
@@ -985,8 +776,10 @@ type Action =
 	| {
 			readonly t: "raise" | "reattach" | "reconnect" | "fresh" | "restart";
 	  }
-	/** A frame delivered before, again at its own position; counted back from the latest. */
-	| { readonly t: "replay"; readonly back: number }
+	/** The provider says an earlier frame twice more; counted back from the latest. */
+	| { readonly t: "repeat"; readonly back: number }
+	/** The host confirms, at the current query or an earlier one. */
+	| { readonly t: "confirm"; readonly older: boolean }
 	/** `down`: the daemon stops, `ms` pass, and it starts with its runner yet to reattach. */
 	| { readonly t: "wait" | "down"; readonly ms: number };
 
@@ -1099,11 +892,15 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		weight: 6,
 		arbitrary: fc
 			.oneof(fc.constant(0), fc.nat(12))
-			.map((back) => ({ t: "replay" as const, back })),
+			.map((back) => ({ t: "repeat" as const, back })),
+	},
+	{
+		weight: 3,
+		arbitrary: fc.boolean().map((older) => ({ t: "confirm" as const, older })),
 	},
 );
 
-const evidenceOf = (frame: Frame): Unstamped => {
+const evidenceOf = (frame: Frame): Unsolicited => {
 	switch (frame.t) {
 		case "start": {
 			const [key, event] = start(frame.task, frame.run, {
@@ -1194,13 +991,6 @@ function checkStep(
 	);
 }
 
-interface Delivered {
-	readonly command: LedgerCommand;
-	readonly frame: Frame;
-	/** The frame had its run to act on when it came, so its replay has nothing left to add. */
-	readonly spent: boolean;
-}
-
 function runTrace(actions: readonly Action[]) {
 	const p = pair();
 	let runner = 1;
@@ -1208,7 +998,7 @@ function runTrace(actions: readonly Action[]) {
 	let unknown = false;
 	/** The daemon started and the runner has yet to reattach, which precedes anything it says. */
 	let detached = false;
-	const delivered: Delivered[] = [];
+	const said: Frame[] = [];
 	const labelNow = () => `r${runner}:${querySeq}`;
 	const reconnect = () => {
 		// D: a daemon restart reconnecting to the live process at the same label.
@@ -1232,9 +1022,15 @@ function runTrace(actions: readonly Action[]) {
 				? "r1:1"
 				: undefined;
 	const deliver = (label: string, frame: Frame) => {
-		const command = p.observe(label, evidenceOf(frame));
-		p.step(command);
-		delivered.push({ command, frame, spent: namesARun(p.view(), frame) });
+		p.observe(label, evidenceOf(frame));
+		said.push(frame);
+	};
+	/** The step just taken, again: it writes and changes nothing. */
+	const silent = (again: () => void, why: string) => {
+		const view = p.view();
+		again();
+		assert.equal(p.events, 0, `${why} wrote events`);
+		assert.deepEqual(p.view(), view, `${why} changed the view`);
 	};
 	for (const action of actions) {
 		const before = runs(p.view());
@@ -1245,7 +1041,7 @@ function runTrace(actions: readonly Action[]) {
 			case "raise":
 				querySeq++;
 				unknown = true;
-				p.step(p.observe(labelNow(), { kind: "activity" }));
+				p.observe(labelNow(), { kind: "activity" });
 				break;
 			case "reattach":
 				querySeq++;
@@ -1275,12 +1071,30 @@ function runTrace(actions: readonly Action[]) {
 				unknown = true;
 				p.daemonStart(action.ms);
 				break;
-			case "replay": {
-				const item = delivered.at(-1 - (action.back % delivered.length));
-				if (item === undefined) continue;
-				frame = item.frame;
-				replayFrame(p, item);
-				if (settles(item, labelNow())) unknown = false;
+			case "repeat": {
+				frame = said.at(-1 - (action.back % said.length));
+				if (frame === undefined) continue;
+				const again = evidenceOf(frame);
+				p.observe(labelNow(), again);
+				if (frame.t === "list") unknown = false;
+				silent(() => p.observe(labelNow(), again), "F4, F5: a repeat");
+				break;
+			}
+			case "confirm": {
+				const label = action.older ? olderLabel() : labelNow();
+				if (label === undefined) continue;
+				if (action.older || !unknown)
+					silent(() => confirm(p, label), "P5: a confirmation");
+				else {
+					const facts = factsOf(p.view());
+					confirm(p, label);
+					unknown = false;
+					assert.deepEqual(
+						factsOf(p.view()),
+						facts,
+						"P5: a confirmation changed a run",
+					);
+				}
 				break;
 			}
 			case "older": {
@@ -1302,69 +1116,14 @@ function runTrace(actions: readonly Action[]) {
 			...(frame === undefined ? {} : { frame }),
 		});
 	}
-	if (detached) reconnect();
-	replayTable(p, delivered);
-	return p;
 }
-
-const namesARun = (view: LedgerView, frame: Frame) => {
-	const held = (view.taskRuns ?? []).map(({ key }) => key);
-	return frame.t === "list"
-		? frame.keys.every(
-				(key) =>
-					key.runId === undefined || held.some((run) => id(run) === id(key)),
-			)
-		: held.some(
-				({ taskId, runId }) =>
-					taskId === frame.task &&
-					(frame.run === undefined || runId === frame.run),
-			);
-};
-
-const settles = ({ command, frame }: Delivered, label: string) =>
-	frame.t === "list" &&
-	command.verb === "observe" &&
-	command.observation.tag === "Unsolicited" &&
-	command.observation.label === label;
 
 /** Every fact of every run but its off-list check, which a list that settles Unknown restarts. */
 const factsOf = (view: LedgerView) =>
 	(view.taskRuns ?? []).map(({ checking: _checking, ...facts }) => facts);
 
-/**
- * F4: a frame again at its own position. It changes no run it already had to act on, and a second
- * copy, whatever the first found left to do, writes nothing.
- */
-function replayFrame(p: Pair, { command, frame, spent }: Delivered) {
-	const facts = factsOf(p.view());
-	p.replay(command);
-	if (spent)
-		assert.deepEqual(factsOf(p.view()), facts, "F4: a replay changed a run");
-	if (spent && frame.t !== "list")
-		assert.equal(p.events, 0, "F4: a replay wrote events");
-	const view = p.view();
-	p.replay(command);
-	assert.equal(p.events, 0, "F4, F5: a second replay wrote events");
-	assert.deepEqual(p.view(), view, "F4, F5: a second replay changed the view");
-}
-
-/** C, F4: the whole table again, in order: once spent, another pass writes and changes nothing. */
-function replayTable(p: Pair, delivered: readonly Delivered[]) {
-	for (const item of delivered) {
-		const before = runs(p.view());
-		replayFrame(p, item);
-		checkStep(before, p.view(), { frame: item.frame });
-	}
-	const view = p.view();
-	for (const { command } of delivered) {
-		p.replay(command);
-		assert.equal(p.events, 0, "C: a second whole-table replay wrote events");
-	}
-	assert.deepEqual(p.view(), view, "C: a second replay changed the view");
-}
-
 describe("[hyx7k.4] Task Runs: generated evidence agrees with the oracle and keeps F2-F9", () => {
-	it("holds over shuffled, duplicated and dropped evidence, alarms, raises, reattaches, same-label reconnects, restarts, daemon starts and whole-table replays", () => {
+	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, raises, reattaches, same-label reconnects, restarts and daemon starts", () => {
 		fc.assert(
 			fc.property(fc.array(actionArb, { maxLength: 40 }), (actions) => {
 				runTrace(actions);
@@ -1374,20 +1133,15 @@ describe("[hyx7k.4] Task Runs: generated evidence agrees with the oracle and kee
 	});
 });
 
-describe("[hyx7k.4] F12: the same evidence in another order ends every run the same way", () => {
-	/** One frame at its place in its runner's order. A bare one leaves its run's id out. */
-	interface Told {
-		readonly t: "told";
-		readonly position: number;
-		readonly frame: Frame;
-		readonly bare: boolean;
-	}
-	type Beat = Told | { readonly t: "wait" };
+describe("[hyx7k.4] F12: the order the provider reports in changes no run's final outcome", () => {
+	/** A bare frame leaves its run's id out. */
+	type Beat =
+		| { readonly t: "told"; readonly frame: Frame; readonly bare: boolean }
+		| { readonly t: "wait" };
 	/**
 	 * Each run's own frames (a start, maybe a pause, a resume and a rename, its outcome unless it is
-	 * its task's last run and stays open), some without their run id; lists cut at in-order positions
-	 * naming each task's latest started run or else its first planned run; and waits past the
-	 * off-list grace.
+	 * its task's last run and stays open), some without their run id; lists naming each task's latest
+	 * started run or else its first planned one; and waits past the off-list grace.
 	 */
 	const planArb = fc
 		.tuple(
@@ -1398,98 +1152,80 @@ describe("[hyx7k.4] F12: the same evidence in another order ends every run the s
 			fc.func(fc.constantFrom("completed", "failed", "stopped", "open")),
 			fc.func(fc.subarray(["pause", "resume", "rename"] as const)),
 			fc.func(fc.boolean()),
-			fc.func(fc.boolean()),
 			fc.array(fc.nat(100), { maxLength: 4 }),
 			fc.array(fc.nat(100), { maxLength: 3 }),
 		)
-		.map(
-			([keys, outcomeOf, updatesOf, bareOf, ambientOf, listCuts, waitCuts]) => {
-				const own = (taskId: string) =>
-					keys.filter((key) => key.taskId === taskId);
-				const plan = keys.map((key) => {
-					const drawn = outcomeOf(id(key));
-					// Only a task's last run may stay open: a resume ends the earlier one.
-					const outcome =
-						drawn === "open" && own(key.taskId).at(-1) !== key
-							? "stopped"
-							: drawn;
-					const named = { task: key.taskId, run: key.runId };
-					const patches = {
-						pause: update({ paused: true }),
-						resume: update({ paused: false }),
-						rename: update({ description: `renamed ${id(key)}` }),
-					};
-					const frames: Frame[] = [
-						{ t: "start", ...named, bg: true },
-						...updatesOf(id(key)).map(
-							(name): Frame => ({
-								t: "update",
-								...named,
-								patch: patches[name],
-							}),
-						),
-					];
-					if (outcome !== "open") frames.push({ t: "end", ...named, outcome });
-					return { key, outcome, frames };
-				});
-				const flat = plan.flatMap(({ frames }) => frames);
-				const listAt = (cut: number): Frame => {
-					const started = flat
-						.slice(0, cut)
-						.flatMap((frame) =>
-							frame.t === "start" ? [keyOf(frame.task, frame.run)] : [],
-						);
-					return {
-						t: "list",
-						// One answer a run: a list that changes nothing is not written (F5), so another order
-						// could not tell which of two lists' answers came last.
-						ambient: (key) => ambientOf(id(key)),
-						keys: tasks.flatMap((taskId) => {
-							const named =
-								started.filter((key) => key.taskId === taskId).at(-1) ??
-								own(taskId)[0];
-							return named === undefined ? [] : [named];
-						}),
-					};
+		.map(([keys, outcomeOf, updatesOf, bareOf, listCuts, waitCuts]) => {
+			const own = (taskId: string) =>
+				keys.filter((key) => key.taskId === taskId);
+			const plan = keys.map((key) => {
+				const drawn = outcomeOf(id(key));
+				const outcome =
+					drawn === "open" && own(key.taskId).at(-1) !== key
+						? "stopped"
+						: drawn;
+				const named = { task: key.taskId, run: key.runId };
+				const patches = {
+					pause: update({ paused: true }),
+					resume: update({ paused: false }),
+					rename: update({ description: `renamed ${id(key)}` }),
 				};
-				const at = (cut: number) => cut % (flat.length + 1);
-				const beats = [...flat, undefined].flatMap(
-					(frame, index): (Frame | { readonly t: "wait" })[] => [
-						...listCuts
-							.filter((cut) => at(cut) === index)
-							.map(() => listAt(index)),
-						...waitCuts
-							.filter((cut) => at(cut) === index)
-							.map(() => ({ t: "wait" as const })),
-						...(frame === undefined ? [] : [frame]),
-					],
-				);
+				const frames: Frame[] = [
+					{ t: "start", ...named, bg: true },
+					...updatesOf(id(key)).map(
+						(name): Frame => ({ t: "update", ...named, patch: patches[name] }),
+					),
+				];
+				if (outcome !== "open") frames.push({ t: "end", ...named, outcome });
+				return { key, outcome, frames };
+			});
+			const flat = plan.flatMap(({ frames }) => frames);
+			const listAt = (cut: number): Frame => {
+				const started = flat
+					.slice(0, cut)
+					.flatMap((frame) =>
+						frame.t === "start" ? [keyOf(frame.task, frame.run)] : [],
+					);
 				return {
-					plan,
-					beats: beats.map((beat, index): Beat => {
-						if (beat.t === "wait") return beat;
-						const position = index + 1;
-						return {
-							t: "told",
-							position,
-							frame:
-								beat.t === "list"
-									? { ...beat, named: `listed ${position}` }
-									: beat,
-							bare:
-								(beat.t === "update" || beat.t === "end") && bareOf(position),
-						};
+					t: "list",
+					keys: tasks.flatMap((taskId) => {
+						const named =
+							started.filter((key) => key.taskId === taskId).at(-1) ??
+							own(taskId)[0];
+						return named === undefined ? [] : [named];
 					}),
 				};
-			},
-		);
-	/** The runs a beat is about, whether or not it says so. */
-	const about = ({ frame }: Told): readonly TaskKey[] =>
+			};
+			const at = (cut: number) => cut % (flat.length + 1);
+			const beats = [...flat, undefined].flatMap((frame, index): Beat[] => [
+				...listCuts
+					.filter((cut) => at(cut) === index)
+					.map(() => ({
+						t: "told" as const,
+						frame: listAt(index),
+						bare: false,
+					})),
+				...waitCuts
+					.filter((cut) => at(cut) === index)
+					.map(() => ({ t: "wait" as const })),
+				...(frame === undefined
+					? []
+					: [
+							{
+								t: "told" as const,
+								frame,
+								bare: frame.t !== "start" && bareOf(index),
+							},
+						]),
+			]);
+			return { plan, beats };
+		});
+	const about = (frame: Frame): readonly TaskKey[] =>
 		frame.t === "list" ? frame.keys : [keyOf(frame.task, frame.run)];
 	/**
 	 * A shuffle that keeps causality: a run id does not exist before its task's earlier runs
-	 * started, so neither its frames nor a list naming it come first. An update or a bare frame also
-	 * follows its own run's start: before it there is no run, and 8.3 has it open none.
+	 * started, so neither its frames nor a list naming it come first. A bare frame comes while its
+	 * run is its task's latest: at any other time it says something about another run.
 	 */
 	const causal = (
 		plan: readonly { key: TaskKey }[],
@@ -1506,16 +1242,22 @@ describe("[hyx7k.4] F12: the same evidence in another order ends every run the s
 		const startedRuns = new Set<string>();
 		const ready = (beat: Beat) =>
 			beat.t === "wait" ||
-			about(beat).every((key) =>
-				plan.every(({ key: other }) => {
-					const [mine, theirs] = [key.runId ?? "", other.runId ?? ""];
-					const needed =
-						theirs < mine ||
-						(theirs === mine && (beat.bare || beat.frame.t === "update"));
-					return (
-						other.taskId !== key.taskId || !needed || startedRuns.has(id(other))
-					);
-				}),
+			about(beat.frame).every(
+				(key) =>
+					plan.every(
+						({ key: other }) =>
+							other.taskId !== key.taskId ||
+							startedRuns.has(id(other)) ||
+							(beat.bare ? id(other) > id(key) : id(other) >= id(key)),
+					) &&
+					!pending.some(
+						(waiting) =>
+							waiting.t === "told" &&
+							waiting.bare &&
+							about(waiting.frame).some(
+								(bare) => bare.taskId === key.taskId && id(bare) < id(key),
+							),
+					),
 			);
 		const out: Beat[] = [];
 		while (pending.length > 0) {
@@ -1527,57 +1269,22 @@ describe("[hyx7k.4] F12: the same evidence in another order ends every run the s
 		}
 		return out;
 	};
-	/**
-	 * Every run's final view, and the runs a rename missed: 8.3 has an update change only an open
-	 * run, so one that comes after its run's end is lost. Left out are the ledger's own clocks: when
-	 * the run opened, and the pause it timed from the frames' arrival, which another order moves.
-	 */
-	const finalStates = (beats: readonly Beat[]) => {
+	const finalRuns = (beats: readonly Beat[]) => {
 		const p = pair();
-		const missed = new Set<string>();
 		for (const beat of beats) {
 			if (beat.t === "wait") {
 				p.advance(offList + 1);
 				continue;
 			}
-			const { frame, bare, position } = beat;
-			const before = runs(p.view());
-			const evidence = evidenceOf(
-				bare && frame.t !== "list" ? { ...frame, run: undefined } : frame,
+			const { frame, bare } = beat;
+			p.observe(
+				"r1:1",
+				evidenceOf(
+					bare && frame.t !== "list" ? { ...frame, run: undefined } : frame,
+				),
 			);
-			p.step(p.observe("r1:1", evidence, position));
-			const facts = new Map(
-				factsOf(p.view()).map((run) => [id(run.key), JSON.stringify(run)]),
-			);
-			const old = new Map(
-				factsOf({ ...p.view(), taskRuns: [...before.values()] }).map((run) => [
-					id(run.key),
-					JSON.stringify(run),
-				]),
-			);
-			const names = about(beat).map(id);
-			for (const [key, now] of facts)
-				if (now !== old.get(key))
-					assert(
-						names.includes(key),
-						`F12: ${JSON.stringify(evidence)} at ${position} reached ${key}, not ${names}`,
-					);
-			if (frame.t === "update")
-				for (const name of names)
-					if (before.get(name)?.state === "ended") missed.add(name);
 		}
-		const states = [...runs(p.view())].map(
-			([
-				key,
-				{
-					openedAt: _openedAt,
-					pausedMs: _pausedMs,
-					pausedAt: _pausedAt,
-					...run
-				},
-			]) => [key, run] as const,
-		);
-		return { states: new Map(states), missed };
+		return runs(p.view());
 	};
 	// test-waits-allow timeout-override: 300 pairs of whole histories: 2s alone, past 10s in a commit hook's unit run on a loaded host, so 60s.
 	it("holds for every causal shuffle, lists, frames without a run id and alarms included", () => {
@@ -1586,29 +1293,24 @@ describe("[hyx7k.4] F12: the same evidence in another order ends every run the s
 				planArb,
 				fc.array(fc.nat(100), { minLength: 1, maxLength: 30 }),
 				({ plan, beats }, order) => {
-					const inOrder = finalStates(beats);
-					const shuffled = finalStates(causal(plan, beats, order));
-					expect(inOrder.missed.size).toBe(0);
+					const inOrder = finalRuns(beats);
+					const shuffled = finalRuns(causal(plan, beats, order));
 					for (const { key, outcome } of plan) {
-						const name = id(key);
-						const expected = inOrder.states.get(name);
-						assert(expected);
-						expect({ ...shuffled.states.get(name) }).toEqual(
-							shuffled.missed.has(name)
-								? {
-										...expected,
-										description: shuffled.states.get(name)?.description,
-									}
-								: expected,
-						);
-						expect(expected).toMatchObject(
-							outcome === "open"
-								? { state: "open", checking: false }
-								: { state: "ended", outcome },
-						);
+						if (outcome === "open") {
+							expect(inOrder.get(id(key))).toMatchObject({
+								state: "open",
+								checking: false,
+							});
+							continue;
+						}
+						for (const held of [inOrder, shuffled]) {
+							const run = held.get(id(key));
+							expect(run).toMatchObject({ state: "ended", outcome });
+							expect(run?.reason).toBeUndefined();
+						}
 					}
-					expect([...shuffled.states.keys()].sort()).toEqual(
-						[...inOrder.states.keys()].sort(),
+					expect([...shuffled.keys()].sort()).toEqual(
+						[...inOrder.keys()].sort(),
 					);
 				},
 			),

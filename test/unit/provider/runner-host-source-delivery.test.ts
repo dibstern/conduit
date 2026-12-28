@@ -246,6 +246,7 @@ for (const { name, mode } of [
 							yield* Deferred.make<ReturnType<typeof makePayload>>();
 						const hello = yield* Deferred.make<void, SessionFailure>();
 						const replayed = yield* Deferred.make<void>();
+						const confirmed = yield* Deferred.make<void>();
 						const published = yield* Deferred.make<RunnerSourceDelivery>();
 						const released = yield* Deferred.make<void>();
 						const targetAccepted = yield* Deferred.make<void>();
@@ -436,6 +437,12 @@ for (const { name, mode } of [
 									else if (producerReleased)
 										Deferred.doneUnsafe(released, Effect.void);
 								}
+								if (
+									message.type === "output" &&
+									message.output.type === "event" &&
+									message.output.event.type === "evidence.tasks_confirmed"
+								)
+									Deferred.doneUnsafe(confirmed, Effect.void);
 								if (message.type === "output" && !socket.writableEnded)
 									client.write({
 										type: "output-reply",
@@ -482,6 +489,9 @@ for (const { name, mode } of [
 						const payload = yield* Deferred.await(payloadReady);
 						client.write({ type: "replay", acknowledgedSequence: 0 });
 						yield* Deferred.await(replayed);
+						// The host reads this status after the confirmation's reply, so no reply is due.
+						yield* Deferred.await(confirmed);
+						yield* client.commandStatusEffect("none-sent");
 						if (mode === "fallback-status") {
 							const primary: Extract<SessionCommand, { type: "send-turn" }> = {
 								type: "send-turn",

@@ -20,10 +20,10 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 	try {
 		const events = db
 			.prepare(
-				// A restart's reattach reports its runner's start (CONTRACT 6.1) and replays its
-				// latest task list (CONTRACT 2810-2811), which these transcript checks leave to
+				// A restart's reattach reports its runner's start (CONTRACT 6.1) and confirms its
+				// tasks (CONTRACT 8.3), which these transcript checks leave to
 				// claude-run-ledger.test.ts and process-harness.test.ts.
-				"SELECT stream_version, type, data, metadata, provider FROM events WHERE session_id = ? AND type NOT IN ('evidence.process_started', 'evidence.tasks_snapshot') ORDER BY sequence",
+				"SELECT stream_version, type, data, metadata, provider FROM events WHERE session_id = ? AND type NOT IN ('evidence.process_started', 'evidence.tasks_snapshot', 'evidence.tasks_confirmed') ORDER BY sequence",
 			)
 			.all(sessionId) as Array<{
 			stream_version: number;

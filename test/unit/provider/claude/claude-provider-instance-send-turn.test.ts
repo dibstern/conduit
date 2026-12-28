@@ -1179,7 +1179,6 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 					),
 			).toContainEqual({
 				label: "",
-				position: expect.any(Number),
 				tasks: [
 					expect.objectContaining({
 						key: { taskId: sdkSubagentId },
@@ -1479,7 +1478,7 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 						.mock.calls.flatMap(([event]) =>
 							event.type === "evidence.tasks_snapshot" ? [event.data] : [],
 						),
-				).toEqual([{ label: "", position: expect.any(Number), tasks: [] }]);
+				).toEqual([{ label: "", tasks: [] }]);
 			await clock.runPromise(TestClock.adjust("99 millis"));
 			expect(runner?.hasPendingSubagentFinalizers?.(ctx.sessionId)).toBe(true);
 			expect(finalized).not.toHaveBeenCalled();
