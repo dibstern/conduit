@@ -91,6 +91,9 @@
  * - E6  a late real outcome does not replace lost "Run ended", or changes a run the Stop ended.
  * - E7  runs naming each other as parent never settle, or loop.
  * - E8  ending a paused run this way loses its paused time.
+ * - E9  one Run's end ends the runs another Run's turn launched, when both are open at once.
+ * - E10 a start that arrives after the ledger gave up on its Run stays open, with no alarm.
+ * - E11 a start no Run's turn launched ends with a Run that has nothing to do with it.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -310,10 +313,10 @@ const dispatch = (p: Pair, runId: string, runnerId = "r1") =>
 	});
 const terminal = (p: Pair, runId: string, outcome: TurnOutcome = "completed") =>
 	main(p, `terminal-${runId}`, { kind: "run_terminal", runId, outcome });
-const stop = (p: Pair, commandId = "stop") =>
+const stop = (p: Pair, commandId = "stop", deadlineAt: number | null = null) =>
 	p.step({
 		verb: "control",
-		control: { kind: "stop", commandId, deadlineAt: null },
+		control: { kind: "stop", commandId, deadlineAt },
 	});
 const shown = (view: LedgerView) => {
 	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
@@ -1116,6 +1119,49 @@ describe("[hyx7k.15] a foreground run ends with what launched it", () => {
 		expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
 	});
 
+	it("E9: a stopped wake's deadline ends the foreground runs of its own turn, not of the input Run after it", () => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		stop(p, "stop", p.now + 5_000);
+		const runId = requestRun(p, "A");
+		dispatch(p, runId);
+		answer(p, runId, { kind: "started" });
+		task(p, "r1:1", ...start("b", "r1", foreground));
+		p.advance(5_000);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			outcome: "stopped",
+			reason: "Run ended",
+		});
+		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
+		terminal(p, runId);
+		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
+	});
+
+	it("E10: a foreground run that starts after a Stop's deadline ended its wake Run ends at once", () => {
+		const p = pair();
+		wake(p);
+		stop(p, "stop", p.now + 5_000);
+		p.advance(5_000);
+		expect(p.view().active).toBeUndefined();
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "ended",
+			outcome: "stopped",
+			reason: "Run ended",
+		});
+	});
+
+	it("E11: a foreground run that starts while no Run's turn is running belongs to none, and runs until its own end", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		wake(p);
+		wakeEnds(p);
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		expect(runs(p.view()).get("a/r1")?.outcome).toBe("completed");
+	});
+
 	it("E6: a late real outcome replaces lost, Run ended, and changes nothing a Stop ended", () => {
 		const p = pair();
 		wake(p);
@@ -1416,12 +1462,18 @@ function runsOn(held: ReadonlyMap<string, LedgerTaskRun>, run: LedgerTaskRun) {
 function checkRunEnds(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	after: ReadonlyMap<string, LedgerTaskRun>,
-	context: { readonly turn?: RunEnded["outcome"] },
+	context: {
+		readonly turn?: RunEnded["outcome"];
+		readonly turnless: ReadonlySet<string>;
+	},
 ) {
 	for (const [key, run] of after) {
 		const parent = run.parent && after.get(id(run.parent));
 		const orphan = parent?.state === "ended" && !run.backgrounded;
-		const withTurn = context.turn !== undefined && !runsOn(after, run);
+		const withTurn =
+			context.turn !== undefined &&
+			!context.turnless.has(key) &&
+			!runsOn(after, run);
 		if (run.state === "open") {
 			assert(!orphan, `E5: ${key} outlived the run that launched it`);
 			assert(!withTurn, `E1: ${key} outlived the main Run`);
@@ -1450,6 +1502,8 @@ function checkStep(
 		readonly frame?: Frame;
 		/** The step ended the main Run whose turn was running, and how. */
 		readonly turn?: RunEnded["outcome"];
+		/** The runs that started while no turn was running, which no main Run's end reaches. */
+		readonly turnless: ReadonlySet<string>;
 	},
 ) {
 	const after = runs(view);
@@ -1524,6 +1578,7 @@ function runTrace(actions: readonly Action[]) {
 	/** The main Run whose turn is running, and an input's Run waiting for it to end. */
 	let turn: { runId: string; end: (how: TurnOutcome) => void } | undefined;
 	let queued: string | undefined;
+	const turnless = new Set<string>();
 	let inputs = 0;
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
@@ -1674,7 +1729,11 @@ function runTrace(actions: readonly Action[]) {
 		}
 		const ended = p.endedRuns.slice(endedBefore);
 		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
+		if (turn === undefined)
+			for (const key of runs(p.view()).keys())
+				if (!before.has(key)) turnless.add(key);
 		checkStep(before, p.view(), {
+			turnless,
 			...(turnEnd === undefined ? {} : { turn: turnEnd.outcome }),
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
 			// S1: its alarms fire before the runner lists again.

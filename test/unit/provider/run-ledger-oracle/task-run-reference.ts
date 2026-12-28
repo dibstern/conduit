@@ -31,6 +31,8 @@ export interface TaskRunRec {
 	readonly runnerId: string;
 	readonly openedAt: number;
 	readonly facts: RunFact[];
+	/** hyx7k.15: the main Run whose turn it started in. */
+	turnOf?: string | undefined;
 	checking?: { readonly at: number; readonly opened: number };
 }
 

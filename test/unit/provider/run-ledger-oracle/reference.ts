@@ -183,6 +183,7 @@ interface Run {
 	exec: Exec;
 	retryAt?: number | undefined;
 	readonly wakeLabels: Label[];
+	outcome?: RunEnded["outcome"] | undefined;
 }
 
 interface Input {
@@ -559,8 +560,11 @@ function endWithLauncher(run: TaskRunRec, stopped: boolean, now: number) {
 	run.facts.push({ at: now, own: true, says });
 	delete run.checking;
 }
-/** hyx7k.15: the main Run ended. Runs in the background go on, with every run that came from one. */
-function endForeground(world: World, stopped: boolean, now: number) {
+/**
+ * hyx7k.15: this main Run has ended, so each run its turn started ends. Runs in the background go
+ * on, with every run that came from one.
+ */
+function endTurn(world: World, { runId, outcome }: Run, now: number) {
 	const goingOn = new Set(
 		world.taskRuns.filter((run) => foldTaskRun(run).backgrounded),
 	);
@@ -572,8 +576,35 @@ function endForeground(world: World, stopped: boolean, now: number) {
 			if (from !== undefined && goingOn.has(from)) goingOn.add(run);
 		}
 	for (const run of world.taskRuns)
-		if (foldTaskRun(run).open && !goingOn.has(run))
-			endWithLauncher(run, stopped, now);
+		if (run.turnOf === runId && foldTaskRun(run).open && !goingOn.has(run))
+			endWithLauncher(run, outcome === "interrupted", now);
+}
+/** hyx7k.15: only a turn that ran starts anything: not a queued Run's, or a waiting steer's. */
+function tookTurn(world: World, run: Run): boolean {
+	if (run.origin === "wake" || run.exec.evidence) return true;
+	return (
+		deliverySends(world, run)[0]?.effect.kind !== "steer" &&
+		!notYetDelivered(world, run)
+	);
+}
+/**
+ * hyx7k.15: whose turn is running at the provider, as far as the ledger was told. An input the
+ * provider said it began comes before a wake it has not said ended, and that before a Run only
+ * handed over. With no Run left open, it may still be a wake's that a Stop's deadline gave up on.
+ */
+function turnRunning(world: World, label: Label): Run | undefined {
+	const open = world.runs.filter(
+		(run) => run.phase !== "Ended" && tookTurn(world, run),
+	);
+	const wakes = world.wakes.filter((wake) => wake.label === label).reverse();
+	const began = open.find((run) => run.origin === "input" && run.exec.evidence);
+	if (began !== undefined) return began;
+	const goingOn = wakes.find((wake) => wake.ended === undefined);
+	const givenUp = wakes.find((wake) => wake.ended === "forced");
+	const wake = goingOn ?? (open.length === 0 ? givenUp : undefined);
+	return wake === undefined
+		? open[0]
+		: world.runs.find((run) => run.runId === wake.runId);
 }
 /** hyx7k.15: a foreground run ends with the run that launched it, whichever is known of first. */
 function endOrphans(world: World, now: number) {
@@ -783,14 +814,9 @@ function endRun(
 	run: Run,
 	ended: Pick<RunEnded, "outcome" | "reason">,
 ): void {
-	// hyx7k.15: only a turn that ran launched anything: not a Run never handed over, or a steer
-	// still waiting to start its own.
-	const waiting =
-		deliverySends(world, run)[0]?.effect.kind === "steer" && !run.exec.evidence;
-	const ran =
-		run.origin === "wake" || (!waiting && !notYetDelivered(world, run));
 	run.phase = "Ended";
-	if (ran) endForeground(world, ended.outcome === "interrupted", step.now);
+	run.outcome = ended.outcome;
+	endTurn(world, run, step.now);
 	run.retryAt = undefined;
 	run.exec.settle = undefined;
 	step.ended.push({ runId: run.runId, ...ended });
@@ -1663,7 +1689,7 @@ function runEvidence(
 	const runnerId = splitLabel(label).runnerId;
 	const shown = JSON.stringify(runTasks(world, runnerId));
 	const before = recorded(world);
-	giveEvidence(world, step, runnerId, observation);
+	giveEvidence(world, step, label, observation);
 	if (JSON.stringify(runTasks(world, runnerId)) !== shown) relist(world);
 	return recorded(world) === before
 		? noop("a task fact that changes no run (F4)")
@@ -1677,9 +1703,11 @@ function runEvidence(
 function giveEvidence(
 	world: World,
 	step: Step,
-	runnerId: string,
+	label: Label,
 	{ key, event }: Extract<Evidence, { kind: "task_event" }>,
 ): void {
+	const { runnerId } = splitLabel(label);
+	let turn: Run | undefined;
 	let run = namedRun(world, runnerId, key);
 	const own =
 		world.runners.get(runnerId)?.retired === false &&
@@ -1690,7 +1718,11 @@ function giveEvidence(
 		if (key.runId === undefined || event.tag === "updated") return;
 		if (event.tag === "started" && opensLate(world, key)) return;
 		run = openRun(world, step, runnerId, key, own);
-		if (event.tag === "started") takeEntry(world, step, run);
+		if (event.tag === "started") {
+			takeEntry(world, step, run);
+			turn = turnRunning(world, label);
+			run.turnOf = turn?.runId;
+		}
 	}
 	if (event.tag === "started" && key.runId === undefined) return;
 	if (event.tag === "updated" && event.paused === true && foldTaskRun(run).open)
@@ -1711,6 +1743,8 @@ function giveEvidence(
 				parent: namedRun(world, runnerId, { taskId: event.parentTaskId })?.key,
 			}),
 	});
+	// The ledger had already ended the Run this start came from.
+	if (turn?.phase === "Ended") endTurn(world, turn, step.now);
 }
 
 /** A: the runner's bare list entry for a task becomes its new run's. */

@@ -11,11 +11,17 @@ export interface ListedTask {
 	readonly ambient?: true;
 }
 
+/** One run's start: the provider's id for it, and the prompt it was given, when its start named one. */
+export interface TaskRunStart {
+	readonly runId: string;
+	readonly prompt?: string;
+}
+
 /** What the runner learned of one task from its provider's messages. */
 export interface TaskFact {
 	readonly toolUseId: string;
-	/** The provider's id for the task's latest run (8.3), where its CLI names runs. */
-	readonly runId?: string;
+	/** The task's runs in this query (8.3), in the order they started, where its CLI names runs. */
+	readonly runs?: readonly TaskRunStart[];
 	readonly childSessionId?: string;
 	readonly parentMessageId?: string;
 	readonly description?: string;

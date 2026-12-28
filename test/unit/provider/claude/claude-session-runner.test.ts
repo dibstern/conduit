@@ -1078,7 +1078,17 @@ describe("in-process Claude session runner", () => {
 		const firstRun = new Promise<void>((resolve) => {
 			sawFirstRun = resolve;
 		});
-		const prompts = ["Count the files"];
+		const promptOf = (frame?: Record<string, unknown>) =>
+			String(frame?.["prompt"]);
+		const prompts = [
+			promptOf(
+				trace.find(
+					(frame) =>
+						frame["subtype"] === "task_started" &&
+						frame["run_id"] === "0my6wsfz3-f6eab87d",
+				),
+			),
+		];
 		const events = await sendOnFreshQueries(
 			[
 				{
@@ -1086,7 +1096,10 @@ describe("in-process Claude session runner", () => {
 					messages: [
 						...trace.slice(0, resume),
 						firstRun.then(() => {
-							prompts.push("Count them again");
+							// How Claude Code writes a resume's prompt in the agent's transcript.
+							prompts.push(
+								`The coordinator sent a message while you were working:\n${promptOf(trace[resume])}\n\nAddress this before completing your current task.`,
+							);
 							return trace[resume] ?? {};
 						}),
 						...trace.slice(resume + 1),

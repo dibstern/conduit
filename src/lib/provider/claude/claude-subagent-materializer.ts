@@ -256,6 +256,17 @@ function readContent(message: unknown): readonly unknown[] {
 	return [];
 }
 
+/** The text of a transcript message, without its tool calls and results. */
+export function sessionMessageText({ message }: SessionMessage): string {
+	return readContent(message)
+		.flatMap((block) =>
+			isRecord(block) && typeof block["text"] === "string"
+				? [block["text"]]
+				: [],
+		)
+		.join("\n");
+}
+
 function shouldCreateTranscriptMessage(
 	role: MessageRole,
 	content: readonly unknown[],

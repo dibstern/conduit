@@ -327,7 +327,8 @@ const Runner = Schema.Union([
  * 8.3 (hyx7k.4): one provider Task Run, keyed by task id and the provider's run id, owned by the
  * runner that started it. Checking is the off-list alarm: an Open run its runner's Known list
  * omits ends lost "off list" at `checking.at` unless a list names it again first. `pausedMs` is the
- * paused time before `pausedAt`. `parent` is its parent task's latest run when its start came.
+ * paused time before `pausedAt`. `parent` is its parent task's latest run when its start came, and
+ * `launchedIn` the main Run whose turn was running then.
  */
 const TaskRun = Schema.Struct({
 	key: TaskKey,
@@ -337,6 +338,7 @@ const TaskRun = Schema.Struct({
 	description: mutable(Schema.String),
 	toolCallId: optional(Schema.String),
 	parent: optional(TaskKey),
+	launchedIn: optional(Schema.String),
 	ambient: mutable(Schema.Boolean),
 	backgrounded: mutable(Schema.Boolean),
 	openedAt: Schema.Number,

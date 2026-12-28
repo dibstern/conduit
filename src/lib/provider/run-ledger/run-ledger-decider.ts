@@ -481,43 +481,64 @@ function outlivesRun(book: Book, run: TaskRun): boolean {
 	}
 	return false;
 }
-/** Ends each open foreground run whose launching run has ended, to a fixpoint: ends reach down. */
+/**
+ * Whether what launched a foreground run has ended, and by a Stop: the run it is nested in, or the
+ * main Run whose turn it started in.
+ */
+function launcherEnded(
+	book: Book,
+	run: TaskRun,
+): { readonly stopped: boolean } | undefined {
+	const launcher = launcherOf(book, run);
+	if (launcher?.state === "Ended")
+		return { stopped: launcher.outcome === "stopped" };
+	const main = findRun(book, run.launchedIn)?.ended;
+	return main && !outlivesRun(book, run)
+		? { stopped: main.outcome === "interrupted" }
+		: undefined;
+}
+/** Ends each open foreground run whose launcher has ended, to a fixpoint: ends reach down. */
 function endOrphans(book: Book, now: number): void {
 	for (let moved = true; moved; ) {
 		moved = false;
 		for (const run of book.taskRuns) {
-			const launcher = launcherOf(book, run);
-			if (
-				run.state !== "Open" ||
-				run.backgrounded ||
-				launcher?.state !== "Ended"
-			)
-				continue;
-			endWithLauncher(run, launcher.outcome === "stopped", now);
+			if (run.state !== "Open" || run.backgrounded) continue;
+			const ended = launcherEnded(book, run);
+			if (ended === undefined) continue;
+			endWithLauncher(run, ended.stopped, now);
 			moved = true;
 		}
 	}
 }
 /**
- * 8.3 (hyx7k.15): whether an ending Run's turn ran, so its foreground runs end with it. A Run
- * never handed over, or a steer still waiting to start its own, launched nothing.
+ * 8.3 (hyx7k.15): whether a Run's turn may have run. A Run never handed over, or a steer still
+ * waiting to start its own, launched nothing.
  */
 const turnRan = (book: Book, run: Run): boolean =>
 	run.origin === "wake" ||
 	(!notYetDelivered(book, run) &&
 		(run.exec.evidence ||
 			deliverySends(book, run)[0]?.effect.kind !== "steer"));
-/** Ends the open Task Runs that end with this Run. */
-function endForeground(
-	book: Book,
-	run: Run,
-	stopped: boolean,
-	now: number,
-): void {
-	if (!turnRan(book, run)) return;
-	for (const task of book.taskRuns)
-		if (task.state === "Open" && !outlivesRun(book, task))
-			endWithLauncher(task, stopped, now);
+/**
+ * 8.3 (hyx7k.15): the Run whose turn a task that starts now started in: an input Run seen to start,
+ * else its label's outstanding wake execution, else an active Run handed over. Failing those, the
+ * wake a Stop's deadline ended (L6), whose turn may go on. A task no turn started, a workflow
+ * agent's, has none.
+ */
+function launchingRun(book: Book, label: Label): string | undefined {
+	const active = book.runs.filter(
+		(run) => run.phase !== "Ended" && turnRan(book, run),
+	);
+	const wakeThat = (ended: "forced" | undefined) =>
+		book.wakes
+			.filter((wake) => wake.label === label && wake.ended === ended)
+			.at(-1)?.runId;
+	return (
+		active.find((run) => run.origin === "input" && run.exec.evidence)?.runId ??
+		wakeThat(undefined) ??
+		active[0]?.runId ??
+		wakeThat("forced")
+	);
 }
 
 /** 8.4: the current runner's tasks; a pending address has none. */
@@ -2502,14 +2523,15 @@ type TaskEvent = Extract<Evidence, { readonly kind: "task_event" }>;
 function taskEvent(
 	book: Book,
 	fact: Fact,
-	runnerId: string,
+	label: Label,
 	retired: boolean,
 	reported: TaskEvent,
 	unchanged: (diagnostic?: string) => Outcome,
 ): Outcome {
+	const { runnerId } = splitLabel(label);
 	const before = JSON.stringify(book.taskRuns);
 	const shown = JSON.stringify(backgroundRuns(book, runnerId));
-	applyTaskFact(book, fact, runnerId, retired, reported);
+	applyTaskFact(book, fact, label, retired, reported);
 	// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
 	if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
 		book.snapshotEntry++;
@@ -2528,10 +2550,11 @@ function taskEvent(
 function applyTaskFact(
 	book: Book,
 	fact: Fact,
-	runnerId: string,
+	label: Label,
 	retired: boolean,
 	{ key, event }: TaskEvent,
 ): void {
+	const { runnerId } = splitLabel(label);
 	const run = namedRun(book, runnerId, key);
 	const own = !retired && (run === undefined || run.runnerId === runnerId);
 	if (event.tag === "ended") {
@@ -2546,8 +2569,7 @@ function applyTaskFact(
 		return;
 	}
 	if (!own) return;
-	if (event.tag === "started")
-		startRun(book, fact.now, runnerId, key, run, event);
+	if (event.tag === "started") startRun(book, fact.now, label, key, run, event);
 	else if (run !== undefined) updateRun(run, fact.now, event);
 }
 
@@ -2558,15 +2580,19 @@ function applyTaskFact(
 function startRun(
 	book: Book,
 	now: number,
-	runnerId: string,
+	label: Label,
 	key: TaskKey,
 	held: TaskRun | undefined,
 	event: Extract<TaskRunEvent, { readonly tag: "started" }>,
 ): void {
 	if (key.runId === undefined || (held === undefined && late(book, key)))
 		return;
+	const { runnerId } = splitLabel(label);
 	const run = held ?? addRun(book, now, runnerId, key);
-	if (held === undefined) handOff(book, run);
+	if (held === undefined) {
+		handOff(book, run);
+		run.launchedIn = launchingRun(book, label);
+	}
 	mergeDisplay(run, event);
 	run.backgrounded ||= event.backgrounded;
 	run.toolCallId ??= event.toolCallId;
@@ -2702,7 +2728,7 @@ function unsolicited(
 			return taskEvent(
 				book,
 				fact,
-				runnerId,
+				label,
 				runner.retired,
 				observation,
 				unchanged,
@@ -3750,11 +3776,11 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			const run = findRun(book, entry.runId);
 			if (run === undefined || run.phase === "Ended")
 				return rejected(`a second terminal for Run ${entry.runId} (3.2)`);
-			endForeground(book, run, entry.outcome === "interrupted", step.now);
 			run.phase = "Ended";
 			run.retryAt = undefined;
 			run.exec.settle = undefined;
 			run.ended = { outcome: entry.outcome, reason: entry.reason };
+			endOrphans(book, step.now);
 			// D43: the gate drops with its Run; an end's end_session step outlives it (2897 "`end` then
 			// continues to its end_session step").
 			if (

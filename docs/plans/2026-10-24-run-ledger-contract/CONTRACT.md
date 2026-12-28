@@ -3003,15 +3003,23 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - **Run ended.** When a Run ends, each of its open Task Runs with no backgrounded self or ancestor
   ends with it: stopped when the Run ended interrupted, else lost, reason "Run ended" either way. A
   foreground Task Run that another launched ends when its launcher does. A background run, and
-  everything under it, runs on.
+  everything under it, runs on. A Task Run records the Run it started in, since the label alone cannot
+  say which of its turns that was: the input Run seen to start, else the label's outstanding wake,
+  else the active Run handed over. Failing those, it is the wake a Stop's deadline ended, whose turn
+  may go on, so a foreground start that arrives after it ends at once. A task that no turn started,
+  such as a workflow agent's shell between turns, belongs to no Run and stays open until its own end
+  or its process's.
 - **A child's Run ends with its Task Run.** A Claude subagent's main Run is a record in its own
   session, opened at its first prompt with the key of the Task Run that launched it. That record is
   the one place the link is kept, and it holds no state the ledger decides. The transaction that first
   ends the Task Run ends it too: completed as completed, failed as error, stopped or lost as
   interrupted. So does the transaction that records a child's start after its Task Run ended.
   Neither ledger commits without the other. A late real outcome corrects the Task Run
-  only. A resume is a new Task Run, so its next prompt opens a new Run, and the child never has two
-  open. A child whose task names no run id starts no Run; its messages still land. The runner
+  only. A resume is a new Task Run, so its prompt opens a new Run, and the child never has two
+  open. Each start names its prompt and the child's transcript can be read long after, so a prompt
+  opens the Run of the start that named it, however late it is read. One that no unopened start
+  named joins the open Run. It opens the next unopened start's only when that start named no prompt
+  or the child has no Run yet. A child whose task names no run id starts no Run; its messages still land. The runner
   reports facts and settles nothing. Runner loss still settles a child's Run that names no Task Run
   (Codex, and children opened before this).
 - **A guess is not an outcome.** A Claude `task_notification` with a `reason` (`worker_restart` or

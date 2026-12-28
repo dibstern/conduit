@@ -33,6 +33,7 @@ import {
 	type ClaudeSubagentSdk,
 	type ClaudeSubagentTranscriptCursor,
 	commitClaudeSubagentTranscriptCursor,
+	sessionMessageText,
 	stageSessionMessagesToEvents,
 } from "./claude-subagent-materializer.js";
 import type {
@@ -185,9 +186,29 @@ function recordTaskStartReceipt(
 	if (toolUseId === undefined) return;
 	ctx.tasks?.facts.set(message.task_id, {
 		...earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
-		...(message.run_id === undefined ? {} : { runId: message.run_id }),
+		...startedRuns(known, message),
 		...(message.is_backgrounded ? { background: true } : {}),
 	});
+}
+
+/** The task's runs with this start's. One that goes on with an interrupted turn has the task's
+ *  description for its prompt, which its transcript never shows. */
+function startedRuns(
+	known: TaskFact | undefined,
+	{
+		run_id: runId,
+		prompt,
+		description,
+	}: Extract<SDKMessage, { readonly subtype: "task_started" }>,
+): Pick<TaskFact, "runs"> {
+	const runs = known?.runs ?? [];
+	if (runId === undefined || runs.some((run) => run.runId === runId)) return {};
+	return {
+		runs: [
+			...runs,
+			{ runId, ...(prompt && prompt !== description ? { prompt } : {}) },
+		],
+	};
 }
 
 function earliestTaskStart(
@@ -358,7 +379,7 @@ function deliverChildMessagesEffect(
 		// Ownership holds its permit through reservation and every event push.
 		commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
 		for (const event of stage.events)
-			yield* pushChildEventEffect(ctx, sink, childSessionId, event);
+			yield* pushChildEventEffect(ctx, sink, childSessionId, event, messages);
 	});
 }
 
@@ -370,12 +391,21 @@ function pushChildEventEffect(
 	sink: EventSink,
 	childSessionId: string,
 	event: RuntimeEvent,
+	messages: readonly SessionMessage[],
 ): Effect.Effect<void, ClaudeAdapterError> {
 	const runs = (ctx.subagentRunIds ??= new Map());
 	const open = runs.get(childSessionId);
 	const promptId = childPromptId(event);
-	const taskRun = childTaskRun(ctx, childSessionId);
-	if (!promptId || !taskRun || open?.taskRunId === taskRun.runId)
+	const prompt = messages.find(({ uuid }) => uuid === promptId);
+	const taskRun =
+		prompt &&
+		promptedTaskRun(
+			ctx,
+			childSessionId,
+			open?.taskRunId,
+			sessionMessageText(prompt),
+		);
+	if (!promptId || !taskRun)
 		return sink.push(open ? { ...event, runId: open.runId } : event);
 	const runId = createEventId();
 	return Effect.gen(function* () {
@@ -400,13 +430,33 @@ function childPromptId(event: RuntimeEvent): string | undefined {
 		: undefined;
 }
 
-function childTaskRun(ctx: ClaudeSessionContext, childSessionId: string) {
-	for (const [taskId, task] of ctx.tasks?.facts ?? [])
-		if (task.childSessionId === childSessionId)
-			return task.runId === undefined
-				? undefined
-				: { taskId, runId: task.runId };
-	return undefined;
+/**
+ * The Task Run a child's user message began, or undefined when it joins the one already open. A read
+ * can return after the task resumed, and an agent also receives messages and notices mid-run, so the
+ * prompt each start named says which message is its run's. The next run takes the next message when
+ * its start named none, or when the child has no Run yet.
+ */
+function promptedTaskRun(
+	ctx: ClaudeSessionContext,
+	childSessionId: string,
+	openTaskRunId: string | undefined,
+	text: string,
+) {
+	const [taskId, task] =
+		[...(ctx.tasks?.facts ?? [])].find(
+			([, fact]) => fact.childSessionId === childSessionId,
+		) ?? [];
+	const runs = task?.runs ?? [];
+	const unopened = runs.slice(
+		runs.findIndex(({ runId }) => runId === openTaskRunId) + 1,
+	);
+	const next = unopened[0];
+	const run =
+		unopened.find(({ prompt }) => prompt && text.includes(prompt)) ??
+		(openTaskRunId === undefined || next?.prompt === undefined
+			? next
+			: undefined);
+	return taskId && run ? { taskId, runId: run.runId } : undefined;
 }
 
 function reportChildToolProgressEffect(

@@ -163,13 +163,7 @@ describe("durable Claude subagent child runs through the daemon", () => {
 						{
 							type: `turn.${expected}`,
 							run_id: runId,
-							// Only a task_updated patch says why a task failed.
-							error:
-								report === "failed"
-									? updatedOnly
-										? "child report summary"
-										: "Claude subagent failed"
-									: null,
+							error: report === "failed" ? "child report summary" : null,
 						},
 					]);
 				},

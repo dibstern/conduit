@@ -1,7 +1,8 @@
 // Failure modes: an SDK input reaches ownership without its arrival time; a
 // task's start is recorded after ownership can hold it; a child's messages
 // reach a failed, stopped or parent session; a child's prompt opens no run,
-// one that names no Task Run, or a second for the same Task Run; a stored
+// one that names no Task Run, a second for the same Task Run, or the task's
+// later run when a read returns after a resume; a stored
 // transcript is re-sent; task progress loses its
 // metadata or clock; a child session opens without its title, link or busy
 // status, or under a failed issuer; a feed stops on one bad poll or keeps
@@ -262,9 +263,25 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 		],
 		[
 			"a resumed run",
-			{ toolUseId: "tool-0", startedAt: 10, runId: "r1" },
-			{ tool_use_id: "tool-2", run_id: "r2" },
-			{ toolUseId: "tool-2", startedAt: 10, runId: "r2" },
+			{ toolUseId: "tool-0", startedAt: 10, runs: [{ runId: "r1" }] },
+			{ tool_use_id: "tool-2", run_id: "r2", prompt: "again" },
+			{
+				toolUseId: "tool-2",
+				startedAt: 10,
+				runs: [{ runId: "r1" }, { runId: "r2", prompt: "again" }],
+			},
+		],
+		[
+			"a repeated run",
+			{ toolUseId: "tool-2", startedAt: 10, runs: [{ runId: "r1" }] },
+			{ tool_use_id: "tool-2", run_id: "r1" },
+			{ toolUseId: "tool-2", startedAt: 10, runs: [{ runId: "r1" }] },
+		],
+		[
+			"a run that goes on with an interrupted turn, which names no prompt",
+			undefined,
+			{ tool_use_id: "tool-2", run_id: "r1", description: "d", prompt: "d" },
+			{ toolUseId: "tool-2", startedAt: 20, runs: [{ runId: "r1" }] },
 		],
 		["a start with no tool", undefined, {}, undefined],
 	])("records %s's receipt before ownership sees it", async (_name, known, fields, expected) => {
@@ -352,17 +369,52 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		await expect(apply(sinkless.ctx, route(answer))).resolves.toBeUndefined();
 	});
 
-	const nextPrompt = sdk({ ...prompt, uuid: "u2" });
-	const running = (ctx: ClaudeSessionContext, runId?: string) =>
+	const nextPrompt = sdk({
+		...prompt,
+		uuid: "u2",
+		message: { role: "user", content: "The user sent:\nagain\nContinue." },
+	});
+	/** The task's runs so far, each with the prompt its start named. */
+	const running = (
+		ctx: ClaudeSessionContext,
+		...runs: readonly { readonly runId: string; readonly prompt?: string }[]
+	) =>
 		ctx.tasks?.facts.set("task-1", {
 			toolUseId: "tool-1",
 			childSessionId: "child",
-			...(runId === undefined ? {} : { runId }),
+			runs,
 		});
+	const r1 = { runId: "r1", prompt: "go" };
+	const r2 = { runId: "r2", prompt: "again" };
+	const said = (uuid: string, text: string, type = "user") =>
+		transcript({
+			type,
+			uuid,
+			session_id: "child-sdk",
+			message: { role: type, content: text },
+			parent_tool_use_id: null,
+		});
+	const read = (ctx: ClaudeSessionContext, messages: SessionMessage[]) =>
+		apply(ctx, { kind: "route-transcript", childSessionId: "child", messages });
+	const opened = (events: readonly Event[]) =>
+		events.flatMap(({ type, data }) => (type === "run.started" ? [data] : []));
+	const openedBy = (inputId: string, runId: string) =>
+		expect.objectContaining({ inputId, taskRun: { taskId: "task-1", runId } });
+	/** The text of each message that landed, by the child's Run it joined. */
+	const joined = (events: readonly Event[]) => {
+		const runs = events.flatMap(({ type, runId }) =>
+			type === "run.started" ? [runId] : [],
+		);
+		return events.flatMap(({ type, runId, data }) =>
+			type === "text.delta"
+				? [[(data as { text: string }).text, runs.indexOf(runId) + 1]]
+				: [],
+		);
+	};
 
 	it("opens a run with the child's prompt that its later messages join", async () => {
 		const { ctx, events } = session();
-		running(ctx, "r1");
+		running(ctx, r1);
 		await apply(ctx, route(prompt));
 		const runId = events[0]?.runId;
 		expect(runId).toEqual(expect.any(String));
@@ -388,9 +440,9 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 
 	it("opens the child's next run with the first prompt of its task's next run", async () => {
 		const { ctx, events } = session();
-		running(ctx, "r1");
+		running(ctx, r1);
 		await apply(ctx, route(prompt));
-		running(ctx, "r2");
+		running(ctx, r1, r2);
 		await apply(ctx, route(answer));
 		await apply(ctx, route(nextPrompt));
 		const [first, next] = events.filter(({ type }) => type === "run.started");
@@ -407,6 +459,64 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 			["run.started", "child", next?.runId],
 			["text.delta", "child", next?.runId],
 		]);
+	});
+
+	it("keeps each prompt on its own run when the read returns after the task resumed", async () => {
+		const { ctx, events } = session();
+		running(ctx, r1, r2);
+		await read(ctx, [
+			said("u1", "go"),
+			said("a1", "gone", "assistant"),
+			said("s1", "hurry up"),
+			said("a2", "hurried", "assistant"),
+			said("u2", "The user sent:\nagain\nContinue."),
+			said("a3", "went", "assistant"),
+		]);
+		expect(opened(events)).toEqual([
+			openedBy("u1", "r1"),
+			openedBy("u2", "r2"),
+		]);
+		expect(joined(events)).toEqual([
+			["go", 1],
+			["gone", 1],
+			["hurry up", 1],
+			["hurried", 1],
+			["The user sent:\nagain\nContinue.", 2],
+			["went", 2],
+		]);
+	});
+
+	it("keeps a message to the first run on it when the task resumed before it was read", async () => {
+		const { ctx, events } = session();
+		running(ctx, r1);
+		await read(ctx, [said("u1", "go")]);
+		running(ctx, r1, r2);
+		await read(ctx, [said("u1", "go"), said("s1", "hurry up")]);
+		expect(opened(events)).toEqual([openedBy("u1", "r1")]);
+		await read(ctx, [said("u1", "go"), said("s1", "x"), said("u2", "again")]);
+		expect(opened(events).at(-1)).toEqual(openedBy("u2", "r2"));
+	});
+
+	it("skips a run that left no prompt", async () => {
+		const { ctx, events } = session();
+		running(ctx, r1, r2);
+		await read(ctx, [said("u2", "again")]);
+		expect(opened(events)).toEqual([openedBy("u2", "r2")]);
+	});
+
+	it.each([
+		{
+			name: "a run whose start named no prompt",
+			runs: [r1, { runId: "r2" }],
+		},
+		{ name: "the first run, whatever its prompt says", runs: [r2] },
+	])("opens $name with the child's next prompt", async ({ runs }) => {
+		const { ctx, events } = session();
+		for (const [index, run] of runs.entries()) {
+			running(ctx, ...runs.slice(0, index + 1));
+			await read(ctx, [said(`u${index}`, index === 0 ? "go" : "a notice")]);
+			expect(opened(events).at(-1)).toEqual(openedBy(`u${index}`, run.runId));
+		}
 	});
 
 	it.each([
@@ -1070,7 +1180,7 @@ describe("endClaudeMessageOwnershipEffect", () => {
 		ctx.tasks?.facts.set("task-1", {
 			toolUseId: "tool-1",
 			childSessionId: "child",
-			runId: "r1",
+			runs: [{ runId: "r1" }],
 		});
 		const inputs = owning(ctx, (input) =>
 			input.kind === "end"
