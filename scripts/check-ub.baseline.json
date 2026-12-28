@@ -1080,7 +1080,7 @@
 			"lib.persistence.effect.projectors-effect.settleRunCommands": 12
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
-			"lib.persistence.effect.run-ledger-arm.commandFor": 104,
+			"lib.persistence.effect.run-ledger-arm.commandFor": 103,
 			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 75
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
@@ -1592,7 +1592,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 149
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 142
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20
@@ -1623,7 +1623,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
 			"lib.provider.run-ledger.run-ledger-decider.taskView": 13,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
-			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 82,
+			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 76,
 			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 34,
 			"lib.provider.run-ledger.run-ledger-decider.wakeEnd": 12
 		},

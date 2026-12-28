@@ -2133,13 +2133,15 @@ export const makeTurnProjector = defineProjector(() => ({
 					WHERE run_id = ${event.data.requestedRunId} AND session_id = ${event.sessionId}
 					AND run_id IN (SELECT id FROM provider_runs WHERE joined_into = ${runId})
 					RETURNING id, session_id`;
+				// A child's prompt can be read before its Run's start arrives (hyx7k.15), which placed
+				// it on the child's earlier Run. The start that names its Task Run takes it.
 				const written = yield* sql<OwnedRow & { id: string }>`UPDATE turns
-					SET state = ${open ? "running" : resolved.status},
+					SET run_id = ${runId}, state = ${open ? "running" : resolved.status},
 						started_at = COALESCE(started_at, ${event.createdAt}), completed_at = ${open ? null : resolved.completed_at}
 					WHERE session_id = ${event.sessionId}
 					AND (id = ${event.data.userMessageId ?? event.data.inputId} OR user_message_id IN
 						(SELECT id FROM messages WHERE session_id = ${event.sessionId} AND input_id = ${event.data.inputId}))
-					AND run_id = ${runId}
+					AND (run_id = ${runId} OR ${event.data.taskRun ? 1 : 0})
 					RETURNING id, session_id`;
 				if (written.length)
 					yield* sql`UPDATE messages SET turn_id = id WHERE session_id = ${event.sessionId}

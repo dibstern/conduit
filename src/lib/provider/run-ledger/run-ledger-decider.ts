@@ -2630,32 +2630,35 @@ function endRun(
 	if (own) mergeReport(run, event);
 }
 
+/** The capability a provider needs to report a kind of evidence; the other kinds need none. */
+const EVIDENCE_NEEDS: Partial<
+	Record<
+		Unsolicited["kind"],
+		"backgroundTasks" | "commandReceipts" | "wakeTurns"
+	>
+> = {
+	tasks_snapshot: "backgroundTasks",
+	task_event: "backgroundTasks",
+	main_thread_idle: "backgroundTasks",
+	command_lifecycle: "commandReceipts",
+	command_result: "commandReceipts",
+	turn_ended: "commandReceipts",
+	turn_started: "wakeTurns",
+};
+
 /** Why a provider can't report a kind of evidence, or undefined when it can. */
 function unreportedKind(
 	provider: Book["provider"],
 	kind: Unsolicited["kind"],
 ): string | undefined {
-	const { capabilities } = nativePolicies[provider];
-	switch (kind) {
-		case "tasks_snapshot":
-		case "task_event":
-		case "main_thread_idle":
-			return capabilities.backgroundTasks
-				? undefined
-				: `${provider} reports no background tasks (8.1)`;
-		case "command_lifecycle":
-		case "command_result":
-		case "turn_ended":
-			return capabilities.commandReceipts
-				? undefined
-				: `${kind} is Claude's (3.4, 9, D46)`;
-		case "turn_started":
-			return capabilities.wakeTurns
-				? undefined
-				: `${provider} starts no unsolicited turn (8.3)`;
-		default:
-			return undefined;
-	}
+	const needs = EVIDENCE_NEEDS[kind];
+	if (needs === undefined || nativePolicies[provider].capabilities[needs])
+		return undefined;
+	return {
+		backgroundTasks: `${provider} reports no background tasks (8.1)`,
+		commandReceipts: `${kind} is Claude's (3.4, 9, D46)`,
+		wakeTurns: `${provider} starts no unsolicited turn (8.3)`,
+	}[needs];
 }
 
 /** 3.4, 3.10, 8.3: evidence no send produced, under the label it names. */

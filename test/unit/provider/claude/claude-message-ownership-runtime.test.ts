@@ -497,6 +497,38 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		expect(opened(events).at(-1)).toEqual(openedBy("u2", "r2"));
 	});
 
+	it("opens the next run with a prompt read before the start that names it", async () => {
+		const { ctx, events } = session();
+		const early = [
+			said("u1", "go"),
+			said("a1", "gone", "assistant"),
+			said("u2", "The user sent:\nagain\nContinue."),
+			said("a2", "went", "assistant"),
+		];
+		running(ctx, r1);
+		await read(ctx, early);
+		expect(opened(events)).toEqual([openedBy("u1", "r1")]);
+		running(ctx, r1, r2);
+		await read(ctx, early);
+		await read(ctx, [...early, said("a3", "done", "assistant")]);
+		expect(opened(events)).toEqual([
+			openedBy("u1", "r1"),
+			openedBy("u2", "r2"),
+		]);
+		expect(joined(events).at(-1)).toEqual(["done", 2]);
+	});
+
+	it("leaves the open run its own prompt when the next run's is the same", async () => {
+		const { ctx, events } = session();
+		running(ctx, r1);
+		await read(ctx, [said("u1", "go")]);
+		running(ctx, r1, { ...r2, prompt: "go" });
+		await read(ctx, [said("u1", "go")]);
+		expect(opened(events)).toEqual([openedBy("u1", "r1")]);
+		await read(ctx, [said("u1", "go"), said("u2", "go")]);
+		expect(opened(events).at(-1)).toEqual(openedBy("u2", "r2"));
+	});
+
 	it("gives a message that holds two runs' prompts to the run with the longer one", async () => {
 		const { ctx, events } = session();
 		running(

@@ -199,9 +199,10 @@ export interface ClaudeSubagentLivePoller {
 	fiber?: Fiber.Fiber<void, never>;
 }
 
-/** A child session's Run, and the provider's id for the Task Run it was opened for. */
+/** A child session's Run, the prompt that opened it, and the provider's id for its Task Run. */
 interface ClaudeSubagentRun {
 	readonly runId: string;
+	readonly promptId: string;
 	readonly taskRunId: string;
 }
 

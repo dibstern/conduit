@@ -152,6 +152,8 @@ export const makeDaemonSharedStoreLayer = (
 				}
 			}
 			yield* migrateForkLineage(configDir, config, sql);
+			// The recovery above projects events and writes none. This write also ends each child
+			// Run whose Task Run the recovery ended, before anything can read the store.
 			yield* refreshCrossProjectSidebar;
 		}),
 	).pipe(Layer.provideMerge(published));

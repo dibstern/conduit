@@ -32,7 +32,7 @@ import {
 	ToolFileChangeSchema,
 	ToolOutcomeSchema,
 	type TurnCompletedPayload,
-	type TurnEndedPayloadSchema,
+	TurnEndedPayloadSchema,
 	type TurnErrorPayload,
 	type TurnModelResolvedPayload,
 	TurnStartedPayloadSchema,
@@ -649,7 +649,7 @@ export function translateProviderRuntimeEventToDomain(
 				event,
 				state,
 				"evidence.turn_ended",
-				turnEndedPayload(data),
+				decodeEvidence(TurnEndedPayloadSchema, event.data, "Invalid turn end"),
 			);
 
 		case "evidence.main_thread_idle":
@@ -726,22 +726,6 @@ export function translateProviderRuntimeEventToDomain(
 			return { events: [], state };
 		}
 	}
-}
-
-function turnEndedPayload(
-	data: Record<string, unknown>,
-): typeof TurnEndedPayloadSchema.Type {
-	const result = isRecord(data["result"]) ? data["result"] : undefined;
-	const outcome = result?.["outcome"];
-	const code = stringField(result?.["code"]);
-	return {
-		label: stringField(data["label"]) ?? "",
-		...(outcome === "completed" ||
-		outcome === "error" ||
-		outcome === "interrupted"
-			? { result: { outcome, ...(code ? { code } : {}) } }
-			: {}),
-	};
 }
 
 function isSnapshotPayload(value: unknown): value is MessageSnapshotPayload {

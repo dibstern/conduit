@@ -376,11 +376,36 @@ function deliverChildMessagesEffect(
 			cursor,
 			isBackgroundLaunch: (toolUseId) => isBackgroundLaunch(ctx, toolUseId),
 		});
+		const early = promptsReadEarly(ctx, childSessionId, messages, cursor);
 		// Ownership holds its permit through reservation and every event push.
 		commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
+		for (const prompt of early) {
+			const run = runNamedBy(
+				unopenedTaskRuns(ctx, childSessionId),
+				sessionMessageText(prompt),
+			);
+			if (run)
+				yield* openChildRunEffect(ctx, sink, childSessionId, prompt.uuid, run);
+		}
 		for (const event of stage.events)
 			yield* pushChildEventEffect(ctx, sink, childSessionId, event, messages);
 	});
+}
+
+/** The user messages delivered since the open Run's own prompt. A read can beat the start of the run
+ *  one of them began, which left it on the Run before: that run opens with it once its start names it. */
+function promptsReadEarly(
+	ctx: ClaudeSessionContext,
+	childSessionId: string,
+	messages: readonly SessionMessage[],
+	delivered: ClaudeSubagentTranscriptCursor,
+): readonly SessionMessage[] {
+	const promptId = ctx.subagentRunIds?.get(childSessionId)?.promptId;
+	const opening = messages.findIndex(({ uuid }) => uuid === promptId);
+	if (opening < 0) return [];
+	return messages
+		.slice(opening + 1)
+		.filter(({ uuid }) => delivered.messageRoles.get(uuid) === "user");
 }
 
 /** The child's prompt opens the Run that owns its turn, naming the Task Run that launched it: the
@@ -393,32 +418,57 @@ function pushChildEventEffect(
 	event: RuntimeEvent,
 	messages: readonly SessionMessage[],
 ): Effect.Effect<void, ClaudeAdapterError> {
-	const runs = (ctx.subagentRunIds ??= new Map());
-	const open = runs.get(childSessionId);
+	const open = ctx.subagentRunIds?.get(childSessionId);
 	const promptId = childPromptId(event);
 	const prompt = messages.find(({ uuid }) => uuid === promptId);
 	const taskRun =
 		prompt &&
 		promptedTaskRun(
-			ctx,
-			childSessionId,
-			open?.taskRunId,
+			unopenedTaskRuns(ctx, childSessionId),
+			open !== undefined,
 			sessionMessageText(prompt),
 		);
 	if (!promptId || !taskRun)
 		return sink.push(open ? { ...event, runId: open.runId } : event);
+	return openChildRunEffect(
+		ctx,
+		sink,
+		childSessionId,
+		promptId,
+		taskRun,
+		event,
+	);
+}
+
+/** Opens a child's Run with its prompt, which `placing` delivers unless an earlier read did. */
+function openChildRunEffect(
+	ctx: ClaudeSessionContext,
+	sink: EventSink,
+	childSessionId: string,
+	promptId: string,
+	{ taskId, runId: taskRunId }: UnopenedTaskRun,
+	placing?: RuntimeEvent,
+): Effect.Effect<void, ClaudeAdapterError> {
 	const runId = createEventId();
 	return Effect.gen(function* () {
-		yield* sink.push({ ...event, runId });
+		if (placing) yield* sink.push({ ...placing, runId });
 		yield* sink.push(
 			claudeRuntimeEvent(
 				"run.started",
 				childSessionId,
-				{ inputId: promptId, requestedRunId: runId, taskRun },
+				{
+					inputId: promptId,
+					requestedRunId: runId,
+					taskRun: { taskId, runId: taskRunId },
+				},
 				runId,
 			),
 		);
-		runs.set(childSessionId, { runId, taskRunId: taskRun.runId });
+		(ctx.subagentRunIds ??= new Map()).set(childSessionId, {
+			runId,
+			promptId,
+			taskRunId,
+		});
 	});
 }
 
@@ -430,12 +480,16 @@ function childPromptId(event: RuntimeEvent): string | undefined {
 		: undefined;
 }
 
+type UnopenedTaskRun = NonNullable<TaskFact["runs"]>[number] & {
+	readonly taskId: string;
+};
+
 /** The runs of a child's task after its open one, in the order they started. */
 function unopenedTaskRuns(
 	ctx: ClaudeSessionContext,
 	childSessionId: string,
-	openTaskRunId: string | undefined,
-) {
+): readonly UnopenedTaskRun[] {
+	const openTaskRunId = ctx.subagentRunIds?.get(childSessionId)?.taskRunId;
 	const [taskId, task] =
 		[...(ctx.tasks?.facts ?? [])].find(
 			([, fact]) => fact.childSessionId === childSessionId,
@@ -447,7 +501,7 @@ function unopenedTaskRuns(
 }
 
 /** The run whose start named the longest prompt a message holds, since one prompt can hold another. */
-const runNamedBy = (runs: ReturnType<typeof unopenedTaskRuns>, text: string) =>
+const runNamedBy = (runs: readonly UnopenedTaskRun[], text: string) =>
 	runs
 		.flatMap((run) =>
 			run.prompt && text.includes(run.prompt)
@@ -463,19 +517,15 @@ const runNamedBy = (runs: ReturnType<typeof unopenedTaskRuns>, text: string) =>
  * its start named none, or when the child has no Run yet.
  */
 function promptedTaskRun(
-	ctx: ClaudeSessionContext,
-	childSessionId: string,
-	openTaskRunId: string | undefined,
+	unopened: readonly UnopenedTaskRun[],
+	hasRun: boolean,
 	text: string,
-) {
-	const unopened = unopenedTaskRuns(ctx, childSessionId, openTaskRunId);
+): UnopenedTaskRun | undefined {
 	const next = unopened[0];
-	const run =
+	return (
 		runNamedBy(unopened, text) ??
-		(openTaskRunId === undefined || next?.prompt === undefined
-			? next
-			: undefined);
-	return run && { taskId: run.taskId, runId: run.runId };
+		(!hasRun || next?.prompt === undefined ? next : undefined)
+	);
 }
 
 function reportChildToolProgressEffect(

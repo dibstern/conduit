@@ -335,6 +335,121 @@ describe("daemon shared-store startup", () => {
 		}
 	});
 
+	it("ends a subagent's Run whose Task Run the recovery ended", async () => {
+		// hyx7k.15: the daemon died after it stored the runner's loss and before it projected it.
+		const root = mkdtempSync(join(tmpdir(), "conduit-shared-child-run-"));
+		const alpha = project(root, "alpha");
+		const key = { taskId: "agent", runId: "launch" };
+		const at = (createdAt: number, runId?: string) => ({
+			provider: "claude",
+			createdAt,
+			...(runId === undefined ? {} : { metadata: { runId } }),
+		});
+		const crashed = ManagedRuntime.make(
+			makePersistenceEffectLayer(daemonStorePath(root), "alpha"),
+		);
+		try {
+			await crashed.runPromise(
+				Effect.gen(function* () {
+					const store = yield* EventStoreEffectTag;
+					const runner = yield* ProjectionRunnerEffectTag;
+					yield* runner.recover();
+					yield* runner.projectBatch(
+						yield* store.appendBatch([
+							canonicalEvent(
+								"session.created",
+								"root",
+								{ sessionId: "root", title: "root", provider: "claude" },
+								at(1000),
+							),
+							canonicalEvent(
+								"session.created",
+								"child",
+								{
+									sessionId: "child",
+									title: "child",
+									provider: "claude",
+									parentId: "root",
+								},
+								at(1000),
+							),
+							canonicalEvent(
+								"evidence.process_started",
+								"root",
+								{ runnerId: "rn", label: "rn:1", reattached: false },
+								at(1001),
+							),
+							canonicalEvent(
+								"evidence.task_event",
+								"root",
+								{
+									label: "rn:1",
+									key,
+									event: {
+										tag: "started",
+										taskType: "local_agent",
+										description: "Review",
+										backgrounded: true,
+										ambient: false,
+									},
+								},
+								at(1002),
+							),
+							canonicalEvent(
+								"message.created",
+								"child",
+								{ sessionId: "child", messageId: "prompt", role: "user" },
+								at(1003, "child-run"),
+							),
+							canonicalEvent(
+								"run.started",
+								"child",
+								{
+									inputId: "prompt",
+									requestedRunId: "child-run",
+									taskRun: key,
+								},
+								at(1003, "child-run"),
+							),
+						]),
+					);
+					yield* store.appendBatch([
+						canonicalEvent(
+							"evidence.process_lost",
+							"root",
+							{ runnerId: "rn", retiredAt: 2000 },
+							at(2000),
+						),
+					]);
+					const sql = yield* SqlClient.SqlClient;
+					expect(
+						yield* sql`SELECT status FROM provider_runs WHERE id = 'child-run'`,
+					).toEqual([{ status: "running" }]);
+				}),
+			);
+		} finally {
+			await crashed.dispose();
+		}
+		const runtime = startup(root, [alpha]);
+		try {
+			await runtime.runPromise(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					expect(
+						yield* sql`SELECT json_extract(value_json, '$.outcome') AS outcome
+							FROM run_ledger_records WHERE session_id = 'root' AND kind = 'taskRun'`,
+					).toEqual([{ outcome: "lost" }]);
+					expect(
+						yield* sql`SELECT status FROM provider_runs WHERE id = 'child-run'`,
+					).toEqual([{ status: "interrupted" }]);
+				}),
+			);
+		} finally {
+			await runtime.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("reports a failed legacy rewrite as unavailable rather than an absent source", async () => {
 		const root = mkdtempSync(join(tmpdir(), "conduit-shared-legacy-failed-"));
 		const alpha = project(root, "alpha");

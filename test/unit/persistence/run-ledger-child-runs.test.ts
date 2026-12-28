@@ -13,6 +13,7 @@
 // 9. the runner-loss settlement ends a Run that names a Task Run;
 // 10. a message the child's feed delivers after the end is lost, or makes the child busy again;
 // 11. the child's row and Why busy still read busy.
+// 12. a resumed subagent's prompt, read before the start that names it, stays on the earlier Run.
 // CI runs one fixed seed; CHILD_RUNS_SEED and CHILD_RUNS_RUNS widen it.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -447,6 +448,40 @@ describe("a subagent's child Run settles from its Task Run (hyx7k.15)", () => {
 					expect(yield* childRuns).toEqual({
 						r1: ["running", "running"],
 						r2: ["running", "running"],
+					});
+				}),
+			),
+	);
+
+	it.effect(
+		"a prompt read before its start arrived moves to the Run that start opens",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					const again = { ...t1, runId: "again" };
+					const [prompt, start] = childStart(2003, "c1", "r2", again);
+					yield* commit([
+						...prefix(["c1"]),
+						task(2000, t1, started({})),
+						...childStart(2001, "c1", "r1", t1),
+					]);
+					yield* commit([
+						task(2002, t1, { tag: "ended", outcome: "completed" }),
+					]);
+					if (!prompt || !start) return;
+					yield* commit([{ ...prompt, metadata: { runId: "r1" } }]);
+					yield* commit([task(2004, again, started({})), start]);
+					expect(yield* childRuns).toEqual({
+						r1: ["completed", "completed"],
+						r2: ["running", "running"],
+					});
+					yield* commit([
+						task(2005, again, { tag: "ended", outcome: "stopped" }),
+					]);
+					expect(yield* childRuns).toEqual({
+						r1: ["completed", "completed"],
+						r2: ["interrupted", "interrupted"],
 					});
 				}),
 			),
