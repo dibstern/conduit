@@ -144,6 +144,32 @@ for (const reason of ["exiting", "retiring", "interrupted"] as const) {
 	});
 }
 
+it("a goal command on a connection that already closed asks for a new launch", async () => {
+	const f = await fixture(() => {});
+	try {
+		f.client.destroy();
+		const write = vi.spyOn(f.socket, "write");
+		const closed = await runtime.runPromise(
+			Effect.result(
+				f.client.commandEffect("goal", {
+					type: "native-command",
+					sessionId: "session",
+					commandId: "goal",
+					text: "/goal resume",
+				}),
+			),
+		);
+		expect(write).not.toHaveBeenCalled();
+		// The provider instance keeps a command with this code and launches Codex for it.
+		expect(closed).toMatchObject({
+			_tag: "Failure",
+			failure: { code: "native_command_not_live" },
+		});
+	} finally {
+		await f.close();
+	}
+});
+
 it("a write never called is NotSent; a called write that fails stays uncertain", async () => {
 	const f = await fixture(() => {});
 	try {

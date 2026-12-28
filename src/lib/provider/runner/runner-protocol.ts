@@ -862,6 +862,11 @@ export class RunnerSocket {
 							message.command.type === "send-turn"
 								? { delivery: { _tag: "NotSent" as const } }
 								: {}),
+							// Never written, so main keeps it and launches the provider for it (1xjj0).
+							...(message.type === "command" &&
+							message.command.type === "native-command"
+								? { code: "native_command_not_live" as const }
+								: {}),
 						};
 						throw failure;
 					}
