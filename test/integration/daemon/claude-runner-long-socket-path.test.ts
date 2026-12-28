@@ -18,7 +18,10 @@ import {
 	discoverRunners,
 	runnerDirectory,
 } from "../../../src/lib/provider/runner/runner-registry.js";
-import { cleanupTestClaudeRunners } from "../../helpers/claude-runner-cleanup.js";
+import {
+	cleanupTestClaudeRunners,
+	testRunnerAlive,
+} from "../../helpers/claude-runner-cleanup.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -203,7 +206,7 @@ describe.skipIf(process.platform === "win32")(
 				expect(cleanup.runnerPids).toHaveLength(1);
 				expect(cleanup.remainingPids).toEqual([]);
 				for (const pid of cleanup.runnerPids)
-					expect(() => process.kill(pid, 0)).toThrow();
+					expect(testRunnerAlive(pid)).toBe(false);
 				evidence["completed"] = true;
 			} finally {
 				try {

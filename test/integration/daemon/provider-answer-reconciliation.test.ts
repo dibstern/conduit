@@ -61,7 +61,22 @@ describe("runner answer timeout reconciliation", () => {
 							const peer = new RunnerSocket(
 								socket,
 								(message) => {
-									if (message.type === "hello") resolve(peer);
+									if (message.type === "hello") {
+										// Ask for the backlog and answer it, as the daemon does.
+										// An unanswered transcript read holds the session's
+										// lock, and the interrupt below would wait for it.
+										peer.write({ type: "replay", acknowledgedSequence: 0 });
+										resolve(peer);
+									} else if (message.type === "output")
+										peer.write({
+											type: "output-reply",
+											outputId: message.outputId,
+											sequence: message.sequence,
+											result:
+												message.output.type === "read-subagent-transcript"
+													? { subagentTranscript: { messages: [], parts: [] } }
+													: {},
+										});
 								},
 								(failure) => reject(new Error(failure.message)),
 							);

@@ -30,6 +30,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type { WorktreeCleanup } from "../../../src/lib/contracts/worktree.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	ProcessHarness,
@@ -217,15 +218,6 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			return runner;
 		};
 		return { fixture, socket, create, send, settle, set, enable, sweep };
-	}
-
-	function alive(pid: number) {
-		try {
-			process.kill(pid, 0);
-			return true;
-		} catch {
-			return false;
-		}
 	}
 
 	function sdkProof(fixture: ProcessHarness): Array<Record<string, unknown>> {

@@ -24,6 +24,7 @@ import {
 
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { stopManagedOpenCode } from "../../../src/lib/instance/managed-opencode-process.js";
+import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // Failure cases: coupled process groups/pipes, lost credentials or dynamic port,
@@ -32,14 +33,6 @@ import { ProcessHarness } from "../../helpers/process-harness.js";
 describe("managed OpenCode survives server replacement", () => {
 	let harness: ProcessHarness | undefined;
 	const results: Array<Record<string, unknown>> = [];
-	const alive = (pid: number) => {
-		try {
-			process.kill(pid, 0);
-			return true;
-		} catch {
-			return false;
-		}
-	};
 	const recorded = () => {
 		if (!harness) throw new Error("No process harness");
 		const instance = Either.getOrThrowWith(

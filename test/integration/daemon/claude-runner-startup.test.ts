@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -175,7 +176,7 @@ describe("built runner startup deadlines", () => {
 							).toBeDefined(),
 						{ timeout: 5000 },
 					);
-					expect(() => process.kill(childPid, 0)).toThrow();
+					expect(testRunnerAlive(childPid)).toBe(false);
 				}
 				expect(
 					selectedProof().some(
