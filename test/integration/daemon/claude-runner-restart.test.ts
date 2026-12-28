@@ -1925,7 +1925,8 @@ if (/claude-session-runner\\.(js|ts)$/.test(process.argv[1] ?? "")) {
 		expect(harness.signalOwnedRunner(runner.pid, "SIGSTOP")).toBe(true);
 		try {
 			await harness.disconnectParent();
-			expect(() => process.kill(runner.pid, 0)).toThrow();
+			// Not kill(pid, 0): on Linux that still succeeds until an ended runner is reaped.
+			expect(harness.remainingRunnerPids()).toEqual([]);
 			mkdirSync("test-results", { recursive: true });
 			writeFileSync(
 				"test-results/85kb-9-parent-disconnect.json",
