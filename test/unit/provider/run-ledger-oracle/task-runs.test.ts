@@ -17,7 +17,8 @@
  * - F9  the alarm fires while a runner's tasks are Unknown: no off-list loss while the trace's
  *       model holds the runner Unknown, and alarmAt omits its runs (the unit case).
  * - F10 a process dies while Stopping: Stopping is .7; out of scope.
- * - F11 the session reads working with only paused or monitoring runs: session-activity tests.
+ * - F11 the session reads working with only paused, ambient or monitoring runs, or idle while a work
+ *       run is open: session-activity-view tests.
  * - F12 the order the provider reports a run's outcome and other facts in changes its final outcome:
  *       the shuffle property.
  * - F13 the launch row shows the tool input's description: the run keeps the provider's (unit).
@@ -47,6 +48,11 @@
  * Review round 2 (also written before the code):
  * - N18 a terminal task_updated drops the provider's paused total or description, so the ledger's
  *       measured pause wins over the provider's.
+ * Revised rules (also written before the code):
+ * - N19 a resume leaves the task's earlier run open, paused or not: two runs of one task are open.
+ * - N20 the overtaken run's loss outranks its late real outcome.
+ * - N21 a report that only guesses (unfinished_at_resume, worker_restart) ends an open run, changes
+ *       an ended one, or opens one.
  *
  * conduit-test-hyx7k.16: the runner delivers each fact once, in order, so facts apply as they arrive.
  * Written before the code:
@@ -365,22 +371,61 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect([...runs(p.view()).keys()]).toEqual(["a/r2"]);
 	});
 
-	it("a resumed task opens a new run on the SendMessage call; unfinished_at_resume ends the earlier run by its id", () => {
+	it.each([
+		{ by: "its start", paused: false },
+		{ by: "its start", paused: true },
+		{ by: "a list", paused: false },
+		{ by: "a list", paused: true },
+	])("N19, N20: a resumed run opened by $by ends the earlier one lost, off list, with paused $paused; its late real outcome replaces that", ({
+		by,
+		paused,
+	}) => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1", { toolCallId: "agent-call" }));
+		if (paused) task(p, "r1:1", keyOf("a", "r1"), update({ paused }));
+		p.advance(1_000);
+		if (by === "a list") list(p, "r1:1", [keyOf("a", "r2")]);
 		task(p, "r1:1", ...start("a", "r2", { toolCallId: "send-call" }));
-		task(p, "r1:1", keyOf("a", "r1"), { tag: "ended", outcome: "stopped" });
-		const view = runs(p.view());
-		expect(view.get("a/r1")).toMatchObject({
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
 			state: "ended",
-			outcome: "stopped",
+			outcome: "lost",
+			reason: "off list",
 			toolCallId: "agent-call",
+			paused: false,
+			...(paused ? { pausedMs: 1_000 } : {}),
 		});
-		expect(view.get("a/r2")).toMatchObject({
+		expect(runs(p.view()).get("a/r2")).toMatchObject({
 			state: "open",
 			toolCallId: "send-call",
 			checking: false,
 		});
+		expect(p.alarmAt).toBeUndefined();
+		task(p, "r1:1", keyOf("a", "r1"), end("stopped"));
+		expect(runs(p.view()).get("a/r1")).toMatchObject({ outcome: "stopped" });
+		expect(runs(p.view()).get("a/r1")?.reason).toBeUndefined();
+		expect(runs(p.view()).get("a/r2")?.state).toBe("open");
+	});
+
+	it.each([
+		"unfinished_at_resume",
+		"worker_restart",
+	] as const)("N21: a report with reason %s changes no run, open or ended, and opens none", (reason) => {
+		const guess = (runId: string) =>
+			claudeTaskRunEvidence(
+				decodeClaudeSDKMessage({
+					type: "system",
+					subtype: "task_notification",
+					task_id: "a",
+					run_id: runId,
+					status: "stopped",
+					reason,
+					summary: "a guess",
+					output_file: "",
+					uuid: "00000000-0000-4000-8000-000000000001",
+					session_id: "s",
+				}) as SDKMessage,
+			);
+		expect(guess("r1")).toBeUndefined();
 	});
 
 	it("N3: a frame without run_id applies to its task's latest run, or to nothing", () => {
@@ -392,10 +437,10 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(runs(p.view()).get("a/r2")?.description).toBe("renamed");
 		task(p, "r1:1", keyOf("a"), { tag: "ended", outcome: "completed" });
 		expect(runs(p.view()).get("a/r2")?.outcome).toBe("completed");
-		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		expect(runs(p.view()).get("a/r1")?.outcome).toBe("lost");
 		// The latest run keeps its first outcome, and a second bare end never reaches r1 (F4).
 		task(p, "r1:1", keyOf("a"), { tag: "ended", outcome: "failed" });
-		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		expect(runs(p.view()).get("a/r1")?.outcome).toBe("lost");
 		expect(p.events).toBe(0);
 	});
 
@@ -611,11 +656,23 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 			list(p, "r1:1", [keyOf("a")]);
 			expect(p.events).toBe(0);
 		}
-		// A later run's end the ledger never saw start leaves r1 the open run a bare entry names.
+		// A later run's end, whose start the ledger never saw, overtakes r1 too: a bare entry then
+		// names no open run and stays in the snapshot set.
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		task(p, "r1:1", keyOf("a", "r3"), { tag: "ended", outcome: "completed" });
+		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
 		list(p, "r1:1", [keyOf("a")]);
+		expect(shown(p.view())).toEqual(["a/-"]);
+	});
+
+	it("LI7: a later run's end from an earlier query is recorded and leaves the open run be", () => {
+		const p = pair();
+		p.observe("r1:2", { kind: "activity" });
+		list(p, "r1:2", [keyOf("a", "r1")]);
+		task(p, "r1:1", keyOf("a", "r2"), end("completed"));
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		expect(runs(p.view()).get("a/r2")?.outcome).toBe("completed");
 		expect(shown(p.view())).toEqual(["a/r1"]);
 	});
 
@@ -935,7 +992,7 @@ const evidenceOf = (frame: Frame): Unsolicited => {
 	}
 };
 
-/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8. */
+/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19. */
 function checkStep(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	view: LedgerView,
@@ -958,6 +1015,14 @@ function checkStep(
 			now.outcome === "lost" &&
 			now.reason === "off list"
 		) {
+			// N19: the step opened a later run of its task.
+			const overtaken = [...after].some(
+				([other, { key: later }]) =>
+					!before.has(other) &&
+					later.taskId === run.key.taskId &&
+					(later.runId ?? "") > (run.key.runId ?? ""),
+			);
+			if (overtaken) continue;
 			assert(context.alarm, `N9: ${key} ended off list outside an alarm`);
 			assert(!context.alarm.unknown, `F9: ${key} ended off list while Unknown`);
 			assert(!run.paused, `N5: paused ${key} ended off list`);
@@ -977,6 +1042,12 @@ function checkStep(
 			assert(!later || run.state === "ended", `N2: late ${key} opened`);
 		}
 	}
+	const open = [...after.values()].filter(({ state }) => state === "open");
+	assert.equal(
+		new Set(open.map(({ key }) => key.taskId)).size,
+		open.length,
+		"N19: two runs of one task are open",
+	);
 	const shown = view.tasks.tag === "live" ? view.tasks.tasks : [];
 	const ids = shown.map(({ key }) => id(key));
 	assert.equal(new Set(ids).size, ids.length, "N8: a task shows twice");
@@ -1139,8 +1210,8 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 		| { readonly t: "told"; readonly frame: Frame; readonly bare: boolean }
 		| { readonly t: "wait" };
 	/**
-	 * Each run's own frames (a start, maybe a pause, a resume and a rename, its outcome unless it is
-	 * its task's last run and stays open), some without their run id; lists naming each task's latest
+	 * Each run's own frames (a start, maybe a pause, a resume and a rename, then maybe its outcome:
+	 * without one its task's last run stays open and an earlier one is overtaken), some without their run id; lists naming each task's latest
 	 * started run or else its first planned one; and waits past the off-list grace.
 	 */
 	const planArb = fc
@@ -1161,9 +1232,7 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 			const plan = keys.map((key) => {
 				const drawn = outcomeOf(id(key));
 				const outcome =
-					drawn === "open" && own(key.taskId).at(-1) !== key
-						? "stopped"
-						: drawn;
+					drawn === "open" && own(key.taskId).at(-1) !== key ? "lost" : drawn;
 				const named = { task: key.taskId, run: key.runId };
 				const patches = {
 					pause: update({ paused: true }),
@@ -1176,7 +1245,8 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 						(name): Frame => ({ t: "update", ...named, patch: patches[name] }),
 					),
 				];
-				if (outcome !== "open") frames.push({ t: "end", ...named, outcome });
+				if (outcome !== "open" && outcome !== "lost")
+					frames.push({ t: "end", ...named, outcome });
 				return { key, outcome, frames };
 			});
 			const flat = plan.flatMap(({ frames }) => frames);
@@ -1306,7 +1376,9 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 						for (const held of [inOrder, shuffled]) {
 							const run = held.get(id(key));
 							expect(run).toMatchObject({ state: "ended", outcome });
-							expect(run?.reason).toBeUndefined();
+							expect(run?.reason).toBe(
+								outcome === "lost" ? "off list" : undefined,
+							);
 						}
 					}
 					expect([...shuffled.keys()].sort()).toEqual(

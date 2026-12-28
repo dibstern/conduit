@@ -425,7 +425,7 @@ describe("Why busy agrees with the busy indicator", () => {
 			]);
 			expect(busy?.[0]).toMatchObject({ tasks: { length: 4 } });
 
-			// The other three finish and the resumed run pauses: listed, never work (F11).
+			// The other three finish and the resumed run pauses: listed, never busy (F11).
 			yield* commit([
 				...agents.slice(0, 3).map((name, index) =>
 					task(5_000 + index, name, "r01", {
@@ -436,9 +436,7 @@ describe("Why busy agrees with the busy indicator", () => {
 				task(5_100, "docs", "r02", { tag: "updated", paused: true }),
 			]);
 			expect(header()).toEqual(["docs"]);
-			expect(yield* reasons()).toMatchObject([
-				{ kind: "background", activity: "monitoring" },
-			]);
+			expect(yield* reasons()).toBeUndefined();
 		}).pipe(Effect.provide(storeWithActivity())),
 	);
 
@@ -522,6 +520,10 @@ describe("Why busy agrees with the busy indicator", () => {
 					stale: [{ id: "audit" }],
 				});
 				expect(background.backgroundOf("root")?.work).toBeUndefined();
+				// Greyed, but still open work: the session reads working (F11).
+				expect(
+					background.activityOf("root", { approvals: 0, questions: 0 }),
+				).toMatchObject({ background: "work", label: "working" });
 			}).pipe(Effect.provide(storeWithActivity())),
 	);
 });

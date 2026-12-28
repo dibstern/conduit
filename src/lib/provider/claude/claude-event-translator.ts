@@ -207,26 +207,31 @@ export function claudeTaskRunEvidence(
 		case "task_updated":
 			return runEvidence(taskRunUpdate(message.patch), message);
 		case "task_notification":
-			return runEvidence({ tag: "ended", outcome: message.status }, message);
+			// Either reason is a resumed process's guess that work was lost: it changes no run.
+			return message.reason === undefined
+				? runEvidence({ tag: "ended", outcome: message.status }, message)
+				: undefined;
 		default:
 			return undefined;
 	}
 }
 
+interface TaskFrame {
+	readonly task_id: string;
+	readonly run_id?: string;
+}
+
+/** The run a task frame names: its task's id, and its run's where the CLI sends one. */
+export const taskRunKey = (frame: TaskFrame): TaskRunEvidence["key"] => ({
+	taskId: frame.task_id,
+	...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
+});
+
 function runEvidence(
 	event: TaskRunEvidence["event"] | undefined,
-	frame: { readonly task_id: string; readonly run_id?: string },
+	frame: TaskFrame,
 ): TaskRunEvidence | undefined {
-	return (
-		event && {
-			label: "",
-			key: {
-				taskId: frame.task_id,
-				...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
-			},
-			event,
-		}
-	);
+	return event && { label: "", key: taskRunKey(frame), event };
 }
 
 function taskRunStarted(

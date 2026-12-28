@@ -1443,6 +1443,26 @@ function activeRun(world: World) {
 type TaskList = Extract<Evidence, { kind: "tasks_snapshot" }>;
 
 /**
+ * 8.3: a new run, which overtakes its task's earlier ones: no task has two open runs. The end of one
+ * an earlier query or another runner names leaves them be: LI7, it changes no liveness.
+ */
+function openRun(
+	world: World,
+	step: Step,
+	runnerId: string,
+	key: TaskKey,
+	own = true,
+): TaskRunRec {
+	const run: TaskRunRec = { key, runnerId, openedAt: step.now, facts: [] };
+	world.taskRuns.push(run);
+	if (!own) return run;
+	const latestFirst = runsOf(world, key.taskId);
+	for (const earlier of latestFirst.slice(latestFirst.indexOf(run) + 1))
+		if (foldTaskRun(earlier).open) endLost(earlier, "off list", step.now);
+	return run;
+}
+
+/**
  * hyx7k.4 (8.3): a list replaces its runner's last. Run ids go first, in open order. An id names
  * its runner's held run, or opens a new one above its task's highest; a bare entry names its task's
  * highest open run, or else stays in the snapshot set. Open background runs the list omits start a
@@ -1468,8 +1488,7 @@ function listedRuns(
 	for (const entry of byId) {
 		let run = runOf(world, entry.key);
 		if (run === undefined && !opensLate(world, entry.key)) {
-			run = { key: entry.key, runnerId, openedAt: step.now, facts: [] };
-			world.taskRuns.push(run);
+			run = openRun(world, step, runnerId, entry.key);
 		}
 		if (run?.runnerId === runnerId) name(run, entry);
 	}
@@ -1592,8 +1611,7 @@ function giveEvidence(
 		// Only a frame naming a run by its id opens one, and a start only above its task's highest.
 		if (key.runId === undefined || event.tag === "updated") return;
 		if (event.tag === "started" && opensLate(world, key)) return;
-		run = { key, runnerId, openedAt: step.now, facts: [] };
-		world.taskRuns.push(run);
+		run = openRun(world, step, runnerId, key, own);
 		if (event.tag === "started") takeEntry(world, step, run);
 	}
 	if (event.tag === "started" && key.runId === undefined) return;

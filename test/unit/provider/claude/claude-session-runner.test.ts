@@ -23,6 +23,7 @@ import type {
 	SDKMessage,
 } from "../../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../../src/lib/provider/event-sink-errors.js";
+import { translateProviderRuntimeEventToDomain } from "../../../../src/lib/provider/provider-runtime-event-to-domain.js";
 import { makeRunnerIdleExit } from "../../../../src/lib/provider/runner/runner-idle.js";
 import {
 	makeRunnerTaskTable,
@@ -1029,6 +1030,37 @@ describe("in-process Claude session runner", () => {
 			(events) => facts(events).length === expected.length,
 		);
 		expect(facts(events)).toEqual(expected);
+	});
+
+	// conduit-test-hyx7k.4: each wake for a finished run names that run, so a resumed task's wake is
+	// never its earlier run's. Read off the stored events, past the wire's translation.
+	it("names the run each wake is for, the resumed one included", async () => {
+		const trace = fixture("task-runs-send-message-resume.jsonl")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		const wakes = (events: readonly RunnerEvent[]) =>
+			events
+				.filter(({ type }) => type === "evidence.turn_started")
+				.flatMap((event) => translateProviderRuntimeEventToDomain(event).events)
+				.map(({ data }) => data);
+		const events = await sendOnFreshQueries(
+			[{ at: T0, messages: trace }],
+			(events) => wakes(events).length === 3,
+		);
+		const agent = "a2c8c023e24a0c9e2";
+		expect(wakes(events)).toEqual([
+			{
+				label: "",
+				wakeTask: { taskId: agent, runId: "0my6wsfz3-f6eab87d" },
+			},
+			// The turn that resumed it was sent, not woken; this replay sent only the first.
+			{ label: "" },
+			{
+				label: "",
+				wakeTask: { taskId: agent, runId: "0my6wsp72-cf3d33ca" },
+			},
+		]);
 	});
 
 	it("sends turns, answers an approval and interrupts using only messages", async () => {

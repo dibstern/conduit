@@ -31,6 +31,7 @@ import {
 	type TurnCompletedPayload,
 	type TurnErrorPayload,
 	type TurnModelResolvedPayload,
+	TurnStartedPayloadSchema,
 } from "../persistence/events.js";
 import { isRecord } from "../utils.js";
 
@@ -629,15 +630,17 @@ export function translateProviderRuntimeEventToDomain(
 			});
 		}
 
-		case "evidence.turn_started": {
-			const wakeTask = isRecord(data["wakeTask"])
-				? stringField(data["wakeTask"]["taskId"])
-				: undefined;
-			return singleEvent(event, state, "evidence.turn_started", {
-				label: stringField(data["label"]) ?? "",
-				...(wakeTask ? { wakeTask: { taskId: wakeTask } } : {}),
-			});
-		}
+		case "evidence.turn_started":
+			return singleEvent(
+				event,
+				state,
+				"evidence.turn_started",
+				decodeEvidence(
+					TurnStartedPayloadSchema,
+					event.data,
+					"Invalid turn start",
+				),
+			);
 
 		case "evidence.turn_ended": {
 			const result = isRecord(data["result"]) ? data["result"] : undefined;

@@ -76,8 +76,8 @@ const sameKey = (a: TaskKey, b: TaskKey) =>
 
 /**
  * 8.2 (CONTRACT.md 2778-2782): a run's class, derived and never stored. A work run whose linked
- * servers are all serving reads serving, so it falls back the moment its server goes. A paused run
- * waits like a monitor: listed, never work (F11).
+ * servers are all serving reads serving, so it falls back the moment its server goes. A paused or
+ * ambient run is listed as monitoring, and never counts toward the status (F11).
  */
 const classOf = (
 	run: TaskRunView,
@@ -105,33 +105,31 @@ const openRuns = (facts: SessionActivityFacts) => {
 	};
 };
 
-/** F11: an open foreground work run, checking or not, keeps the session working. */
-const foregroundWorks = (facts: SessionActivityFacts) =>
-	facts.runs.some(
-		(run) =>
-			run.state !== "ended" &&
-			!run.backgrounded &&
-			classOf(run, facts.servers) === "work",
-	);
+const awaitsServer = ({ servers }: SessionActivityFacts) =>
+	servers.some((server) => server.role === "awaited");
 
 /**
- * A foreground run is never a listed background task, and only its work counts (F11).
- * `foreground: false` reads the background runs alone, as the row's task chip does.
+ * F11: the runs the status reads: every open one, checking and stopping included, not the rows
+ * drawn as live. Paused and ambient runs never count, and a foreground run counts only as work.
  */
+const countedRuns = ({ runs, servers }: SessionActivityFacts) =>
+	runs.filter(
+		(run) =>
+			run.state !== "ended" &&
+			!run.paused &&
+			!run.ambient &&
+			(run.backgrounded || classOf(run, servers) === "work"),
+	);
+
 const backgroundOf = (
 	facts: SessionActivityFacts,
-	foreground = true,
 ): SessionBackgroundActivity => {
-	const { live, unknown } = openRuns(facts);
-	const classes = new Set(live.map((run) => classOf(run, facts.servers)));
+	const counted = countedRuns(facts);
+	const classes = new Set(counted.map((run) => classOf(run, facts.servers)));
 	// 8.7 (2996): an awaited server reads as working, a serving one as calm.
-	if (
-		classes.has("work") ||
-		(foreground && foregroundWorks(facts)) ||
-		facts.servers.some((s) => s.role === "awaited")
-	)
-		return "work";
-	if (unknown) return "unknown";
+	if (classes.has("work") || awaitsServer(facts)) return "work";
+	if (facts.listUnknown || counted.some((run) => run.checking))
+		return "unknown";
 	if (classes.has("serving") || facts.servers.length > 0) return "serving";
 	if (classes.has("monitoring")) return "monitoring";
 	return "none";
@@ -178,7 +176,7 @@ export interface SessionTasks {
 	readonly tasks: readonly BackgroundTask[];
 	/** 8.3: a reattached runner's runs, unknown until it lists or confirms. */
 	readonly checking?: true;
-	/** While checking, the last known runs, shown greyed: never live, never work. */
+	/** While checking, the last known runs, shown greyed: never live, never in the header's count. */
 	readonly stale?: readonly BackgroundTask[];
 	/** 8.3: the active Run is a wake, named by its waking run's description when known. */
 	readonly wakeRun?: { readonly task?: string };
@@ -209,7 +207,11 @@ const workOf = (
 	{ live, unknown }: ReturnType<typeof openRuns>,
 ): BackgroundWork | undefined => {
 	if (unknown) return undefined;
-	if (backgroundOf(facts, false) === "work") return "working";
+	if (
+		awaitsServer(facts) ||
+		live.some((run) => classOf(run, facts.servers) === "work")
+	)
+		return "working";
 	return live.length > 0 ? "monitoring" : undefined;
 };
 
@@ -390,21 +392,37 @@ const runReason = (row: BusyRow, queued: number): WhyBusyReason => ({
 	queued,
 });
 
-const backgroundReason = (
+/**
+ * What runs in the background, then the runs being checked, greyed. A checking work run reads
+ * working (F11), and its greyed row is the reason.
+ */
+const backgroundReasons = (
 	row: BusyRow,
-	background: Exclude<SessionBackgroundActivity, "none">,
-): WhyBusyReason =>
-	background === "unknown"
-		? { kind: "checking", stale: itemsOf(row.staleTasks) }
-		: {
-				kind: "background",
-				activity: background,
-				tasks: itemsOf(row.backgroundTasks),
-				servers: (row.servers ?? []).map((server) => ({
-					label: `${server.command} :${server.port}`,
-					since: server.startedAt,
-				})),
-			};
+	background: SessionBackgroundActivity,
+): readonly WhyBusyReason[] => {
+	if (background === "none") return [];
+	const stale = itemsOf(row.staleTasks);
+	const checking: WhyBusyReason = { kind: "checking", stale };
+	if (background === "unknown") return [checking];
+	const tasks = itemsOf(row.backgroundTasks);
+	const servers = (row.servers ?? []).map((server) => ({
+		label: `${server.command} :${server.port}`,
+		since: server.startedAt,
+	}));
+	return [
+		...(stale.length > 0 && tasks.length === 0 && servers.length === 0
+			? []
+			: [
+					{
+						kind: "background",
+						activity: background,
+						tasks,
+						servers,
+					} as const,
+				]),
+		...(stale.length > 0 ? [checking] : []),
+	];
+};
 
 /** The indicator rolls up side threads and subagents (rollUpActivity); the row's own view does not. */
 const rolledOf = (row: BusyRow): Running =>
@@ -427,9 +445,7 @@ export const busyReasons = (
 	return [
 		...(activity.needsYou ? [needsYouReason(row)] : []),
 		...(activity.foreground === "working" ? [runReason(row, queued)] : []),
-		...(activity.background === "none"
-			? []
-			: [backgroundReason(row, activity.background)]),
+		...backgroundReasons(row, activity.background),
 		...(rank[rolledOf(row)] > rank[runningOf(activity)]
 			? [{ kind: "members" } as const]
 			: []),

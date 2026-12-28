@@ -448,8 +448,8 @@ run's description, which the provider can change after launch. Its progress
 lives on the tool row that launched it, and that row shows the run's
 description, state and outcome rather than the tool's own input and result.
 
-An Open run can be paused by the provider: no alarm runs while it is paused,
-and it does not keep the session busy. An ambient run is a watcher the provider
+An Open run can be paused by the provider: no off-list alarm runs while it is
+paused, and it does not keep the session busy. An ambient run is a watcher the provider
 keeps alongside the session; it is tracked, but never counts toward busy, the
 header or the turn's task chips.
 

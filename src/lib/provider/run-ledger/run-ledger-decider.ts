@@ -413,11 +413,16 @@ const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
 					(run) => run.runnerId === runnerId && run.key.taskId === key.taskId,
 				),
 			);
+/**
+ * 8.3: a task has one live run, so a later one overtakes the earlier one still open, paused or not.
+ * One known only by its end from another runner or an earlier query changes nothing else (LI7).
+ */
 function addRun(
 	book: Book,
 	now: number,
 	runnerId: string,
 	key: TaskKey,
+	overtakes = true,
 ): TaskRun {
 	const run: TaskRun = {
 		key,
@@ -429,6 +434,14 @@ function addRun(
 		openedAt: now,
 		state: "Open",
 	};
+	for (const earlier of book.taskRuns)
+		if (
+			overtakes &&
+			earlier.state === "Open" &&
+			earlier.key.taskId === key.taskId &&
+			(earlier.key.runId ?? "") < (key.runId ?? "")
+		)
+			loseRun(earlier, "off list", now);
 	book.taskRuns.push(run);
 	return run;
 }
@@ -2453,13 +2466,16 @@ function applyTaskFact(
 			endRun(
 				book,
 				fact.now,
-				run ?? addRun(book, fact.now, runnerId, key),
+				run ?? addRun(book, fact.now, runnerId, key, own),
 				event,
 				own,
 			);
-	} else if (event.tag === "updated") {
-		if (own && run !== undefined) updateRun(run, fact.now, event);
-	} else if (own) startRun(book, fact.now, runnerId, key, run, event);
+		return;
+	}
+	if (!own) return;
+	if (event.tag === "started")
+		startRun(book, fact.now, runnerId, key, run, event);
+	else if (run !== undefined) updateRun(run, fact.now, event);
 }
 
 /**

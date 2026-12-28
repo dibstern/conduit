@@ -1638,7 +1638,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 152
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 151
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20
@@ -1725,7 +1725,7 @@
 		"src/lib/provider/runner/runner-host.ts": {
 			"lib.provider.runner.runner-host.decideRunnerRole": 13,
 			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
-			"lib.provider.runner.runner-host.runSessionRunner": 271
+			"lib.provider.runner.runner-host.runSessionRunner": 266
 		},
 		"src/lib/provider/runner/runner-idle.ts": {
 			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 25

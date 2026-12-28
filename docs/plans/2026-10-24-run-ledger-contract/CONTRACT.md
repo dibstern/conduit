@@ -562,8 +562,8 @@ Only evidence and conduit's decisions, each once:
   (prepare-turn.ts 166, 185, 207-220); a cross-driver one ends the old session by its `end_session`
   (continuation.ts 690-700). The cut-off Run ends by its result, and the other held tries seal at
   their own answers (3.6).
-- Native `run_id` order is unproven. Code must not assume it sorts by time; use arrival order, or
-  cite evidence that it sorts.
+- Claude's `run_id`s of one task sort in the order the runs opened (cited in 8.2). No other native
+  id is known to sort by time: use arrival order, or cite evidence that it sorts.
 
 <!-- src: C0 §1; MODEL Observation doc comment; AUDIT-2 T7, Other changes (run_id); AUDIT A11; OW Decision 3; FB §4; HLK step 1, Rules not tied to one step (9B); review 2026-10-28 (H1); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1.4; REDESIGN review r3-2 (retired send in the authority test); REDESIGN harness r12; REDESIGN-2 (D48); contract r15 (D49); contract r16 (gap 3, session end; D50 dropped sends); REDESIGN-4 r1 (end_session window from its issue; ub P1-1); REDESIGN-4 r2 (a usage limit is no session end, host facts at 1ba91324; `session_ended` unbuilt; ub P1-1, poteto P1-A; 3.4:387 restatement removed, poteto removable); REDESIGN-6 (a `result` naming no input is the outstanding wake's, else the latest start or steer, as main maps it, claude-runner-payload.ts 2274-2297 at 1ba91324; poteto r3 P2-1); REDESIGN-6 r1 (idle ends work by L6's End; ub r1 P3-4); REDESIGN-6 r2 (interactions unsolicited and their label's; a uuid-less result ends every started send with no result, as main's current run; ub r2 P1-3, P2-6, poteto r2 P1-2, P2-2) -->
 
@@ -2880,7 +2880,8 @@ At startup, in one recovery pass:
 // Evidence additions
 | { kind: "tasks_snapshot"; tasks: readonly { key: TaskKey; taskType: string; subagentType?: string;
                                                description: string; ambient: boolean }[] }
-| { kind: "task_event"; key: TaskKey; event: "started" | "completed" | "failed" | "killed" | "notification" }
+| { kind: "tasks_confirmed" } // nothing the runner sent is missing (8.3)
+| { kind: "task_event"; key: TaskKey; event: Started | Updated | Ended } // 8.3's Task Runs
 | { kind: "turn_started"; wakeTask?: TaskKey }
 | { kind: "turn_ended" } // a Claude wake's end (2.1 row 215)
 | { kind: "command_lifecycle"; commandId: string; state: "queued" | "started" | "completed" | "cancelled" }
@@ -2926,7 +2927,10 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - Native commands are opaque. A zero-turn result correlated by input UUID (`user_message_uuid(s)`)
   completes the command and never starts or ends a Run. Only the waiting variants of
   `NativeCommand` carry a deadline. A late reply moves `Unconfirmed` to `Completed`.
-- Native `run_id` order is unproven: use arrival order, or cite evidence that it sorts by time.
+- The run ids of one Claude task sort, by plain string comparison, in the order the runs opened. The
+  Claude Agent SDK says so of `run_id` on its task messages (sdk.d.ts at 0.3.337): "A resumed task
+  keeps its task_id and gets a new one. The run ids of one task sort, by plain string comparison, in
+  the order the runs opened; a frame that names a run sorting before the one a reader shows is late."
 - Server evidence, `ServerKey`, `Server`, `Servers` and `LedgerView.servers` land with 82tn.32.33,
   first in 32.33.1 (12.2); 3.13's model has none of them until then.
 
@@ -2969,13 +2973,28 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   evidence (`evidence.task_event`) has authority over **Task Runs**, keyed `{taskId, runId}`: a
   `started` with a run id opens one (with none it opens nothing), `updated` changes only
   one the ledger holds, open or ended, and `ended` ends it with the provider's outcome, which is
-  final; a lost run yields to it. A resume keeps the task id under a new run id, so it opens a new Task Run. The ledger alone decides
-  a Task Run's state, outcome and reason. An open Task Run its label's `Known` list omits, with no
-  outcome yet, is **checking**, not gone: it keeps counting, and ends lost only when its alarm
-  fires with no outcome. Task evidence skips the message ownership hold. Entries with no run id
+  final; a lost run yields to it. The ledger alone decides a Task Run's state, outcome and reason. An
+  open Task Run its label's `Known` list omits, with no outcome yet, is **checking**, not gone: it
+  still counts as open work, and ends lost, reason "off list", only when its 60 s alarm fires with
+  no outcome. A paused run has no off-list alarm, because Claude delists a task when it pauses; it
+  waits for its resume, its outcome or its query's end. Task evidence skips the message ownership hold. Entries with no run id
   (Codex, older runner builds) stay on the per-label snapshot set, so each label's tasks live in
   exactly one place; for them per-task events only name lost work, show outcomes and identify the
   waking task, and a task is gone only when a later snapshot omits it.
+- **A task has one live run.** A resume keeps the task id under a new run id, so it opens a new Task
+  Run. When a later run of the task opens, an earlier one still open, paused or not, ends lost at
+  once, reason "off list"; a late real outcome still replaces that. A later run the ledger learns of
+  only by an end from another runner or an earlier query is recorded and ends no other (LI7).
+  Whether Claude reports an end for a paused run it resumes is not known from a trace: Claude Code
+  2.1.337 pauses only a `local_workflow`, from its terminal, and the SDK has no request for it. Its
+  code sends a pause as a `task_updated` alone, with no `task_notification`, so the rule does not
+  wait for an end.
+- **A guess is not an outcome.** A Claude `task_notification` with a `reason` (`worker_restart` or
+  `unfinished_at_resume`) is a resumed process closing a task it has no record of. It says work may
+  be lost, not what happened, so it changes no Task Run, open or ended.
+- **Status.** A session's working or background status reads every open run, checking ones included,
+  not the rows drawn as live. An open work run reads working. Monitoring and serving runs read
+  background. Paused and ambient runs never count.
 - **Task facts apply in the order they arrive.** Delivery keeps that order; what the provider itself
   repeats, drops, sends late or reorders is settled by these rules:
   - State is guarded. The first real outcome is final, lost yields to a real outcome, and nothing
@@ -3012,7 +3031,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - **Wake Runs.** A `turn_started` folded with no active Run records a wake Run as Launched, with no
   start effect, whether it opens its label's wake execution or repeats one still outstanding (one
   a joined Run left, as only its own end above ends it), which it re-arms as that Run's (D28). Its
-  waking task is the one notified just before. One under another label while that wake
+  waking task is the one notified just before, named with its run id, so a resumed task's wake names
+  the resumed run; an older CLI's names only the task. One under another label while that wake
   Run is active adds an execution to it. A wake Run reads its executions' activity while it is
   active: it ends when its latest label's wake execution ends (above), by the fold, so `completed`
   at a clean result (3.8 condition 1), `interrupted` at a Claude `turn_ended` after a Stop with no
@@ -3028,7 +3048,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 

@@ -92,6 +92,7 @@ import {
 	ClaudeEventTranslator,
 	claudeTaskRunEvidence,
 	isInterruptedResult,
+	taskRunKey,
 } from "./claude-event-translator.js";
 import { makeClaudeForkQuery } from "./claude-fork-query.js";
 import {
@@ -2669,7 +2670,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						yield* this.pushEvidenceEffect(ctx, "evidence.turn_started", {
 							label: "",
 							...(message.type === "system"
-								? { wakeTask: { taskId: message.task_id } }
+								? { wakeTask: taskRunKey(message) }
 								: {}),
 						});
 					}

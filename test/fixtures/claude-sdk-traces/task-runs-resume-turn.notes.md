@@ -1,12 +1,15 @@
 # Task Runs: run ids, a SendMessage resume, pauses and a list drop
 
-A synthetic trace, hand-written, not a live capture (conduit-test-hyx7k.4). Capturing one
-needs a logged-in Claude CLI that pauses a subagent and resumes it with SendMessage, which
-the test machine cannot drive on demand. Every frame follows the Claude Agent SDK's own
-types (`SDKTaskStartedMessage`, `SDKTaskUpdatedMessage`, `SDKTaskNotificationMessage`,
-`SDKBackgroundTasksChangedMessage` in `@anthropic-ai/claude-agent-sdk/sdk.d.ts`) and the
-envelope of the real `foreground-agent-backgrounded-turn.jsonl`. Replace it with a capture
-once one exists.
+A synthetic trace, hand-written, not a live capture (conduit-test-hyx7k.4). Every frame follows the
+Claude Agent SDK's own types (`SDKTaskStartedMessage`, `SDKTaskUpdatedMessage`,
+`SDKTaskNotificationMessage`, `SDKBackgroundTasksChangedMessage` in
+`@anthropic-ai/claude-agent-sdk/sdk.d.ts`) and the envelope of the real
+`foreground-agent-backgrounded-turn.jsonl`.
+
+The live capture `task-runs-send-message-resume.jsonl` covers run ids, the SendMessage resume and
+the list. This trace stays for what a session driven through the SDK cannot be made to do: pause a
+subagent (Claude Code 2.1.337 pauses only a workflow, from its terminal), change a description, and
+drop a run from the list before its outcome.
 
 What it covers, by line:
 
@@ -24,4 +27,4 @@ What it covers, by line:
 - 23 to 25: the resumed run fails, and leaves the list.
 
 `task-runs-resume-turn.evidence.json` is the Task Run evidence the Claude adapter must
-report for it, in order.
+report for it, in order; `task-runs-resume-turn.facts.json` adds the lists.

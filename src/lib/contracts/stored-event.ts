@@ -1643,6 +1643,8 @@ export const SessionHandoffDeliveredPayloadSchema =
 	CanonicalEvents["session.handoff_delivered"].payload;
 export const SessionUsageLimitedPayloadSchema =
 	CanonicalEvents["session.usage_limited"].payload;
+export const TurnStartedPayloadSchema =
+	CanonicalEvents["evidence.turn_started"].payload;
 export const TasksSnapshotPayloadSchema =
 	CanonicalEvents["evidence.tasks_snapshot"].payload;
 export const TaskEventPayloadSchema =

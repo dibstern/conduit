@@ -394,7 +394,7 @@ describe("Session Activity", () => {
 		}),
 	);
 
-	// hyx7k.16: Claude's own wake turn names only a task. Run ids sort in the order runs opened; the
+	// hyx7k.16: an older Claude CLI's wake names only a task. Run ids sort in the order runs opened; the
 	// ledger holds a run it first saw ending after the later runs it opened.
 	it.effect("names a wake that names only a task by its latest run", () =>
 		Effect.gen(function* () {

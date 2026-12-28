@@ -773,6 +773,10 @@ export const ClaudeSDKTaskNotificationMessageSchema = Schema.Struct({
 	run_id: Schema.optional(Schema.String),
 	tool_use_id: Schema.optional(Schema.String),
 	status: Schema.Literals(["completed", "failed", "stopped"]),
+	/** Set only when a resumed process closed a task it could not see the end of. */
+	reason: Schema.optional(
+		Schema.Literals(["worker_restart", "unfinished_at_resume"]),
+	),
 	output_file: Schema.String,
 	summary: Schema.String,
 	usage: Schema.optional(

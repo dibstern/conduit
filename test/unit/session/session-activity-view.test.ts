@@ -2,7 +2,8 @@
 // Ledger's Task Run view, the linked servers, the active Run and the open prompts. Written against
 // that input shape so the tests outlive the snapshot set's temporary mapping.
 // Failure modes: a work run reads calm, or a monitor, ambient or serving run reads working; an
-// awaited server reads calm; an ended run still counts; a checking run counts or shows live; an
+// awaited server reads calm; an ended run still counts; a checking or stopping work run reads calm
+// (F11), or a checking run shows live or joins the header count; a paused or ambient run counts; an
 // Unknown list with no runs reads idle; the header count disagrees with the listed runs; a wake
 // Run loses its task's name once the task ends; needs-you hides what runs; a goal moves the
 // foreground; background work alone reads busy; attention leaves its priority order; a background
@@ -109,11 +110,21 @@ describe("what a session runs", () => {
 			false,
 		],
 		[
-			"an ambient run",
+			"an ambient run, listed but never counted (F11)",
 			facts({ runs: [run("a", { ambient: true })] }),
 			"idle",
+			"none",
+			"idle",
 			"monitoring",
-			"background",
+			1,
+			false,
+		],
+		[
+			"a paused run, listed but never counted (F11)",
+			facts({ runs: [run("a", { paused: true })] }),
+			"idle",
+			"none",
+			"idle",
 			"monitoring",
 			1,
 			false,
@@ -198,11 +209,61 @@ describe("what a session runs", () => {
 			true,
 		],
 		[
-			"checking runs, which never count",
+			"a checking work run, working but not in the header's count (F11)",
 			facts({ runs: [run("a", { checking: true })] }),
+			"idle",
+			"work",
+			"working",
+			undefined,
+			0,
+			true,
+		],
+		[
+			"a checking work run on an Unknown list",
+			facts({ listUnknown: true, runs: [run("a", { checking: true })] }),
+			"idle",
+			"work",
+			"working",
+			undefined,
+			0,
+			true,
+		],
+		[
+			"a checking foreground work run",
+			facts({ runs: [run("a", { checking: true, backgrounded: false })] }),
+			"idle",
+			"work",
+			"working",
+			undefined,
+			0,
+			false,
+		],
+		[
+			"a stopping work run",
+			facts({ runs: [run("a", { state: "stopping" })] }),
+			"idle",
+			"work",
+			"working",
+			"working",
+			1,
+			false,
+		],
+		[
+			"a checking monitor",
+			facts({ runs: [monitor("m", { checking: true })] }),
 			"idle",
 			"unknown",
 			"background",
+			undefined,
+			0,
+			true,
+		],
+		[
+			"a checking ambient run",
+			facts({ runs: [run("a", { ambient: true, checking: true })] }),
+			"idle",
+			"none",
+			"idle",
 			undefined,
 			0,
 			true,
@@ -561,13 +622,33 @@ describe("why a session is busy", () => {
 	});
 
 	it("shows checking with the last known runs greyed", () => {
+		const stale = [{ label: "(shell): a", since: 4 }];
+		const row = rowOf(
+			facts({ runs: [run("a", { checking: true, openedAt: 4 })] }),
+		);
+		expect(row.attention).toBe("working");
+		expect(busyReasons(row, 0)).toEqual([{ kind: "checking", stale }]);
+		// A live run beside it keeps its own reason.
 		expect(
 			busyReasons(
-				rowOf(facts({ runs: [run("a", { checking: true, openedAt: 4 })] })),
+				rowOf(
+					facts({
+						runs: [
+							run("a", { checking: true, openedAt: 4 }),
+							run("b", { openedAt: 5 }),
+						],
+					}),
+				),
 				0,
 			),
 		).toEqual([
-			{ kind: "checking", stale: [{ label: "(shell): a", since: 4 }] },
+			{
+				kind: "background",
+				activity: "work",
+				tasks: [{ label: "(shell): b", since: 5 }],
+				servers: [],
+			},
+			{ kind: "checking", stale },
 		]);
 	});
 
