@@ -1185,6 +1185,23 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "turn.completed",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -2612,7 +2629,6 @@
 			},
 			"data": {
 				"label": "",
-				"turnId": "<minted-2>",
 				"wakeTask": {
 					"taskId": "ab898d312e2e126b5"
 				}
@@ -2740,8 +2756,25 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
-				"partId": "<minted-3>",
+				"partId": "<minted-2>",
 				"text": "Agent A finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},
@@ -3066,13 +3099,13 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-4>"
+				"providerMessageId": "<minted-3>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-4>",
+				"messageId": "<minted-3>",
 				"role": "user",
 				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
 			}
@@ -3086,14 +3119,14 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-4>"
+				"providerMessageId": "<minted-3>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-4>",
-				"partId": "<minted-4>-0",
+				"messageId": "<minted-3>",
+				"partId": "<minted-3>-0",
 				"text": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done."
 			}
 		}
@@ -3134,7 +3167,6 @@
 			},
 			"data": {
 				"label": "",
-				"turnId": "<minted-5>",
 				"wakeTask": {
 					"taskId": "ab4839874dc3ac775"
 				}
@@ -3262,8 +3294,25 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
-				"partId": "<minted-6>",
+				"partId": "<minted-4>",
 				"text": "Agent B finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},
@@ -3476,7 +3525,6 @@
 			},
 			"data": {
 				"label": "",
-				"turnId": "<minted-7>",
 				"wakeTask": {
 					"taskId": "b66c4l9s4"
 				}
@@ -3592,14 +3640,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-8>"
+				"providerToolUseId": "<minted-5>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-8>"
+				"partId": "<minted-5>"
 			}
 		}
 	},
@@ -3612,14 +3660,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-8>"
+				"providerToolUseId": "<minted-5>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-8>"
+				"partId": "<minted-5>"
 			}
 		}
 	},
@@ -3638,7 +3686,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-9>",
+				"partId": "<minted-6>",
 				"text": "The top-level "
 			}
 		}
@@ -3658,8 +3706,25 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-9>",
+				"partId": "<minted-6>",
 				"text": "40-second shell finished."
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},
@@ -3744,6 +3809,23 @@
 				"result": {
 					"outcome": "completed"
 				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},

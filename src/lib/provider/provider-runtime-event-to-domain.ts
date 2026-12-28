@@ -11,6 +11,7 @@ import {
 	type EventId,
 	type EventMetadata,
 	type LiveEventType,
+	MainThreadIdlePayloadSchema,
 	type MessageRole,
 	type MessageSnapshotPayload,
 	PermissionAskedDetailsSchema,
@@ -31,6 +32,7 @@ import {
 	ToolFileChangeSchema,
 	ToolOutcomeSchema,
 	type TurnCompletedPayload,
+	type TurnEndedPayloadSchema,
 	type TurnErrorPayload,
 	type TurnModelResolvedPayload,
 	TurnStartedPayloadSchema,
@@ -642,19 +644,25 @@ export function translateProviderRuntimeEventToDomain(
 				),
 			);
 
-		case "evidence.turn_ended": {
-			const result = isRecord(data["result"]) ? data["result"] : undefined;
-			const outcome = result?.["outcome"];
-			const code = stringField(result?.["code"]);
-			return singleEvent(event, state, "evidence.turn_ended", {
-				label: stringField(data["label"]) ?? "",
-				...(outcome === "completed" ||
-				outcome === "error" ||
-				outcome === "interrupted"
-					? { result: { outcome, ...(code ? { code } : {}) } }
-					: {}),
-			});
-		}
+		case "evidence.turn_ended":
+			return singleEvent(
+				event,
+				state,
+				"evidence.turn_ended",
+				turnEndedPayload(data),
+			);
+
+		case "evidence.main_thread_idle":
+			return singleEvent(
+				event,
+				state,
+				"evidence.main_thread_idle",
+				decodeEvidence(
+					MainThreadIdlePayloadSchema,
+					event.data,
+					"Invalid main thread idle",
+				),
+			);
 
 		case "evidence.command_receipt": {
 			const commandId = stringField(data["commandId"]);
@@ -718,6 +726,22 @@ export function translateProviderRuntimeEventToDomain(
 			return { events: [], state };
 		}
 	}
+}
+
+function turnEndedPayload(
+	data: Record<string, unknown>,
+): typeof TurnEndedPayloadSchema.Type {
+	const result = isRecord(data["result"]) ? data["result"] : undefined;
+	const outcome = result?.["outcome"];
+	const code = stringField(result?.["code"]);
+	return {
+		label: stringField(data["label"]) ?? "",
+		...(outcome === "completed" ||
+		outcome === "error" ||
+		outcome === "interrupted"
+			? { result: { outcome, ...(code ? { code } : {}) } }
+			: {}),
+	};
 }
 
 function isSnapshotPayload(value: unknown): value is MessageSnapshotPayload {

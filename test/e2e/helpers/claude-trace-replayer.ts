@@ -763,6 +763,7 @@ export function createClaudeTraceReplayer(
 						session_id: querySessionId,
 						is_error: true,
 						errors: ["Execution ended"],
+						terminal_reason: "aborted_tools",
 						duration_ms: 0,
 						duration_api_ms: 0,
 						num_turns: 1,

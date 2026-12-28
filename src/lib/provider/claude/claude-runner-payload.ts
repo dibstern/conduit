@@ -489,31 +489,16 @@ const startsParentTurn = (message: SDKMessage): boolean =>
 					message.event.type === "message_start")) &&
 			message.parent_tool_use_id == null;
 
-/** The turn running now: its Run, or a wake the CLI began itself. */
-const runningTurn = (ctx: ClaudeSessionContext) =>
-	ctx.currentRunId
-		? { runId: ctx.currentRunId }
-		: ctx.wakeTurn
-			? { turnId: ctx.wakeTurn }
-			: undefined;
-
-/** 8.3 (hyx7k.15): a task can start after the turn that asked for it, so the call remembers it. */
-function recordToolTurns(ctx: ClaudeSessionContext, message: SDKMessage): void {
-	const turn = runningTurn(ctx);
-	if (message.type !== "assistant" || turn === undefined) return;
-	for (const block of message.message.content)
-		if (block.type === "tool_use" && !ctx.toolTurns?.has(block.id))
-			(ctx.toolTurns ??= new Map()).set(block.id, turn);
-}
-
-/** Names the main turn whose tool call launched a run; an agent's own launch names none. */
-function withLaunchingTurn(
+/** 8.3 (hyx7k.15): the main thread's tool calls, so a run one of them started names what waits for it. */
+function recordMainToolCalls(
 	ctx: ClaudeSessionContext,
-	event: ProviderRuntimeEventPayloadMap["evidence.task_event"]["event"],
-) {
-	if (event.tag !== "started" || event.toolCallId === undefined) return event;
-	const launchedIn = ctx.toolTurns?.get(event.toolCallId);
-	return launchedIn ? { ...event, launchedIn } : event;
+	message: SDKMessage,
+): void {
+	if (message.type !== "assistant" || message.parent_tool_use_id != null)
+		return;
+	for (const block of message.message.content)
+		if (block.type === "tool_use")
+			(ctx.mainToolCalls ??= new Set()).add(block.id);
 }
 
 class ClaudeRunnerPayload implements RunnerPayload {
@@ -2576,6 +2561,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							message: decodedMessage.errors.join("\n"),
 						}),
 					);
+				recordMainToolCalls(ctx, decodedMessage);
+				yield* this.reportMainThreadIdleEffect(ctx, decodedMessage);
 				if (
 					yield* this.nativeCommandMessageEffect(
 						ctx,
@@ -2698,10 +2685,9 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				if (startsParentTurn(message)) {
 					// 2.1 row 215: a wake starts where turnInFlight sets with no send's run.
 					if (!ctx.turnInFlight && !ctx.currentRunId && !ctx.wakeTurn) {
-						ctx.wakeTurn = randomUUID();
+						ctx.wakeTurn = true;
 						yield* this.pushEvidenceEffect(ctx, "evidence.turn_started", {
 							label: "",
-							turnId: ctx.wakeTurn,
 							...(message.type === "system" &&
 							message.subtype === "task_notification"
 								? { wakeTask: taskRunKey(message) }
@@ -2710,7 +2696,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					}
 					ctx.turnInFlight = true;
 					this.deps.onTurnStateChanged?.(ctx.sessionId, true);
-					recordToolTurns(ctx, message);
 				}
 				let unacceptedResultInputs: ResolvedSendTurnInput[] = [];
 				let terminalRunIds: string[] = [];
@@ -3278,6 +3263,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					const current = yield* getSession(this.stateRef, ctx.sessionId);
 					if (current === undefined || current === ctx) {
 						ctx.turnInFlight = false;
+						yield* this.reportStreamEndIdleEffect(ctx);
 						yield* this.recordBackgroundTaskEffect(
 							{ sessionId: ctx.sessionId, kind: "session-ended" },
 							ctx,
@@ -3371,6 +3357,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		K extends
 			| "evidence.turn_started"
 			| "evidence.turn_ended"
+			| "evidence.main_thread_idle"
 			| "evidence.task_event",
 	>(
 		ctx: ClaudeSessionContext,
@@ -3389,13 +3376,36 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		ctx: ClaudeSessionContext,
 		message: SDKMessage,
 	): Effect.Effect<void> {
-		const taskRun = claudeTaskRunEvidence(message);
+		const taskRun = claudeTaskRunEvidence(message, ctx.mainToolCalls);
 		return taskRun
-			? this.pushEvidenceEffect(ctx, "evidence.task_event", {
-					...taskRun,
-					event: withLaunchingTurn(ctx, taskRun.event),
+			? this.pushEvidenceEffect(ctx, "evidence.task_event", taskRun)
+			: Effect.void;
+	}
+
+	/**
+	 * 8.3 (hyx7k.15): the result of a turn is the main thread idle, whichever input or wake it ran
+	 * for, and says alone whether a Stop ended it. A local command's result ran no turn.
+	 */
+	private reportMainThreadIdleEffect(
+		ctx: ClaudeSessionContext,
+		message: SDKMessage,
+	): Effect.Effect<void> {
+		return message.type === "result" && message.num_turns > 0
+			? this.pushEvidenceEffect(ctx, "evidence.main_thread_idle", {
+					label: "",
+					interrupted: isInterruptedResult(message),
 				})
 			: Effect.void;
+	}
+
+	/** Until a query's end is its own fact (hyx7k.8), nothing waits in one that ended. */
+	private reportStreamEndIdleEffect(
+		ctx: ClaudeSessionContext,
+	): Effect.Effect<void> {
+		return this.pushEvidenceEffect(ctx, "evidence.main_thread_idle", {
+			label: "",
+			interrupted: ctx.stopped || ctx.interruptInputId !== undefined,
+		});
 	}
 
 	/** 2.1 row 215: a wake's turn_ended, at the first clear of the turnInFlight its turn_started set. */
@@ -3404,7 +3414,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		result?: ProviderRuntimeEventPayloadMap["evidence.turn_ended"]["result"],
 	): Effect.Effect<void> {
 		if (!ctx.wakeTurn || ctx.turnInFlight) return Effect.void;
-		ctx.wakeTurn = undefined;
+		ctx.wakeTurn = false;
 		return this.pushEvidenceEffect(ctx, "evidence.turn_ended", {
 			label: "",
 			...(result ? { result } : {}),

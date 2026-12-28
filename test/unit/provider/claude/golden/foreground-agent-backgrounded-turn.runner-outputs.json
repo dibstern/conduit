@@ -204,7 +204,8 @@
 					"description": "agent F",
 					"backgrounded": false,
 					"ambient": false,
-					"toolCallId": "toolu_0183YenCXWVWywuLKM1XrPva"
+					"toolCallId": "toolu_0183YenCXWVWywuLKM1XrPva",
+					"awaitedBy": "main"
 				}
 			}
 		}
@@ -1212,6 +1213,23 @@
 		"type": "event",
 		"sinkId": "turn-1",
 		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
 			"type": "turn.completed",
 			"providerId": "claude",
 			"sessionId": "session-1",
@@ -2095,7 +2113,6 @@
 			},
 			"data": {
 				"label": "",
-				"turnId": "<minted-3>",
 				"wakeTask": {
 					"taskId": "a881174de78335b2f"
 				}
@@ -2223,8 +2240,25 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVqMQF6eEQLn9TuD81m",
-				"partId": "<minted-4>",
+				"partId": "<minted-3>",
 				"text": "done"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},
@@ -2309,6 +2343,23 @@
 				"result": {
 					"outcome": "completed"
 				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"sinkId": "turn-1",
+		"event": {
+			"type": "evidence.main_thread_idle",
+			"providerId": "claude",
+			"sessionId": "session-1",
+			"providerRefs": {},
+			"rawSource": {
+				"kind": "claude.provider-runtime"
+			},
+			"data": {
+				"label": "",
+				"interrupted": false
 			}
 		}
 	},

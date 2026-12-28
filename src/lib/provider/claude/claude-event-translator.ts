@@ -197,13 +197,14 @@ const isPlanTask = (type: string | undefined) =>
  */
 export function claudeTaskRunEvidence(
 	message: SDKMessage,
+	mainToolCalls?: ReadonlySet<string>,
 ): TaskRunEvidence | undefined {
 	if (message.type !== "system") return undefined;
 	switch (message.subtype) {
 		case "task_started":
 			return isPlanTask(message.task_type)
 				? undefined
-				: runEvidence(taskRunStarted(message), message);
+				: runEvidence(taskRunStarted(message, mainToolCalls), message);
 		case "task_updated":
 			return runEvidence(taskRunUpdate(message.patch), message);
 		case "task_notification":
@@ -243,9 +244,28 @@ function runEvidence(
 	return event && { label: "", key: taskRunKey(frame), event };
 }
 
+type TaskStart = SDKSystemLike & { subtype: "task_started" };
+
+/**
+ * 8.3 (hyx7k.15): what waits for a run's result. The caller is the main thread for a call it made,
+ * even to resume an agent that keeps an older parent; else the parent task. Only a start the CLI
+ * says is not in the background is waited for.
+ */
+function awaitedBy(
+	message: TaskStart,
+	mainToolCalls: ReadonlySet<string> | undefined,
+): "main" | "parent" | undefined {
+	if (message.is_backgrounded !== false) return undefined;
+	if (message.tool_use_id && mainToolCalls?.has(message.tool_use_id))
+		return "main";
+	return message.parent_task_id === undefined ? undefined : "parent";
+}
+
 function taskRunStarted(
-	message: SDKSystemLike & { subtype: "task_started" },
+	message: TaskStart,
+	mainToolCalls: ReadonlySet<string> | undefined,
 ): TaskRunEvidence["event"] {
+	const waiting = awaitedBy(message, mainToolCalls);
 	return {
 		tag: "started",
 		taskType: message.task_type ?? "",
@@ -261,6 +281,7 @@ function taskRunStarted(
 		...(message.parent_task_id === undefined
 			? {}
 			: { parentTaskId: message.parent_task_id }),
+		...(waiting === undefined ? {} : { awaitedBy: waiting }),
 	};
 }
 
@@ -364,6 +385,18 @@ export function isInterruptedResult(
 	if (result.subtype === "success") return false;
 	if (interruptRequested && result.subtype === "error_during_execution")
 		return true;
+	// Where Claude Code says why the turn ended, its error text is not read for it.
+	if (result.terminal_reason !== undefined)
+		return (
+			result.terminal_reason === "aborted_streaming" ||
+			result.terminal_reason === "aborted_tools"
+		);
+	return errorTextSaysInterrupted(result);
+}
+
+function errorTextSaysInterrupted(
+	result: Exclude<SDKResultMessage, { readonly subtype: "success" }>,
+): boolean {
 	const errors = result.errors.join(" ").toLowerCase();
 	if (errors.includes("interrupt") || errors.includes("aborted")) return true;
 	return (

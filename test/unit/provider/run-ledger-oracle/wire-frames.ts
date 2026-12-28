@@ -273,6 +273,8 @@ function claudeFrames(
 				: runnerHeld;
 		case "tasks_confirmed":
 			return "the runner host says it, not the provider (8.3)";
+		case "main_thread_idle":
+			return "the runner says it of a turn's result (8.3)";
 		case "tasks_snapshot":
 			return [
 				{
@@ -477,6 +479,7 @@ function openCodeFrames(
 			];
 		case "input_declined":
 		case "tasks_confirmed":
+		case "main_thread_idle":
 		case "tasks_snapshot":
 		case "task_event":
 		case "turn_started":

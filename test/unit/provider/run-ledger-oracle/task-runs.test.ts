@@ -81,20 +81,21 @@
  *       has passed, and the scheduler ends a run the next waiting list still names.
  * - R2  a run such a list names, or ends, is dated by when the daemon received it.
  *
- * conduit-test-hyx7k.15: a run in the foreground ends with what launched it. Written before the code:
- * - E1  a foreground run stays open when the main Run that launched it ends, however it ends.
- * - E2  its outcome is wrong: a Stop ends it stopped, any other end loses it, both "Run ended".
- * - E3  a background run, or a foreground run anywhere under one, ends with the main Run.
- * - E4  a Run whose turn never ran (queued, refused, or a steer still pending) ends another's runs.
- * - E5  a foreground run outlives the run that launched it, however deep, or starts under one that
+ * conduit-test-hyx7k.15: a run in the foreground ends with what waits for it. Written before the code:
+ * - E1  a foreground run the main thread waits for stays open once the main thread is idle.
+ * - E2  its outcome is wrong: a turn a Stop ended stops it, any other loses it, both "Run ended".
+ * - E3  a background run, one nobody is known to wait for, or a foreground run under either, ends at
+ *       the main thread's idle.
+ * - E4  a Run or wake ending, however it ends and forced or not, changes a Task Run.
+ * - E5  a foreground run outlives the run that waits for it, however deep, or starts under one that
  *       has ended and stays open.
  * - E6  a late real outcome does not replace lost "Run ended", or changes a run the Stop ended.
  * - E7  runs naming each other as parent never settle, or loop.
  * - E8  ending a paused run this way loses its paused time.
- * - E9  one Run's end ends the runs another Run's turn launched, when both are open at once.
- * - E10 a start that arrives after the ledger gave up on its Run stays open, with no alarm.
- * - E11 a start no Run's turn launched ends with a Run that has nothing to do with it.
- * - E12 a run launched in a wake turn that has no Run of its own never ends.
+ * - E9  a subagent resumed by someone other than its first parent ends because that parent has ended.
+ * - E10 a run whose idle was missed, or that starts after its turn's idle, outlives the next idle.
+ * - E11 an idle that ends nothing writes events; one from another runner ends this one's runs.
+ * - E12 an idle reported under a query replaced since ends nothing.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -260,15 +261,13 @@ const list = (
 ) => snapshot(p, label, listed(keys), received);
 const confirm = (p: Pair, label: string, received: Received = {}) =>
 	p.observe(label, { kind: "tasks_confirmed", ...received });
+/** The provider's main thread waits for nothing more; `interrupted` when a Stop ended its turn. */
+const idle = (p: Pair, interrupted = false, label = "r1:1") =>
+	p.observe(label, { kind: "main_thread_idle", interrupted });
 type TurnOutcome = "completed" | "error" | "interrupted";
 /** A turn the provider starts itself: a wake Run with no input. */
-let turns = 0;
-/** The provider starts a turn itself, which its runner names. */
-const wake = (p: Pair, label = "r1:1") => {
-	const turnId = `turn-${++turns}`;
-	p.observe(label, { kind: "turn_started", turnId });
-	return { turnId };
-};
+const wake = (p: Pair, label = "r1:1") =>
+	p.observe(label, { kind: "turn_started" });
 /** A Stop's end reports no result. */
 const wakeEnds = (
 	p: Pair,
@@ -993,80 +992,67 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 
 const lostWithRun = { state: "ended", outcome: "lost", reason: "Run ended" };
 const foreground = { backgrounded: false };
-/** Launched in the foreground by a main turn's tool call. */
-const launchedBy = (launchedIn: LaunchedIn) => ({
-	...foreground,
-	launchedIn,
-});
+/** Launched by the main thread's own tool call, which waits for it. */
+const byMain = { ...foreground, awaitedBy: "main" } as const;
+/** Launched by another run, which waits for it. */
+const under = (parentTaskId: string) =>
+	({ ...foreground, awaitedBy: "parent", parentTaskId }) as const;
 
-describe("[hyx7k.15] a foreground run ends with what launched it", () => {
+describe("[hyx7k.15] a foreground run ends with what waits for it", () => {
 	it.each([
-		{ by: "completes", end: "completed" },
-		{ by: "fails", end: "error" },
-	] as const)("E1, E2: the main Run $by, so its foreground run is lost, Run ended, and its background run runs on", ({
-		end: how,
+		{ interrupted: false, outcome: "lost" },
+		{ interrupted: true, outcome: "stopped" },
+	])("E1, E2, E3: the main thread's idle (interrupted: $interrupted) ends what it waits for $outcome, and nothing else", ({
+		interrupted,
+		outcome,
 	}) => {
-		for (const origin of ["input", "wake"]) {
-			const p = pair();
-			const runId = origin === "input" ? requestRun(p, "A") : undefined;
-			const turn = runId === undefined ? wake(p) : { runId };
-			if (runId !== undefined) dispatch(p, runId);
-			task(p, "r1:1", ...start("a", "r1", launchedBy(turn)));
-			task(
-				p,
-				"r1:1",
-				...start("b", "r1", { ...launchedBy(turn), backgrounded: true }),
-			);
-			if (runId === undefined) wakeEnds(p, how);
-			else terminal(p, runId, how);
-			expect(p.view().active).toBeUndefined();
-			expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
-			expect(runs(p.view()).get("b/r1")?.state).toBe("open");
-			// It never rejoins or leaves the list a Stop tasks acts on, so no confirm goes stale.
-			expect(p.alarmAt).toBeUndefined();
-		}
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
+		// Moved to the background while the main thread waited.
+		task(p, "r1:1", ...start("c", "r1", byMain));
+		task(p, "r1:1", keyOf("c", "r1"), update({ backgrounded: true }));
+		task(p, "r1:1", ...start("d", "r1", under("c")));
+		// A workflow, and its agent's shell: no start says anybody waits.
+		task(p, "r1:1", ...start("w", "r1", foreground));
+		task(p, "r1:1", ...start("s", "r1", { ...foreground, parentTaskId: "w" }));
+		idle(p, interrupted);
+		for (const key of ["a/r1", "b/r1"])
+			expect(runs(p.view()).get(key)).toMatchObject({
+				state: "ended",
+				outcome,
+				reason: "Run ended",
+			});
+		for (const key of ["c/r1", "d/r1", "w/r1", "s/r1"])
+			expect(runs(p.view()).get(key)?.state).toBe("open");
+		// It never rejoins or leaves the list a Stop tasks acts on, so no confirm goes stale.
+		expect(p.alarmAt).toBeUndefined();
 	});
 
-	it("E2: a stopped main Run ends its foreground runs stopped", () => {
-		for (const origin of ["input", "wake"]) {
-			const p = pair();
-			const runId = origin === "input" ? requestRun(p, "A") : undefined;
-			const turn = runId === undefined ? wake(p) : { runId };
-			if (runId !== undefined) dispatch(p, runId);
-			task(p, "r1:1", ...start("a", "r1", launchedBy(turn)));
-			task(
-				p,
-				"r1:1",
-				...start("b", "r1", { ...foreground, parentTaskId: "a" }),
-			);
-			stop(p);
-			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
-			if (runId === undefined) wakeEnds(p, "interrupted");
-			else terminal(p, runId, "interrupted");
-			for (const key of ["a/r1", "b/r1"])
-				expect(runs(p.view()).get(key)).toMatchObject({
-					state: "ended",
-					outcome: "stopped",
-					reason: "Run ended",
-				});
-		}
+	it("E3: an unflagged workflow is on no list until one names it, so a list without it starts no alarm", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("w", "r1", foreground));
+		list(p, "r1:1", []);
+		expect(p.alarmAt).toBeUndefined();
+		list(p, "r1:1", [keyOf("w", "r1")]);
+		list(p, "r1:1", []);
+		expect(p.alarmAt).toBeDefined();
 	});
 
 	it.each([
 		{ how: end("completed"), outcome: "lost" },
 		{ how: end("failed"), outcome: "lost" },
 		{ how: end("stopped"), outcome: "stopped" },
-	] as const)("E3, E5: a foreground agent nested in a background one runs on past the main Run, and ends $outcome when its parent ends $how.outcome", ({
+	] as const)("E3, E5: a foreground agent nested in a background one runs on past the idle, and ends $outcome when its parent ends $how.outcome", ({
 		how,
 		outcome,
 	}) => {
 		const p = pair();
-		wake(p);
 		task(p, "r1:1", ...start("a", "r1"));
-		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
-		task(p, "r1:1", ...start("c", "r1", { ...foreground, parentTaskId: "b" }));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
+		task(p, "r1:1", ...start("c", "r1", under("b")));
 		task(p, "r1:1", ...start("d", "r1", { parentTaskId: "a" }));
-		wakeEnds(p);
+		idle(p);
 		for (const run of p.view().taskRuns ?? []) expect(run.state).toBe("open");
 		task(p, "r1:1", keyOf("a", "r1"), how);
 		for (const key of ["b/r1", "c/r1"])
@@ -1082,12 +1068,12 @@ describe("[hyx7k.15] a foreground run ends with what launched it", () => {
 	it("E5: a foreground run ends with a parent lost off its list, and one that starts after its parent ended ends at once", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
-		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
 		list(p, "r1:1", []);
 		p.advance(offList);
 		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
 		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
-		const late = start("c", "r1", { ...foreground, parentTaskId: "a" });
+		const late = start("c", "r1", under("a"));
 		task(p, "r1:1", ...late);
 		expect(runs(p.view()).get("c/r1")).toMatchObject(lostWithRun);
 		task(p, "r1:1", ...late);
@@ -1096,172 +1082,126 @@ describe("[hyx7k.15] a foreground run ends with what launched it", () => {
 		expect(runs(p.view()).get("d/r1")?.state).toBe("open");
 	});
 
-	it("E4: a Run whose turn never ran ends no run of the turn before it", () => {
-		// A queued input behind a wake, stopped by nothing: main ends it refused.
-		const refused = pair();
-		task(refused, "r1:1", ...start("a", "r1", launchedBy(wake(refused))));
-		terminal(refused, requestRun(refused, "A"), "error");
-		expect(runs(refused.view()).get("a/r1")?.state).toBe("open");
-		// A steer still pending behind the active Run.
-		const steer = pair();
-		const runId = requestRun(steer, "A");
-		dispatch(steer, runId);
-		task(steer, "r1:1", ...start("a", "r1", launchedBy({ runId })));
-		const pending = requestRun(steer, "B", "steer");
-		dispatch(steer, pending);
-		terminal(steer, pending, "error");
-		expect(runs(steer.view()).get("a/r1")?.state).toBe("open");
-		terminal(steer, runId);
-		expect(runs(steer.view()).get("a/r1")).toMatchObject(lostWithRun);
-	});
-
-	it("E4: a pending steer that starts its own Run ends that Run's foreground runs", () => {
-		const p = pair();
-		const runId = requestRun(p, "A");
-		dispatch(p, runId);
-		const steer = requestRun(p, "B", "steer");
-		dispatch(p, steer);
-		terminal(p, runId);
-		main(p, "started-B", {
-			kind: "run_started",
-			runId: steer,
-			inputId: "B",
-			requestedRunId: steer,
-		});
-		task(p, "r1:1", ...start("a", "r1", launchedBy({ runId: steer })));
-		terminal(p, steer);
-		expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
-	});
-
-	it("E9: a stopped wake's deadline ends the foreground runs of its own turn, not of the input Run after it", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", launchedBy(wake(p))));
-		stop(p, "stop", p.now + 5_000);
-		const runId = requestRun(p, "A");
-		dispatch(p, runId);
-		task(p, "r1:1", ...start("b", "r1", launchedBy({ runId })));
-		p.advance(5_000);
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			outcome: "stopped",
-			reason: "Run ended",
-		});
-		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
-		terminal(p, runId);
-		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
-	});
-
-	it("E10: a foreground run that starts after its turn's Run ended ends at once", () => {
-		const forced = pair();
-		const turn = wake(forced);
-		stop(forced, "stop", forced.now + 5_000);
-		forced.advance(5_000);
-		expect(forced.view().active).toBeUndefined();
-		task(forced, "r1:1", ...start("a", "r1", launchedBy(turn)));
-		expect(runs(forced.view()).get("a/r1")).toMatchObject({
-			state: "ended",
-			outcome: "stopped",
-			reason: "Run ended",
-		});
-		const done = pair();
-		const runId = requestRun(done, "A");
-		dispatch(done, runId);
-		terminal(done, runId);
-		task(done, "r1:1", ...start("a", "r1", launchedBy({ runId })));
-		expect(runs(done.view()).get("a/r1")).toMatchObject(lostWithRun);
-	});
-
-	it("E13: a start names its own turn, however many the provider started since", () => {
-		const p = pair();
-		const first = wake(p);
-		stop(p);
-		wakeEnds(p, "interrupted");
-		const second = wake(p);
-		task(p, "r1:1", ...start("a", "r1", launchedBy(first)));
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			outcome: "stopped",
-			reason: "Run ended",
-		});
-		task(p, "r1:1", ...start("b", "r1", launchedBy(second)));
-		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
-		wakeEnds(p);
-		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
-	});
-
-	it("E14: a run whose first start named no turn ends with the turn a later start names", () => {
-		for (const over of [false, true]) {
+	it("E4: no end of a Run or wake changes a Task Run, forced or not", () => {
+		for (const how of ["completed", "error", "interrupted"] as const) {
 			const p = pair();
-			const turn = wake(p);
-			task(p, "r1:1", ...start("a", "r1", foreground));
-			if (over) wakeEnds(p);
-			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
-			task(p, "r1:1", ...start("a", "r1", launchedBy(turn)));
-			if (!over) wakeEnds(p);
-			expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
+			task(p, "r1:1", ...start("a", "r1", byMain));
+			const before = p.view().taskRuns;
+			const runId = requestRun(p, "A");
+			dispatch(p, runId);
+			terminal(p, runId, how);
+			wake(p);
+			wakeEnds(p, how);
+			wake(p);
+			stop(p, "stop", p.now + 5_000);
+			p.advance(5_000);
+			expect(p.view().active).toBeUndefined();
+			expect(p.view().taskRuns).toEqual(before);
 		}
 	});
 
-	it("E11: a foreground run no turn of the session's launched belongs to none, and runs until its own end", () => {
+	it("E9: a foreground subagent the main thread resumed runs on though its first parent has ended, until the idle", () => {
 		const p = pair();
-		// A wake a Stop gave up on, a wake that completed, and an input's turn running at its start.
-		wake(p);
-		stop(p, "stop", p.now + 5_000);
-		p.advance(5_000);
-		wake(p);
-		wakeEnds(p);
-		task(p, "r1:1", ...start("a", "r1", foreground));
-		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
-		const runId = requestRun(p, "A");
-		dispatch(p, runId);
-		task(p, "r1:1", ...start("b", "r1", foreground));
-		terminal(p, runId);
-		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
+		task(p, "r1:1", keyOf("b", "r1"), end("completed"));
 		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
-		expect(runs(p.view()).get("a/r1")?.outcome).toBe("completed");
+		task(p, "r1:1", ...start("b", "r2", { ...byMain, parentTaskId: "a" }));
+		expect(runs(p.view()).get("b/r2")?.state).toBe("open");
+		idle(p);
+		expect(runs(p.view()).get("b/r2")).toMatchObject(lostWithRun);
 	});
 
-	it("E12: a foreground run of a wake turn that began behind a waiting input ends with that turn", () => {
+	it("E9: a foreground subagent another agent resumed runs on when its first parent ends, until its own end", () => {
 		const p = pair();
-		const runId = requestRun(p, "A");
-		dispatch(p, runId);
-		task(p, "r1:1", ...start("a", "r1", launchedBy(wake(p))));
-		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
+		task(p, "r1:1", keyOf("b", "r1"), end("completed"));
+		// It still names its first parent, not the agent that resumed it.
+		task(p, "r1:1", ...start("b", "r2", under("a")));
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		idle(p);
+		expect(runs(p.view()).get("b/r2")?.state).toBe("open");
+		task(p, "r1:1", keyOf("b", "r2"), end("completed"));
+		expect(runs(p.view()).get("b/r2")?.outcome).toBe("completed");
+	});
+
+	it("E10: the next idle ends a run whose own turn's idle never came, or came before its start", () => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1", byMain));
 		wakeEnds(p);
-		expect(p.view().active?.runId).toBe(runId);
+		wake(p);
+		wakeEnds(p);
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		idle(p);
 		expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
+		task(p, "r1:1", ...start("b", "r1", byMain));
+		expect(runs(p.view()).get("b/r1")?.state).toBe("open");
+		idle(p);
+		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
+	});
+
+	it("E10: a run whose first start did not say who waits ends at the idle after a start that does", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		idle(p);
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		idle(p);
+		expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
+	});
+
+	it("E11: an idle with nothing to end is decided and writes nothing, and one runner's ends no other's runs", () => {
+		const p = pair();
+		expect(idle(p)).toMatchObject({ tag: "Accepted" });
+		expect(p.events).toBe(0);
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		idle(p, false, "r2:1");
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		// Codex starts only background runs, but its runner may say so too.
+		expect(idle(pair("codex"))).toMatchObject({ tag: "Accepted" });
+	});
+
+	it("E12: an idle the runner sent before its query was replaced still ends that query's runs", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		p.started("r1:2", true);
+		idle(p, true);
+		expect(runs(p.view()).get("a/r1")?.outcome).toBe("stopped");
 	});
 
 	it("E6: a late real outcome replaces lost, Run ended, and changes nothing a Stop ended", () => {
 		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", launchedBy(wake(p))));
-		wakeEnds(p);
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		idle(p);
 		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
 		expect(runs(p.view()).get("a/r1")).toMatchObject({ outcome: "completed" });
 		expect(runs(p.view()).get("a/r1")?.reason).toBeUndefined();
-		task(p, "r1:1", ...start("b", "r1", launchedBy(wake(p))));
-		stop(p);
-		wakeEnds(p, "interrupted");
+		task(p, "r1:1", ...start("b", "r1", byMain));
+		idle(p, true);
 		task(p, "r1:1", keyOf("b", "r1"), end("stopped"));
 		expect(p.events).toBe(0);
 		task(p, "r1:1", keyOf("b", "r1"), end("completed"));
 		expect(runs(p.view()).get("b/r1")?.outcome).toBe("stopped");
 	});
 
-	it("E7: runs that name each other as parent end with the main Run", () => {
+	it("E7: runs that name each other as parent end with the main thread's idle", () => {
 		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", launchedBy(wake(p))));
-		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
-		task(p, "r1:1", ...start("a", "r1", { ...foreground, parentTaskId: "b" }));
-		wakeEnds(p);
+		task(p, "r1:1", ...start("a", "r1", byMain));
+		task(p, "r1:1", ...start("b", "r1", under("a")));
+		task(p, "r1:1", ...start("a", "r1", under("b")));
+		idle(p);
 		for (const run of p.view().taskRuns ?? [])
 			expect(run).toMatchObject(lostWithRun);
 	});
 
-	it("E8: the pause a run is in when the main Run ends counts", () => {
+	it("E8: the pause a run is in when the main thread goes idle counts", () => {
 		const p = pair();
-		task(p, "r1:1", ...start("a", "r1", launchedBy(wake(p))));
+		task(p, "r1:1", ...start("a", "r1", byMain));
 		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
 		p.advance(3_000);
-		wakeEnds(p);
+		idle(p);
 		expect(runs(p.view()).get("a/r1")).toMatchObject({
 			...lostWithRun,
 			paused: false,
@@ -1285,8 +1225,7 @@ type Frame =
 			readonly run?: string | undefined;
 			readonly bg: boolean;
 			readonly parent?: string;
-			/** Whether the running turn's own call launched it; an agent inside a workflow's is not. */
-			readonly byTurn: boolean;
+			readonly awaitedBy?: "main" | "parent" | undefined;
 	  }
 	| {
 			readonly t: "update";
@@ -1308,9 +1247,6 @@ type Frame =
 			/** How long it waited at the runner before the daemon received it. */
 			readonly waited?: number;
 	  };
-type LaunchedIn = NonNullable<
-	Extract<TaskRunEvent, { tag: "started" }>["launchedIn"]
->;
 type Action =
 	| Frame
 	| { readonly t: "older"; readonly frame: Frame }
@@ -1324,6 +1260,12 @@ type Action =
 	/** The main Run: a turn the provider starts, an input's, a Stop, and its end. */
 	| { readonly t: "wake" | "input" | "stop" }
 	| { readonly t: "turnEnd"; readonly outcome: TurnOutcome }
+	/** The main thread waits for nothing more, said at the current query or an earlier one. */
+	| {
+			readonly t: "idle";
+			readonly interrupted: boolean;
+			readonly older: boolean;
+	  }
 	/** `down`: the daemon stops, `ms` pass, and it starts with its runner yet to reattach. */
 	| { readonly t: "wait" | "down"; readonly ms: number };
 
@@ -1344,9 +1286,9 @@ const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 				run: runArb,
 				bg: fc.boolean(),
 				parent: taskArb,
-				byTurn: fc.integer({ max: 3, min: 0 }).map((n) => n > 0),
+				awaitedBy: fc.constantFrom("main", "main", "parent", undefined),
 			},
-			{ requiredKeys: ["t", "task", "bg", "byTurn"] },
+			{ requiredKeys: ["t", "task", "bg"] },
 		),
 	},
 	{
@@ -1445,6 +1387,14 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		),
 	},
 	{
+		weight: 3,
+		arbitrary: fc.record({
+			t: fc.constant("idle" as const),
+			interrupted: fc.boolean(),
+			older: fc.nat(4).map((n) => n === 0),
+		}),
+	},
+	{
 		weight: 6,
 		arbitrary: fc
 			.oneof(fc.constant(0), fc.nat(12))
@@ -1456,7 +1406,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 	},
 );
 
-/** A whole turn: its runs, then its end, with a Stop first or another input waiting behind it. */
+/** A whole turn: its runs, then its idle and its end, with a Stop first or an input waiting behind. */
 const turnArb: fc.Arbitrary<Action[]> = fc
 	.tuple(
 		fc.constantFrom({ t: "wake" as const }, { t: "input" as const }),
@@ -1468,6 +1418,7 @@ const turnArb: fc.Arbitrary<Action[]> = fc
 		begin,
 		...during,
 		...before,
+		{ t: "idle", interrupted: outcome === "interrupted", older: false },
 		{ t: "turnEnd", outcome },
 	]);
 const traceArb = fc
@@ -1480,28 +1431,17 @@ const traceArb = fc
 	)
 	.map((parts) => parts.flat());
 
-/** The turn a start says launched it, `running` being the one at the provider when it is told. */
-const launcherIn = (frame: Frame, running: LaunchedIn | undefined) =>
-	frame.t === "start" &&
-	frame.byTurn &&
-	(frame.parent === undefined || frame.parent === frame.task)
-		? running
-		: undefined;
-
-const evidenceOf = (
-	frame: Frame,
-	now: number,
-	running?: LaunchedIn,
-): Unsolicited => {
+const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 	switch (frame.t) {
 		case "start": {
-			const launchedIn = launcherIn(frame, running);
 			const [key, event] = start(frame.task, frame.run, {
 				backgrounded: frame.bg,
 				...(frame.parent === undefined || frame.parent === frame.task
 					? {}
 					: { parentTaskId: frame.parent }),
-				...(launchedIn === undefined ? {} : { launchedIn }),
+				...(frame.awaitedBy === undefined
+					? {}
+					: { awaitedBy: frame.awaitedBy }),
 			});
 			return { kind: "task_event", key, event };
 		}
@@ -1532,51 +1472,50 @@ const evidenceOf = (
 	}
 };
 
-/** Whether a run outlives the main Run: it, or a run it came from, is in the background. */
-function runsOn(held: ReadonlyMap<string, LedgerTaskRun>, run: LedgerTaskRun) {
-	const from = [run];
-	for (const { parent } of from) {
-		const next = parent && held.get(id(parent));
-		if (next !== undefined && !from.includes(next)) from.push(next);
-	}
-	return from.some(({ backgrounded }) => backgrounded);
-}
+/** What a start first said waits for each run, by its key. */
+type Waits = ReadonlyMap<string, "main" | "parent">;
 
-/** E1-E5, E7: which open runs a step may and must end with what launched them, and how. */
+/** E1-E5, E7, E9: which open runs a step may and must end with what waits for them, and how. */
 function checkRunEnds(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	after: ReadonlyMap<string, LedgerTaskRun>,
-	context: {
-		readonly turn?: RunEnded["outcome"];
-		readonly turnless: ReadonlySet<string>;
+	{
+		idle,
+		waits,
+	}: {
+		readonly idle?: { readonly interrupted: boolean };
+		readonly waits: Waits;
 	},
 ) {
 	for (const [key, run] of after) {
 		const parent = run.parent && after.get(id(run.parent));
-		const orphan = parent?.state === "ended" && !run.backgrounded;
-		const withTurn =
-			context.turn !== undefined &&
-			!context.turnless.has(key) &&
-			!runsOn(after, run);
+		const waiter = run.backgrounded ? undefined : waits.get(key);
+		const resumed = [...after.values()].some(
+			(held) =>
+				held.key.taskId === run.key.taskId &&
+				(held.key.runId ?? "") < (run.key.runId ?? ""),
+		);
+		const withParent =
+			waiter === "parent" && !resumed && parent?.state === "ended";
+		const withMain = waiter === "main" && idle !== undefined;
 		if (run.state === "open") {
-			assert(!orphan, `E5: ${key} outlived the run that launched it`);
-			assert(!withTurn, `E1: ${key} outlived the main Run`);
+			assert(!withParent, `E5: ${key} outlived the run that waits for it`);
+			assert(!withMain, `E1: ${key} outlived the main thread's idle`);
 			continue;
 		}
 		if (before.get(key)?.state === "ended") continue;
 		if (run.reason !== "Run ended") continue;
-		assert(orphan || withTurn, `E3, E4: ${key} ended with no cause`);
-		assert(
-			run.outcome === "stopped"
-				? context.turn === "interrupted" || parent?.outcome === "stopped"
-				: (withTurn && context.turn !== "interrupted") ||
-						(orphan && parent.outcome !== "stopped"),
-			`E2: ${key} ended ${run.outcome}`,
+		assert(withParent || withMain, `E3, E4, E9: ${key} ended with no cause`);
+		const stopped = withMain ? idle.interrupted : parent?.outcome === "stopped";
+		assert.equal(
+			run.outcome,
+			stopped ? "stopped" : "lost",
+			`E2: ${key}'s outcome`,
 		);
 	}
 }
 
-/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19, E1-E5, E7. */
+/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19, E1-E5, E7, E9. */
 function checkStep(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	view: LedgerView,
@@ -1584,10 +1523,9 @@ function checkStep(
 		/** The step was an alarm, and whether the trace held the runner's list Unknown before it. */
 		readonly alarm?: { readonly unknown: boolean };
 		readonly frame?: Frame;
-		/** The step ended the main Run whose turn was running, and how. */
-		readonly turn?: RunEnded["outcome"];
-		/** The runs no start has named a launching turn of, which no main Run's end reaches. */
-		readonly turnless: ReadonlySet<string>;
+		/** The step was the main thread's idle at a runner whose runs these are. */
+		readonly idle?: { readonly interrupted: boolean };
+		readonly waits: Waits;
 	},
 ) {
 	const after = runs(view);
@@ -1663,18 +1601,16 @@ function runTrace(actions: readonly Action[]) {
 	let turn:
 		| {
 				readonly runId: string;
-				readonly launches: LaunchedIn;
 				readonly end: (how: TurnOutcome) => void;
 		  }
 		| undefined;
 	let queued: string | undefined;
-	const turnless = new Set<string>();
+	const waits = new Map<string, "main" | "parent">();
 	let inputs = 0;
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
 		turn = {
 			runId,
-			launches: { runId },
 			end: (how) => terminal(p, runId, how),
 		};
 	};
@@ -1701,7 +1637,7 @@ function runTrace(actions: readonly Action[]) {
 				? "r1:1"
 				: undefined;
 	const deliver = (label: string, frame: Frame) => {
-		p.observe(label, evidenceOf(frame, p.now, turn?.launches));
+		p.observe(label, evidenceOf(frame, p.now));
 		said.push(frame);
 	};
 	/** The step just taken, again: it writes and changes nothing. */
@@ -1718,6 +1654,7 @@ function runTrace(actions: readonly Action[]) {
 		const running = turn;
 		const endedBefore = p.endedRuns.length;
 		let frame: Frame | undefined;
+		let idled: { readonly interrupted: boolean } | undefined;
 		switch (action.t) {
 			case "raise":
 				querySeq++;
@@ -1755,12 +1692,11 @@ function runTrace(actions: readonly Action[]) {
 			case "wake": {
 				if (p.view().active !== undefined) continue;
 				const label = labelNow();
-				const launches = wake(p, label);
+				wake(p, label);
 				const active = p.view().active;
 				assert(active, "a turn nobody asked for is a wake Run");
 				turn = {
 					runId: active.runId,
-					launches,
 					end: (how) => wakeEnds(p, how, label),
 				};
 				break;
@@ -1784,10 +1720,18 @@ function runTrace(actions: readonly Action[]) {
 				else if (turn === undefined) continue;
 				else turn.end(action.outcome);
 				break;
+			case "idle": {
+				const label = action.older ? olderLabel() : labelNow();
+				if (label === undefined) continue;
+				idle(p, action.interrupted, label);
+				if (label.startsWith(`r${runner}:`)) idled = action;
+				silent(() => idle(p, action.interrupted, label), "E11: an idle");
+				break;
+			}
 			case "repeat": {
 				frame = said.at(-1 - (action.back % said.length));
 				if (frame === undefined) continue;
-				const again = evidenceOf(frame, p.now, turn?.launches);
+				const again = evidenceOf(frame, p.now);
 				p.observe(labelNow(), again);
 				if (frame.t === "list") unknown = false;
 				silent(() => p.observe(labelNow(), again), "F4, F5: a repeat");
@@ -1824,16 +1768,18 @@ function runTrace(actions: readonly Action[]) {
 		}
 		const ended = p.endedRuns.slice(endedBefore);
 		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
-		const named =
-			frame?.t === "start" && launcherIn(frame, running?.launches)
-				? id(keyOf(frame.task, frame.run))
-				: undefined;
-		for (const key of runs(p.view()).keys())
-			if (key === named) turnless.delete(key);
-			else if (!before.has(key)) turnless.add(key);
+		// The first start to say so stands; a retired runner's says nothing.
+		if (
+			frame?.t === "start" &&
+			frame.awaitedBy !== undefined &&
+			(action.t !== "older" || querySeq > 1)
+		) {
+			const key = id(keyOf(frame.task, frame.run));
+			if (!waits.has(key)) waits.set(key, frame.awaitedBy);
+		}
 		checkStep(before, p.view(), {
-			turnless,
-			...(turnEnd === undefined ? {} : { turn: turnEnd.outcome }),
+			waits,
+			...(idled === undefined ? {} : { idle: idled }),
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
 			// S1: its alarms fire before the runner lists again.
 			...(action.t === "down" ? { alarm: { unknown: true } } : {}),
@@ -1900,7 +1846,7 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 					rename: update({ description: `renamed ${id(key)}` }),
 				};
 				const frames: Frame[] = [
-					{ t: "start", ...named, bg: true, byTurn: false },
+					{ t: "start", ...named, bg: true },
 					...updatesOf(id(key)).map(
 						(name): Frame => ({ t: "update", ...named, patch: patches[name] }),
 					),

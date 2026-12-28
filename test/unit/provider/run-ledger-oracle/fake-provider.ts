@@ -346,7 +346,6 @@ export class FakeProvider {
 	private readonly decidedLabels = new Set<string>();
 	private readonly latestQuerySeq = new Map<string, number>();
 	private readonly wakes = new Map<string, string>();
-	private readonly turnIds: string[] = [];
 	/** Execution labels of each wake Run in join order (8.3, D28). */
 	private readonly wakeExecutions = new Map<string, string[]>();
 	private readonly wakeLabels = new Set<string>();
@@ -1508,12 +1507,6 @@ export class FakeProvider {
 			)
 		);
 	}
-	/** hyx7k.15: a name for a turn it starts itself. */
-	private turnId(): string {
-		const turnId = `turn:${this.turnIds.length}`;
-		this.turnIds.push(turnId);
-		return turnId;
-	}
 	private supportsTasks(): boolean {
 		return this.provider === "claude" || this.provider === "codex";
 	}
@@ -1534,7 +1527,6 @@ export class FakeProvider {
 			label: this.label,
 			eventId: this.eventId(),
 			kind: "turn_started",
-			turnId: this.turnId(),
 			...(wakeTask ? { wakeTask } : {}),
 		});
 	}
@@ -2019,7 +2011,8 @@ export class FakeProvider {
 			if (
 				(!this.supportsTasks() &&
 					(observation.kind === "tasks_snapshot" ||
-						observation.kind === "task_event")) ||
+						observation.kind === "task_event" ||
+						observation.kind === "main_thread_idle")) ||
 				(this.provider !== "claude" &&
 					(observation.kind === "command_lifecycle" ||
 						observation.kind === "turn_ended"))
@@ -3852,9 +3845,16 @@ export class FakeProvider {
 			label,
 			eventId: this.eventId(),
 		} as const;
-		// 8.3: the runner host's word, sent once per connection.
-		if (action.variant === 46 && action.input % 2 === 0)
-			return { ...base, kind: "tasks_confirmed" };
+		// 8.3: the runner host's word, sent once per connection; or hyx7k.15's main thread idle, which
+		// from Cursor or OpenCode is a Rejected-path input (3.4).
+		if (action.variant === 46)
+			return action.input % 2 === 0
+				? { ...base, kind: "tasks_confirmed" }
+				: {
+						...base,
+						kind: "main_thread_idle",
+						interrupted: action.index % 3 === 0,
+					};
 		switch (action.variant % 51) {
 			case 48:
 				return { ...base, kind: "activity" };
@@ -3880,16 +3880,6 @@ export class FakeProvider {
 			case 26:
 			case 27: {
 				const task = this.task(action);
-				const runId = [...this.sends.values()]
-					.flatMap(({ send }) => runIdOf(send.effect) ?? [])
-					.at(-1);
-				const launcher =
-					action.input % 4 === 1
-						? // Its latest turn, an earlier one, or one it never reported.
-							{ turnId: this.turnIds.at(-1 - (action.variant % 3)) ?? "turn:?" }
-						: action.input % 4 === 3 && runId !== undefined
-							? { runId }
-							: undefined;
 				// hyx7k.4 (8.3): a run's started, updated (pause, resume, background) and ended frames.
 				const events: readonly TaskRunEvent[] = [
 					{
@@ -3898,8 +3888,15 @@ export class FakeProvider {
 						description: task.description,
 						backgrounded: action.input % 2 === 0,
 						ambient: task.ambient,
-						// hyx7k.15: a main turn's own tool call, or no main turn's.
-						...(launcher === undefined ? {} : { launchedIn: launcher }),
+						// hyx7k.15: the main thread waits, a parent does, or the provider names neither.
+						...(action.input % 4 === 1
+							? { awaitedBy: "main" }
+							: action.input % 4 === 3
+								? {
+										awaitedBy: "parent",
+										parentTaskId: `task:${action.index % 5}`,
+									}
+								: {}),
 					},
 					{ tag: "updated", paused: action.input % 2 === 0 },
 					{ tag: "updated", backgrounded: true, description: "moved" },
@@ -3929,7 +3926,6 @@ export class FakeProvider {
 				return {
 					...base,
 					kind: "turn_started",
-					turnId: this.turnId(),
 					...(action.input % 2 === 0 && this.supportsTasks()
 						? { wakeTask: this.task(action).key }
 						: {}),

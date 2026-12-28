@@ -60,6 +60,8 @@ export const PROVIDER_RUNTIME_EVENT_TYPES = [
 	// A Claude wake's start and end (CONTRACT 2.1 row 215); the daemon stamps their label.
 	"evidence.turn_started",
 	"evidence.turn_ended",
+	// The Claude main thread waits on nothing (CONTRACT 8.3); the daemon stamps its label.
+	"evidence.main_thread_idle",
 	// A Claude runner's background task set (CONTRACT 8.2, 8.3); the daemon stamps its label.
 	"evidence.tasks_snapshot",
 	// A runner's confirmation that its list stands (CONTRACT 8.3); the daemon stamps its label.

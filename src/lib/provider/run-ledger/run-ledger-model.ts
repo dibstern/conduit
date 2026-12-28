@@ -163,6 +163,7 @@ export type Unsolicited = Extract<
 			| "tasks_snapshot"
 			| "tasks_confirmed"
 			| "task_event"
+			| "main_thread_idle"
 			| "turn_started"
 			| "turn_ended"
 			/** command_*: a native command's, by commandId (D61). */
@@ -280,8 +281,12 @@ export const Evidence = Schema.Union([
 	}),
 	Schema.Struct({
 		kind: kind("turn_started"),
-		turnId: Schema.optionalKey(Schema.String),
 		wakeTask: Schema.optionalKey(TaskKey),
+	}),
+	/** 8.3 (hyx7k.15): the main thread waits on nothing, so no run it waited for goes on. */
+	Schema.Struct({
+		kind: kind("main_thread_idle"),
+		interrupted: Schema.Boolean,
 	}),
 	/** A Claude wake's end (8.3). */
 	Schema.Struct({ kind: kind("turn_ended") }),

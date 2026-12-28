@@ -148,23 +148,13 @@ const childStart = (
 		at(now, { runId }),
 	),
 ];
-const mainEnds = (
-	now: number,
-	type: "turn.completed" | "turn.interrupted" | "turn.error",
-) =>
-	type === "turn.error"
-		? canonicalEvent(
-				type,
-				ROOT,
-				{ messageId: "m1", error: "boom" },
-				at(now, { runId: "main" }),
-			)
-		: canonicalEvent(
-				type,
-				ROOT,
-				{ messageId: "m1" },
-				at(now, { runId: "main" }),
-			);
+const mainIdle = (now: number, interrupted: boolean) =>
+	canonicalEvent(
+		"evidence.main_thread_idle",
+		ROOT,
+		{ label: LABEL, interrupted },
+		at(now),
+	);
 const processLost = (now: number) =>
 	canonicalEvent(
 		"evidence.process_lost",
@@ -279,41 +269,59 @@ describe("a subagent's child Run settles from its Task Run (hyx7k.15)", () => {
 			),
 		);
 
-	for (const end of [
-		"turn.completed",
-		"turn.interrupted",
-		"turn.error",
-	] as const)
+	for (const interrupted of [false, true])
 		it.effect(
-			`foreground agents and what they launched end with the main turn (${end}); a background one runs on`,
+			`foreground agents and what they launched end once the main thread is idle (interrupted: ${interrupted}), not with its Run; a background one runs on`,
 			() =>
 				inStore(
 					Effect.gen(function* () {
 						const commit = yield* makeCommitAndSignal;
 						const nested = { taskId: "t3", runId: "c" };
 						const under = { taskId: "t4", runId: "d" };
-						const launchedIn = { runId: "main" };
 						yield* commit([
 							...prefix(["c1", "c2", "c3", "c4"]),
-							task(2000, t1, started({ backgrounded: false, launchedIn })),
-							task(2001, t2, started({ launchedIn })),
+							task(
+								2000,
+								t1,
+								started({ backgrounded: false, awaitedBy: "main" }),
+							),
+							task(2001, t2, started({})),
 							task(
 								2002,
 								nested,
-								started({ backgrounded: false, parentTaskId: "t1" }),
+								started({
+									backgrounded: false,
+									awaitedBy: "parent",
+									parentTaskId: "t1",
+								}),
 							),
 							task(
 								2003,
 								under,
-								started({ backgrounded: false, parentTaskId: "t2" }),
+								started({
+									backgrounded: false,
+									awaitedBy: "parent",
+									parentTaskId: "t2",
+								}),
 							),
 							...childStart(2004, "c1", "r1", t1),
 							...childStart(2005, "c2", "r2", t2),
 							...childStart(2006, "c3", "r3", nested),
 							...childStart(2007, "c4", "r4", under),
 						]);
-						yield* commit([mainEnds(2010, end)]);
-						const outcome = end === "turn.interrupted" ? "stopped" : "lost";
+						yield* commit([
+							canonicalEvent(
+								"turn.completed",
+								ROOT,
+								{ messageId: "m1" },
+								at(2009, { runId: "main" }),
+							),
+						]);
+						expect((yield* taskRunsOf).map(({ state }) => state)).toEqual(
+							Array(4).fill("open"),
+						);
+						yield* commit([mainIdle(2010, interrupted)]);
+						const outcome = interrupted ? "stopped" : "lost";
 						expect(
 							(yield* taskRunsOf).map(({ state, outcome, reason }) => ({
 								state,
@@ -563,6 +571,15 @@ describe("a subagent's child Run settles from its Task Run (hyx7k.15)", () => {
 
 /** Two agents and one launched by the first; each keeps its child session across resumes. */
 const AGENTS = ["t1", "t2", "t3"] as const;
+const launchedBy = (agent: string, backgrounded: boolean) => {
+	const nested = agent === "t3";
+	return {
+		...(nested ? { parentTaskId: "t1" } : {}),
+		...(backgrounded
+			? {}
+			: { awaitedBy: nested ? ("parent" as const) : ("main" as const) }),
+	};
+};
 const Step = Schema.Struct({
 	do: Schema.Literals([
 		"start",
@@ -571,7 +588,7 @@ const Step = Schema.Struct({
 		"end",
 		"end",
 		"background",
-		"mainEnds",
+		"mainIdle",
 		"processLost",
 		"restart",
 	]),
@@ -633,7 +650,7 @@ const evaluate = (steps: typeof Trace.Type) =>
 									{ taskId: agent, runId: `${agent}-${latest + 1}` },
 									started({
 										backgrounded,
-										...(agent === "t3" ? { parentTaskId: "t1" } : {}),
+										...launchedBy(agent, backgrounded),
 									}),
 								),
 							];
@@ -646,13 +663,8 @@ const evaluate = (steps: typeof Trace.Type) =>
 							return [task(now, key, { tag: "ended", outcome })];
 						case "background":
 							return [task(now, key, { tag: "updated", backgrounded: true })];
-						case "mainEnds":
-							return [
-								mainEnds(
-									now,
-									outcome === "stopped" ? "turn.interrupted" : "turn.completed",
-								),
-							];
+						case "mainIdle":
+							return [mainIdle(now, outcome === "stopped")];
 						case "processLost":
 							return [processLost(now)];
 						case "restart":
@@ -709,9 +721,7 @@ const evaluate = (steps: typeof Trace.Type) =>
 										key,
 										started({
 											backgrounded: false,
-											...(key.taskId === "t3"
-												? { parentTaskId: "t1" }
-												: { launchedIn: { runId: "main" } }),
+											...launchedBy(key.taskId, false),
 										}),
 									),
 									...childStart(1500, `c-${key.taskId}`, runId, key),

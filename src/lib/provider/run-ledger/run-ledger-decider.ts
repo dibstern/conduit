@@ -30,6 +30,7 @@ import type {
 	TaskRunReason,
 	TasksView,
 	Transport,
+	Unsolicited,
 } from "./run-ledger-model.js";
 import { Evidence as EvidenceSchema, ledgerTask } from "./run-ledger-model.js";
 import { nativePolicies } from "./run-ledger-policy-adapters.js";
@@ -131,7 +132,6 @@ type Entry =
 type Fact = Extract<Entry, { kind: "fact" }>;
 /** A fact's minting: decide draws ids from ctx.newId, the legacy fold replays the entry's (3.12). */
 interface Step {
-	readonly now: number;
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
 	/** The provider task ids a Known snapshot dropped from its label's last Known list. */
@@ -463,65 +463,50 @@ function loseRun(run: TaskRun, reason: TaskRunReason, now: number): void {
 	run.reason = reason;
 	run.checking = undefined;
 }
-/** 8.3 (hyx7k.15): a foreground run ends with what launched it: stopped if that was, else lost. */
-function endWithLauncher(run: TaskRun, stopped: boolean, now: number): void {
+/** 8.3 (hyx7k.15): a foreground run ends with what waited for it: stopped if by a Stop, else lost. */
+function endWithWaiter(run: TaskRun, stopped: boolean, now: number): void {
 	loseRun(run, "Run ended", now);
 	if (stopped) run.outcome = "stopped";
 }
-const launcherOf = (book: Book, run: TaskRun) =>
-	run.parent && heldRun(book, run.parent);
-/** A run in the background, or anywhere under one, outlives the Run that launched it. */
-function outlivesRun(book: Book, run: TaskRun): boolean {
-	const seen = new Set<TaskRun>();
-	let at: TaskRun | undefined = run;
-	while (at !== undefined && !seen.has(at)) {
-		if (at.backgrounded) return true;
-		seen.add(at);
-		at = launcherOf(book, at);
-	}
-	return false;
+/** The open foreground runs that the main thread, or that their parent, waits for. */
+const awaitedRuns = (book: Book, by: NonNullable<TaskRun["awaitedBy"]>) =>
+	book.taskRuns.filter(
+		(run) => run.state === "Open" && !run.backgrounded && run.awaitedBy === by,
+	);
+/** The main thread waits on nothing: it ends what it waited for, whichever query launched it. */
+function endAwaited(
+	book: Book,
+	runnerId: string,
+	interrupted: boolean,
+	now: number,
+): boolean {
+	const over = awaitedRuns(book, "main").filter(
+		(run) => run.runnerId === runnerId,
+	);
+	for (const run of over) endWithWaiter(run, interrupted, now);
+	return over.length > 0;
 }
 /**
- * Whether the main turn that launched a run has ended, and by a Stop: with its Run, or by itself
- * when it is a wake that began behind an input's Run and so has none.
+ * The ended run that waited for this one. A resumed task's run names its first run's parent, which
+ * may not be what resumed it, so it waits for its own end.
  */
-function launchingTurnEnded(
-	book: Book,
-	{ launchedIn }: TaskRun,
-): { readonly stopped: boolean } | undefined {
-	if (launchedIn === undefined) return undefined;
-	const wake =
-		"turnId" in launchedIn
-			? book.wakes.find(({ turnId }) => turnId === launchedIn.turnId)
-			: undefined;
-	if (wake !== undefined && wake.runId === undefined)
-		return wake.ended && { stopped: wake.ended === "forced" };
-	const runId = "runId" in launchedIn ? launchedIn.runId : wake?.runId;
-	const main = findRun(book, runId)?.ended;
-	return main && { stopped: main.outcome === "interrupted" };
+function endedParent(book: Book, run: TaskRun): TaskRun | undefined {
+	const parent = run.parent && heldRun(book, run.parent);
+	const resumed = book.taskRuns.some(
+		({ key }) =>
+			key.taskId === run.key.taskId &&
+			(key.runId ?? "") < (run.key.runId ?? ""),
+	);
+	return resumed || parent?.state !== "Ended" ? undefined : parent;
 }
-/**
- * Whether what launched a foreground run has ended, and by a Stop: the run it is nested in, or the
- * main turn whose tool call it was.
- */
-function launcherEnded(
-	book: Book,
-	run: TaskRun,
-): { readonly stopped: boolean } | undefined {
-	const launcher = launcherOf(book, run);
-	if (launcher?.state === "Ended")
-		return { stopped: launcher.outcome === "stopped" };
-	return outlivesRun(book, run) ? undefined : launchingTurnEnded(book, run);
-}
-/** Ends each open foreground run whose launcher has ended, to a fixpoint: ends reach down. */
+/** Ends each run whose parent waited for it and has ended, to a fixpoint: ends reach down. */
 function endOrphans(book: Book, now: number): void {
 	for (let moved = true; moved; ) {
 		moved = false;
-		for (const run of book.taskRuns) {
-			if (run.state !== "Open" || run.backgrounded) continue;
-			const ended = launcherEnded(book, run);
-			if (ended === undefined) continue;
-			endWithLauncher(run, ended.stopped, now);
+		for (const run of awaitedRuns(book, "parent")) {
+			const parent = endedParent(book, run);
+			if (parent === undefined) continue;
+			endWithWaiter(run, parent.outcome === "stopped", now);
 			moved = true;
 		}
 	}
@@ -2168,6 +2153,11 @@ const evidenceTable: EvidenceTable = {
 		merge: unsolicitedOnly,
 	},
 	task_event: { class: "background", produces: never, merge: unsolicitedOnly },
+	main_thread_idle: {
+		class: "background",
+		produces: never,
+		merge: unsolicitedOnly,
+	},
 	turn_started: {
 		class: "background",
 		produces: never,
@@ -2509,15 +2499,14 @@ type TaskEvent = Extract<Evidence, { readonly kind: "task_event" }>;
 function taskEvent(
 	book: Book,
 	fact: Fact,
-	label: Label,
+	runnerId: string,
 	retired: boolean,
 	reported: TaskEvent,
 	unchanged: (diagnostic?: string) => Outcome,
 ): Outcome {
-	const { runnerId } = splitLabel(label);
 	const before = JSON.stringify(book.taskRuns);
 	const shown = JSON.stringify(backgroundRuns(book, runnerId));
-	applyTaskFact(book, fact, label, retired, reported);
+	applyTaskFact(book, fact, runnerId, retired, reported);
 	// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
 	if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
 		book.snapshotEntry++;
@@ -2536,11 +2525,10 @@ function taskEvent(
 function applyTaskFact(
 	book: Book,
 	fact: Fact,
-	label: Label,
+	runnerId: string,
 	retired: boolean,
 	{ key, event }: TaskEvent,
 ): void {
-	const { runnerId } = splitLabel(label);
 	const run = namedRun(book, runnerId, key);
 	const own = !retired && (run === undefined || run.runnerId === runnerId);
 	if (event.tag === "ended") {
@@ -2555,7 +2543,8 @@ function applyTaskFact(
 		return;
 	}
 	if (!own) return;
-	if (event.tag === "started") startRun(book, fact.now, label, key, run, event);
+	if (event.tag === "started")
+		startRun(book, fact.now, runnerId, key, run, event);
 	else if (run !== undefined) updateRun(run, fact.now, event);
 }
 
@@ -2566,20 +2555,19 @@ function applyTaskFact(
 function startRun(
 	book: Book,
 	now: number,
-	label: Label,
+	runnerId: string,
 	key: TaskKey,
 	held: TaskRun | undefined,
 	event: Extract<TaskRunEvent, { readonly tag: "started" }>,
 ): void {
 	if (key.runId === undefined || (held === undefined && late(book, key)))
 		return;
-	const { runnerId } = splitLabel(label);
 	const run = held ?? addRun(book, now, runnerId, key);
 	if (held === undefined) handOff(book, run);
 	mergeDisplay(run, event);
 	run.backgrounded ||= event.backgrounded;
 	run.toolCallId ??= event.toolCallId;
-	run.launchedIn ??= event.launchedIn;
+	run.awaitedBy ??= event.awaitedBy;
 	// F14: a nested run's parent is its parent task's latest run when its start came.
 	if (event.parentTaskId !== undefined)
 		run.parent ??= namedRun(book, runnerId, {
@@ -2642,6 +2630,34 @@ function endRun(
 	if (own) mergeReport(run, event);
 }
 
+/** Why a provider can't report a kind of evidence, or undefined when it can. */
+function unreportedKind(
+	provider: Book["provider"],
+	kind: Unsolicited["kind"],
+): string | undefined {
+	const { capabilities } = nativePolicies[provider];
+	switch (kind) {
+		case "tasks_snapshot":
+		case "task_event":
+		case "main_thread_idle":
+			return capabilities.backgroundTasks
+				? undefined
+				: `${provider} reports no background tasks (8.1)`;
+		case "command_lifecycle":
+		case "command_result":
+		case "turn_ended":
+			return capabilities.commandReceipts
+				? undefined
+				: `${kind} is Claude's (3.4, 9, D46)`;
+		case "turn_started":
+			return capabilities.wakeTurns
+				? undefined
+				: `${provider} starts no unsolicited turn (8.3)`;
+		default:
+			return undefined;
+	}
+}
+
 /** 3.4, 3.10, 8.3: evidence no send produced, under the label it names. */
 function unsolicited(
 	book: Book,
@@ -2654,20 +2670,8 @@ function unsolicited(
 ): Outcome {
 	const { label, kind } = observation;
 	const { capabilities } = nativePolicies[book.provider];
-	if (
-		(kind === "tasks_snapshot" || kind === "task_event") &&
-		!capabilities.backgroundTasks
-	)
-		return rejected(`${book.provider} reports no background tasks (8.1)`);
-	if (
-		(kind === "command_lifecycle" ||
-			kind === "command_result" ||
-			kind === "turn_ended") &&
-		!capabilities.commandReceipts
-	)
-		return rejected(`${kind} is Claude's (3.4, 9, D46)`);
-	if (kind === "turn_started" && !capabilities.wakeTurns)
-		return rejected(`${book.provider} starts no unsolicited turn (8.3)`);
+	const unreported = unreportedKind(book.provider, kind);
+	if (unreported !== undefined) return rejected(unreported);
 	// L1 (CONTRACT.md 353-355): a runner not started has no authority and changes nothing.
 	const { runnerId, querySeq } = splitLabel(label);
 	const runner = book.runners.get(runnerId);
@@ -2712,11 +2716,16 @@ function unsolicited(
 			return taskEvent(
 				book,
 				fact,
-				label,
+				runnerId,
 				runner.retired,
 				observation,
 				unchanged,
 			);
+		case "main_thread_idle":
+			// hyx7k.15: it names no turn, so neither its query's age nor a wake is asked about.
+			return endAwaited(book, runnerId, observation.interrupted, fact.now)
+				? changed
+				: unchanged();
 		case "turn_started": {
 			if (older) return unchanged("older label gives no wake Run (L1.4)");
 			const inputRun = activeInputRun(book);
@@ -2750,10 +2759,8 @@ function unsolicited(
 					runId = wakeRun.runId;
 				}
 			}
-			const { turnId } = observation;
-			if (wake === undefined)
-				book.wakes.push({ label, turnId, runId, seq: book.seq });
-			else Object.assign(wake, { turnId, runId });
+			if (wake === undefined) book.wakes.push({ label, runId, seq: book.seq });
+			else wake.runId = runId;
 			return changed;
 		}
 		case "turn_ended":
@@ -3766,7 +3773,6 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			run.retryAt = undefined;
 			run.exec.settle = undefined;
 			run.ended = { outcome: entry.outcome, reason: entry.reason };
-			endOrphans(book, step.now);
 			// D43: the gate drops with its Run; an end's end_session step outlives it (2897 "`end` then
 			// continues to its end_session step").
 			if (
@@ -3953,7 +3959,6 @@ export function decide(
 ): Decision<LedgerEvent> {
 	const book = bookOf(state);
 	const step: Step = {
-		now: ctx.now,
 		newId: ctx.newId,
 		effects: [],
 		delisted: [],
@@ -4060,8 +4065,6 @@ export function evolve(
 const legacyStep = (entry: Entry): Step => {
 	const ids = entry.kind === "fact" ? [...(entry.ids ?? [])] : [];
 	return {
-		// Only a Task Run's end reads it, and the legacy log predates them.
-		now: 0,
 		newId: () => ids.shift() ?? "",
 		effects: [],
 		delisted: [],

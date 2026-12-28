@@ -693,6 +693,7 @@ export const observationKinds = {
 	tasks_snapshot: 0,
 	tasks_confirmed: 0,
 	task_event: 0,
+	main_thread_idle: 0,
 	turn_started: 0,
 	command_lifecycle: 0,
 	command_result: 0,
@@ -1444,7 +1445,9 @@ export class Coverage {
 			// Cursor and OpenCode task evidence, command_lifecycle from any provider but Claude (D46).
 			const rejected =
 				((d.host.provider === "cursor" || d.host.provider === "opencode") &&
-					(e.kind === "tasks_snapshot" || e.kind === "task_event")) ||
+					(e.kind === "tasks_snapshot" ||
+						e.kind === "task_event" ||
+						e.kind === "main_thread_idle")) ||
 				(d.host.provider !== "claude" && e.kind === "command_lifecycle");
 			if (
 				runnerId === current.runnerId &&

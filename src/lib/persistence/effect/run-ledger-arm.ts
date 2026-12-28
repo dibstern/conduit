@@ -558,6 +558,24 @@ const effectOutcome = ({
 				},
 });
 
+/** 8.3 (CONTRACT.md 2823-2828): a Claude wake ended by its result, which main stores no event for,
+ *  folds that result, its outcome with it; with none it ends at turn_ended. */
+const wakeEnd = (
+	event: Extract<StoredEvent, { readonly type: "evidence.turn_ended" }>,
+): Extract<LedgerCommand, { readonly verb: "observe" }>["observation"] => {
+	const { label, result } = event.data;
+	const named = { tag: "Unsolicited", label, eventId: event.eventId } as const;
+	if (result === undefined) return { ...named, kind: "turn_ended" };
+	return {
+		...named,
+		kind: "result",
+		outcome: result.outcome,
+		...(result.code === undefined
+			? {}
+			: { error: { code: result.code, retryable: false } }),
+	};
+};
+
 export const commandFor = (
 	event: StoredEvent,
 	provider: ProviderKind,
@@ -928,31 +946,18 @@ export const commandFor = (
 						event: event.data.event,
 					},
 				};
-			case "evidence.turn_ended": {
-				// 8.3 (CONTRACT.md 2823-2828): a Claude wake ended by its result, which main stores no
-				// event for, folds that result, its outcome with it; with none it ends at turn_ended.
-				const result = event.data.result;
+			case "evidence.main_thread_idle":
 				return {
 					verb: "observe",
-					observation: result
-						? {
-								tag: "Unsolicited",
-								label: event.data.label,
-								eventId: event.eventId,
-								kind: "result",
-								outcome: result.outcome,
-								...(result.code === undefined
-									? {}
-									: { error: { code: result.code, retryable: false } }),
-							}
-						: {
-								tag: "Unsolicited",
-								label: event.data.label,
-								eventId: event.eventId,
-								kind: "turn_ended",
-							},
+					observation: {
+						tag: "Unsolicited",
+						eventId: event.eventId,
+						kind: "main_thread_idle",
+						...event.data,
+					},
 				};
-			}
+			case "evidence.turn_ended":
+				return { verb: "observe", observation: wakeEnd(event) };
 			case "evidence.server_seen":
 				return {
 					verb: "settle",
@@ -1091,6 +1096,7 @@ const FOLDED = [
 	"evidence.probe_result",
 	"evidence.turn_started",
 	"evidence.turn_ended",
+	"evidence.main_thread_idle",
 	"evidence.command_receipt",
 	"evidence.tasks_snapshot",
 	"evidence.tasks_confirmed",

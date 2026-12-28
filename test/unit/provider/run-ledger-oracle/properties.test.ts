@@ -622,6 +622,8 @@ describe.each(providers)("%s fixed-seed alphabet generation", (provider) => {
 							"task evidence from Cursor or OpenCode (3.4, 8.1)",
 						"observe:task_event":
 							"task evidence from Cursor or OpenCode (3.4, 8.1)",
+						"observe:main_thread_idle":
+							"task evidence from Cursor or OpenCode (3.4, 8.1)",
 					}
 				: {}),
 			...(provider === "claude"
@@ -711,7 +713,7 @@ describe.each(providers)("%s fixed-seed alphabet generation", (provider) => {
 		// as Rejected-path inputs (3.4), so every kind is reached for every provider.
 		const taskless =
 			provider === "cursor" || provider === "opencode"
-				? ["tasks_snapshot", "task_event"]
+				? ["tasks_snapshot", "task_event", "main_thread_idle"]
 				: [];
 		expect(gate.missing).toEqual([]);
 		expect(

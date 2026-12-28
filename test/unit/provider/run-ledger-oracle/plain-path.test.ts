@@ -3555,7 +3555,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 				"activity",
 				...(provider === "cursor" ? [] : ["turn_started"]),
 				...(provider === "claude" || provider === "codex"
-					? ["tasks_snapshot", "task_event"]
+					? ["tasks_snapshot", "task_event", "main_thread_idle"]
 					: []),
 				...(provider === "claude"
 					? ["command_lifecycle", "command_result"]

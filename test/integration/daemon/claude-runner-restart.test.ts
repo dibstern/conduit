@@ -133,6 +133,7 @@ function comparable(
 				)
 					return "<clock>";
 				if (typeof value !== "string") return value;
+				if (key === "label") return value.replace(/^.*(?=:\d+$)/, "<runner>");
 				if (key === "runnerId") {
 					if (!ids.has(value)) ids.set(value, `id-${ids.size}`);
 					return ids.get(value) ?? value;

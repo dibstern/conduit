@@ -492,8 +492,9 @@ It is keyed by its task id and a run id: Claude's `run_id`, which a resumed
 task gets anew, or the Codex command item id. Resuming a task opens a new Task
 Run on the call that resumed it, and the earlier run keeps its own outcome.
 Moving a task to the background flags its run; it does not open a new one. A
-foreground run also ends when the Run around it ends: stopped after a Stop,
-otherwise lost. The Run Ledger owns every Task Run's lifecycle.
+foreground run also ends when what waits for it stops: the provider's main
+thread going idle, or the run that launched it ending. It is then stopped after
+a Stop, otherwise lost. The Run Ledger owns every Task Run's lifecycle.
 
 A Task Run is Open, Stopping or Ended. Ended records one outcome, completed,
 failed, stopped or lost, and a reason. Lost is the one outcome Conduit concludes

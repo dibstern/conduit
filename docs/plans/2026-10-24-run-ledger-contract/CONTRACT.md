@@ -1354,7 +1354,7 @@ export type Observation =
       | { readonly kind: "run_terminal"; readonly runId: string; readonly outcome: RunOutcome; readonly code?: string }));
 
 export type Unsolicited = Extract<Evidence, { readonly kind:
-  | "tasks_snapshot" | "task_event" | "turn_started" | "turn_ended" | "command_lifecycle" | "command_result" // command_*: a native command's, by commandId (D61)
+  | "tasks_snapshot" | "task_event" | "main_thread_idle" | "turn_started" | "turn_ended" | "command_lifecycle" | "command_result" // command_*: a native command's, by commandId (D61)
   | "interaction_requested" | "interaction_resolved" // its label's (3.10); resolved: natively or confirming an answer, never an Answer (D61)
   | "activity" | "result" | "query_ended" }>;
 
@@ -1390,8 +1390,9 @@ export type Evidence =
       readonly ambient: boolean }[] }
   | { readonly kind: "task_event"; readonly key: TaskKey;
       readonly event: "started" | "completed" | "failed" | "killed" | "notification" }
-  | { readonly kind: "turn_started"; readonly turnId?: string; readonly wakeTask?: TaskKey }
+  | { readonly kind: "turn_started"; readonly wakeTask?: TaskKey }
   | { readonly kind: "turn_ended" } // a Claude wake's (8.3)
+  | { readonly kind: "main_thread_idle"; readonly interrupted: boolean } // ends foreground Task Runs (8.3)
   | { readonly kind: "command_lifecycle"; readonly commandId: string;
       readonly state: "queued" | "started" | "completed" | "cancelled" }
   | { readonly kind: "command_result"; readonly commandId: string }
@@ -2883,8 +2884,9 @@ At startup, in one recovery pass:
                                                description: string; ambient: boolean }[] }
 | { kind: "tasks_confirmed" } // nothing the runner sent is missing (8.3)
 | { kind: "task_event"; key: TaskKey; event: Started | Updated | Ended } // 8.3's Task Runs
-| { kind: "turn_started"; turnId?: string; wakeTask?: TaskKey }
+| { kind: "turn_started"; wakeTask?: TaskKey }
 | { kind: "turn_ended" } // a Claude wake's end (2.1 row 215)
+| { kind: "main_thread_idle"; interrupted: boolean } // no foreground run it launched is alive (8.3)
 | { kind: "command_lifecycle"; commandId: string; state: "queued" | "started" | "completed" | "cancelled" }
 | { kind: "command_result"; commandId: string }
 // Server evidence (8.7): daemon observations naming the session, never a label
@@ -2982,7 +2984,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   `started` with a run id opens one (with none it opens nothing), `updated` changes only
   one the ledger holds, open or ended, and `ended` ends it with the provider's outcome, which is
   final; a lost run yields to it. The ledger alone decides a Task Run's state, outcome and reason. An
-  open Task Run its label's `Known` list omits, with no outcome yet, is **checking**, not gone: it
+  open background Task Run its label's `Known` list omits, with no outcome yet, is **checking**, not gone: it
   still counts as open work, and ends lost, reason "off list", only when its 60 s alarm fires with
   no outcome. The 60 s count from when the daemon received the list or confirmation, which it stamps
   on them as `receivedAt` beside their label: one can wait at the runner for longer than that while the
@@ -3000,16 +3002,22 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   2.1.337 pauses only a `local_workflow`, from its terminal, and the SDK has no request for it. Its
   code sends a pause as a `task_updated` alone, with no `task_notification`, so the rule does not
   wait for an end.
-- **Run ended.** When a Run ends, each of its open Task Runs with no backgrounded self or ancestor
-  ends with it: stopped when the Run ended interrupted, else lost, reason "Run ended" either way. A
-  foreground Task Run that another launched ends when its launcher does. A background run, and
-  everything under it, runs on. The provider says which main turn's tool call launched a run
-  (`launchedIn`): the Run of the input being answered, or, for a turn the provider began itself, the
-  id the runner gave that turn in its `turn_started` (`turnId`). The ledger never infers it from what
-  is running when the start arrives, because a start can follow its turn's end; it then ends at once.
-  A wake that began behind an input's Run has no Run, so what it launched ends with the wake. A start
-  that names no turn, such as a workflow agent's shell, stays open until its own end, its launcher's
-  or its process's.
+- **Main thread idle.** A main thread waits for each foreground run it launched, so once it is idle
+  none of them can be alive. The provider says so with `main_thread_idle`: at each main result that ran
+  a turn, in the order it came, whatever input, Run or wake that turn was. A local command's result that
+  ran no turn sends none. Until a query's end is its own fact (conduit-test-hyx7k.8), it also says so
+  when its current query's stream ends, `interrupted` when a Stop ended the query. A run's start says who waits for it (`awaitedBy`), only when
+  the provider says its caller does: `main` when the main thread's own tool call launched it, else
+  `parent` when it names one. `main` wins, because a subagent the main thread resumed keeps its first parent. At an idle
+  each open run of that runner awaited by `main` ends: stopped when the idle is `interrupted`, which a
+  result says of itself, else lost, reason "Run ended" either way. One awaited by `parent` ends when that
+  Task Run has ended: stopped when it was, else lost. A run of a resumed task, one the ledger holds
+  an earlier run of, does not, because the parent it names may not be what resumed it. Nobody waits for a run once it is in the background: it,
+  and everything under it, runs on. The rule names no turn, so an idle that was missed, or that came
+  before a late start, is made good by the next.
+  Nothing else here ends a run. A Run or wake that Conduit ends itself (3.8) says Conduit stopped waiting, not
+  that the provider stopped. A run whose start names no waiter, such as a workflow or its agents'
+  shells, stays open until its own end, its off-list alarm once a list has named it, or its process's.
 - **A child's Run ends with its Task Run.** A Claude subagent's main Run is a record in its own
   session, opened at its first prompt with the key of the Task Run that launched it. That record is
   the one place the link is kept, and it holds no state the ledger decides. The transaction that first
@@ -3090,7 +3098,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run; revised 2026-12-28: a guess report starts no wake turn); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing; revised 2026-12-28: a live runner's task facts apply whatever their query, which decides only what ends `Unknown`, so facts undelivered when their query was replaced are not lost); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart); conduit-test-hyx7k.17 (2026-12-28: recovery finds a runner by its id, and none is skipped); conduit-test-hyx7k.15 (a Run's end ends its foreground Task Runs, and a child's Run ends in the transaction that ends its Task Run, which replaces the runner's own settlement) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run; revised 2026-12-28: a guess report starts no wake turn); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing; revised 2026-12-28: a live runner's task facts apply whatever their query, which decides only what ends `Unknown`, so facts undelivered when their query was replaced are not lost); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart); conduit-test-hyx7k.17 (2026-12-28: recovery finds a runner by its id, and none is skipped); conduit-test-hyx7k.15 (the main thread going idle ends the Task Runs it waits for, and a child's Run ends in the transaction that ends its Task Run, which replaces the runner's own settlement) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 

@@ -261,6 +261,7 @@ describe("Claude goals as native commands", () => {
 		expect(clear).not.toMatchObject({ priority: "now" });
 		expect(after.runs).toEqual([]);
 		expect(after.events).not.toContain("evidence.turn_started");
+		expect(after.events).not.toContain("evidence.main_thread_idle");
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		const replyAsChat = db
 			.prepare(
@@ -322,6 +323,7 @@ describe("Claude goals as native commands", () => {
 		expect(
 			after.events.filter((type) => type.startsWith("evidence.turn_")),
 		).toEqual(["evidence.turn_started", "evidence.turn_ended"]);
+		expect(after.events).toContain("evidence.main_thread_idle");
 		// test-waits-allow polling: the reply's confirmation reaches the row with no browser frame.
 		const row = await vi.waitFor(async () => {
 			const now = await sessionRow(fixture, sessionId);

@@ -594,15 +594,10 @@ export const TaskRunEventSchema = Schema.Union([
 		/** A nested run's parent task; the ledger reads it as that task's latest run. */
 		parentTaskId: Schema.optionalKey(Schema.String),
 		/**
-		 * The main turn whose own tool call launched the run: an input's Run, or the turn_started of a
-		 * turn the provider started itself. Absent when no main turn did: a nested run, or a workflow agent's.
+		 * What waits for a run the provider says is in the foreground: the main thread, whose own tool
+		 * call it is, or its parent task's run. Absent when the provider says neither.
 		 */
-		launchedIn: Schema.optionalKey(
-			Schema.Union([
-				Schema.Struct({ runId: Schema.String }),
-				Schema.Struct({ turnId: Schema.String }),
-			]),
-		),
+		awaitedBy: Schema.optionalKey(Schema.Literals(["main", "parent"])),
 	}),
 	Schema.Struct({
 		tag: Schema.Literal("updated"),
@@ -1487,8 +1482,6 @@ export const CanonicalEvents = {
 	"evidence.turn_started": live(
 		Schema.Struct({
 			label: Schema.String,
-			/** The runner's name for the turn, by which a Task Run's start says it launched the run. */
-			turnId: Schema.optionalKey(Schema.String),
 			wakeTask: Schema.optionalKey(
 				Schema.Struct({
 					taskId: Schema.String,
@@ -1511,6 +1504,13 @@ export const CanonicalEvents = {
 				}),
 			),
 		}),
+	),
+	/**
+	 * The main thread waits on nothing (8.3): a turn of it ended, or its query did. `interrupted`
+	 * says that end was a Stop's. It names no turn and ends the runs the main thread waited for.
+	 */
+	"evidence.main_thread_idle": live(
+		Schema.Struct({ label: Schema.String, interrupted: Schema.Boolean }),
 	),
 	/**
 	 * A Claude receipt for a native command (8.5, D61), by its commandId: a command_lifecycle
@@ -1693,6 +1693,10 @@ export const SessionUsageLimitedPayloadSchema =
 	CanonicalEvents["session.usage_limited"].payload;
 export const TurnStartedPayloadSchema =
 	CanonicalEvents["evidence.turn_started"].payload;
+export const TurnEndedPayloadSchema =
+	CanonicalEvents["evidence.turn_ended"].payload;
+export const MainThreadIdlePayloadSchema =
+	CanonicalEvents["evidence.main_thread_idle"].payload;
 export const TasksConfirmedPayloadSchema =
 	CanonicalEvents["evidence.tasks_confirmed"].payload;
 export const TasksSnapshotPayloadSchema =

@@ -21,7 +21,7 @@ export interface RunFact {
 		| {
 				readonly tag: "lost";
 				readonly reason: "off list" | "process ended" | "Run ended";
-				/** hyx7k.15: a Stop's end reached it, so it is stopped, which is final. */
+				/** hyx7k.15: a Stop's end reached what waited for it, so it is stopped, which is final. */
 				readonly stopped?: boolean;
 		  };
 }
@@ -73,10 +73,10 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 		toolCallId: own
 			.flatMap((says) => (says.tag === "started" ? [says.toolCallId] : []))
 			.find((id) => id !== undefined),
-		/** hyx7k.15: the main turn a start first said launched it. */
-		launchedIn: own
-			.flatMap((says) => (says.tag === "started" ? [says.launchedIn] : []))
-			.find((turn) => turn !== undefined),
+		/** hyx7k.15: what a start first said waits for it. */
+		awaitedBy: own
+			.flatMap((says) => (says.tag === "started" ? [says.awaitedBy] : []))
+			.find((waiter) => waiter !== undefined),
 		parent: facts.find(({ parent }) => parent !== undefined)?.parent,
 		...pauses(facts),
 	};

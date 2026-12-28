@@ -59,6 +59,7 @@ const declares = (
 const labelled = [
 	"evidence.turn_started",
 	"evidence.turn_ended",
+	"evidence.main_thread_idle",
 	"evidence.tasks_snapshot",
 	"evidence.tasks_confirmed",
 	"evidence.task_event",

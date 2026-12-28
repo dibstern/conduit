@@ -197,8 +197,6 @@ interface Input {
 
 interface Wake {
 	readonly label: Label;
-	/** hyx7k.15: what its runner called the turn. */
-	turnId?: string | undefined;
 	/** 8.3 Wake Runs (CONTRACT.md 2837-2840): a repeat turn_started with no active Run re-arms it. */
 	runId?: string | undefined;
 	/** Its turn_started's decision; an end_session success covers only work before its issue (3.4). */
@@ -556,68 +554,36 @@ function endLost(
 	run.facts.push({ at: now, own: true, says: { tag: "lost", reason } });
 	delete run.checking;
 }
-/** hyx7k.15: what launched a foreground run ended: a Stop's end stops it, any other loses it. */
-function endWithLauncher(run: TaskRunRec, stopped: boolean, now: number) {
+/** hyx7k.15: what waited for a foreground run stopped: by a Stop it is stopped, else it is lost. */
+function endWithWaiter(run: TaskRunRec, stopped: boolean, now: number) {
 	const says = { tag: "lost", reason: "Run ended", stopped } as const;
 	run.facts.push({ at: now, own: true, says });
 	delete run.checking;
 }
-/**
- * hyx7k.15: how the main turn a run's start named came to its end. A wake turn shares its Run's,
- * and one that began while an input's Run was active has only its own.
- */
-function turnOver(world: World, taskRun: TaskRunRec) {
-	const { launchedIn } = foldTaskRun(taskRun);
-	if (launchedIn === undefined) return undefined;
-	const wake = world.wakes.find(
-		({ turnId }) => "turnId" in launchedIn && turnId === launchedIn.turnId,
-	);
-	const runId = "runId" in launchedIn ? launchedIn.runId : wake?.runId;
-	if (runId === undefined)
-		return wake?.ended === undefined
-			? undefined
-			: { stopped: wake.ended === "forced" };
-	const run = world.runs.find((candidate) => candidate.runId === runId);
-	return run?.phase === "Ended"
-		? { stopped: run.outcome === "interrupted" }
-		: undefined;
+/** hyx7k.15: what waits for an open run: nothing does once it is in the background. */
+function waiterOf(run: TaskRunRec) {
+	const { open, backgrounded, awaitedBy } = foldTaskRun(run);
+	return open && !backgrounded ? awaitedBy : undefined;
 }
-/**
- * hyx7k.15: each run whose launching turn is over ends. Runs in the background go on, with every
- * run that came from one.
- */
-function endTurns(world: World, now: number) {
-	const goingOn = new Set(
-		world.taskRuns.filter((run) => foldTaskRun(run).backgrounded),
-	);
-	// Each pass reaches one generation further down.
-	for (const _ of world.taskRuns)
-		for (const run of world.taskRuns) {
-			const { parent } = foldTaskRun(run);
-			const from = parent && runOf(world, parent);
-			if (from !== undefined && goingOn.has(from)) goingOn.add(run);
-		}
-	for (const run of world.taskRuns) {
-		const over = turnOver(world, run);
-		if (over !== undefined && foldTaskRun(run).open && !goingOn.has(run))
-			endWithLauncher(run, over.stopped, now);
-	}
-}
-/** hyx7k.15: a foreground run ends with what launched it, whichever is known of first. */
-function endLaunched(world: World, now: number) {
-	endTurns(world, now);
+/** hyx7k.15: a run ends with the run that waits for it, whichever is known of first. */
+function endWithParents(world: World, now: number) {
 	const next = () =>
 		world.taskRuns.flatMap((run) => {
-			const { open, backgrounded, parent } = foldTaskRun(run);
+			const { parent } = foldTaskRun(run);
 			const from = parent && runOf(world, parent);
-			if (!open || backgrounded || from === undefined) return [];
-			const launcher = foldTaskRun(from);
-			return launcher.open
-				? []
-				: [{ run, stopped: launcher.outcome === "stopped" }];
+			// The parent a resumed task's run names is its first, which may not be what resumed it.
+			const resumed = world.taskRuns.some(
+				({ key }) =>
+					key.taskId === run.key.taskId &&
+					(key.runId ?? "") < (run.key.runId ?? ""),
+			);
+			if (waiterOf(run) !== "parent" || from === undefined || resumed)
+				return [];
+			const { open, outcome } = foldTaskRun(from);
+			return open ? [] : [{ run, stopped: outcome === "stopped" }];
 		})[0];
 	for (let orphan = next(); orphan !== undefined; orphan = next())
-		endWithLauncher(orphan.run, orphan.stopped, now);
+		endWithWaiter(orphan.run, orphan.stopped, now);
 }
 /** Every run as the ledger would write it down: what F4 and F5 say a repeat leaves alone. */
 const recorded = (world: World) =>
@@ -814,7 +780,6 @@ function endRun(
 ): void {
 	run.phase = "Ended";
 	run.outcome = ended.outcome;
-	endLaunched(world, step.now);
 	run.retryAt = undefined;
 	run.exec.settle = undefined;
 	step.ended.push({ runId: run.runId, ...ended });
@@ -1767,7 +1732,8 @@ function unsolicited(
 ): Outcome {
 	if (
 		(observation.kind === "tasks_snapshot" ||
-			observation.kind === "task_event") &&
+			observation.kind === "task_event" ||
+			observation.kind === "main_thread_idle") &&
 		!reportsTasks(world.provider)
 	)
 		return rejected(`${world.provider} reports no background tasks (8.1)`);
@@ -1845,15 +1811,23 @@ function unsolicited(
 			if (wake === undefined)
 				world.wakes.push({
 					label,
-					turnId: observation.turnId,
 					runId,
 					seq: world.seq,
 				});
 			else {
-				wake.turnId = observation.turnId;
 				wake.runId = runId;
 			}
 			return changed;
+		}
+		case "main_thread_idle": {
+			// hyx7k.15: it says nothing about a turn, so its query and any wake are beside the point.
+			const { runnerId } = splitLabel(label);
+			const over = world.taskRuns.filter(
+				(run) => run.runnerId === runnerId && waiterOf(run) === "main",
+			);
+			for (const run of over)
+				endWithWaiter(run, observation.interrupted, step.now);
+			return over.length > 0 ? changed : noop();
 		}
 		case "turn_ended":
 			if (wake === undefined)
@@ -3627,7 +3601,7 @@ function run(
 	const outcome = apply(world, entry.command, step);
 	if (outcome.tag === "Changed") {
 		oweNativeSessionProbe(world, step);
-		endLaunched(world, step.now);
+		endWithParents(world, step.now);
 		reconcile(world, step);
 		// D64: an answer restarts each Launched Run's silence from now.
 		if (waited && !waitsOnUser(world))

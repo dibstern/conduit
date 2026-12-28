@@ -291,11 +291,8 @@ export interface ClaudeSessionContext {
 	/** Explicit owners keep delayed message/tool updates out of newer runs. */
 	messageRunIds?: Map<string, string>;
 	toolRunIds?: Map<string, string>;
-	/** 8.3 (hyx7k.15): the turn that made each main-thread tool call, for the task runs it launches. */
-	toolTurns?: Map<
-		string,
-		{ readonly runId: string } | { readonly turnId: string }
-	>;
+	/** 8.3 (hyx7k.15): every tool call the main thread made in this query. */
+	mainToolCalls?: Set<string>;
 	toolMessageIds?: Map<string, string>;
 	/** Canonical prompt identity, retained for late rejected background notices. */
 	currentUserMessageId?: string | undefined;
@@ -317,8 +314,8 @@ export interface ClaudeSessionContext {
 	 *  know whether a turn is actually running. currentTurnId cannot answer
 	 *  that: it is set at submit and never cleared. */
 	turnInFlight?: boolean;
-	/** The id of the wake running: its turn_started is reported, its turn_ended not yet (2.1 row 215). */
-	wakeTurn?: string | undefined;
+	/** A wake is running: its turn_started is reported, its turn_ended not yet (2.1 row 215). */
+	wakeTurn?: boolean;
 	/** Native commands (8.5) sent into this query and not yet answered by their result. */
 	nativeCommandIds?: Set<string>;
 	/** A native command's synthetic reply, held until its zero-turn result names the input. */

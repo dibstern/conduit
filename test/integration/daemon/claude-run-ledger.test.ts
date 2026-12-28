@@ -1416,7 +1416,7 @@ describe("Claude on the Run Ledger", () => {
 			"evidence.turn_ended",
 		]);
 		// The stream threw in place of the result, so no turn completed; the translator's
-		// endTurn reports idle, and turn_ended follows it (E13). A run-less wake's turn.error
+		// endTurn reports idle, then the stream's end does, and turn_ended follows them (E13). A run-less wake's turn.error
 		// is not stored (see the lane report).
 		const wake = ledger.events.filter(
 			(event) =>
@@ -1428,9 +1428,13 @@ describe("Claude on the Run Ledger", () => {
 		expect(
 			wake
 				.filter(({ type }) => type !== "evidence.tasks_snapshot")
-				.slice(-2)
+				.slice(-3)
 				.map(({ type }) => type),
-		).toEqual(["session.status", "evidence.turn_ended"]);
+		).toEqual([
+			"session.status",
+			"evidence.main_thread_idle",
+			"evidence.turn_ended",
+		]);
 		expect(
 			ledger.events.some((event) => event.type === "interrupt.requested"),
 		).toBe(false);

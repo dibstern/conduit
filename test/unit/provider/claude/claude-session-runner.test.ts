@@ -1007,13 +1007,6 @@ describe("in-process Claude session runner", () => {
 		).toContainEqual({ taskId: "a7f3c9e2b4d6a8f01", runId: "r02" });
 	});
 
-	const wakeTurns = (events: readonly RunnerEvent[]) =>
-		events.flatMap(({ type, data }) =>
-			type === "evidence.turn_started"
-				? [(data as CanonicalEvent<"evidence.turn_started">["data"]).turnId]
-				: [],
-		);
-
 	// The lists too, between the run evidence as the runner sent them. The first is a real capture.
 	it.each([
 		"task-runs-send-message-resume",
@@ -1034,74 +1027,214 @@ describe("in-process Claude session runner", () => {
 			[{ at: T0, messages: trace }],
 			(events) => facts(events).length === expected.length,
 		);
-		// The runner makes up each wake's id, so the fixture names a wake by its place.
-		const said = wakeTurns(events).reduce<string>(
-			(text, turnId, index) =>
-				text.replaceAll(`${turnId}`, `wake-${index + 1}`),
-			JSON.stringify(facts(events)),
-		);
-		expect(JSON.parse(said)).toEqual(expected);
+		expect(facts(events)).toEqual(expected);
 	});
 
-	// conduit-test-hyx7k.15. The turn a start names could be: the one running when the start arrives,
-	// not when its tool call was made; or a main turn's, for a call an agent made.
-	it("names the turn that made a run's tool call, though its result came first", async () => {
-		const assistant = (id: string, parent: string | null = null) => ({
-			type: "assistant",
-			parent_tool_use_id: parent,
-			message: {
-				id: `msg-${id}`,
-				role: "assistant",
-				model: "claude-opus-4-8",
-				content: [{ type: "tool_use", id, name: "Bash", input: {} }],
-			},
-		});
-		const started = (id: string) => ({
-			type: "system",
-			subtype: "task_started",
-			task_id: `task-${id}`,
-			run_id: "r1",
-			tool_use_id: id,
-			task_type: "local_bash",
-			description: id,
-		});
-		const starts = (events: readonly RunnerEvent[]) =>
-			events.flatMap((event) => {
-				if (event.type !== "evidence.task_event") return [];
-				const { event: fact } =
-					event.data as CanonicalEvent<"evidence.task_event">["data"];
-				return fact.tag === "started"
-					? [[fact.toolCallId, fact.launchedIn]]
-					: [];
-			});
+	const toolCall = (id: string, parent: string | null = null) => ({
+		type: "assistant",
+		parent_tool_use_id: parent,
+		message: {
+			id: `msg-${id}`,
+			role: "assistant",
+			model: "claude-opus-4-8",
+			content: [{ type: "tool_use", id, name: "Bash", input: {} }],
+		},
+	});
+	const taskStarted = (id: string, fields: object = {}) => ({
+		type: "system",
+		subtype: "task_started",
+		task_id: `task-${id}`,
+		run_id: "r1",
+		tool_use_id: id,
+		task_type: "local_bash",
+		description: id,
+		is_backgrounded: false,
+		...fields,
+	});
+
+	// conduit-test-hyx7k.15. What waits for a run could be: the main thread, for a call an agent made;
+	// its launcher, for an agent the main thread resumed; or said of a run nothing waits for.
+	it("names what waits for each run's result", async () => {
+		const waiting = (events: readonly RunnerEvent[]) =>
+			events
+				.filter(({ type }) => type === "evidence.task_event")
+				.flatMap((event) => translateProviderRuntimeEventToDomain(event).events)
+				.flatMap((event) =>
+					event.type === "evidence.task_event" &&
+					event.data.event.tag === "started"
+						? [[event.data.event.toolCallId, event.data.event.awaitedBy]]
+						: [],
+				);
+		const byAgent = { parent_task_id: "task-agent" };
+		const { is_backgrounded: _, ...unflagged } = taskStarted("workflow");
 		const events = await sendOnFreshQueries(
 			[
 				{
 					at: T0,
 					messages: [
-						assistant("sent"),
-						assistant("by-agent", "toolu_agent"),
-						makeSuccessResult(),
-						started("sent"),
-						started("by-agent"),
-						assistant("woken"),
-						makeSuccessResult(),
-						assistant("woken-again"),
-						started("woken"),
-						started("woken-again"),
+						...["main", "agent", "resumed", "background", "workflow"].map(
+							(id) => toolCall(id),
+						),
+						toolCall("by-agent", "agent"),
+						taskStarted("main"),
+						taskStarted("by-agent", byAgent),
+						// A resumed agent keeps the parent that first launched it.
+						taskStarted("resumed", byAgent),
+						taskStarted("background", { is_backgrounded: true }),
+						unflagged,
+						taskStarted("unseen"),
 					],
 				},
 			],
-			(events) => starts(events).length === 4,
+			(events) => waiting(events).length === 6,
 		);
-		const [first, second] = wakeTurns(events);
-		expect(first).not.toEqual(second);
-		expect(starts(events)).toEqual([
-			["sent", { runId: "run-of-turn-1" }],
-			["by-agent", undefined],
-			["woken", { turnId: first }],
-			["woken-again", { turnId: second }],
+		expect(waiting(events)).toEqual([
+			["main", "main"],
+			["by-agent", "parent"],
+			["resumed", "main"],
+			["background", undefined],
+			["workflow", undefined],
+			["unseen", undefined],
 		]);
+	});
+
+	const idles = (events: readonly RunnerEvent[]) =>
+		events
+			.filter(({ type }) => type === "evidence.main_thread_idle")
+			.flatMap((event) => translateProviderRuntimeEventToDomain(event).events)
+			.map(({ data }) => (data as { interrupted: boolean }).interrupted);
+
+	// conduit-test-hyx7k.15. The main thread's idle could be: missing for a wake's turn or an input's
+	// that has not started; sent for a local command, which runs no turn; or late, past facts Claude
+	// sent after it. Each result says it alone. The stream's end is the last one here (until .8).
+	it("reports the main thread idle at each of its turns' results", async () => {
+		const events = await sendOnFreshQueries(
+			[
+				{
+					at: T0,
+					messages: [
+						toolCall("first"),
+						taskStarted("first"),
+						makeSuccessResult(),
+						taskStarted("next"),
+						makeSuccessResult({ num_turns: 0 }),
+						toolCall("woken"),
+						makeErrorResult({
+							terminal_reason: "aborted_tools",
+							errors: ["[ede_diagnostic] result_type=user"],
+						}),
+						makeErrorResult({ terminal_reason: "aborted_streaming" }),
+						makeErrorResult({
+							terminal_reason: "error",
+							errors: ["Stream aborted by the API"],
+						} as object),
+						makeErrorResult({ errors: ["Request interrupted by user"] }),
+					],
+				},
+			],
+			(events) => idles(events).length === 7,
+		);
+		expect(idles(events)).toEqual([
+			false,
+			true,
+			true,
+			false,
+			true,
+			false,
+			false,
+		]);
+		expect(
+			events
+				.flatMap(({ type }) =>
+					type === "evidence.task_event" || type === "evidence.main_thread_idle"
+						? [type]
+						: [],
+				)
+				.slice(0, 3),
+		).toEqual([
+			"evidence.task_event",
+			"evidence.main_thread_idle",
+			"evidence.task_event",
+		]);
+	});
+
+	// conduit-test-hyx7k.15. A user's Stop could: make a turn that failed by itself look stopped; or
+	// not show at all, when the query ends with no result for the turn (until .8).
+	it.each([
+		{
+			ending: "its own error's result",
+			messages: [makeErrorResult({ errors: ["API Error: 529 overloaded"] })],
+			interrupted: [false, false],
+		},
+		{
+			ending: "the Stop's result",
+			messages: [makeErrorResult({ terminal_reason: "aborted_streaming" })],
+			interrupted: [true, false],
+		},
+		{ ending: "no result", messages: [], interrupted: [true] },
+	])("says whether the Stop ended the turn, given $ending", async ({
+		messages,
+		interrupted,
+	}) => {
+		const events: RunnerEvent[] = [];
+		const running = Deferred.makeUnsafe<void>();
+		const stopped = Deferred.makeUnsafe<void>();
+		const done = Deferred.makeUnsafe<void>();
+		const answer = async function* (prompt: AsyncIterable<unknown>) {
+			// The SDK holds the input before the Stop comes, so the Stop interrupts its turn.
+			await prompt[Symbol.asyncIterator]().next();
+			yield {
+				type: "command_lifecycle",
+				state: "started",
+				command_uuid: "turn-1",
+				session_id: "sdk-parent",
+			} as unknown as SDKMessage;
+			Deferred.doneUnsafe(running, Effect.void);
+			await Effect.runPromise(Deferred.await(stopped));
+			yield* messages;
+		};
+		await Effect.runPromise(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const runner = yield* makeClaudeSessionRunner(
+						{
+							daemonConfigDir: getConfigDir(),
+							capabilitiesService,
+							queryFactory: ({ prompt }) =>
+								Object.assign(createMockQuery([]), {
+									[Symbol.asyncIterator]: () => answer(prompt),
+									interrupt: async () => {
+										Deferred.doneUnsafe(stopped, Effect.void);
+									},
+								}),
+						},
+						(output) =>
+							Effect.sync(() => {
+								if (output.type === "event")
+									events.push(roundTrip(output).event);
+								if (idles(events).length === interrupted.length)
+									Deferred.doneUnsafe(done, Effect.void);
+								return {};
+							}),
+					);
+					const command = send("turn-1");
+					// As in the runner's own process: the daemon's admission closes a failed send's sink.
+					yield* Effect.forkChild(
+						runner.executeNativeEffect({
+							...command,
+							input: { ...command.input, runId: "run-1" },
+						}),
+					);
+					yield* Deferred.await(running);
+					yield* runner.executeEffect({
+						type: "interrupt",
+						sessionId: "session-1",
+					});
+					yield* Deferred.await(done);
+				}),
+			),
+		);
+		expect(idles(events)).toEqual(interrupted);
 	});
 
 	// conduit-test-hyx7k.4: each wake for a finished run names that run, so a resumed task's wake is
@@ -1124,14 +1257,12 @@ describe("in-process Claude session runner", () => {
 		expect(wakes(events)).toEqual([
 			{
 				label: "",
-				turnId: expect.any(String),
 				wakeTask: { taskId: agent, runId: "0my6wsfz3-f6eab87d" },
 			},
 			// The turn that resumed it was sent, not woken; this replay sent only the first.
-			{ label: "", turnId: expect.any(String) },
+			{ label: "" },
 			{
 				label: "",
-				turnId: expect.any(String),
 				wakeTask: { taskId: agent, runId: "0my6wsp72-cf3d33ca" },
 			},
 		]);

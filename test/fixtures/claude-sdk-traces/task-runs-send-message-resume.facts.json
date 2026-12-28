@@ -32,10 +32,7 @@
 				"description": "count one",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01Jt1b4DRi4yDi2YmHdrsxcz",
-				"launchedIn": {
-					"runId": "run-of-turn-1"
-				}
+				"toolCallId": "toolu_01Jt1b4DRi4yDi2YmHdrsxcz"
 			}
 		}
 	},
@@ -83,10 +80,7 @@
 				"description": "long sleep",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ",
-				"launchedIn": {
-					"runId": "run-of-turn-1"
-				}
+				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ"
 			}
 		}
 	},
@@ -105,7 +99,8 @@
 				"backgrounded": false,
 				"ambient": false,
 				"toolCallId": "toolu_017TzvvE9y2E3TLUe8fisfuB",
-				"parentTaskId": "a2c8c023e24a0c9e2"
+				"parentTaskId": "a2c8c023e24a0c9e2",
+				"awaitedBy": "parent"
 			}
 		}
 	},
@@ -216,10 +211,7 @@
 				"description": "count one",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01CCTa1G5dgJSDF6My8kwGwg",
-				"launchedIn": {
-					"turnId": "wake-2"
-				}
+				"toolCallId": "toolu_01CCTa1G5dgJSDF6My8kwGwg"
 			}
 		}
 	},
@@ -238,7 +230,8 @@
 				"backgrounded": false,
 				"ambient": false,
 				"toolCallId": "toolu_01VcvFxUKCdybRMAX2ziaX4x",
-				"parentTaskId": "a2c8c023e24a0c9e2"
+				"parentTaskId": "a2c8c023e24a0c9e2",
+				"awaitedBy": "parent"
 			}
 		}
 	},
