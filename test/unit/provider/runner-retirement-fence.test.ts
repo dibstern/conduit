@@ -157,6 +157,7 @@ const retirementFixture = (
 	withAccountScope?: ProcessRunnerDriver["withAccountScope"],
 	retainedSinkIds: readonly string[] = ["retained"],
 	driverKind: "claude" | "cursor" = "claude",
+	projectRootForSession?: RunnerProviderInstanceDeps["projectRootForSession"],
 ) =>
 	Effect.gen(function* () {
 		const root = yield* Effect.acquireRelease(
@@ -379,7 +380,8 @@ const retirementFixture = (
 						),
 					),
 				),
-				projectRootForSession: () => Effect.succeed(root),
+				projectRootForSession:
+					projectRootForSession ?? (() => Effect.succeed(root)),
 				processTable,
 				...(recoveryForSession ? { recoveryForSession } : {}),
 			},
@@ -7048,7 +7050,12 @@ it.effect(
 // 1. a serving row with no pid is skipped by recovery, so its runs stay open for good;
 // 2. a host the registry still locates is stopped because its row has no pid;
 // 3. a live runner that accepts the socket and never says hello holds its runs open for good;
-// 4. a slow runner's runs end while recovery still has attaches left.
+// 4. a slow runner's runs end while recovery still has attaches left;
+// 5. a live runner whose session's project folder cannot be found is skipped, so its runs stay open;
+// 6. it is attached at a socket path derived from another folder, not the one it listens on;
+// 7. with no socket anywhere it is skipped too, or it is signalled with nothing here to name it ours;
+// 8. a runner of a project outside this recovery's scope is attached, retired or signalled;
+// 9. with no directory found, its send journal reads as absent, and a delivered send is sent again.
 
 /** An open background Task Run the ledger holds for `runnerId`. */
 const openTaskRun = (sessionId: string, runnerId: string) =>
@@ -7180,6 +7187,174 @@ it.effect(
 				});
 				f.processes.delete(100_088);
 				yield* TestClock.adjust("1 second");
+			}),
+		),
+);
+
+/** Serving rows whose session's project folder cannot be found, as a removed project leaves them. */
+const folderlessFixture = Effect.gen(function* () {
+	const f = yield* retirementFixture(
+		false,
+		() => Effect.succeed(undefined),
+		undefined,
+		[],
+		"claude",
+		() => Effect.succeed(undefined),
+	);
+	// Its discovery file is gone; only the row says that the runner serves.
+	rmSync(`${f.socketPath}.json`);
+	yield* openTaskRun("s", "131313131313");
+	return f;
+});
+
+it.effect(
+	"hyx7k.17 a live runner whose session has no project folder is attached at its socket, and its Task Runs end with it",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* folderlessFixture;
+				const socketPath = join(
+					prepareRunnerDirectory("/no/longer/registered", f.root),
+					"131313131313",
+				);
+				writeFileSync(socketPath, "");
+				yield* f.manager.recoverEffect;
+				expect(
+					f.attachments.map((options) => [
+						options.runnerId,
+						options.socketPath,
+					]),
+				).toEqual([["131313131313", socketPath]]);
+				expect(yield* taskRunOf("s")).toMatchObject({ state: "open" });
+				f.processes.delete(100_088);
+				f.attachments[0]?.onClose(runnerFailure("runner", "Socket closed"));
+				yield* TestClock.adjust("10 seconds");
+				expect(yield* taskRunOf("s")).toMatchObject({
+					state: "ended",
+					outcome: "lost",
+					reason: "process ended",
+				});
+				expect(f.processTable.calls.signals).toEqual([]);
+			}),
+		),
+);
+
+it.effect.each([
+	{ evidence: "names it", signalled: true },
+	{ evidence: "does not name it", signalled: false },
+])(
+	"hyx7k.17 a live runner with no project folder and no socket ends its Task Runs, and is signalled only if evidence here $evidence",
+	({ signalled }) =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* folderlessFixture;
+				if (signalled)
+					writeFileSync(
+						`${f.socketPath}.evidence.json`,
+						JSON.stringify({
+							runnerId: "131313131313",
+							sessionId: "s",
+							socketPath: f.socketPath,
+							buildId: runnerBuildId(),
+						}),
+					);
+				vi.mocked(f.driver.connect).mockImplementation(() =>
+					Effect.fail(runnerFailure("connect runner", "No socket")),
+				);
+				yield* f.manager.recoverEffect.pipe(Effect.forkChild);
+				yield* TestClock.adjust("20 seconds");
+				expect(yield* taskRunOf("s")).toMatchObject({
+					state: "ended",
+					outcome: "lost",
+					reason: "process ended",
+				});
+				expect(f.processTable.calls.signals.length > 0).toBe(signalled);
+				f.processes.delete(100_088);
+				yield* TestClock.adjust("1 second");
+			}),
+		),
+);
+
+it.effect(
+	"hyx7k.17 a runner whose directory is not found never proves its held send unreceived",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* folderlessFixture;
+				const commit = yield* makeCommitAndSignal;
+				yield* f.sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('held', 's', 'pending', 1)`;
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
+					VALUES (1, 'sent', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(f.input)}, 'running', 1, 1, 1, 'held')`;
+				yield* commit([
+					canonicalEvent(
+						"run.dispatched",
+						"s",
+						{
+							runId: "held",
+							runnerId: "131313131313",
+							commandId: "sent",
+							transmission: 1,
+						},
+						{ provider: "claude", metadata: { runId: "held" } },
+					),
+				]);
+				vi.mocked(f.driver.connect).mockImplementation(() => {
+					f.processes.delete(100_088);
+					return Effect.fail(runnerFailure("connect runner", "No socket"));
+				});
+				yield* f.manager.recoverEffect.pipe(Effect.forkChild);
+				yield* TestClock.adjust("20 seconds");
+				expect((yield* taskRunOf("s"))?.state).toBe("ended");
+				expect(
+					yield* f.sql`SELECT json_extract(data, '$.reason') AS reason FROM events WHERE type = 'run.released'`,
+				).toEqual([]);
+			}),
+		),
+);
+
+it.effect(
+	"hyx7k.17 recovery neither attaches nor retires a runner of a project outside its scope",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* retirementFixture(false);
+				const directory = dirname(f.socketPath);
+				const other = [
+					{ runnerId: "717171717171", pid: 100_071, role: "serving" },
+					{ runnerId: "727272727272", pid: 100_072, role: "serving" },
+					{ runnerId: "737373737373", pid: null, role: "serving" },
+					{ runnerId: "747474747474", pid: 100_074, role: "candidate" },
+				];
+				for (const { runnerId, pid, role } of other) {
+					yield* f.sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES (${runnerId}, 'test-project', 'claude', 1, 1)`;
+					yield* f.sql`INSERT INTO claude_runner_cursors (runner_id, sequence, session_id, driver_kind, pid, start_time, role) VALUES (${runnerId}, 0, ${runnerId}, 'claude', ${pid}, ${pid && "original"}, ${role})`;
+					yield* openTaskRun(runnerId, runnerId);
+				}
+				yield* f.sql`UPDATE sessions SET project_id = 'other-project' WHERE id <> 's'`;
+				// The first lives and listens; the second's process is gone; the third names none.
+				writeFileSync(join(directory, "717171717171"), "");
+				for (const pid of [100_071, 100_074])
+					f.processes.set(pid, {
+						state: "running",
+						startTime: "original",
+						pgid: pid,
+					});
+				yield* f.manager.recoverEffect;
+				yield* TestClock.adjust("20 seconds");
+				expect(f.attachments.map((options) => options.runnerId)).toEqual([
+					"131313131313",
+				]);
+				expect(
+					yield* f.sql`SELECT runner_id, retired_at FROM claude_runner_cursors WHERE runner_id <> '131313131313' ORDER BY runner_id`,
+				).toEqual(
+					other.map(({ runnerId }) => ({
+						runner_id: runnerId,
+						retired_at: null,
+					})),
+				);
+				for (const { runnerId } of other)
+					expect((yield* taskRunOf(runnerId))?.state, runnerId).toBe("open");
+				expect(f.processTable.calls.signals).toEqual([]);
 			}),
 		),
 );

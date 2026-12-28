@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
 	closeSync,
+	existsSync,
 	fsyncSync,
 	mkdirSync,
 	openSync,
@@ -103,6 +104,9 @@ export type RunnerSendJournalRead =
 	| { readonly _tag: "Present"; readonly state: RunnerSendAnswer }
 	| { readonly _tag: "Unreadable" };
 
+const isMissing = (cause: unknown) =>
+	isRecord(cause) && cause["code"] === "ENOENT";
+
 /**
  * Absence proves non-delivery only after the caller confirms the host exited. An older
  * build's attempt-keyed record of the same command reads Unreadable, never Absent (4.9).
@@ -142,14 +146,14 @@ export function readRunnerSendJournal(input: {
 			},
 		};
 	} catch (cause) {
-		if (!isRecord(cause) || cause["code"] !== "ENOENT")
-			return { _tag: "Unreadable" };
+		if (!isMissing(cause)) return { _tag: "Unreadable" };
 	}
 	let names: string[];
 	try {
 		names = readdirSync(sends);
 	} catch (cause) {
-		return isRecord(cause) && cause["code"] === "ENOENT"
+		// A runner directory that is not there says nothing about its journal.
+		return isMissing(cause) && existsSync(input.directory)
 			? { _tag: "Absent" }
 			: { _tag: "Unreadable" };
 	}
@@ -160,7 +164,7 @@ export function readRunnerSendJournal(input: {
 		try {
 			text = readFileSync(join(sends, name), "utf8");
 		} catch (cause) {
-			if (isRecord(cause) && cause["code"] === "ENOENT") continue;
+			if (isMissing(cause)) continue;
 			return { _tag: "Unreadable" };
 		}
 		// Every build fsyncs a record before its send runs, so an empty file's never ran.

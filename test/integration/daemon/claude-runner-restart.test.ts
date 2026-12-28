@@ -109,13 +109,16 @@ function comparable(
 	return JSON.parse(
 		JSON.stringify(
 			// A restart's reattach reports its runner's start (CONTRACT 6.1), which this
-			// parity leaves to test/integration/daemon/claude-run-ledger.test.ts. A Run's
-			// folder capture lands after its end, and a restart keeps none for a folder
-			// outside git, so this parity leaves captures to the folder timeline's tests.
+			// parity leaves to test/integration/daemon/claude-run-ledger.test.ts, and
+			// confirms its tasks (8.3), which the caller counts: one per connection. A
+			// Run's folder capture lands after its end, and a restart keeps none for a
+			// folder outside git, so this parity leaves captures to the folder timeline's
+			// tests.
 			events
 				.filter(
 					({ type }) =>
 						type !== "evidence.process_started" &&
+						type !== "evidence.tasks_confirmed" &&
 						type !== "run.changes_captured",
 				)
 				.map(({ type, data }) => ({
@@ -355,6 +358,9 @@ describe("Claude runners survive server replacement through built dist", () => {
 						),
 				),
 			).toHaveLength(3);
+			expect(
+				stored.events.filter(({ type }) => type === "evidence.tasks_confirmed"),
+			).toHaveLength(restart ? 2 : 1);
 			sequences.push(comparable(stored.events, harness.root));
 			// The runner finished the turn while the daemon was down; its journal answers finished,
 			// so the restart settles the Run once as completed and never re-sends it.

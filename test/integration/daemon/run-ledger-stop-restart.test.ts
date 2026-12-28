@@ -123,8 +123,18 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 			const after = await harness.connect(sessionId);
 
 			// 2: the replay folded what the live write folded and inserted no outbox row.
+			// Behind it the reattach adds its process start and its confirmation (8.3), which
+			// move only the session record; the replay's own is in the last entry it folded.
 			const replayed = { outbox: outbox.all(sessionId), ledger: ledger() };
-			expect(replayed.ledger).toEqual(committed.ledger);
+			const replay = committed.ledger.entries.length;
+			const facts = ({ records }: typeof replayed.ledger) =>
+				records.filter(({ kind }) => kind !== "session");
+			expect(replayed.ledger.entries.slice(0, replay)).toEqual(
+				committed.ledger.entries,
+			);
+			expect(replayed.ledger.entries.length).toBeLessThanOrEqual(replay + 2);
+			expect(facts(replayed.ledger)).toEqual(facts(committed.ledger));
+			expect(replayed.ledger.row).toEqual(committed.ledger.row);
 			expect(
 				replayed.outbox.map(({ command_id, effect_type }) => ({
 					command_id,

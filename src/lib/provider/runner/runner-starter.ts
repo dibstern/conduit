@@ -77,6 +77,7 @@ import {
 	prepareRunnerDirectory,
 	runnerDirectory,
 	runnerPidMatchesRegistration,
+	runnerSocketPath,
 } from "./runner-registry.js";
 import type { makeRunnerRetirement } from "./runner-retirement.js";
 import { retryRunnerPersistence, runnerRetrySchedule } from "./runner-retry.js";
@@ -2139,10 +2140,9 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								row.identity.pid === undefined
 							)
 								continue;
-							const root = yield* deps.projectRootForSession(row.sessionId);
-							if (!root) continue;
-							// The row owns the slot; registry files only locate identity.
-							// Hello still verifies this deterministic transport's peer.
+							// The row owns the slot; the runner's id alone locates its socket,
+							// and hello still verifies the peer. A project folder that cannot
+							// be found hides no runner (8.3, hyx7k.17).
 							discovered.push({
 								runnerId: row.runnerId,
 								sessionId: row.sessionId,
@@ -2156,10 +2156,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 												: { startKey: row.identity.startKey }),
 										}
 									: {}),
-								socketPath: join(
-									runnerDirectory(root, configDir),
-									row.runnerId,
-								),
+								socketPath: runnerSocketPath(configDir, row.runnerId),
 								buildId: "recovered",
 								registeredAt: row.sequence,
 							});

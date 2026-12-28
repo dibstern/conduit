@@ -106,8 +106,9 @@ function comparable(
 		return ids.get(id) ?? id;
 	};
 	return JSON.parse(
-		// A restart's reattach reports its runner's start (CONTRACT 6.1), and
-		// retirement reports its loss; this parity leaves both to
+		// A restart's reattach reports its runner's start (CONTRACT 6.1) and confirms its
+		// tasks (8.3, which the caller checks: one per connection), and retirement
+		// reports its loss; this parity leaves the start and the loss to
 		// test/integration/daemon/claude-run-ledger.test.ts. A
 		// run's file capture lands after its turn completes, and a restart only
 		// finishes one in a git folder (f02e9.8, f02e9.20); that is
@@ -116,6 +117,7 @@ function comparable(
 			events.filter(
 				({ type }) =>
 					type !== "evidence.process_started" &&
+					type !== "evidence.tasks_confirmed" &&
 					type !== "evidence.process_lost" &&
 					type !== "run.changes_captured",
 			),
@@ -511,6 +513,14 @@ describe("Cursor recovery through the built daemon and detached runner", () => {
 					},
 					{ timeout: TIMEOUT },
 				);
+				// Only this runner's: the rebuild's replacement confirms its own connection.
+				expect(
+					persisted(fixture, id).events.filter(
+						({ type, data }) =>
+							type === "evidence.tasks_confirmed" &&
+							data["label"] === `${String(originalRunnerId)}:0`,
+					),
+				).toHaveLength(mode === "control" ? 1 : 2);
 				sequences.push(comparable(persisted(fixture, id).events, fixture.root));
 				if (mode === "rebuild")
 					await vi.waitFor(

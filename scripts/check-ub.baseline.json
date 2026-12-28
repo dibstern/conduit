@@ -1780,7 +1780,7 @@
 			"lib.provider.runner.runner-send-feeder.makeRunnerSendGate": 75
 		},
 		"src/lib/provider/runner/runner-send-journal.ts": {
-			"lib.provider.runner.runner-send-journal.readRunnerSendJournal": 22,
+			"lib.provider.runner.runner-send-journal.readRunnerSendJournal": 20,
 			"lib.provider.runner.runner-send-journal.runnerSendCommandsForProcess": 8,
 			"lib.provider.runner.runner-send-journal.RunnerSendJournal.acknowledge": 10,
 			"lib.provider.runner.runner-send-journal.RunnerSendJournal.constructor": 14,
@@ -1801,7 +1801,7 @@
 			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
 		},
 		"src/lib/provider/runner/runner-starter.ts": {
-			"lib.provider.runner.runner-starter.makeRunnerStarter": 510
+			"lib.provider.runner.runner-starter.makeRunnerStarter": 509
 		},
 		"src/lib/provider/runner/runner-stored-send.ts": {
 			"lib.provider.runner.runner-stored-send.replayStoredSend": 57

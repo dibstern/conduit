@@ -203,7 +203,6 @@ const stored = Effect.gen(function* () {
 describe("a live runner's task facts reach the ledger once each, in order (F15)", () => {
 	const directory = mkdtempSync(join(tmpdir(), "task-fact-delivery-"));
 	const template = join(directory, "template.db");
-	const start = Date.now();
 	let n = 0;
 	beforeAll(async () => {
 		const daemon = ManagedRuntime.make(
@@ -228,8 +227,16 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	});
 	afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-	/** One recorded run delivered whole, cut once on the way or never. A query starts at each index. */
-	const deliver = (run: readonly Fact[], cut?: Cut, queries = [0]) =>
+	/**
+	 * One recorded run delivered whole, cut once on the way or never. A query starts at each index.
+	 * The facts date from `start`: 60 s after it, the real scheduler ends the runs off the list.
+	 */
+	const deliver = (
+		run: readonly Fact[],
+		start: number,
+		cut?: Cut,
+		queries = [0],
+	) =>
 		Effect.gen(function* () {
 			const file = join(directory, `events-${n++}.db`);
 			copyFileSync(template, file);
@@ -305,11 +312,22 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 		how: Omit<Cut, "at">,
 		queries?: number[],
 	) => {
-		const { types: _, ...whole } = await deliver(run, undefined, queries);
+		const start = Date.now();
+		const { types: _, ...whole } = await deliver(
+			run,
+			start,
+			undefined,
+			queries,
+		);
 		expect(whole.facts).toHaveLength(run.length);
 		expect(whole.runs?.length).toBeGreaterThan(0);
 		for (let at = 1; at <= run.length + 1; at++) {
-			const { types: _, ...cut } = await deliver(run, { at, ...how }, queries);
+			const { types: _, ...cut } = await deliver(
+				run,
+				start,
+				{ at, ...how },
+				queries,
+			);
 			expect(cut, `cut at output ${at}`).toEqual(whole);
 		}
 		return whole;
@@ -374,7 +392,7 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	});
 
 	it("reads a session that never used a task idle once its restarted daemon hears from it", async () => {
-		const { types, runs, tasks } = await deliver([], {
+		const { types, runs, tasks } = await deliver([], Date.now(), {
 			at: 1,
 			when: "stored",
 			drops: "daemon",

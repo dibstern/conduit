@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
+	existsSync,
 	fsyncSync,
 	lstatSync,
 	mkdirSync,
@@ -156,6 +157,24 @@ export function registerRunner(
 	}
 	writeFileSync(temporary, contents, { mode: 0o600 });
 	renameSync(temporary, `${entry.socketPath}.json`);
+}
+
+/**
+ * The socket a runner listens on, found by its id in any of this config dir's
+ * runner directories. With none here, a path in a directory that does not exist.
+ */
+export function runnerSocketPath(configDir: string, runnerId: string): string {
+	const root = join(resolve(configDir), "r");
+	const directories = existsSync(root) ? readdirSync(root) : [];
+	return (
+		directories
+			.filter((directory) => /^[0-9a-f]{12}$/.test(directory))
+			.map((directory) =>
+				join(runnerSocketDirectory(join(root, directory)), runnerId),
+			)
+			.find((socketPath) => existsSync(socketPath)) ??
+		join(runnerSocketDirectory(join(root, runnerId)), runnerId)
+	);
 }
 
 /** Recovery finds retained evidence independently of live-runner discovery. */

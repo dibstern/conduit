@@ -19,7 +19,8 @@
 // 15. the start's write fails and an alarm fires anyway;
 // 16. a run the runner's next list names stays checking, or one it omits ends before a fresh 60 s,
 //     or never;
-// 17. a runner that never comes back leaves its runs open for good.
+// 17. a runner that never comes back leaves its runs open for good;
+// 18. a run whose outcome waited in the spool ends lost instead of with that outcome.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -693,13 +694,13 @@ describe("Run Ledger alarm scheduler at a daemon start (hyx7k.17)", () => {
 	);
 
 	it.effect(
-		"after the reattach, keeps a run the new list names and ends one it omits 60 s from that list",
+		"after the reattach, keeps a run the new list names, ends one it omits 60 s from that list, and gives one that ended meanwhile its own outcome",
 		() =>
 			inTempFile((file) =>
 				Effect.gen(function* () {
 					yield* open(file, (commit) =>
 						Effect.gen(function* () {
-							for (const id of ["named", "omitted", "gone"])
+							for (const id of ["named", "omitted", "gone", "finished"])
 								yield* commit(offList(id, 1_000));
 						}),
 					);
@@ -713,6 +714,24 @@ describe("Run Ledger alarm scheduler at a daemon start (hyx7k.17)", () => {
 								listed("named", 105_001, ["t"]),
 								reattached("omitted", 105_000),
 								listed("omitted", 105_001, []),
+								// 18: its outcome waited in the spool, ahead of the confirmation.
+								reattached("finished", 105_000),
+								canonicalEvent(
+									"evidence.task_event",
+									"finished",
+									{
+										label: "rn-finished:1",
+										key: { taskId: "t", runId: "r1" },
+										event: { tag: "ended", outcome: "completed" },
+									},
+									{ provider: "claude", createdAt: 105_001 },
+								),
+								canonicalEvent(
+									"evidence.tasks_confirmed",
+									"finished",
+									{ label: "rn-finished:1" },
+									{ provider: "claude", createdAt: 105_002 },
+								),
 								// 17: "gone" never returns; its runner is recorded lost.
 								canonicalEvent(
 									"evidence.process_lost",
@@ -740,6 +759,10 @@ describe("Run Ledger alarm scheduler at a daemon start (hyx7k.17)", () => {
 								reason: "off list",
 							});
 							expect((yield* taskRun("named"))?.state).toBe("open");
+							expect(yield* taskRun("finished")).toMatchObject({
+								state: "ended",
+								outcome: "completed",
+							});
 						}),
 					);
 				}),
