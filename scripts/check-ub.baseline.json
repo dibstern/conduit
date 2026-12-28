@@ -1560,7 +1560,7 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.armRetryWake": 14,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.drain": 23,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.durableOutcome": 18,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 19,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 18,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeRow": 89,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.makeReactorEventSink": 34,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,

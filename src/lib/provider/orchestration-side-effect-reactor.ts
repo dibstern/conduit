@@ -134,6 +134,17 @@ const REACTOR_COMPLETED_RESULT: TurnResult = {
 	providerStateUpdates: [],
 };
 
+/**
+ * A refused prompt answer that main keeps and retries is accepted, so its
+ * request succeeds whichever executor met the refusal (CONTRACT.md 1015-1018).
+ */
+const isKeptAnswer = (
+	effectType: string | null,
+	status: string | null,
+): boolean =>
+	status === "retryable_failed" &&
+	(effectType === "resolve_permission" || effectType === "resolve_question");
+
 const controlErrorSchema = Schema.Struct({
 	_tag: Schema.Literal("ProviderInstanceFailure"),
 	providerId: Schema.String,
@@ -923,8 +934,6 @@ export class ProviderSideEffectReactor {
 										})
 								: undefined;
 						const kept = yield* this.recordControlOutcome(claimed, failure);
-						// A refused answer that main keeps and retries is accepted, so its
-						// request succeeds (CONTRACT.md 1015-1018).
 						if (kept) return REACTOR_COMPLETED_RESULT;
 						if (failure) return yield* failure;
 						return yield* this.durableOutcome(claimed.command_id);
@@ -942,11 +951,20 @@ export class ProviderSideEffectReactor {
 					? Effect.succeed(result)
 					: background
 						? Effect.succeed(REACTOR_COMPLETED_RESULT)
-						: Effect.sleep(
-								this.options.outcomePollInterval ?? defaultOutcomePollInterval,
-							).pipe(Effect.andThen(this.runCommand(row.command_id))),
+						: this.awaitUnclaimedControl(row),
 			),
 		);
+	}
+
+	/** Wait on a control another executor holds, or whose turn has not come. */
+	private awaitUnclaimedControl(
+		row: ProviderCommandOutboxRow,
+	): Effect.Effect<TurnResult, ProviderCommandExecutionError> {
+		return isKeptAnswer(row.effect_type, row.status)
+			? Effect.succeed(REACTOR_COMPLETED_RESULT)
+			: Effect.sleep(
+					this.options.outcomePollInterval ?? defaultOutcomePollInterval,
+				).pipe(Effect.andThen(this.runCommand(row.command_id)));
 	}
 
 	private executeRow(
@@ -1499,7 +1517,7 @@ export class ProviderSideEffectReactor {
 				if (!receipt) {
 					return yield* this.commandNotExecutable(commandId, null);
 				}
-				if (receipt.status === "side_effect_completed") {
+				if (receipt.accepted) {
 					return REACTOR_COMPLETED_RESULT;
 				}
 				if (receipt.status === "side_effect_failed") {
@@ -2777,6 +2795,7 @@ export class ProviderSideEffectReactor {
 				readonly run_status: string | null;
 				readonly effect_type: string | null;
 				readonly error: string | null;
+				readonly accepted: boolean;
 		  }
 		| undefined,
 		ProviderCommandStoreFailure
@@ -2786,8 +2805,9 @@ export class ProviderSideEffectReactor {
 			readonly error_code: string | null;
 			readonly run_status: string | null;
 			readonly effect_type: string | null;
+			readonly command_status: string | null;
 			readonly error: string | null;
-		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, run.status AS run_status FROM ${this.options.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
+		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, command.status AS command_status, run.status AS run_status FROM ${this.options.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
 			LEFT JOIN provider_command_outbox command ON command.command_id = receipt.command_id
 				AND command.project_key = receipt.project_key AND command.request_sequence = (
 					SELECT MAX(request_sequence) FROM provider_command_outbox WHERE command_id = receipt.command_id AND project_key = receipt.project_key)
@@ -2795,7 +2815,16 @@ export class ProviderSideEffectReactor {
 			LEFT JOIN provider_runs run ON run.id = COALESCE(reservation.joined_into, reservation.id) AND run.session_id = reservation.session_id
 			WHERE receipt.command_id = ${commandId}
 				AND (${this.options.projectId ?? null} IS NULL OR receipt.project_key = ${this.options.projectId ?? null})`.pipe(
-			Effect.map((rows) => rows[0]),
+			Effect.map(([row]) =>
+				row
+					? {
+							...row,
+							accepted:
+								row.status === "side_effect_completed" ||
+								isKeptAnswer(row.effect_type, row.command_status),
+						}
+					: undefined,
+			),
 			Effect.mapError(storeFailure("receiptOutcome")),
 		);
 	}
