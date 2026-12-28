@@ -137,11 +137,15 @@ export function makeRunnerUpgrade<
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Failure.isInterruptedOnly(cause)
-						? Effect.void
+						? // Removing the account interrupts a warm attempt. That is no turn
+							// boundary, so nothing else would schedule the retry.
+							Effect.sync(() => {
+								runner.upgrade.boundaryWaiting = true;
+							})
 						: failed(Failure.squashCause(cause)),
 				),
-				// Removing the account interrupts a warm attempt too, so an interrupt must
-				// not leave its candidate running. `stop` skips itself while closing.
+				// An interrupt must not leave its candidate running either. `stop` skips
+				// itself while closing.
 				Effect.ensuring(
 					Effect.suspend(() =>
 						replacement && !committed ? options.stop(replacement) : Effect.void,
