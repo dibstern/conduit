@@ -657,7 +657,7 @@ interface SessionPick {
 type SessionChoice = {
 	[Field in keyof SessionPick]?: {
 		value: SessionPick[Field];
-		clickId: symbol;
+		clickId: number;
 		settlesAtReadSeq?: number;
 		beneath?: { value: SessionPick[Field]; settlesAtReadSeq: number };
 	};
@@ -668,6 +668,8 @@ const sessionPicks = $state<
 		{
 			pick: SessionPick | undefined;
 			choice: SessionChoice;
+			/** The newest click the server acknowledged, by field. */
+			acknowledged: { [Field in keyof SessionPick]?: number };
 			readSeq: number;
 			appliedReadSeq: number;
 		}
@@ -680,6 +682,7 @@ function sessionPickState(sessionId: string) {
 	return (sessionPicks[sessionId] ??= {
 		pick: undefined,
 		choice: {},
+		acknowledged: {},
 		readSeq: sessionReadSequences.get(sessionId) ?? 0,
 		appliedReadSeq: 0,
 	});
@@ -756,7 +759,8 @@ function nextSessionRead(sessionId: string): number {
 /** The server's acknowledgement replaces the click's values. They show until
  *  a read issued after it lands, such as the catalog refresh that follows a
  *  switch; an earlier read may predate the switch on the server. They go
- *  beneath a newer click's fields. */
+ *  beneath a newer click's fields, and a field a newer click was already
+ *  acknowledged for keeps that value: replies can land out of click order. */
 export function followSessionPickChange(
 	sessionId: string,
 	click: UndoChoice,
@@ -765,18 +769,25 @@ export function followSessionPickChange(
 	const clickId = click.clickId;
 	return (patch) => {
 		if (!state?.pick || !clickId || sessionPicks[sessionId] !== state) return;
-		for (const field of Object.keys(patch) as (keyof SessionPick)[]) {
-			const acknowledged = {
-				value: patch[field],
-				settlesAtReadSeq: state.readSeq + 1,
-			};
-			const shown = state.choice[field];
-			if (shown && shown.clickId !== clickId)
-				Object.assign(shown, { beneath: acknowledged });
-			else
-				Object.assign(state.choice, { [field]: { ...acknowledged, clickId } });
-		}
+		for (const field of Object.keys(patch) as (keyof SessionPick)[])
+			acknowledgeChoice(state, field, patch[field], clickId);
 	};
+}
+
+function acknowledgeChoice<Field extends keyof SessionPick>(
+	state: ReturnType<typeof sessionPickState>,
+	field: Field,
+	value: SessionPick[Field] | undefined,
+	clickId: number,
+): void {
+	const shown = state.choice[field];
+	const newest = state.acknowledged[field] ?? 0;
+	if (newest > clickId && shown?.clickId !== clickId) return;
+	state.acknowledged[field] = Math.max(newest, clickId);
+	const acknowledged = { value, settlesAtReadSeq: state.readSeq + 1 };
+	if (shown && shown.clickId !== clickId)
+		Object.assign(shown, { beneath: acknowledged });
+	else Object.assign(state.choice, { [field]: { ...acknowledged, clickId } });
 }
 
 function refreshSessionPick(sessionId: string): void {
@@ -790,7 +801,7 @@ function pushChoice<Field extends keyof SessionPick>(
 	choice: SessionChoice,
 	field: Field,
 	value: SessionPick[Field] | undefined,
-	clickId: symbol,
+	clickId: number,
 ): void {
 	const shown = choice[field];
 	const beneath =
@@ -816,13 +827,15 @@ function settleChoices(choice: SessionChoice, readSeq: number): void {
 	}
 }
 
+let sessionClicks = 0;
+
 function chooseSessionPick(
 	sessionId: string,
 	patch: Partial<SessionPick>,
 ): UndoChoice {
 	const state = sessionPicks[sessionId];
 	if (!state?.pick) return () => {};
-	const clickId = Symbol();
+	const clickId = ++sessionClicks;
 	const fields = Object.keys(patch) as (keyof SessionPick)[];
 	for (const field of fields)
 		pushChoice(state.choice, field, patch[field], clickId);
@@ -1872,7 +1885,7 @@ export function handleVisibilityInfo(msg: {
 // server's value was never overwritten, so there is nothing to restore.
 
 /** Drops the click it came from, unless a later one has taken the field over. */
-type UndoChoice = (() => void) & { readonly clickId?: symbol };
+type UndoChoice = (() => void) & { readonly clickId?: number };
 
 type ChoiceField = keyof typeof choice;
 
