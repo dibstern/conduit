@@ -141,16 +141,24 @@ export type CastFrame = Pick<
 	"width" | "height" | "zoom" | "scrollX" | "scrollY"
 > & { readonly data: Uint8Array; readonly at: number };
 
-/** Acknowledges each frame as it arrives, so Chromium keeps casting. */
-export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
+/**
+ * Acknowledges each frame as it arrives, so Chromium keeps casting. Chromium
+ * encodes frames side by side, so a busy machine can finish an older one after
+ * a newer one; that one is dropped, or the page would jump back.
+ */
+export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) => {
+	let last = 0;
 	cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
 		cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+		const at =
+			metadata.timestamp === undefined ? Date.now() : metadata.timestamp * 1000;
+		const late = at < last;
+		// Even a late one, so a clock set back costs one frame, not all until it catches up.
+		last = at;
+		if (late) return;
 		emit({
 			data: Buffer.from(data, "base64"),
-			at:
-				metadata.timestamp === undefined
-					? Date.now()
-					: metadata.timestamp * 1000,
+			at,
 			width: Math.round(metadata.deviceWidth),
 			height: Math.round(metadata.deviceHeight),
 			zoom: metadata.pageScaleFactor,
@@ -158,6 +166,7 @@ export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
 			scrollY: metadata.scrollOffsetY,
 		});
 	});
+};
 
 /** Makes a world in the page's top frame that the page can't see into, to read its layout from. */
 export const unseenWorld = async (cdp: CDPSession) => {

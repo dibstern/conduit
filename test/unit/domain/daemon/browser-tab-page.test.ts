@@ -18,11 +18,14 @@
 // say so; and coarsening the cast for one slow viewer while another keeps up,
 // on a tick of too few frames to tell, or never sharpening it again; choosing
 // from a select's menu without firing input and change, or firing them for a
-// choice that changed nothing.
+// choice that changed nothing; and showing a frame drawn before the one already
+// shown, or showing none again once the clock steps back.
 
+import { EventEmitter } from "node:events";
 import { it as effectIt } from "@effect/vitest";
 import { Clock, Effect, Queue } from "effect";
 import { TestClock } from "effect/testing";
+import type { CDPSession } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import {
 	adaptQuality,
@@ -35,6 +38,7 @@ import {
 	focusReport,
 	modifierMask,
 	navigationReport,
+	onFrames,
 	pressKey,
 	screencastFor,
 	selectionIn,
@@ -405,6 +409,37 @@ describe("navigationReport", () => {
 		expect(
 			navigationReport({ ...at, crashed: true }, moves, undefined),
 		).toEqual({ _tag: "navigation", ...at, ...moves, crashed: true });
+	});
+});
+
+describe("onFrames", () => {
+	it("drops a frame drawn before the one it follows, and acknowledges every frame", () => {
+		const acked: unknown[] = [];
+		const cdp = Object.assign(new EventEmitter(), {
+			send: async (_method: string, params: unknown) => acked.push(params),
+		});
+		const shown: number[] = [];
+		onFrames(cdp as unknown as CDPSession, ({ scrollY }) =>
+			shown.push(scrollY),
+		);
+		// Chromium encodes frames side by side, so an older one can finish later.
+		// The last two come after the clock stepped back.
+		const drawn = [10, 30, 20, 40, 1, 2];
+		for (const timestamp of drawn)
+			cdp.emit("Page.screencastFrame", {
+				data: "",
+				sessionId: 1,
+				metadata: {
+					timestamp,
+					deviceWidth: 1,
+					deviceHeight: 1,
+					pageScaleFactor: 1,
+					scrollOffsetX: 0,
+					scrollOffsetY: timestamp,
+				},
+			});
+		expect(shown).toEqual([10, 30, 40, 2]);
+		expect(acked).toHaveLength(drawn.length);
 	});
 });
 
