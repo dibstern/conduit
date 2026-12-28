@@ -89,19 +89,7 @@ exits non-zero.
 
 The release job waits for every verification job. The existing release-only
 build-output tests also run in `lint-and-build`, after the `build` group.
-Normal CI (`ci.yml`) runs the static, build, unit, integration (in four shards)
-and contract groups in full, and a smoke of each E2E harness.
-
-### A red main
-
-The pre-push hook refuses a push to `main` while the latest finished CI run on
-`main` is red, so failures cannot pile up unseen. Push the fix with
-`ALLOW_RED_CI=<bead id>`; the bead is the one that fixes the red.
-
-Fix a flaky test; do not re-run it until it passes. If its fix cannot land
-today, quarantine it: `it.skip` with a comment naming an open bead, and give
-that bead a due date (`bd update <id> --due=+7d`). A quarantined test past its
-due date is fixed or deleted.
+Normal CI (`ci.yml`) runs a narrower set of checks.
 
 Run one or more groups locally:
 
