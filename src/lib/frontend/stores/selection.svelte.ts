@@ -273,6 +273,25 @@ function watchMachineRemoval(resolving: Set<string>) {
 		return () => watch.abort();
 	});
 }
+/** A live row continues to place its id after that row leaves the current feed. */
+function watchLiveRows() {
+	$effect(() => {
+		const rows = [
+			...sessionState.liveSessions.values(),
+			...sessionState.familySessions,
+		];
+		untrack(() => {
+			for (const row of rows) {
+				const held = placement.get(row.id);
+				if (
+					held !== "deleted" &&
+					(typeof held !== "object" || held.project !== row.projectSlug)
+				)
+					placement.set(row.id, { project: row.projectSlug });
+			}
+		});
+	});
+}
 const canInteract = $derived(
 	routeMachine()?.rights?.interactive ?? !routeMachine(),
 );
@@ -303,23 +322,7 @@ export function watchSelection(): () => void {
 			alive = false;
 		});
 
-		// A live row continues to place its id after that row leaves the current feed.
-		$effect(() => {
-			const rows = [
-				...sessionState.liveSessions.values(),
-				...sessionState.familySessions,
-			];
-			untrack(() => {
-				for (const row of rows) {
-					const held = placement.get(row.id);
-					if (
-						held !== "deleted" &&
-						(typeof held !== "object" || held.project !== row.projectSlug)
-					)
-						placement.set(row.id, { project: row.projectSlug });
-				}
-			});
-		});
+		watchLiveRows();
 		$effect(() => {
 			const current = shown;
 			untrack(() => {

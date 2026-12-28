@@ -447,6 +447,29 @@ export class EnvironmentAccess {
 		});
 		return invitation;
 	}
+	/** Undefined when the action is refused. */
+	private apply(
+		state: Stored,
+		action: EnvironmentAction,
+		host: string,
+		issuer: Device | undefined,
+	): { invitation?: string } | undefined {
+		switch (action.kind) {
+			case "invite": {
+				const invitation = this.invite(action, host, issuer);
+				return invitation ? { invitation } : undefined;
+			}
+			case "change":
+			case "revoke":
+				return this.updateGrant(state, action) ? {} : undefined;
+			case "reset":
+				this.save({ ...state, environmentId: randomUUID(), devices: [] });
+				this.disconnect();
+				return {};
+			case "list":
+				return {};
+		}
+	}
 	manage(
 		action: EnvironmentAction,
 		host: string,
@@ -463,30 +486,13 @@ export class EnvironmentAccess {
 			if (!issuer || ("grantId" in action && action.grantId === issuer.grantId))
 				return;
 		}
-		let invitation: string | undefined;
-		switch (action.kind) {
-			case "invite": {
-				invitation = this.invite(action, host, issuer);
-				if (!invitation) return;
-				break;
-			}
-			case "change":
-			case "revoke": {
-				if (!this.updateGrant(this.state, action)) return;
-				break;
-			}
-			case "reset":
-				this.save({ ...this.state, environmentId: randomUUID(), devices: [] });
-				this.disconnect();
-				break;
-			case "list":
-				break;
-		}
+		const applied = this.apply(this.state, action, host, issuer);
+		if (!applied) return;
 		return {
 			environmentId: this.state.environmentId,
 			origin: host,
 			grants: this.state.devices.filter((x) => this.current(x)).map(visible),
-			invitation,
+			invitation: applied.invitation,
 		};
 	}
 	private retiredOrigins() {

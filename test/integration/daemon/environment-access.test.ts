@@ -18,14 +18,18 @@ const dns = "b.example.ts.net";
 const origin = "https://a.example.ts.net:4242";
 const protocol = "conduit.paired.v1";
 const rights = { interactive: false, administrative: false };
-const fake = `#!/usr/bin/env node
-const fs=require("node:fs"), file=__dirname+"/serve.json";
-if(process.argv[2]==="status") console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"${dns}."},CertDomains:["${dns}"]}));
-else if(process.argv[3]==="status") process.stdout.write(fs.readFileSync(file));
-else {
- const proxy = process.argv.at(-1), port = new URL(proxy).port;
- fs.writeFileSync(file,JSON.stringify({TCP:{[port]:{HTTPS:true}},Web:{["${dns}:"+port]:{Handlers:{"/":{Proxy:proxy}}}}}));
-}`;
+// A shell script, because the daemon runs it twice per paired request and starting Node each time took most of this test.
+const fake = `#!/bin/sh
+file="\${0%/*}/serve.json"
+if [ "$1" = status ]; then
+	echo '{"BackendState":"Running","Self":{"DNSName":"${dns}."},"CertDomains":["${dns}"]}'
+elif [ "$2" = status ]; then
+	cat "$file"
+else
+	for proxy; do :; done
+	port="\${proxy##*:}"
+	echo '{"TCP":{"'"$port"'":{"HTTPS":true}},"Web":{"${dns}:'"$port"'":{"Handlers":{"/":{"Proxy":"'"$proxy"'"}}}}}' >"$file"
+fi`;
 
 let nextId = 0;
 async function rpc(
@@ -53,7 +57,7 @@ async function rpc(
 it("admits only the paired origin, consumes secrets once and invalidates the live grant", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "conduit-pair-"));
 	const file = join(dir, "serve.json");
-	const bin = join(dir, "tailscale.cjs");
+	const bin = join(dir, "tailscale");
 	writeFileSync(file, "{}");
 	writeFileSync(bin, fake, { mode: 0o755 });
 	vi.stubEnv("CONDUIT_TAILSCALE_BIN", bin);
