@@ -10,6 +10,7 @@
 // L7 a crashed daemon's recorded handler survives a restart, or one the user replaced is removed;
 // L8 a foreign '/' handler on a server's port is replaced.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import {
 	chmodSync,
@@ -111,19 +112,29 @@ const startServer = async (
 		detached: true,
 	});
 	children.push(child);
-	const [line] = (await once(
-		createInterface({ input: child.stdout ?? process.stdin }),
-		"line",
-	)) as [string];
+	const [line] = (await Promise.race([
+		once(createInterface({ input: child.stdout ?? process.stdin }), "line"),
+		once(child, "exit").then(([code]) => {
+			throw new Error(`The ${name} server exited with ${code}`);
+		}),
+	])) as [string];
 	return JSON.parse(line) as { pid: number; port: number };
 };
 
-const freePort = async () => {
+/**
+ * A free port that stays free until a server takes it, now or again later: it
+ * lies below the ports a system hands to whoever asks for any port.
+ */
+const freePort = async (): Promise<number> => {
+	const port = randomInt(20_000, 32_000);
 	const probe = createServer();
-	await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-	const address = probe.address();
+	const free = await new Promise<boolean>((done) => {
+		probe.once("error", () => done(false));
+		probe.listen(port, "127.0.0.1", () => done(true));
+	});
+	if (!free) return freePort();
 	await new Promise((done) => probe.close(done));
-	return typeof address === "object" && address !== null ? address.port : 0;
+	return port;
 };
 
 interface Reply {
@@ -290,7 +301,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 	);
 	const outside = await startServer("outside", undefined);
 	const app = await startServer("app", sessionId);
-	const doomed = await startServer("doomed", sessionId);
+	const doomed = await startServer("doomed", sessionId, await freePort());
 	await serveSettles(
 		() => proxyOf(app.port) !== undefined && proxyOf(doomed.port) !== undefined,
 	);
@@ -409,7 +420,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 
 	// L9: the gate reaches the listener it checked at that listener's address: an IPv6-only server
 	// is served, and an unrelated IPv4 server later bound to the same port is not.
-	const six = await startServer("six", sessionId, 0, "::1");
+	const six = await startServer("six", sessionId, await freePort(), "::1");
 	await serveSettles(() => proxyOf(six.port) !== undefined);
 	const sixGate = gateOf(six.port);
 	const sixOnly = await send(sixGate, "/", signedIn);
