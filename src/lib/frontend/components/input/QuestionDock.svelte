@@ -41,7 +41,9 @@
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
 	import { answerFor, answerKey } from "../../stores/permissions.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
+	import { renderQuestion } from "../../utils/markdown.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
+	import { scrollFade } from "../../utils/scroll-fade.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
@@ -109,6 +111,26 @@
 		observer.observe(row);
 		return () => observer.disconnect();
 	};
+
+	/** The page height in view. iOS's keyboard shrinks only the visual viewport, never
+	 *  dvh; times its scale, so a pinch zoom changes nothing. */
+	const heightInView = () => (window.visualViewport ? window.visualViewport.height * window.visualViewport.scale : window.innerHeight);
+	let visibleHeight = $state(heightInView());
+	$effect(() => {
+		const viewport = window.visualViewport ?? window;
+		const measure = () => (visibleHeight = heightInView());
+		viewport.addEventListener("resize", measure);
+		return () => viewport.removeEventListener("resize", measure);
+	});
+	/** The question and options scroll past this, so the dock's controls and the Answer box stay on screen. */
+	const bodyMax = $derived(Math.min(384, Math.round(visibleHeight * 0.4)));
+	const shown = $derived(`${request.toolId}:${tab}`);
+	/** Each question starts at its top. Not a {#key}: rebuilding the options would drop their focus. */
+	const scrollFromTop: Attachment<HTMLElement> = (body) => {
+		void shown;
+		body.scrollTop = 0;
+		return scrollFade(body);
+	};
 </script>
 
 {#if question}
@@ -161,8 +183,9 @@
 			{/if}
 		</div>
 		{#if open}
-			<div id="{id}-body" class="question-dock-body">
-				<div id="{id}-question" data-testid="question-dock-question" class="mt-[6px] text-[13.5px] font-medium">{question.question}</div>
+			<!-- The padding keeps focus rings unclipped. -->
+			<div id="{id}-body" data-testid="question-dock-body" class="relative -mx-[3px] -mb-[3px] overflow-y-auto overscroll-contain px-[3px] pb-[3px]" style:max-height="{bodyMax}px" {@attach scrollFromTop}>
+				<div id="{id}-question" data-testid="question-dock-question" class="md-content mt-[6px] text-[13.5px] font-medium">{@html renderQuestion(question.question)}</div>
 				{#if question.options.length > 0}
 					<div role={question.multiSelect ? "group" : "radiogroup"} aria-labelledby="{id}-question" class="mt-[8px] flex flex-col gap-[6px]">
 						{#each question.options as option, index (option.label)}
