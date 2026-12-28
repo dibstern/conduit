@@ -2664,6 +2664,19 @@ export const effectMigrationEntries = {
 		DELETE FROM run_ledger_records WHERE session_id NOT IN (SELECT id FROM sessions);
 		DELETE FROM run_ledger_entries WHERE session_id NOT IN (SELECT id FROM sessions);
 	`),
+	// hyx7k.15: a subagent child's Run names the Task Run that launched it, the one place the link is
+	// kept. The index holds only the open ones, which every write checks for an ended Task Run.
+	"0129_provider_run_task_run": Effect.gen(function* () {
+		yield* runAddColumnMigrationIfMissing(
+			"provider_runs",
+			"task_run",
+			"ALTER TABLE provider_runs ADD COLUMN task_run TEXT",
+		);
+		yield* executeSqlStatements(`
+			CREATE INDEX IF NOT EXISTS idx_provider_runs_open_task_run ON provider_runs (session_id)
+			WHERE task_run IS NOT NULL AND status IN ('pending', 'running');
+		`);
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -424,9 +424,10 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 /**
  * The sessions with an open Run: the one rule for busy (5dwwx.35; CONTRACT.md 8.1 2734). That is
  * the Run Ledger's active Run, which commitLedger alone writes, or a subagent child's own open run
- * record. The provider opens such a child's Run itself (its prompt's run.started), so the ledger
- * never holds it; 8.1 (2727, 2734) names no rule for it. Nearest reading: that record is the
- * child's foreground (82tn.68). Read with the rows, in their snapshot; nothing is kept.
+ * record. The provider opens such a child's Run itself (its prompt's run.started), so the child's
+ * ledger never holds it: a Claude child's ends with its Task Run in the parent's ledger (8.3), and
+ * until then that record is the child's foreground (82tn.68). Read with the rows, in their
+ * snapshot; nothing is kept.
  */
 export const openRuns = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;

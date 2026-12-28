@@ -1171,7 +1171,7 @@
 			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 199
 		},
 		"src/lib/provider/claude/claude-runner-payload.ts": {
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 102,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 97,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 29,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 95,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,
@@ -1592,7 +1592,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 150
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 149
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20
@@ -1755,7 +1755,7 @@
 			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
 		},
 		"src/lib/provider/runner/runner-starter.ts": {
-			"lib.provider.runner.runner-starter.makeRunnerStarter": 509
+			"lib.provider.runner.runner-starter.makeRunnerStarter": 508
 		},
 		"src/lib/provider/runner/runner-stored-send.ts": {
 			"lib.provider.runner.runner-stored-send.replayStoredSend": 57

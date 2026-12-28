@@ -80,6 +80,17 @@
  * - R1  its 60 s count from when the runner made it, so one that waited longer arms a deadline that
  *       has passed, and the scheduler ends a run the next waiting list still names.
  * - R2  a run such a list names, or ends, is dated by when the daemon received it.
+ *
+ * conduit-test-hyx7k.15: a run in the foreground ends with what launched it. Written before the code:
+ * - E1  a foreground run stays open when the main Run that launched it ends, however it ends.
+ * - E2  its outcome is wrong: a Stop ends it stopped, any other end loses it, both "Run ended".
+ * - E3  a background run, or a foreground run anywhere under one, ends with the main Run.
+ * - E4  a Run whose turn never ran (queued, refused, or a steer still pending) ends another's runs.
+ * - E5  a foreground run outlives the run that launched it, however deep, or starts under one that
+ *       has ended and stays open.
+ * - E6  a late real outcome does not replace lost "Run ended", or changes a run the Stop ended.
+ * - E7  runs naming each other as parent never settle, or loop.
+ * - E8  ending a paused run this way loses its paused time.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -89,9 +100,13 @@ import type { SDKMessage } from "../../../../src/lib/provider/claude/types.js";
 import * as decider from "../../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import type {
 	Decision,
+	Evidence,
 	LedgerCommand,
 	LedgerTaskRun,
 	LedgerView,
+	MainRunEvent,
+	RunEnded,
+	SendToken,
 	TaskKey,
 	TaskRunEvent,
 	Unsolicited,
@@ -101,7 +116,7 @@ import { driver, referenceImplementation } from "./harness.js";
 type Listed = Extract<Unsolicited, { kind: "tasks_snapshot" }>["tasks"];
 const offList = 60_000;
 const realOutcomes = new Set(["completed", "failed", "stopped"]);
-const reasons = new Set(["off list", "process ended"]);
+const reasons = new Set(["off list", "process ended", "Run ended"]);
 
 /** The oracle and the decider in lockstep: every step agrees on its decision and view (3.1). */
 function pair(provider: "claude" | "codex" = "claude") {
@@ -121,6 +136,7 @@ function pair(provider: "claude" | "codex" = "claude") {
 				};
 	let now = 100;
 	let serial = 0;
+	const endedRuns: RunEnded[] = [];
 	const step = (command: LedgerCommand) => {
 		const want = expected.step(command, now);
 		const got = actual.step(command, now);
@@ -129,6 +145,7 @@ function pair(provider: "claude" | "codex" = "claude") {
 			publicStep(want, expected.view()),
 			`${JSON.stringify(command)} at ${now}`,
 		);
+		if (got.tag === "Accepted") endedRuns.push(...got.ended);
 		return got;
 	};
 	const observe = (label: string, evidence: Unsolicited) =>
@@ -151,6 +168,8 @@ function pair(provider: "claude" | "codex" = "claude") {
 		step,
 		observe,
 		started,
+		/** Every main Run a step ended. */
+		endedRuns,
 		get now() {
 			return now;
 		},
@@ -237,6 +256,65 @@ const list = (
 ) => snapshot(p, label, listed(keys), received);
 const confirm = (p: Pair, label: string, received: Received = {}) =>
 	p.observe(label, { kind: "tasks_confirmed", ...received });
+type TurnOutcome = "completed" | "error" | "interrupted";
+/** A turn the provider starts itself: a wake Run with no input. */
+const wake = (p: Pair, label = "r1:1") =>
+	p.observe(label, { kind: "turn_started" });
+/** A Stop's end reports no result. */
+const wakeEnds = (
+	p: Pair,
+	outcome: TurnOutcome = "completed",
+	label = "r1:1",
+) => {
+	if (outcome !== "interrupted") p.observe(label, { kind: "result", outcome });
+	return p.observe(label, { kind: "turn_ended" });
+};
+const main = (p: Pair, eventId: string, event: MainRunEvent) =>
+	p.step({
+		verb: "observe",
+		observation: { tag: "Main", eventId, ...event },
+	});
+/** An input's Run, requested of main: `main-<inputId>`. */
+const requestRun = (
+	p: Pair,
+	inputId: string,
+	delivery: "queue" | "steer" = "queue",
+) => {
+	const runId = `main-${inputId}`;
+	p.step({ verb: "admit", inputId, delivery, request: { text: inputId } });
+	main(p, `requested-${runId}`, {
+		kind: "run_requested",
+		runId,
+		inputId,
+		direct: false,
+	});
+	return runId;
+};
+const answer = (p: Pair, runId: string, evidence: Evidence) =>
+	p.step({
+		verb: "observe",
+		observation: {
+			tag: "Answer",
+			token: `hold-${runId}` as SendToken,
+			...evidence,
+		},
+	});
+/** The runner hands an input's Run to the provider. */
+const dispatch = (p: Pair, runId: string, runnerId = "r1") =>
+	answer(p, runId, {
+		kind: "run_dispatched",
+		runId,
+		runnerId,
+		commandId: `cmd-${runId}`,
+		transmission: 1,
+	});
+const terminal = (p: Pair, runId: string, outcome: TurnOutcome = "completed") =>
+	main(p, `terminal-${runId}`, { kind: "run_terminal", runId, outcome });
+const stop = (p: Pair, commandId = "stop") =>
+	p.step({
+		verb: "control",
+		control: { kind: "stop", commandId, deadlineAt: null },
+	});
 const shown = (view: LedgerView) => {
 	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
 	return view.tasks.tag === "live"
@@ -877,6 +955,184 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 	});
 });
 
+const lostWithRun = { state: "ended", outcome: "lost", reason: "Run ended" };
+const foreground = { backgrounded: false };
+
+describe("[hyx7k.15] a foreground run ends with what launched it", () => {
+	it.each([
+		{ by: "completes", end: "completed" },
+		{ by: "fails", end: "error" },
+	] as const)("E1, E2: the main Run $by, so its foreground run is lost, Run ended, and its background run runs on", ({
+		end: how,
+	}) => {
+		for (const origin of ["input", "wake"]) {
+			const p = pair();
+			const runId = origin === "input" ? requestRun(p, "A") : undefined;
+			if (runId === undefined) wake(p);
+			else dispatch(p, runId);
+			task(p, "r1:1", ...start("a", "r1", foreground));
+			task(p, "r1:1", ...start("b", "r1"));
+			if (runId === undefined) wakeEnds(p, how);
+			else terminal(p, runId, how);
+			expect(p.view().active).toBeUndefined();
+			expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
+			expect(runs(p.view()).get("b/r1")?.state).toBe("open");
+			// It never rejoins or leaves the list a Stop tasks acts on, so no confirm goes stale.
+			expect(p.alarmAt).toBeUndefined();
+		}
+	});
+
+	it("E2: a stopped main Run ends its foreground runs stopped", () => {
+		for (const origin of ["input", "wake"]) {
+			const p = pair();
+			const runId = origin === "input" ? requestRun(p, "A") : undefined;
+			if (runId === undefined) wake(p);
+			else dispatch(p, runId);
+			task(p, "r1:1", ...start("a", "r1", foreground));
+			task(
+				p,
+				"r1:1",
+				...start("b", "r1", { ...foreground, parentTaskId: "a" }),
+			);
+			stop(p);
+			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+			if (runId === undefined) wakeEnds(p, "interrupted");
+			else terminal(p, runId, "interrupted");
+			for (const key of ["a/r1", "b/r1"])
+				expect(runs(p.view()).get(key)).toMatchObject({
+					state: "ended",
+					outcome: "stopped",
+					reason: "Run ended",
+				});
+		}
+	});
+
+	it.each([
+		{ how: end("completed"), outcome: "lost" },
+		{ how: end("failed"), outcome: "lost" },
+		{ how: end("stopped"), outcome: "stopped" },
+	] as const)("E3, E5: a foreground agent nested in a background one runs on past the main Run, and ends $outcome when its parent ends $how.outcome", ({
+		how,
+		outcome,
+	}) => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
+		task(p, "r1:1", ...start("c", "r1", { ...foreground, parentTaskId: "b" }));
+		task(p, "r1:1", ...start("d", "r1", { parentTaskId: "a" }));
+		wakeEnds(p);
+		for (const run of p.view().taskRuns ?? []) expect(run.state).toBe("open");
+		task(p, "r1:1", keyOf("a", "r1"), how);
+		for (const key of ["b/r1", "c/r1"])
+			expect(runs(p.view()).get(key)).toMatchObject({
+				state: "ended",
+				outcome,
+				reason: "Run ended",
+			});
+		// It was in the background itself.
+		expect(runs(p.view()).get("d/r1")?.state).toBe("open");
+	});
+
+	it("E5: a foreground run ends with a parent lost off its list, and one that starts after its parent ended ends at once", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
+		list(p, "r1:1", []);
+		p.advance(offList);
+		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
+		expect(runs(p.view()).get("b/r1")).toMatchObject(lostWithRun);
+		const late = start("c", "r1", { ...foreground, parentTaskId: "a" });
+		task(p, "r1:1", ...late);
+		expect(runs(p.view()).get("c/r1")).toMatchObject(lostWithRun);
+		task(p, "r1:1", ...late);
+		expect(p.events).toBe(0);
+		task(p, "r1:1", ...start("d", "r1", { parentTaskId: "a" }));
+		expect(runs(p.view()).get("d/r1")?.state).toBe("open");
+	});
+
+	it("E4: a Run whose turn never ran ends no run of the turn before it", () => {
+		// A queued input behind a wake, stopped by nothing: main ends it refused.
+		const refused = pair();
+		wake(refused);
+		task(refused, "r1:1", ...start("a", "r1", foreground));
+		terminal(refused, requestRun(refused, "A"), "error");
+		expect(runs(refused.view()).get("a/r1")?.state).toBe("open");
+		// A steer still pending behind the active Run.
+		const steer = pair();
+		const runId = requestRun(steer, "A");
+		dispatch(steer, runId);
+		task(steer, "r1:1", ...start("a", "r1", foreground));
+		const pending = requestRun(steer, "B", "steer");
+		dispatch(steer, pending);
+		terminal(steer, pending, "error");
+		expect(runs(steer.view()).get("a/r1")?.state).toBe("open");
+		terminal(steer, runId);
+		expect(runs(steer.view()).get("a/r1")).toMatchObject(lostWithRun);
+	});
+
+	it("E4: a pending steer that starts its own Run ends that Run's foreground runs", () => {
+		const p = pair();
+		const runId = requestRun(p, "A");
+		dispatch(p, runId);
+		const steer = requestRun(p, "B", "steer");
+		dispatch(p, steer);
+		terminal(p, runId);
+		main(p, "started-B", {
+			kind: "run_started",
+			runId: steer,
+			inputId: "B",
+			requestedRunId: steer,
+		});
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		terminal(p, steer);
+		expect(runs(p.view()).get("a/r1")).toMatchObject(lostWithRun);
+	});
+
+	it("E6: a late real outcome replaces lost, Run ended, and changes nothing a Stop ended", () => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		wakeEnds(p);
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		expect(runs(p.view()).get("a/r1")).toMatchObject({ outcome: "completed" });
+		expect(runs(p.view()).get("a/r1")?.reason).toBeUndefined();
+		wake(p);
+		task(p, "r1:1", ...start("b", "r1", foreground));
+		stop(p);
+		wakeEnds(p, "interrupted");
+		task(p, "r1:1", keyOf("b", "r1"), end("stopped"));
+		expect(p.events).toBe(0);
+		task(p, "r1:1", keyOf("b", "r1"), end("completed"));
+		expect(runs(p.view()).get("b/r1")?.outcome).toBe("stopped");
+	});
+
+	it("E7: runs that name each other as parent end with the main Run", () => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		task(p, "r1:1", ...start("b", "r1", { ...foreground, parentTaskId: "a" }));
+		task(p, "r1:1", ...start("a", "r1", { ...foreground, parentTaskId: "b" }));
+		wakeEnds(p);
+		for (const run of p.view().taskRuns ?? [])
+			expect(run).toMatchObject(lostWithRun);
+	});
+
+	it("E8: the pause a run is in when the main Run ends counts", () => {
+		const p = pair();
+		wake(p);
+		task(p, "r1:1", ...start("a", "r1", foreground));
+		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
+		p.advance(3_000);
+		wakeEnds(p);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			...lostWithRun,
+			paused: false,
+			pausedMs: 3_000,
+		});
+	});
+});
+
 // ---------------------------------------------------------------------------------------------
 // Generated traces: what the provider says is repeated, missing, late and out of order, with and
 // without run ids. The runner delivers every fact once and in order (8.3), so no trace delivers one
@@ -923,6 +1179,9 @@ type Action =
 	| { readonly t: "repeat"; readonly back: number }
 	/** The host confirms, at the current query or an earlier one. */
 	| { readonly t: "confirm"; readonly older: boolean }
+	/** The main Run: a turn the provider starts, an input's, a Stop, and its end. */
+	| { readonly t: "wake" | "input" | "stop" }
+	| { readonly t: "turnEnd"; readonly outcome: TurnOutcome }
 	/** `down`: the daemon stops, `ms` pass, and it starts with its runner yet to reattach. */
 	| { readonly t: "wait" | "down"; readonly ms: number };
 
@@ -932,6 +1191,7 @@ const runArb = fc.option(fc.constantFrom(...runIds), {
 	freq: 6,
 });
 const nameArb = fc.constantFrom("name 1", "name 2", "name 3");
+const turnOutcomes = ["completed", "error", "interrupted"] as const;
 const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 	{
 		weight: 4,
@@ -1033,6 +1293,15 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		),
 	},
 	{
+		weight: 4,
+		arbitrary: fc.constantFrom(
+			{ t: "wake" as const },
+			{ t: "input" as const },
+			{ t: "stop" as const },
+			...turnOutcomes.map((outcome) => ({ t: "turnEnd" as const, outcome })),
+		),
+	},
+	{
 		weight: 6,
 		arbitrary: fc
 			.oneof(fc.constant(0), fc.nat(12))
@@ -1043,6 +1312,30 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		arbitrary: fc.boolean().map((older) => ({ t: "confirm" as const, older })),
 	},
 );
+
+/** A whole turn: its runs, then its end, with a Stop first or another input waiting behind it. */
+const turnArb: fc.Arbitrary<Action[]> = fc
+	.tuple(
+		fc.constantFrom({ t: "wake" as const }, { t: "input" as const }),
+		fc.array(actionArb, { maxLength: 5 }),
+		fc.subarray([{ t: "input" as const }, { t: "stop" as const }]),
+		fc.constantFrom(...turnOutcomes),
+	)
+	.map(([begin, during, before, outcome]) => [
+		begin,
+		...during,
+		...before,
+		{ t: "turnEnd", outcome },
+	]);
+const traceArb = fc
+	.array(
+		fc.oneof(
+			{ weight: 6, arbitrary: actionArb.map((action) => [action]) },
+			{ weight: 1, arbitrary: turnArb },
+		),
+		{ maxLength: 40 },
+	)
+	.map((parts) => parts.flat());
 
 const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 	switch (frame.t) {
@@ -1082,7 +1375,45 @@ const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 	}
 };
 
-/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19. */
+/** Whether a run outlives the main Run: it, or a run it came from, is in the background. */
+function runsOn(held: ReadonlyMap<string, LedgerTaskRun>, run: LedgerTaskRun) {
+	const from = [run];
+	for (const { parent } of from) {
+		const next = parent && held.get(id(parent));
+		if (next !== undefined && !from.includes(next)) from.push(next);
+	}
+	return from.some(({ backgrounded }) => backgrounded);
+}
+
+/** E1-E5, E7: which open runs a step may and must end with what launched them, and how. */
+function checkRunEnds(
+	before: ReadonlyMap<string, LedgerTaskRun>,
+	after: ReadonlyMap<string, LedgerTaskRun>,
+	context: { readonly turn?: RunEnded["outcome"] },
+) {
+	for (const [key, run] of after) {
+		const parent = run.parent && after.get(id(run.parent));
+		const orphan = parent?.state === "ended" && !run.backgrounded;
+		const withTurn = context.turn !== undefined && !runsOn(after, run);
+		if (run.state === "open") {
+			assert(!orphan, `E5: ${key} outlived the run that launched it`);
+			assert(!withTurn, `E1: ${key} outlived the main Run`);
+			continue;
+		}
+		if (before.get(key)?.state === "ended") continue;
+		if (run.reason !== "Run ended") continue;
+		assert(orphan || withTurn, `E3, E4: ${key} ended with no cause`);
+		assert(
+			run.outcome === "stopped"
+				? context.turn === "interrupted" || parent?.outcome === "stopped"
+				: (withTurn && context.turn !== "interrupted") ||
+						(orphan && parent.outcome !== "stopped"),
+			`E2: ${key} ended ${run.outcome}`,
+		);
+	}
+}
+
+/** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19, E1-E5, E7. */
 function checkStep(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	view: LedgerView,
@@ -1090,9 +1421,12 @@ function checkStep(
 		/** The step was an alarm, and whether the trace held the runner's list Unknown before it. */
 		readonly alarm?: { readonly unknown: boolean };
 		readonly frame?: Frame;
+		/** The step ended the main Run whose turn was running, and how. */
+		readonly turn?: RunEnded["outcome"];
 	},
 ) {
 	const after = runs(view);
+	checkRunEnds(before, after, context);
 	for (const [key, run] of before) {
 		const now = after.get(key);
 		assert(now, `${key} never leaves the ledger`);
@@ -1160,6 +1494,14 @@ function runTrace(actions: readonly Action[]) {
 	/** The daemon started and the runner has yet to reattach, which precedes anything it says. */
 	let detached = false;
 	const said: Frame[] = [];
+	/** The main Run whose turn is running, and an input's Run waiting for it to end. */
+	let turn: { runId: string; end: (how: TurnOutcome) => void } | undefined;
+	let queued: string | undefined;
+	let inputs = 0;
+	const runInput = (runId: string) => {
+		dispatch(p, runId, `r${runner}`);
+		turn = { runId, end: (how) => terminal(p, runId, how) };
+	};
 	const labelNow = () => `r${runner}:${querySeq}`;
 	const reconnect = () => {
 		// D: a daemon restart reconnecting to the live process at the same label.
@@ -1197,6 +1539,8 @@ function runTrace(actions: readonly Action[]) {
 		const before = runs(p.view());
 		if (detached && !unattached.has(action.t)) reconnect();
 		const wasUnknown = unknown;
+		const running = turn;
+		const endedBefore = p.endedRuns.length;
 		let frame: Frame | undefined;
 		switch (action.t) {
 			case "raise":
@@ -1231,6 +1575,37 @@ function runTrace(actions: readonly Action[]) {
 				detached = true;
 				unknown = true;
 				p.daemonStart(action.ms);
+				break;
+			case "wake": {
+				if (p.view().active !== undefined) continue;
+				const label = labelNow();
+				wake(p, label);
+				const active = p.view().active;
+				assert(active, "a turn nobody asked for is a wake Run");
+				turn = {
+					runId: active.runId,
+					end: (how) => wakeEnds(p, how, label),
+				};
+				break;
+			}
+			case "input": {
+				if (queued !== undefined || p.view().active?.origin === "input")
+					continue;
+				const runId = requestRun(p, `input-${++inputs}`);
+				if (turn === undefined) runInput(runId);
+				else queued = runId;
+				break;
+			}
+			case "stop":
+				if (turn === undefined) continue;
+				stop(p, `stop-${p.endedRuns.length}-${turn.runId}`);
+				break;
+			case "turnEnd":
+				if (queued !== undefined && action.outcome === "error")
+					// E4: main refuses the waiting input; the running turn goes on.
+					terminal(p, queued, "error");
+				else if (turn === undefined) continue;
+				else turn.end(action.outcome);
 				break;
 			case "repeat": {
 				frame = said.at(-1 - (action.back % said.length));
@@ -1270,12 +1645,22 @@ function runTrace(actions: readonly Action[]) {
 				deliver(labelNow(), frame);
 				if (frame.t === "list") unknown = false;
 		}
+		const ended = p.endedRuns.slice(endedBefore);
+		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
 		checkStep(before, p.view(), {
+			...(turnEnd === undefined ? {} : { turn: turnEnd.outcome }),
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
 			// S1: its alarms fire before the runner lists again.
 			...(action.t === "down" ? { alarm: { unknown: true } } : {}),
 			...(frame === undefined ? {} : { frame }),
 		});
+		if (turnEnd !== undefined) turn = undefined;
+		if (queued !== undefined && ended.some(({ runId }) => runId === queued))
+			queued = undefined;
+		if (turn === undefined && queued !== undefined) {
+			runInput(queued);
+			queued = undefined;
+		}
 	}
 }
 
@@ -1284,9 +1669,9 @@ const factsOf = (view: LedgerView) =>
 	(view.taskRuns ?? []).map(({ checking: _checking, ...facts }) => facts);
 
 describe("[hyx7k.4] Task Runs: generated evidence agrees with the oracle and keeps F2-F9", () => {
-	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, raises, reattaches, same-label reconnects, restarts and daemon starts", () => {
+	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, main Runs, Stops, raises, reattaches, same-label reconnects, restarts and daemon starts", () => {
 		fc.assert(
-			fc.property(fc.array(actionArb, { maxLength: 40 }), (actions) => {
+			fc.property(traceArb, (actions) => {
 				runTrace(actions);
 			}),
 			{ numRuns: 300 },

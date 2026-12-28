@@ -305,6 +305,27 @@ describe("Claude message ownership", () => {
 		]);
 	});
 
+	// conduit-test-hyx7k.15: a resumed agent's prompt is only in its transcript, so its feed must read
+	// again. It could: stay ended; restart for a repeated start of the same run; or end at once on the
+	// earlier run's finish.
+	it("feeds a resumed agent again until its new run finishes", () => {
+		const ownership = core();
+		feed(ownership, [...lines(1, 45), line(46, { run_id: "r1" })]);
+		const finish = lines(113, 114);
+		expect(ofKind(feed(ownership, finish), "final-read")).toHaveLength(1);
+		const resumed = line(46, { run_id: "r2" });
+		const fed = { taskId: TASK_A, childSessionId: CHILD_A };
+		const decisions = feed(ownership, [resumed, resumed]);
+		expect(ofKind(decisions, "start-feed")).toEqual([
+			{ kind: "start-feed", ...fed },
+		]);
+		expect(ofKind(decisions, "open-child")).toEqual([]);
+		expect(ofKind(decisions, "final-read")).toEqual([]);
+		expect(ofKind(feed(ownership, finish), "final-read")).toEqual([
+			{ kind: "final-read", ...fed },
+		]);
+	});
+
 	it("does not resume feeds on a fresh runner or route unknown/shell transcripts", () => {
 		const messages = READS[0]?.messages ?? [];
 		const ownership = core();

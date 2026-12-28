@@ -164,6 +164,22 @@ describe("translateProviderRuntimeEventToDomain", () => {
 				data: { inputId: "steer-1", requestedRunId: "run-reserved" },
 			},
 		]);
+		// A subagent child's Run names the Task Run that launched it (hyx7k.15).
+		const launched = {
+			inputId: "prompt-1",
+			requestedRunId: "run-child",
+			taskRun: { taskId: "t1", runId: "r01" },
+		};
+		expect(
+			translateProviderRuntimeEventToDomain(
+				runtimeEvent({
+					eventId: "child-run",
+					type: "run.started",
+					runId: "run-child",
+					data: launched,
+				}),
+			).events[0]?.data,
+		).toEqual(launched);
 		const terminal = translateProviderRuntimeEventToDomain(
 			runtimeEvent({
 				eventId: "run-complete",

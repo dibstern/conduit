@@ -831,6 +831,10 @@ export const CanonicalEvents = {
 			inputId: Schema.String,
 			requestedRunId: Schema.String,
 			userMessageId: Schema.optionalKey(Schema.String),
+			/** A subagent child's Run: the Task Run that launched it, whose end settles it (hyx7k.15). */
+			taskRun: Schema.optionalKey(
+				Schema.Struct({ taskId: Schema.String, runId: Schema.String }),
+			),
 		}),
 	),
 	/** A run's Change Units per Effective Folder, between its start and end checkpoints. */
@@ -1659,6 +1663,7 @@ export const CANONICAL_EVENT_TYPES = Object.keys(
 	CanonicalEvents,
 ) as readonly CanonicalEventType[];
 
+export const RunStartedPayloadSchema = CanonicalEvents["run.started"].payload;
 export const RunChangesCapturedSchema =
 	CanonicalEvents["run.changes_captured"].payload;
 export const TextSurfacedPayloadSchema =

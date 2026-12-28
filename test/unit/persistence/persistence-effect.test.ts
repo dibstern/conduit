@@ -414,6 +414,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 126, name: "sessions_worktree_markers" },
 				{ migration_id: 127, name: "sessions_new_worktree" },
 				{ migration_id: 128, name: "run_ledger_session_delete" },
+				{ migration_id: 129, name: "provider_run_task_run" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

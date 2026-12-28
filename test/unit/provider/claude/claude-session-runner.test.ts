@@ -299,9 +299,12 @@ type RunnerEvent = Extract<SessionOutput, { type: "event" }>["event"];
 async function sendOnFreshQueries(
 	turns: readonly {
 		readonly at: number;
-		readonly messages: readonly object[];
+		/** A promised message holds the ones after it back too. */
+		readonly messages: readonly (object | Promise<object>)[];
 	}[],
 	settled: (events: readonly RunnerEvent[]) => boolean,
+	/** Every agent's prompts so far, as its transcript holds them. */
+	prompts: () => readonly string[] = () => ["Audit auth"],
 ): Promise<RunnerEvent[]> {
 	let now = T0;
 	// Only time reads follow the turns; sleeps run on the default clock.
@@ -317,14 +320,16 @@ async function sendOnFreshQueries(
 	};
 	const queries = turns.map(({ messages }, n) =>
 		createMockQuery(
-			[...messages, makeSuccessResult()].map(
-				(message, i) =>
-					({
-						...message,
-						session_id: "sdk-parent",
-						uuid: `00000000-0000-0000-0000-0000000006${n}${i}`,
-					}) as unknown as SDKMessage,
-			),
+			[...messages, makeSuccessResult()].map((message, i) => {
+				const own = (message: object) => ({
+					...message,
+					session_id: "sdk-parent",
+					uuid: `00000000-0000-0000-0000-0000000006${n}${i}`,
+				});
+				return (message instanceof Promise
+					? message.then(own)
+					: own(message)) as unknown as SDKMessage;
+			}),
 		),
 	);
 	const events: RunnerEvent[] = [];
@@ -343,16 +348,15 @@ async function sendOnFreshQueries(
 						subagentPollIntervalMs: 3_600_000,
 						subagentSdk: {
 							listSubagents: async () => [],
-							getSubagentMessages: async () => [
-								{
+							getSubagentMessages: async () =>
+								prompts().map((content, i) => ({
 									type: "user",
-									uuid: "00000000-0000-0000-0000-000000000700",
+									uuid: `00000000-0000-0000-0000-00000000070${i}`,
 									session_id: "sdk-parent",
-									message: { role: "user", content: "Audit auth" },
+									message: { role: "user", content },
 									parent_tool_use_id: null,
 									parent_agent_id: null,
-								},
-							],
+								})),
 						},
 						// A query's end reports this once its ownership has ended.
 						onTurnStateChanged: (_sessionId, inFlight) => {
@@ -835,13 +839,8 @@ describe("in-process Claude session runner", () => {
 	});
 
 	// conduit-test-hyx7k.3 review: a task's facts are its query's. The next query that resumes
-	// the same task id starts it afresh: no earlier outcome, start time or paused total.
+	// the same task id starts it afresh: no earlier run, start time or paused total.
 	it("starts a task resumed by the next query afresh", async () => {
-		const childSessionId = claudeSubagentSessionId({
-			parentConduitSessionId: "session-1",
-			parentClaudeSessionId: "sdk-parent",
-			sdkSubagentId: "agent-1",
-		});
 		const agentStarted = (n: number) => [
 			{
 				type: "stream_event",
@@ -862,17 +861,12 @@ describe("in-process Claude session runner", () => {
 				type: "system",
 				subtype: "task_started",
 				task_id: "agent-1",
+				run_id: `run-${n}`,
 				tool_use_id: `tool-${n}`,
 				description: "Audit auth",
 				task_type: "explore",
 			},
 		];
-		const childTurns = (events: readonly RunnerEvent[]) =>
-			events.flatMap((event) =>
-				event.sessionId === childSessionId && event.type.startsWith("turn.")
-					? [event.type]
-					: [],
-			);
 		const events = await sendOnFreshQueries(
 			[
 				{
@@ -910,10 +904,12 @@ describe("in-process Claude session runner", () => {
 					],
 				},
 			],
-			(events) => childTurns(events).length === 2,
+			(events) => childRuns(events).length === 2,
 		);
-		// The first query's report completed its run; the second ended with none.
-		expect(childTurns(events)).toEqual(["turn.completed", "turn.interrupted"]);
+		expect(childRuns(events).map(({ taskRun }) => taskRun)).toEqual([
+			{ taskId: "agent-1", runId: "run-1" },
+			{ taskId: "agent-1", runId: "run-2" },
+		]);
 		const resumed = events.flatMap((event) =>
 			event.type === "tool.running" &&
 			isRecord(event.data) &&
@@ -1050,6 +1046,100 @@ describe("in-process Claude session runner", () => {
 				wakeTask: { taskId: agent, runId: "0my6wsp72-cf3d33ca" },
 			},
 		]);
+	});
+
+	// conduit-test-hyx7k.15. A child's Run could: name no Task Run, or its task's earlier run, so the
+	// Run Ledger never ends it; not open for a resumed agent, whose prompt only its transcript has;
+	// or open with nothing to end it, on a CLI whose frames name no run.
+	const childRuns = (events: readonly RunnerEvent[]) =>
+		events
+			.filter(({ type }) => type === "run.started")
+			.flatMap((event) => translateProviderRuntimeEventToDomain(event).events)
+			.flatMap((event) =>
+				event.type === "run.started" && event.data.taskRun
+					? [{ sessionId: event.sessionId, ...event.data }]
+					: [],
+			);
+	const agent = "a2c8c023e24a0c9e2";
+	const resumeTrace = () =>
+		fixture("task-runs-send-message-resume.jsonl")
+			.trim()
+			.split("\n")
+			.map((line): Record<string, unknown> => JSON.parse(line));
+
+	it("opens a resumed agent's next Run at its next prompt, each naming its Task Run", async () => {
+		const trace = resumeTrace();
+		const resume = trace.findIndex(
+			(frame) =>
+				frame["subtype"] === "task_started" &&
+				frame["run_id"] === "0my6wsp72-cf3d33ca",
+		);
+		let sawFirstRun = () => {};
+		const firstRun = new Promise<void>((resolve) => {
+			sawFirstRun = resolve;
+		});
+		const prompts = ["Count the files"];
+		const events = await sendOnFreshQueries(
+			[
+				{
+					at: T0,
+					messages: [
+						...trace.slice(0, resume),
+						firstRun.then(() => {
+							prompts.push("Count them again");
+							return trace[resume] ?? {};
+						}),
+						...trace.slice(resume + 1),
+					],
+				},
+			],
+			(events) => {
+				if (childRuns(events).length === 1) sawFirstRun();
+				return childRuns(events).length === 2;
+			},
+			() => prompts,
+		);
+		const [first, second] = childRuns(events);
+		expect(first).toMatchObject({
+			inputId: "00000000-0000-0000-0000-000000000700",
+			taskRun: { taskId: agent, runId: "0my6wsfz3-f6eab87d" },
+		});
+		expect(second).toMatchObject({
+			sessionId: first?.sessionId,
+			inputId: "00000000-0000-0000-0000-000000000701",
+			taskRun: { taskId: agent, runId: "0my6wsp72-cf3d33ca" },
+		});
+		expect(second?.requestedRunId).not.toBe(first?.requestedRunId);
+		// The runner reports what its provider said; the Run Ledger alone ends a child's Run.
+		expect(
+			events.filter(
+				({ type, sessionId }) =>
+					sessionId === first?.sessionId && type.startsWith("turn."),
+			),
+		).toEqual([]);
+	});
+
+	it("starts no Run for an agent whose CLI names no run, and its messages still land", async () => {
+		const childText = (events: readonly RunnerEvent[]) =>
+			events.filter(
+				({ type, sessionId, data }) =>
+					type === "text.delta" &&
+					sessionId !== "session-1" &&
+					(data as { text?: string }).text === "Audit auth",
+			);
+		const events = await sendOnFreshQueries(
+			[
+				{
+					at: T0,
+					messages: resumeTrace().map(({ run_id: _, ...frame }) => frame),
+				},
+			],
+			(events) => childText(events).length === 1,
+		);
+		const child = childText(events)[0]?.sessionId;
+		const own = events.filter(({ sessionId }) => sessionId === child);
+		expect(own.map(({ type }) => type)).not.toContain("run.started");
+		expect(own.filter(({ runId }) => runId !== undefined)).toEqual([]);
 	});
 
 	// conduit-test-hyx7k.4: a resumed process closes a task it has no end for with a guess, and Claude

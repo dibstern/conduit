@@ -38,6 +38,7 @@ import {
 } from "./pending-writes.js";
 import type { ProjectionRunnerError } from "./projection-runner-effect.js";
 import { ProjectionRunnerEffectTag } from "./projection-runner-effect.js";
+import { settleEndedTaskRuns } from "./run-ledger-store.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
 import { stampSessionVersions } from "./session-version.js";
@@ -678,20 +679,25 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 								yield* options.beforeCommit ?? Effect.void;
+								// 8.3 (hyx7k.15): whichever write ends a Task Run, or starts a child's
+								// Run after it, ends that Run too, so neither commits alone.
+								const projectId = eventStore.projectId ?? options.projectId;
+								const persistEvents = (events: readonly CanonicalEvent[]) =>
+									eventStore
+										.appendBatch(events, options.projectId)
+										.pipe(Effect.flatMap(project));
+								yield* settleEndedTaskRuns(persistEvents, projectId).pipe(
+									Effect.provideService(SqlClient.SqlClient, sql),
+								);
 								// Returning an unplaced failed steer belongs to its durable
 								// terminal fact unless its caller owns independent publication.
 								if (options.requeueFailedInputs !== false)
 									yield* requeueFailedSteers(
 										sql,
-										{
-											persistEvents: (events) =>
-												eventStore
-													.appendBatch(events, options.projectId)
-													.pipe(Effect.flatMap(project)),
-										},
+										{ persistEvents },
 										undefined,
 										undefined,
-										eventStore.projectId ?? options.projectId,
+										projectId,
 										{ cancelFinal: true },
 									);
 								flushedWrites = yield* applyPendingWrites(sql);

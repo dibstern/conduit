@@ -553,6 +553,43 @@ function endLost(
 	run.facts.push({ at: now, own: true, says: { tag: "lost", reason } });
 	delete run.checking;
 }
+/** hyx7k.15: what launched a foreground run ended: a Stop's end stops it, any other loses it. */
+function endWithLauncher(run: TaskRunRec, stopped: boolean, now: number) {
+	const says = { tag: "lost", reason: "Run ended", stopped } as const;
+	run.facts.push({ at: now, own: true, says });
+	delete run.checking;
+}
+/** hyx7k.15: the main Run ended. Runs in the background go on, with every run that came from one. */
+function endForeground(world: World, stopped: boolean, now: number) {
+	const goingOn = new Set(
+		world.taskRuns.filter((run) => foldTaskRun(run).backgrounded),
+	);
+	// Each pass reaches one generation further down.
+	for (const _ of world.taskRuns)
+		for (const run of world.taskRuns) {
+			const { parent } = foldTaskRun(run);
+			const from = parent && runOf(world, parent);
+			if (from !== undefined && goingOn.has(from)) goingOn.add(run);
+		}
+	for (const run of world.taskRuns)
+		if (foldTaskRun(run).open && !goingOn.has(run))
+			endWithLauncher(run, stopped, now);
+}
+/** hyx7k.15: a foreground run ends with the run that launched it, whichever is known of first. */
+function endOrphans(world: World, now: number) {
+	const next = () =>
+		world.taskRuns.flatMap((run) => {
+			const { open, backgrounded, parent } = foldTaskRun(run);
+			const from = parent && runOf(world, parent);
+			if (!open || backgrounded || from === undefined) return [];
+			const launcher = foldTaskRun(from);
+			return launcher.open
+				? []
+				: [{ run, stopped: launcher.outcome === "stopped" }];
+		})[0];
+	for (let orphan = next(); orphan !== undefined; orphan = next())
+		endWithLauncher(orphan.run, orphan.stopped, now);
+}
 /** Every run as the ledger would write it down: what F4 and F5 say a repeat leaves alone. */
 const recorded = (world: World) =>
 	JSON.stringify(world.taskRuns.map((run) => [foldTaskRun(run), run.checking]));
@@ -746,7 +783,14 @@ function endRun(
 	run: Run,
 	ended: Pick<RunEnded, "outcome" | "reason">,
 ): void {
+	// hyx7k.15: only a turn that ran launched anything: not a Run never handed over, or a steer
+	// still waiting to start its own.
+	const waiting =
+		deliverySends(world, run)[0]?.effect.kind === "steer" && !run.exec.evidence;
+	const ran =
+		run.origin === "wake" || (!waiting && !notYetDelivered(world, run));
 	run.phase = "Ended";
+	if (ran) endForeground(world, ended.outcome === "interrupted", step.now);
 	run.retryAt = undefined;
 	run.exec.settle = undefined;
 	step.ended.push({ runId: run.runId, ...ended });
@@ -3550,6 +3594,7 @@ function run(
 	const outcome = apply(world, entry.command, step);
 	if (outcome.tag === "Changed") {
 		oweNativeSessionProbe(world, step);
+		endOrphans(world, step.now);
 		reconcile(world, step);
 		// D64: an answer restarts each Launched Run's silence from now.
 		if (waited && !waitsOnUser(world))

@@ -109,7 +109,6 @@ import {
 	decideClaudeMessageOwnershipEffect,
 	endClaudeMessageOwnershipEffect,
 	finalReadClaudeSubagentFeedEffect,
-	settleForegroundSubagentRunsEffect,
 	startClaudeSubagentFeedEffect,
 } from "./claude-message-ownership-runtime.js";
 import { ClaudePermissionBridge } from "./claude-permission-bridge.js";
@@ -2812,15 +2811,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							endsCurrentRun &&
 							isInterruptedResult(message, ctx.interruptRequested)
 						) {
-							// Retain the parent's interruption after its result clears the
-							// transient interrupt flag and child final reads run separately.
-							if (ctx.tasks)
-								for (const [taskId, task] of ctx.tasks.facts)
-									if (!task.outcome)
-										ctx.tasks.facts.set(taskId, {
-											...task,
-											outcome: "interrupted",
-										});
 							// An open tool ends with its Run, not a completion (ADR-0017 4).
 							ctx.inFlightTools.clear();
 							yield* this.cancelInteractionsEffect(
@@ -2887,10 +2877,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						if (endsCurrentRun)
 							this.deps.onTurnStateChanged?.(ctx.sessionId, false);
 						// 8.3: a wake ended by its result carries that result's outcome.
-						const ending = resultEnding(message, ctx.interruptRequested);
-						yield* this.endWakeEffect(ctx, ending);
-						if (endsCurrentRun && ending.outcome !== "completed")
-							yield* settleForegroundSubagentRunsEffect(this.deps, ctx);
+						yield* this.endWakeEffect(
+							ctx,
+							resultEnding(message, ctx.interruptRequested),
+						);
 						yield* settleUnacceptedResultEffect(
 							this.stateRef,
 							ctx,

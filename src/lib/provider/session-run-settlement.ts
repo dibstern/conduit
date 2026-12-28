@@ -22,7 +22,8 @@ export const runSendCommandIdQuery = (
 		Effect.map((rows) => rows[0]?.command_id),
 	);
 
-/** After confirmed runner loss, recover its children from durable tool links.
+/** After confirmed runner loss, recover its children from durable tool links. A child's Run that
+ *  names a Task Run is the Run Ledger's to end (hyx7k.15).
  *  Fork-inherited links are skipped: they point at the source runner's children. */
 export function settleToolChildRuns<A, E, R>(
 	sql: SqlClient.SqlClient,
@@ -46,7 +47,8 @@ export function settleToolChildRuns<A, E, R>(
 		const ids = tree.map(({ id }) => id);
 		const runs = yield* sql<{ session_id: string; runId: string }>`
 			SELECT run.session_id, run.id AS runId FROM provider_runs run
-			WHERE run.status IN ('pending', 'running') AND run.session_id IN ${sql.in(ids)}`;
+			WHERE run.status IN ('pending', 'running') AND run.task_run IS NULL
+				AND run.session_id IN ${sql.in(ids)}`;
 		const children = new Map<string, RunSettlementOwner[]>();
 		for (const run of runs) {
 			const owners = children.get(run.session_id) ?? [];

@@ -45,7 +45,8 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					}[];
 				}),
 			})),
-			// The ledger's runner tasks now (8.4, D44), and the event it has decided through.
+			// The ledger's open Task Runs and unnamed runner tasks now (8.3, 8.4, D44), and the event
+			// it has decided through.
 			known: (() => {
 				const known = db
 					.prepare<[string], { decided: number; tasks: string }>(
@@ -55,9 +56,17 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				return (
 					known && {
 						decided: known.decided,
-						taskIds: (
-							JSON.parse(known.tasks) as { key: { taskId: string } }[]
-						).map((task) => task.key.taskId),
+						taskIds: [
+							...(JSON.parse(known.tasks) as { key: { taskId: string } }[]).map(
+								(task) => task.key.taskId,
+							),
+							...db
+								.prepare<[string], string>(
+									"SELECT json_extract(value_json, '$.key.taskId') FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun' AND json_extract(value_json, '$.state') = 'Open'",
+								)
+								.pluck()
+								.all(sessionId),
+						],
 					}
 				);
 			})(),
@@ -260,14 +269,14 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		proof["taskFinished"] = finished;
 		expect(finished.tasks).toEqual([]);
 		expect(finished.ends).toEqual(runEnded.ends);
-		// The empty snapshot lands before the task's outcome, so the row ended when the task left
-		// the list; the outcome then fills only its status.
+		// The empty snapshot lands before the task's outcome, but leaving the list ends no named
+		// run (8.3), so the outcome alone ended the row.
 		expect(finished.tools).toEqual([
 			{
 				...bash,
 				status: "completed",
 				endedAt: expect.any(Number),
-				endedBy: "delisted",
+				endedBy: null,
 			},
 		]);
 		expect(finished.tools[0]?.endedAt).toBeGreaterThanOrEqual(

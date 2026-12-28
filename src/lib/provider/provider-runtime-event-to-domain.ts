@@ -17,6 +17,7 @@ import {
 	type PermissionDecision,
 	QuestionAskedDetailsSchema,
 	RunnerWriteOrigin,
+	RunStartedPayloadSchema,
 	SESSION_PERMISSION_MODES,
 	SETTLED_TOOL_OUTCOME_VERSION,
 	type SessionCreatedPayload,
@@ -61,17 +62,15 @@ export function translateProviderRuntimeEventToDomain(
 
 	switch (event.type) {
 		case "run.started": {
-			const inputId = stringField(data["inputId"]);
-			const requestedRunId = stringField(data["requestedRunId"]);
-			const userMessageId = stringField(data["userMessageId"]);
-			if (!inputId || !requestedRunId || !event.runId) {
-				throw new TypeError("A run acceptance requires its input and run ids");
-			}
-			return singleEvent(event, state, "run.started", {
-				inputId,
-				requestedRunId,
-				...(userMessageId ? { userMessageId } : {}),
-			});
+			const invalid = "A run acceptance requires its input and run ids";
+			const started = decodeEvidence(
+				RunStartedPayloadSchema,
+				event.data,
+				invalid,
+			);
+			if (!started.inputId || !started.requestedRunId || !event.runId)
+				throw new TypeError(invalid);
+			return singleEvent(event, state, "run.started", started);
 		}
 		case "workspace.changed":
 			// Session Workspace validates moves and remains their only canonical writer.

@@ -18,7 +18,12 @@ export interface RunFact {
 		| RunEvent
 		| ({ readonly tag: "listed" } & ListEntry)
 		/** The ledger's own verdict. */
-		| { readonly tag: "lost"; readonly reason: "off list" | "process ended" };
+		| {
+				readonly tag: "lost";
+				readonly reason: "off list" | "process ended" | "Run ended";
+				/** hyx7k.15: a Stop's end reached it, so it is stopped, which is final. */
+				readonly stopped?: boolean;
+		  };
 }
 
 export interface TaskRunRec {
@@ -44,15 +49,16 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 			.map((said) => said[name])
 			.filter((value) => value !== undefined)
 			.at(-1);
-	const end = facts
-		.map(({ says }) => says)
-		.find((says) => says.tag === "ended");
-	const lost = facts
-		.map(({ says }) => says)
-		.find((says) => says.tag === "lost");
+	const said = facts.map(({ says }) => says);
+	const lost = said.find((says) => says.tag === "lost");
+	const end = lost?.stopped
+		? undefined
+		: said.find((says) => says.tag === "ended");
 	return {
 		open: end === undefined && lost === undefined,
-		outcome: end?.outcome ?? (lost && ("lost" as const)),
+		outcome:
+			end?.outcome ??
+			(lost && (lost.stopped ? ("stopped" as const) : ("lost" as const))),
 		reason: end === undefined ? lost?.reason : undefined,
 		taskType: last("taskType") ?? "",
 		subagentType: last("subagentType"),

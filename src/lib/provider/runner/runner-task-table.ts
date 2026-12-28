@@ -14,6 +14,8 @@ export interface ListedTask {
 /** What the runner learned of one task from its provider's messages. */
 export interface TaskFact {
 	readonly toolUseId: string;
+	/** The provider's id for the task's latest run (8.3), where its CLI names runs. */
+	readonly runId?: string;
 	readonly childSessionId?: string;
 	readonly parentMessageId?: string;
 	readonly description?: string;
@@ -30,9 +32,6 @@ export interface TaskFact {
 		readonly toolUseId: string;
 		readonly ended: boolean;
 	};
-	/** The task's terminal report, independent of transcript read success. */
-	readonly outcome?: "completed" | "error" | "interrupted";
-	readonly failureMessage?: string;
 }
 
 /**

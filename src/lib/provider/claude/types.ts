@@ -199,6 +199,12 @@ export interface ClaudeSubagentLivePoller {
 	fiber?: Fiber.Fiber<void, never>;
 }
 
+/** A child session's Run, and the provider's id for the Task Run it was opened for. */
+interface ClaudeSubagentRun {
+	readonly runId: string;
+	readonly taskRunId: string;
+}
+
 /**
  * Per-session Claude state keyed by conduit sessionId. The Effect-owned Claude
  * provider runtime stores these contexts and owns the SDK stream fibers.
@@ -218,7 +224,7 @@ export interface ClaudeSessionController {
 	readonly subagentPollers: Map<string, ClaudeSubagentLivePoller>;
 	readonly subagentTranscripts: Map<string, ClaudeSubagentTranscriptCursor>;
 	readonly failedSubagentSessions: Set<string>;
-	readonly subagentRunIds: Map<string, string>;
+	readonly subagentRunIds: Map<string, ClaudeSubagentRun>;
 }
 
 export interface ClaudeSessionContext {
@@ -251,10 +257,8 @@ export interface ClaudeSessionContext {
 	/** Shared by stream routing and transcript reads, retained across parent results. */
 	subagentTranscripts?: Map<string, ClaudeSubagentTranscriptCursor>;
 	failedSubagentSessions?: Set<string>;
-	/** The observed run each child session's transcript prompt opened, until its final read. */
-	subagentRunIds?: Map<string, string>;
-	/** Ownership-end settlement fences final reads that were already in flight. */
-	subagentRunsClosed?: boolean;
+	/** The Run each child session's latest prompt opened, which its messages join. */
+	subagentRunIds?: Map<string, ClaudeSubagentRun>;
 	/** EventSink for this session — updated on each turn (latest sink wins). */
 	eventSink: EventSink | undefined;
 	currentTurnId: string | undefined;

@@ -163,13 +163,87 @@ describe("durable Claude subagent child runs through the daemon", () => {
 						{
 							type: `turn.${expected}`,
 							run_id: runId,
-							error: report === "failed" ? "child report summary" : null,
+							// Only a task_updated patch says why a task failed.
+							error:
+								report === "failed"
+									? updatedOnly
+										? "child report summary"
+										: "Claude subagent failed"
+									: null,
 						},
 					]);
 				},
 				{ timeout: 10_000 },
 			);
 			proof["child"] = ledger(fixture, child);
+		});
+	}
+
+	// F6 (hyx7k.15): no report ever ends this foreground agent; its parent's turn does.
+	for (const [ending, outcome] of [
+		["fails", "lost"],
+		["is stopped", "stopped"],
+	] as const) {
+		it(`ends an open foreground agent's child when its parent's turn ${ending}`, async () => {
+			proof = { case: `parent turn ${ending}` };
+			const fixture = ProcessHarness.create({
+				claudeReplay:
+					ending === "fails"
+						? { turns: ["subagent-task-error-turn"] }
+						: {
+								turns: [traceName],
+								// The subagent's first tool call is still running.
+								plan: { holdBefore: { turn: 1, message: 36 } },
+							},
+			});
+			harness = fixture;
+			await fixture.restart();
+			const browser = await fixture.connect();
+			const parent = await browser.createSession(`Parent turn ${ending}`);
+			const childRow = (status: string) =>
+				browser.waitFor(
+					(message) =>
+						message["type"] === "session_row" &&
+						String(message["id"]).startsWith("claude-subagent-") &&
+						message["status"] === status,
+				);
+			await browser.followFamily(parent);
+			const busy = childRow("busy");
+			const turn = browser
+				.send(parent, "Ask a subagent to summarise package.json")
+				.catch(() => undefined);
+			await busy;
+			const idle = childRow("idle");
+			if (ending === "is stopped") {
+				await fixture.claudeReplayer?.held();
+				await Effect.runPromise(
+					browser.rpc.CancelSession({
+						sessionId: parent,
+						commandId: randomUUID(),
+					}),
+				);
+			}
+			await idle;
+			await turn;
+
+			const child = ledger(fixture, childId(fixture, parent));
+			expect(child.runs).toEqual([
+				{ id: expect.any(String), status: "interrupted" },
+			]);
+			const db = new Database(fixture.daemonStorePath(), { readonly: true });
+			try {
+				expect(
+					db
+						.prepare(`SELECT json_extract(value_json, '$.state') AS state,
+							json_extract(value_json, '$.outcome') AS outcome,
+							json_extract(value_json, '$.reason') AS reason
+							FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun'`)
+						.all(parent),
+				).toEqual([{ state: "Ended", outcome, reason: "Run ended" }]);
+			} finally {
+				db.close();
+			}
+			proof["child"] = child;
 		});
 	}
 

@@ -28,6 +28,7 @@ import {
 import type {
 	LedgerView,
 	ProviderKind,
+	TaskRunOutcome,
 } from "../../provider/run-ledger/run-ledger-model.js";
 import {
 	decodeChange,
@@ -35,6 +36,7 @@ import {
 	type StoredChange,
 } from "../../provider/run-ledger/run-ledger-records.js";
 import { harnessForModelProvider } from "../../provider/turn-settings.js";
+import { type CanonicalEvent, canonicalEvent } from "../events.js";
 
 /**
  * The per-session row (3.12): Quiescent, or Open with its earliest alarm, and the active Run main's
@@ -359,4 +361,58 @@ export const ledgerTimedOutPermissions = (sessionIds: readonly string[]) =>
 				});
 		}
 		return prompts;
+	});
+
+/**
+ * 8.3 (hyx7k.15): ends each open child Run whose Task Run has ended, as the Task Run first
+ * ended: completed, failed as an error, stopped and lost as interrupted. The root session's
+ * ledger holds the Task Runs of every agent under it, nested ones too. A child Run whose Task
+ * Run the ledger has yet to hear of stays open.
+ */
+export const settleEndedTaskRuns = <E, R>(
+	persistEvents: (
+		events: readonly CanonicalEvent[],
+	) => Effect.Effect<void, E, R>,
+	projectId?: string,
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const ended = yield* sql<{
+			session_id: string;
+			run_id: string;
+			provider: string;
+			outcome: TaskRunOutcome;
+			error: string | null;
+		}>`SELECT run.session_id, run.id AS run_id, root.provider,
+				json_extract(task.value_json, '$.outcome') AS outcome,
+				json_extract(task.value_json, '$.error') AS error
+			FROM provider_runs run JOIN sessions child ON child.id = run.session_id
+			JOIN run_ledger_sessions root ON root.session_id = child.parent_id
+			JOIN run_ledger_records task ON task.session_id = root.session_id AND task.kind = 'taskRun'
+			WHERE run.task_run IS NOT NULL AND run.status IN ('pending', 'running')
+				AND (${projectId ?? null} IS NULL OR child.project_id = ${projectId ?? null})
+				AND json_extract(task.value_json, '$.state') = 'Ended'
+				AND json_extract(task.value_json, '$.key.taskId') = json_extract(run.task_run, '$.taskId')
+				AND json_extract(task.value_json, '$.key.runId') = json_extract(run.task_run, '$.runId')
+			ORDER BY run.requested_at, run.id`;
+		if (ended.length === 0) return;
+		const terminals = ended.map(
+			({ session_id, run_id, provider, outcome, error }) => {
+				const options = { provider, metadata: { runId: run_id } };
+				if (outcome === "failed")
+					return canonicalEvent(
+						"turn.error",
+						session_id,
+						{ messageId: "", error: error ?? "Claude subagent failed" },
+						options,
+					);
+				return canonicalEvent(
+					outcome === "completed" ? "turn.completed" : "turn.interrupted",
+					session_id,
+					{ messageId: "" },
+					options,
+				);
+			},
+		);
+		yield* persistEvents(terminals);
 	});

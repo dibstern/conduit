@@ -2553,26 +2553,7 @@
 				"messageId": "<minted-1>",
 				"role": "user",
 				"sessionId": "claude-subagent-b9f46568c63e4994779e20bc"
-			},
-			"runId": "evt_<minted-2>"
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "run.started",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"inputId": "<minted-1>",
-				"requestedRunId": "evt_<minted-2>"
-			},
-			"runId": "evt_<minted-2>"
+			}
 		}
 	},
 	{
@@ -2592,25 +2573,7 @@
 				"messageId": "<minted-1>",
 				"partId": "<minted-1>-0",
 				"text": "Start this Bash command in the background (run_in_background: true): sleep 15; echo nested-shell-done. Then run `echo a-working` in the foreground. Then wait for the background command to finish and reply with only: A done."
-			},
-			"runId": "evt_<minted-2>"
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "turn.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-b9f46568c63e4994779e20bc",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": ""
-			},
-			"runId": "evt_<minted-2>"
+			}
 		}
 	},
 	{
@@ -2776,7 +2739,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
-				"partId": "<minted-3>",
+				"partId": "<minted-2>",
 				"text": "Agent A finished."
 			}
 		}
@@ -3102,35 +3065,16 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-4>"
+				"providerMessageId": "<minted-3>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-4>",
+				"messageId": "<minted-3>",
 				"role": "user",
 				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
-			},
-			"runId": "evt_<minted-5>"
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "run.started",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"inputId": "<minted-4>",
-				"requestedRunId": "evt_<minted-5>"
-			},
-			"runId": "evt_<minted-5>"
+			}
 		}
 	},
 	{
@@ -3141,34 +3085,16 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-4>"
+				"providerMessageId": "<minted-3>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-4>",
-				"partId": "<minted-4>-0",
+				"messageId": "<minted-3>",
+				"partId": "<minted-3>-0",
 				"text": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done."
-			},
-			"runId": "evt_<minted-5>"
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "turn.completed",
-			"providerId": "claude",
-			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"messageId": ""
-			},
-			"runId": "evt_<minted-5>"
+			}
 		}
 	},
 	{
@@ -3334,7 +3260,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
-				"partId": "<minted-6>",
+				"partId": "<minted-4>",
 				"text": "Agent B finished."
 			}
 		}
@@ -3663,14 +3589,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-7>"
+				"providerToolUseId": "<minted-5>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-7>"
+				"partId": "<minted-5>"
 			}
 		}
 	},
@@ -3683,14 +3609,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-7>"
+				"providerToolUseId": "<minted-5>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-7>"
+				"partId": "<minted-5>"
 			}
 		}
 	},
@@ -3709,7 +3635,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-8>",
+				"partId": "<minted-6>",
 				"text": "The top-level "
 			}
 		}
@@ -3729,7 +3655,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-8>",
+				"partId": "<minted-6>",
 				"text": "40-second shell finished."
 			}
 		}

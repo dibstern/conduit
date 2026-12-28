@@ -131,6 +131,7 @@ type Entry =
 type Fact = Extract<Entry, { kind: "fact" }>;
 /** A fact's minting: decide draws ids from ctx.newId, the legacy fold replays the entry's (3.12). */
 interface Step {
+	readonly now: number;
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
 	/** The provider task ids a Known snapshot dropped from its label's last Known list. */
@@ -461,6 +462,62 @@ function loseRun(run: TaskRun, reason: TaskRunReason, now: number): void {
 	run.outcome = "lost";
 	run.reason = reason;
 	run.checking = undefined;
+}
+/** 8.3 (hyx7k.15): a foreground run ends with what launched it: stopped if that was, else lost. */
+function endWithLauncher(run: TaskRun, stopped: boolean, now: number): void {
+	loseRun(run, "Run ended", now);
+	if (stopped) run.outcome = "stopped";
+}
+const launcherOf = (book: Book, run: TaskRun) =>
+	run.parent && heldRun(book, run.parent);
+/** A run in the background, or anywhere under one, outlives the Run that launched it. */
+function outlivesRun(book: Book, run: TaskRun): boolean {
+	const seen = new Set<TaskRun>();
+	let at: TaskRun | undefined = run;
+	while (at !== undefined && !seen.has(at)) {
+		if (at.backgrounded) return true;
+		seen.add(at);
+		at = launcherOf(book, at);
+	}
+	return false;
+}
+/** Ends each open foreground run whose launching run has ended, to a fixpoint: ends reach down. */
+function endOrphans(book: Book, now: number): void {
+	for (let moved = true; moved; ) {
+		moved = false;
+		for (const run of book.taskRuns) {
+			const launcher = launcherOf(book, run);
+			if (
+				run.state !== "Open" ||
+				run.backgrounded ||
+				launcher?.state !== "Ended"
+			)
+				continue;
+			endWithLauncher(run, launcher.outcome === "stopped", now);
+			moved = true;
+		}
+	}
+}
+/**
+ * 8.3 (hyx7k.15): whether an ending Run's turn ran, so its foreground runs end with it. A Run
+ * never handed over, or a steer still waiting to start its own, launched nothing.
+ */
+const turnRan = (book: Book, run: Run): boolean =>
+	run.origin === "wake" ||
+	(!notYetDelivered(book, run) &&
+		(run.exec.evidence ||
+			deliverySends(book, run)[0]?.effect.kind !== "steer"));
+/** Ends the open Task Runs that end with this Run. */
+function endForeground(
+	book: Book,
+	run: Run,
+	stopped: boolean,
+	now: number,
+): void {
+	if (!turnRan(book, run)) return;
+	for (const task of book.taskRuns)
+		if (task.state === "Open" && !outlivesRun(book, task))
+			endWithLauncher(task, stopped, now);
 }
 
 /** 8.4: the current runner's tasks; a pending address has none. */
@@ -3693,6 +3750,7 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			const run = findRun(book, entry.runId);
 			if (run === undefined || run.phase === "Ended")
 				return rejected(`a second terminal for Run ${entry.runId} (3.2)`);
+			endForeground(book, run, entry.outcome === "interrupted", step.now);
 			run.phase = "Ended";
 			run.retryAt = undefined;
 			run.exec.settle = undefined;
@@ -3747,6 +3805,7 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			}
 			const outcome = dispatch(book, entry, step, command);
 			if (outcome.tag === "Changed") {
+				endOrphans(book, entry.now);
 				oweNativeSessionProbe(book, entry, step);
 				restartSilence(book, entry, waited);
 			}
@@ -3882,6 +3941,7 @@ export function decide(
 ): Decision<LedgerEvent> {
 	const book = bookOf(state);
 	const step: Step = {
+		now: ctx.now,
 		newId: ctx.newId,
 		effects: [],
 		delisted: [],
@@ -3988,6 +4048,8 @@ export function evolve(
 const legacyStep = (entry: Entry): Step => {
 	const ids = entry.kind === "fact" ? [...(entry.ids ?? [])] : [];
 	return {
+		// Only a Task Run's end reads it, and the legacy log predates them.
+		now: 0,
 		newId: () => ids.shift() ?? "",
 		effects: [],
 		delisted: [],

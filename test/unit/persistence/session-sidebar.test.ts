@@ -111,7 +111,10 @@ import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migra
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { SessionRollupProjects } from "../../../src/lib/persistence/effect/session-rollup-projects.js";
-import { rerootSession } from "../../../src/lib/persistence/effect/sidebar-projection.js";
+import {
+	refreshSidebar,
+	rerootSession,
+} from "../../../src/lib/persistence/effect/sidebar-projection.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { ActivityOf } from "../../../src/lib/session/session-activity-view.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
@@ -1227,9 +1230,7 @@ describe("sidebar table against the full computation", () => {
 					]);
 					yield* sql`DROP TABLE provider_runs`;
 					yield* sql`DELETE FROM session_sidebar`;
-					yield* commit.write((_project, stamp) =>
-						stamp(() => Effect.succeed(["legacy"])),
-					);
+					yield* refreshSidebar(["legacy"], 1);
 					expect(
 						yield* sql`SELECT json_extract(row, '$.session.title') AS title,
 					json_extract(row, '$.onlyRetainedSteers') AS retained FROM session_sidebar WHERE session_id = 'legacy'`,

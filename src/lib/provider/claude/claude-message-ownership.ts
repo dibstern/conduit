@@ -117,6 +117,34 @@ function launcherInput(
 		: (previous ?? { name, input: {} });
 }
 
+/**
+ * A start naming a new run of a known agent task resumes it. Only the agent's transcript holds
+ * what the resume asked of it, so its feed reads on until the new run finishes.
+ */
+function resumeFeed(
+	message: SDKMessage,
+	known: {
+		readonly taskRuns: Map<string, string>;
+		readonly agents: ReadonlyMap<string, ChildOwner>;
+		readonly tasks: ReadonlyMap<string, string>;
+		readonly feeds: Map<string, string>;
+		readonly finishedTasks: Set<string>;
+	},
+): ClaudeOwnershipDecision[] {
+	if (message.type !== "system" || message.subtype !== "task_started")
+		return [];
+	const { task_id: taskId, run_id: runId } = message;
+	if (runId === undefined || known.taskRuns.get(taskId) === runId) return [];
+	known.taskRuns.set(taskId, runId);
+	const agent = known.agents.get(known.tasks.get(taskId) ?? "");
+	if (agent === undefined) return [];
+	known.finishedTasks.delete(taskId);
+	if (known.feeds.has(taskId)) return [];
+	const { childSessionId } = agent;
+	known.feeds.set(taskId, childSessionId);
+	return [{ kind: "start-feed", taskId, childSessionId }];
+}
+
 export function createClaudeMessageOwnership(deps: {
 	// The Child Session id for a task; stable for the same task.
 	readonly childSessionIdFor: (taskId: string, message: SDKMessage) => string;
@@ -134,6 +162,8 @@ export function createClaudeMessageOwnership(deps: {
 	>();
 	const agents = new Map<string, ChildOwner>();
 	const tasks = new Map<string, string>();
+	/** The run each task's last start named, where the CLI names runs. */
+	const taskRuns = new Map<string, string>();
 	const feeds = new Map<string, string>();
 	const finishedTasks = new Set<string>();
 	let ended = false;
@@ -281,6 +311,15 @@ export function createClaudeMessageOwnership(deps: {
 						message.type === "system" &&
 						message.subtype === "task_started" &&
 						!tasks.has(message.task_id);
+					decisions.push(
+						...resumeFeed(message, {
+							taskRuns,
+							agents,
+							tasks,
+							feeds,
+							finishedTasks,
+						}),
+					);
 					if (firstStart) {
 						tasks.set(message.task_id, toolUseId);
 						newlyKnown.add(message.task_id);

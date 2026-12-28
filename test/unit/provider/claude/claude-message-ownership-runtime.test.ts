@@ -1,12 +1,13 @@
 // Failure modes: an SDK input reaches ownership without its arrival time; a
-// task's start or terminal report is recorded after ownership can hold it or
-// fork its final read; a child's messages reach a failed, stopped or parent
-// session; a child's prompt opens no run, or a run opened while ownership
-// closes stays open; a stored transcript is re-sent; task progress loses its
+// task's start is recorded after ownership can hold it; a child's messages
+// reach a failed, stopped or parent session; a child's prompt opens no run,
+// one that names no Task Run, or a second for the same Task Run; a stored
+// transcript is re-sent; task progress loses its
 // metadata or clock; a child session opens without its title, link or busy
 // status, or under a failed issuer; a feed stops on one bad poll or keeps
-// polling after it stops; ownership end leaves pollers, runs or idle status
-// behind, or hangs on a slow final read.
+// polling after it stops, or a finished run's last read takes the next run's
+// feed; ownership end leaves pollers or idle status behind, or hangs on a slow
+// final read.
 import { Effect, Fiber, Semaphore } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -259,6 +260,12 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 			{ tool_use_id: "tool-2" },
 			{ toolUseId: "tool-2", startedAt: 20 },
 		],
+		[
+			"a resumed run",
+			{ toolUseId: "tool-0", startedAt: 10, runId: "r1" },
+			{ tool_use_id: "tool-2", run_id: "r2" },
+			{ toolUseId: "tool-2", startedAt: 10, runId: "r2" },
+		],
 		["a start with no tool", undefined, {}, undefined],
 	])("records %s's receipt before ownership sees it", async (_name, known, fields, expected) => {
 		const { ctx } = session();
@@ -300,93 +307,6 @@ describe("decideClaudeMessageOwnershipEffect", () => {
 			message: system("task_started", { tool_use_id: "tool-2" }),
 		});
 		expect(untracked.tasks).toBeUndefined();
-	});
-
-	it.each([
-		[
-			"a completed notification",
-			system("task_notification", { status: "completed" }),
-			{ outcome: "completed" },
-		],
-		[
-			"a failed notification",
-			system("task_notification", { status: "failed", summary: "boom" }),
-			{ outcome: "error", failureMessage: "boom" },
-		],
-		[
-			"a stopped notification",
-			system("task_notification", { status: "stopped" }),
-			{ outcome: "interrupted" },
-		],
-		[
-			"a killed update",
-			system("task_updated", { patch: { status: "killed" } }),
-			{ outcome: "interrupted" },
-		],
-		[
-			"a failed update",
-			system("task_updated", { patch: { status: "failed", error: "bad" } }),
-			{ outcome: "error", failureMessage: "bad" },
-		],
-		[
-			"a failed update with no error",
-			system("task_updated", { patch: { status: "failed" } }),
-			{ outcome: "error" },
-		],
-	])("records %s's outcome before delivery", async (_name, message, outcome) => {
-		const { ctx } = session();
-		ctx.tasks?.facts.set("task-2", { toolUseId: "old", description: "d" });
-		owning(ctx, () => [route(message, { tool })]);
-		const seen: unknown[] = [];
-		await run(
-			decideClaudeMessageOwnershipEffect(ctx, { kind: "end" }, () =>
-				Effect.sync(() => seen.push(ctx.tasks?.facts.get("task-2"))),
-			),
-		);
-		expect(seen).toEqual([
-			{ toolUseId: "tool-2", description: "d", ...outcome },
-		]);
-	});
-
-	it.each([
-		[
-			"a running update",
-			route(system("task_updated", { patch: { status: "running" } }), { tool }),
-		],
-		["a progress report", route(system("task_progress"), { tool })],
-		[
-			"a terminal report with no tool",
-			route(system("task_notification", { status: "completed" })),
-		],
-		[
-			"a non-system message",
-			route(sdk({ type: "user", task_id: "task-2", status: "completed" }), {
-				tool,
-			}),
-		],
-		[
-			"a report with no task",
-			route(
-				sdk({
-					type: "system",
-					subtype: "task_notification",
-					status: "completed",
-				}),
-				{ tool },
-			),
-		],
-		[
-			"a held report",
-			{
-				kind: "hold",
-				message: system("task_notification", { status: "completed" }),
-				awaiting: "x",
-			} as const,
-		],
-	])("records no outcome for %s", async (_name, decision) => {
-		const { ctx } = session();
-		await decide(ctx, { kind: "end" }, [decision]);
-		expect(ctx.tasks?.facts.size).toBe(0);
 	});
 });
 
@@ -432,26 +352,69 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		await expect(apply(sinkless.ctx, route(answer))).resolves.toBeUndefined();
 	});
 
+	const nextPrompt = sdk({ ...prompt, uuid: "u2" });
+	const running = (ctx: ClaudeSessionContext, runId?: string) =>
+		ctx.tasks?.facts.set("task-1", {
+			toolUseId: "tool-1",
+			childSessionId: "child",
+			...(runId === undefined ? {} : { runId }),
+		});
+
 	it("opens a run with the child's prompt that its later messages join", async () => {
 		const { ctx, events } = session();
+		running(ctx, "r1");
 		await apply(ctx, route(prompt));
-		const runId = ctx.subagentRunIds?.get("child");
+		const runId = events[0]?.runId;
 		expect(runId).toEqual(expect.any(String));
 		expect(shape(events)).toEqual([
 			["message.created", "child", runId],
 			["run.started", "child", runId],
 			["text.delta", "child", runId],
 		]);
-		expect(events[1]?.data).toEqual({ inputId: "u1", requestedRunId: runId });
+		expect(events[1]?.data).toEqual({
+			inputId: "u1",
+			requestedRunId: runId,
+			taskRun: { taskId: "task-1", runId: "r1" },
+		});
 		await apply(ctx, route(answer));
+		await apply(ctx, route(nextPrompt));
 		expect(shape(events.slice(3))).toEqual([
+			["message.created", "child", runId],
+			["text.delta", "child", runId],
 			["message.created", "child", runId],
 			["text.delta", "child", runId],
 		]);
 	});
 
-	it("routes transcript messages and late history without opening a run", async () => {
-		const { ctx, events } = session({ subagentRunsClosed: true });
+	it("opens the child's next run with the first prompt of its task's next run", async () => {
+		const { ctx, events } = session();
+		running(ctx, "r1");
+		await apply(ctx, route(prompt));
+		running(ctx, "r2");
+		await apply(ctx, route(answer));
+		await apply(ctx, route(nextPrompt));
+		const [first, next] = events.filter(({ type }) => type === "run.started");
+		expect(next?.runId).not.toBe(first?.runId);
+		expect(next?.data).toEqual({
+			inputId: "u2",
+			requestedRunId: next?.runId,
+			taskRun: { taskId: "task-1", runId: "r2" },
+		});
+		expect(shape(events.slice(3))).toEqual([
+			["message.created", "child", first?.runId],
+			["text.delta", "child", first?.runId],
+			["message.created", "child", next?.runId],
+			["run.started", "child", next?.runId],
+			["text.delta", "child", next?.runId],
+		]);
+	});
+
+	it.each([
+		["a task whose CLI names no run", true],
+		["an unknown task", false],
+	])("routes transcript messages without a run for %s", async (_name, known) => {
+		const { ctx, events } = session();
+		if (known) running(ctx);
 		await apply(ctx, {
 			kind: "route-transcript",
 			childSessionId: "child",
@@ -469,52 +432,6 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 			["message.created", "child", undefined],
 			["text.delta", "child", undefined],
 		]);
-		expect(ctx.subagentRunIds?.size).toBe(0);
-	});
-
-	it.each([
-		["no report", undefined, "turn.interrupted", { messageId: "" }],
-		[
-			"a completed report",
-			{ outcome: "completed" },
-			"turn.completed",
-			{ messageId: "" },
-		],
-		[
-			"a failure",
-			{ outcome: "error", failureMessage: "boom" },
-			"turn.error",
-			{ messageId: "", error: "boom" },
-		],
-		[
-			"an unexplained failure",
-			{ outcome: "error" },
-			"turn.error",
-			{ messageId: "", error: "Claude subagent failed" },
-		],
-	])("settles a run opened while ownership closes, after %s", async (_name, report, type, data) => {
-		const { ctx, events, push } = session();
-		if (report)
-			ctx.tasks?.facts.set("task-1", {
-				toolUseId: "tool-1",
-				childSessionId: "child",
-				...report,
-			} as TaskFact);
-		push.mockImplementationOnce((event) =>
-			Effect.sync(() => {
-				events.push(event);
-				ctx.subagentRunsClosed = true;
-			}),
-		);
-		await apply(ctx, route(prompt));
-		const runId = events[0]?.runId;
-		expect(shape(events).slice(0, 3)).toEqual([
-			["message.created", "child", runId],
-			["run.started", "child", runId],
-			[type, "child", runId],
-		]);
-		expect(events[2]?.data).toEqual(data);
-		expect(ctx.subagentRunIds?.has("child")).toBe(false);
 	});
 
 	it("seeds a new child's transcript cursor once from its stored transcript", async () => {
@@ -1057,25 +974,26 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 			),
 		);
 
-	it("publishes idle and settles only the child's runs without a poller", async () => {
-		const { ctx, events } = session({
-			subagentRunIds: new Map([
-				["child", "run-1"],
-				["other", "run-2"],
-			]),
-		});
-		ctx.tasks?.facts.set("task-1", {
-			toolUseId: "tool-1",
-			childSessionId: "child",
-			outcome: "completed",
-		});
+	it("publishes only idle without a poller", async () => {
+		const { ctx, events } = session();
 		await read(ctx);
-		expect(shape(events)).toEqual([
-			["session.status", "child", undefined],
-			["turn.completed", "child", "run-1"],
-		]);
+		expect(shape(events)).toEqual([["session.status", "child", undefined]]);
 		expect(events[0]?.data).toEqual({ sessionId: "child", status: "idle" });
-		expect([...(ctx.subagentRunIds ?? [])]).toEqual([["other", "run-2"]]);
+	});
+
+	it("leaves the feed a resume starts while the last read waits", async () => {
+		const resumed = poller();
+		const { ctx, push } = session({
+			subagentPollers: new Map([["task-1", poller()]]),
+		});
+		push.mockImplementationOnce(() =>
+			Effect.sync(() => {
+				ctx.subagentPollers?.set("task-1", resumed);
+			}),
+		);
+		await read(ctx);
+		expect(ctx.subagentPollers?.get("task-1")).toBe(resumed);
+		expect(resumed.active).toBe(true);
 	});
 
 	it("stops the child's poller and reads its transcript once more", async () => {
@@ -1109,10 +1027,9 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 		expect(inputs).toEqual([]);
 	});
 
-	it("logs a failed last read and still settles the child's run", async () => {
+	it("logs a failed last read", async () => {
 		const { ctx, events } = session({
 			subagentPollers: new Map([["task-1", poller()]]),
-			subagentRunIds: new Map([["child", "run-1"]]),
 		});
 		warn.mockClear();
 		await expect(
@@ -1122,43 +1039,20 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 				}),
 			}),
 		).resolves.toBeUndefined();
-		expect(shape(events)).toEqual([
-			["session.status", "child", undefined],
-			["turn.interrupted", "child", "run-1"],
-		]);
+		expect(shape(events)).toEqual([["session.status", "child", undefined]]);
 		expect(warn).toHaveBeenCalledWith(
 			expect.stringMatching(/^Final Claude subagent poll failed .*: gone$/),
 		);
 	});
 
-	it.each([
-		["hangs", () => Effect.never],
-		["fails", () => Effect.fail(new Error("down") as never)],
-	])("finishes when a run settlement %s", async (_name, settle) => {
-		const { ctx, push } = session({
-			subagentRunIds: new Map([["child", "run-1"]]),
-		});
-		push.mockImplementation((event) =>
-			event.type === "session.status" ? Effect.void : settle(),
-		);
-		await expect(
-			read(ctx, { subagentPollTimeoutMs: 1 }),
-		).resolves.toBeUndefined();
-		expect(ctx.subagentRunIds?.size).toBe(0);
-	});
-
 	it("publishes nothing without a sink", async () => {
-		const { ctx } = session({
-			eventSink: undefined,
-			subagentRunIds: new Map([["child", "run-1"]]),
-		});
+		const { ctx } = session({ eventSink: undefined });
 		await expect(read(ctx)).resolves.toBeUndefined();
-		expect(ctx.subagentRunIds?.size).toBe(0);
 	});
 });
 
 describe("endClaudeMessageOwnershipEffect", () => {
-	it("publishes idle first, then reads children and closes every run", async () => {
+	it("publishes idle first, then reads children and stops every feed", async () => {
 		const reading = poller();
 		const idle = poller({
 			sdkSubagentId: "task-2",
@@ -1172,7 +1066,11 @@ describe("endClaudeMessageOwnershipEffect", () => {
 				["task-1", reading],
 				["task-2", idle],
 			]),
-			subagentRunIds: new Map([["child-3", "run-3"]]),
+		});
+		ctx.tasks?.facts.set("task-1", {
+			toolUseId: "tool-1",
+			childSessionId: "child",
+			runId: "r1",
 		});
 		const inputs = owning(ctx, (input) =>
 			input.kind === "end"
@@ -1198,20 +1096,15 @@ describe("endClaudeMessageOwnershipEffect", () => {
 			["message.created", "child", childRun],
 			["run.started", "child", childRun],
 			["text.delta", "child", childRun],
-			["turn.interrupted", "child", childRun],
-			["turn.interrupted", "child-3", "run-3"],
 		]);
 		expect([reading.active, idle.active]).toEqual([false, false]);
 		expect(ctx.subagentPollers?.size).toBe(0);
 		expect(idle.fiber?.pollUnsafe()).toBeDefined();
-		expect(ctx.subagentRunsClosed).toBe(true);
-		expect(ctx.subagentRunIds?.size).toBe(0);
 	});
 
-	it("gives up on a slow final read after its budget, closing every run", async () => {
-		const { ctx, events } = session({
+	it("gives up on a slow final read after its budget", async () => {
+		const { ctx } = session({
 			subagentPollers: new Map([["task-1", poller()]]),
-			subagentRunIds: new Map([["child", "run-1"]]),
 		});
 		owning(ctx, (input) => (input.kind === "end" ? [finalRead] : []));
 		await expect(
@@ -1225,15 +1118,12 @@ describe("endClaudeMessageOwnershipEffect", () => {
 				),
 			),
 		).resolves.toBeUndefined();
-		expect(ctx.subagentRunsClosed).toBe(true);
 		expect(ctx.subagentPollers?.size).toBe(0);
-		expect(events.filter((event) => event.runId === "run-1")).toHaveLength(1);
 	});
 
-	it("gives up on ownership admission after the shared budget, closing every run", async () => {
-		const { ctx, events } = session({
+	it("gives up on ownership admission after the shared budget", async () => {
+		const { ctx } = session({
 			subagentPollers: new Map([["task-1", poller()]]),
-			subagentRunIds: new Map([["child", "run-1"]]),
 			messageOwnershipPermit: Semaphore.makeUnsafe(0),
 		});
 		const inputs = owning(ctx, () => []);
@@ -1241,15 +1131,12 @@ describe("endClaudeMessageOwnershipEffect", () => {
 			run(endClaudeMessageOwnershipEffect({ subagentPollTimeoutMs: 5 }, ctx)),
 		).resolves.toBeUndefined();
 		expect(inputs).toEqual([]);
-		expect(ctx.subagentRunsClosed).toBe(true);
 		expect(ctx.subagentPollers?.size).toBe(0);
-		expect(events.filter((event) => event.runId === "run-1")).toHaveLength(1);
 	});
 
 	it("ends with no ownership or pollers", async () => {
 		const { ctx, events } = session();
 		await run(endClaudeMessageOwnershipEffect({}, ctx));
 		expect(events).toEqual([]);
-		expect(ctx.subagentRunsClosed).toBe(true);
 	});
 });

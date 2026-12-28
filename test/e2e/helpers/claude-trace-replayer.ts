@@ -211,21 +211,40 @@ type Hold =
 	| { readonly kind: "input"; readonly input: number }
 	| { readonly kind: "interrupt"; readonly stillQueued: readonly number[] };
 
+/** Older captures leave out the run every current CLI names on a task's frames
+ *  and task lists. None of them resumes a task, so one run each is enough. */
+function withTaskRuns(line: string): string {
+	const nameRun = (task: Record<string, unknown>) =>
+		typeof task["task_id"] === "string"
+			? { run_id: `run-${task["task_id"]}`, ...task }
+			: task;
+	const message: Record<string, unknown> = JSON.parse(line);
+	if (message["type"] !== "system") return line;
+	const tasks = message["tasks"];
+	return JSON.stringify(
+		nameRun({
+			...message,
+			...(Array.isArray(tasks) ? { tasks: tasks.map(nameRun) } : {}),
+		}),
+	);
+}
+
 /** Decode every line up front so a drifted trace fails before any daemon starts. */
 function loadTrace(dir: string, name: ClaudeTraceName) {
 	const file = join(dir, `${name}.jsonl`);
-	const lines = readFileSync(file, "utf8")
+	const recorded = readFileSync(file, "utf8")
 		.split("\n")
 		.filter((line) => line.trim() !== "");
-	const messages = lines.map((line, index) => {
+	const messages = recorded.map((line, index) => {
 		try {
-			return decodeClaudeSDKMessage(JSON.parse(line));
+			return decodeClaudeSDKMessage(JSON.parse(withTaskRuns(line)));
 		} catch (cause) {
 			throw new Error(`${file}:${index + 1} is not a decodable SDK message`, {
 				cause,
 			});
 		}
 	});
+	const lines = recorded.map(withTaskRuns);
 	const readsFile = join(dir, `${name}.subagent-reads.json`);
 	const reads: readonly TranscriptRead[] = existsSync(readsFile)
 		? JSON.parse(readFileSync(readsFile, "utf8"))

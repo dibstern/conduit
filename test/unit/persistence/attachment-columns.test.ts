@@ -48,7 +48,7 @@ const cannotHoldRefs = {
 		"project_key scope_kind scope_id session_id turn_id causation_command_id reason_code details_json",
 	provider_command_turns:
 		"project_key session_id turn_id command_id status user_message_id assistant_message_id error_code tombstone_reason",
-	provider_runs: "id session_id status joined_into runner_id",
+	provider_runs: "id session_id status joined_into runner_id task_run",
 	provider_state: "session_id key value",
 	// Decided records hold Run state, never a request (run-ledger-records.ts).
 	run_ledger_entries: "session_id cause_json changes_json",
