@@ -16,7 +16,7 @@ export default defineConfig({
 	plugins: [svelte()],
 	test: {
 		globalSetup: ["scripts/source-hash.mjs"],
-		setupFiles: ["test/setup.ts"],
+		setupFiles: ["test/setup.ts", "test/integration/setup.ts"],
 		env: {
 			CONDUIT_TEST_DIST: process.env["CONDUIT_TEST_DIST"] ?? "dist",
 		},
