@@ -418,6 +418,12 @@ export async function canReuseManagedOpenCode(
 	}
 }
 
+// Only a hung OpenCode reaches this: one that exits fails at once, and a busy or just-booted
+// computer can take well over 5s to start a healthy one. Stop waits for a start.
+const START_TIMEOUT_MS = Number(
+	process.env["CONDUIT_OPENCODE_START_TIMEOUT_MS"] ?? 20_000,
+);
+
 export async function waitForOpenCodeHealth(
 	instance: {
 		port: number;
@@ -428,7 +434,7 @@ export async function waitForOpenCodeHealth(
 	child: ChildProcess,
 	signal?: AbortSignal,
 ): Promise<{ version?: string; pid: number }> {
-	const deadline = Date.now() + 5000;
+	const deadline = Date.now() + START_TIMEOUT_MS;
 	while (Date.now() < deadline) {
 		if (signal?.aborted)
 			throw new ManagedOpenCodeProcessError({

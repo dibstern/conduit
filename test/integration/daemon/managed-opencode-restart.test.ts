@@ -106,13 +106,26 @@ describe("managed OpenCode survives server replacement", () => {
 			JSON.stringify(
 				{
 					ticket: "conduit-test-85kb.12",
-					passed: results.length === 23,
+					passed: results.length === 24,
 					scenarios: results,
 				},
 				null,
 				2,
 			),
 		);
+	});
+
+	it("waits for an OpenCode that is slow to start listening", async () => {
+		harness = ProcessHarness.create({
+			managedOpenCode: true,
+			managedOpenCodeStopGraceMs: 100,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_TEST_OPENCODE_LISTEN_DELAY_MS: "6000" },
+		});
+		await firstUse();
+		expect(recorded().pid).toBe((await health()).pid);
+		results.push({ scenario: "slow-start", pid: recorded().pid });
 	});
 
 	it("reuses the authenticated PID and dynamic port after a server crash", async () => {
@@ -654,10 +667,13 @@ describe("managed OpenCode survives server replacement", () => {
 	});
 
 	it("retains fixture cleanup ownership when its supervisor cannot authenticate and retries", async () => {
-		harness = await ProcessHarness.start({
+		harness = ProcessHarness.create({
 			managedOpenCode: true,
 			managedOpenCodeStopGraceMs: 100,
 			pauseOpenCodeSupervisor: true,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_OPENCODE_START_TIMEOUT_MS: "3000" },
 		});
 		await expect(firstUse()).rejects.toThrow();
 		const instance = recorded();
@@ -960,10 +976,13 @@ process.kill(process.pid, "SIGKILL");`,
 	});
 
 	it("retries cleanup on explicit shutdown after failed startup control recovers", async () => {
-		harness = await ProcessHarness.start({
+		harness = ProcessHarness.create({
 			managedOpenCode: true,
 			managedOpenCodeStopGraceMs: 100,
 			pauseOpenCodeSupervisor: true,
+		});
+		await harness.restart({
+			serviceEnvironment: { CONDUIT_OPENCODE_START_TIMEOUT_MS: "3000" },
 		});
 		await expect(firstUse()).rejects.toThrow();
 		const instance = recorded();
