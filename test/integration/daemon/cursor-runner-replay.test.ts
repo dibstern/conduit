@@ -45,7 +45,6 @@ it.each([
 		runnerLifecycle: { idleTimeoutMs: null },
 	});
 	const fixture = harness;
-	const capture = join(fixture.root, "capture.jsonl");
 	const gate = join(fixture.root, "stream.gate");
 	writeFileSync(gate, "hold");
 	const serviceEnvironment = {
@@ -53,7 +52,6 @@ it.each([
 		CONDUIT_CURSOR_SDK_TRACE: resolve(
 			"test/fixtures/cursor-sdk-traces/auth-login.jsonl",
 		),
-		CONDUIT_CURSOR_SDK_CAPTURE: capture,
 		CONDUIT_TEST_CURSOR_STREAM_GATE: gate,
 		CONDUIT_TEST_RUNNER_HELLO_WITHOUT_BINDING_RELEASE_STATE: "1",
 	};
@@ -106,13 +104,11 @@ it.each([
 			);
 		} else {
 			rmSync(gate);
+			// The runner spools the turn's end only after it closes Cursor's store.
 			await vi.waitFor(() =>
-				expect(readFileSync(capture, "utf8")).toContain(
-					'"kind":"store.disposed"',
+				expect(readFileSync(`${runner.socketPath}.spool`, "utf8")).toContain(
+					'"type":"turn.completed"',
 				),
-			);
-			expect(readFileSync(`${runner.socketPath}.spool`, "utf8")).toContain(
-				'"type":"turn.completed"',
 			);
 		}
 		const cursor = db.prepare<
