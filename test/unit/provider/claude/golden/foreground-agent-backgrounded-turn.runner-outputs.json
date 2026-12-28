@@ -194,6 +194,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 1,
 				"key": {
 					"taskId": "a881174de78335b2f"
 				},
@@ -570,7 +571,8 @@
 						"detail": "general-purpose",
 						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
 					}
-				]
+				],
+				"position": 2
 			}
 		}
 	},
@@ -587,6 +589,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 3,
 				"key": {
 					"taskId": "a881174de78335b2f"
 				},
@@ -696,7 +699,8 @@
 						"description": "Wait 25 seconds then print f-done",
 						"firstSeenAt": 1700000037000
 					}
-				]
+				],
+				"position": 4
 			}
 		}
 	},
@@ -713,6 +717,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 5,
 				"key": {
 					"taskId": "b1l5vmrke"
 				},
@@ -792,7 +797,8 @@
 						"detail": "sleep 25; echo f-done",
 						"parentTaskId": "a881174de78335b2f"
 					}
-				]
+				],
+				"position": 6
 			}
 		}
 	},
@@ -1201,7 +1207,8 @@
 						"description": "wait for background sleep task to print f-done",
 						"firstSeenAt": 1700000066000
 					}
-				]
+				],
+				"position": 7
 			}
 		}
 	},
@@ -1218,6 +1225,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 8,
 				"key": {
 					"taskId": "bzg4bjihj"
 				},
@@ -1308,7 +1316,8 @@
 						"detail": "f=/private/tmp/claude-501/-private-var-folders-w8-dy5dn1nx2pl4xn0hhtlj4ybh0000gn-T-conduit-fg-capture-ItSyCe/02d99f8b-a73e-486e-ac4a-3e50a12a8907/tasks/b1l5vmrke.output; until grep -q \"f-done\" \"$f\" 2>/dev/null; do sleep 1; done; cat \"$f\"",
 						"parentTaskId": "a881174de78335b2f"
 					}
-				]
+				],
+				"position": 9
 			}
 		}
 	},
@@ -1559,6 +1568,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 10,
 				"key": {
 					"taskId": "b2yaaije5"
 				},
@@ -1637,7 +1647,8 @@
 						"detail": "f=/private/tmp/claude-501/-private-var-folders-w8-dy5dn1nx2pl4xn0hhtlj4ybh0000gn-T-conduit-fg-capture-ItSyCe/02d99f8b-a73e-486e-ac4a-3e50a12a8907/tasks/b1l5vmrke.output; until grep -q \"f-done\" \"$f\" 2>/dev/null; do sleep 1; done; cat \"$f\"",
 						"parentTaskId": "a881174de78335b2f"
 					}
-				]
+				],
+				"position": 11
 			}
 		}
 	},
@@ -1654,6 +1665,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 12,
 				"key": {
 					"taskId": "b1l5vmrke"
 				},
@@ -1724,6 +1736,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 13,
 				"key": {
 					"taskId": "b1l5vmrke"
 				},
@@ -1808,7 +1821,8 @@
 						"detail": "general-purpose",
 						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
 					}
-				]
+				],
+				"position": 14
 			}
 		}
 	},
@@ -1825,6 +1839,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 15,
 				"key": {
 					"taskId": "bzg4bjihj"
 				},
@@ -1895,6 +1910,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 16,
 				"key": {
 					"taskId": "bzg4bjihj"
 				},
@@ -1967,6 +1983,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 17,
 				"key": {
 					"taskId": "b2yaaije5"
 				},
@@ -2083,7 +2100,8 @@
 			},
 			"data": {
 				"label": "",
-				"tasks": []
+				"tasks": [],
+				"position": 18
 			}
 		}
 	},
@@ -2100,6 +2118,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 19,
 				"key": {
 					"taskId": "a881174de78335b2f"
 				},
@@ -2270,6 +2289,7 @@
 			},
 			"data": {
 				"label": "",
+				"position": 20,
 				"key": {
 					"taskId": "a881174de78335b2f"
 				},
@@ -2544,7 +2564,8 @@
 			},
 			"data": {
 				"label": "",
-				"tasks": []
+				"tasks": [],
+				"position": 21
 			}
 		}
 	},

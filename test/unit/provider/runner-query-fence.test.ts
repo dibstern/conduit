@@ -24,6 +24,7 @@ import type {
 	SDKMessage,
 } from "../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../src/lib/provider/event-sink-errors.js";
+import { makeInProcessSessionRunner } from "../../../src/lib/provider/runner/in-process-session-runner.js";
 import * as ProcessTables from "../../../src/lib/provider/runner/process-table.js";
 import {
 	type RunnerLaunch,
@@ -480,6 +481,116 @@ it("keeps a coalesced delta with the query that produced it", async () => {
 						.pipe(Effect.provideService(currentRunnerQuery, replacement));
 					expect(outputs().map(label)).toEqual(["a-1@0", "b-1@1"]);
 				}),
+			),
+		),
+	);
+});
+
+// conduit-test-hyx7k.16: the Run Ledger tells a replayed task fact from a new one by its position,
+// so a runner may skip a position but never reuse one or send them out of order. Ways it could: the
+// counter restarts with a replaced query; a fact dropped here takes a position another one also
+// gets; the first attach's repeat of the set is numbered as a new fact.
+it("numbers a runner's task facts once across a replaced query, and repeats the set at its own position", async () => {
+	const query = { replaced: {}, replacement: {} };
+	const sinks = Deferred.makeUnsafe<RunnerSinkBindings>();
+	const push = (
+		bindings: RunnerSinkBindings,
+		from: object,
+		eventId: string,
+		type: "evidence.tasks_snapshot" | "evidence.task_event",
+	) =>
+		bindings
+			.makeSessionSink("sink-1", "session-1")
+			.push({
+				...event(eventId, "text.delta").event,
+				type,
+				data:
+					type === "evidence.tasks_snapshot"
+						? { label: "", tasks: [] }
+						: {
+								label: "",
+								position: 0,
+								key: { taskId: "agent-1", runId: "r1" },
+								event: { tag: "updated", description: eventId },
+							},
+			})
+			.pipe(Effect.provideService(currentRunnerQuery, from));
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(
+				({ callbacks, outputs, untilOutputs }) =>
+					Effect.gen(function* () {
+						const bindings = yield* Deferred.await(sinks);
+						// The backlog's set, then the first attach's repeat of it.
+						yield* untilOutputs((frames) => frames.length === 2);
+						yield* push(bindings, query.replaced, "a-1", "evidence.task_event");
+						callbacks.queryStarted(query.replacement);
+						// Numbered by the runner, then dropped by its host.
+						yield* push(
+							bindings,
+							query.replaced,
+							"a-late",
+							"evidence.task_event",
+						);
+						yield* push(
+							bindings,
+							query.replacement,
+							"b-1",
+							"evidence.task_event",
+						);
+						yield* push(
+							bindings,
+							query.replacement,
+							"b-set",
+							"evidence.tasks_snapshot",
+						);
+						const positions = outputs().map(({ output, querySeq }) => [
+							output.type === "event" && isRecord(output.event.data)
+								? output.event.data["position"]
+								: undefined,
+							querySeq,
+						]);
+						expect(positions).toEqual([
+							[1, 0],
+							[1, 0],
+							[2, 0],
+							[4, 1],
+							[5, 1],
+						]);
+						expect(
+							new Set(
+								outputs().map(({ output }) =>
+									output.type === "event" ? output.event.eventId : "",
+								),
+							).size,
+						).toBe(5);
+					}),
+				(callbacks, emit) =>
+					Effect.gen(function* () {
+						const unused = () =>
+							Effect.die("The fence fixture takes no commands");
+						const runner = yield* makeInProcessSessionRunner(
+							(bindings) =>
+								Deferred.succeed(sinks, bindings).pipe(
+									Effect.as({
+										sendTurn: unused,
+										interrupt: unused,
+										applySettings: unused,
+										endSession: () => Effect.void,
+										shutdown: () => Effect.void,
+									}),
+								),
+							emit,
+						);
+						callbacks.queryStarted(query.replaced);
+						yield* push(
+							yield* Deferred.await(sinks),
+							query.replaced,
+							"a-set",
+							"evidence.tasks_snapshot",
+						).pipe(Effect.orDie);
+						return runner;
+					}),
 			),
 		),
 	);

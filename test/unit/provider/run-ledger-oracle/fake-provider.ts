@@ -265,6 +265,8 @@ export class FakeProvider {
 		readonly parent: string;
 		readonly issue: IssuedEffect;
 	}[] = [];
+	/** hyx7k.16: one count over every runner's task facts, so each runner's own are in order. */
+	private positions = 0;
 	/** Each input main last sent as a steer, to the Run it sent it into (3.9); every host reads main's issues. */
 	private readonly steerParents = new Map<string, string>();
 	/** Direct steers a retryable outcome answered (3.6, CONTRACT.md 692-698): main tries each again into its open parent. */
@@ -3853,6 +3855,7 @@ export class FakeProvider {
 					? {
 							...base,
 							kind: "task_event",
+							position: ++this.positions,
 							key: task.key,
 							event: events[(action.variant - 23) % 5] ?? {
 								tag: "ended",
@@ -3901,6 +3904,7 @@ export class FakeProvider {
 				return {
 					...base,
 					kind: "tasks_snapshot",
+					position: ++this.positions,
 					tasks:
 						action.variant === 46
 							? []

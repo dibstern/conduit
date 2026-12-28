@@ -42,7 +42,7 @@ import {
 } from "../conduit-tools.js";
 import type { EventSinkError } from "../event-sink-errors.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
-import { type ListedTask, type TaskFact } from "../runner/runner-task-table.js";
+import type { ListedTask, TaskFact } from "../runner/runner-task-table.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
 import { isSameModelIdentity } from "./claude-api-model-id.js";
@@ -193,7 +193,7 @@ const isPlanTask = (type: string | undefined) =>
 /**
  * 8.3 (hyx7k.4): a task frame as its Task Run's evidence, keyed by the frame's own task and run
  * id, never a fallback; the ledger alone decides what it changes. Undefined for a frame that
- * reports no run fact. The daemon stamps the label.
+ * reports no run fact. The runner stamps the position, the daemon the label.
  */
 export function claudeTaskRunEvidence(
 	message: SDKMessage,
@@ -220,6 +220,7 @@ function runEvidence(
 	return (
 		event && {
 			label: "",
+			position: 0,
 			key: {
 				taskId: frame.task_id,
 				...(frame.run_id === undefined ? {} : { runId: frame.run_id }),

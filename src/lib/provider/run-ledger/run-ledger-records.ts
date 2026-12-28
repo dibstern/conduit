@@ -310,12 +310,16 @@ const TaskState = Schema.Union([
 ]);
 export type TaskState = typeof TaskState.Type;
 
-/** L1: a runner retired before it started has no label. */
+/**
+ * L1: a runner retired before it started has no label. `listed` is the position of the last list
+ * that changed its tasks (hyx7k.16).
+ */
 const Runner = Schema.Union([
 	Schema.Struct({
 		retired: Schema.Literal(false),
 		latest: mutable(Label),
 		tasks: mutable(TaskState),
+		listed: optional(Schema.Number),
 	}),
 	Schema.Struct({
 		retired: Schema.Literal(true),
@@ -326,9 +330,13 @@ const Runner = Schema.Union([
 /**
  * 8.3 (hyx7k.4): one provider Task Run, keyed by task id and the provider's run id, owned by the
  * runner that started it. Checking is the off-list alarm: an Open run its runner's Known list
- * omits ends lost "off list" at `checking.at` unless a list names it again first. `listed` and
- * `started` say which evidence it has merged: a list's facts win over its start's, in either order.
- * `pausedMs` is the paused time before `pausedAt`.
+ * omits ends lost "off list" at `checking.at` unless a list names it again first. `pausedMs` is the
+ * paused time before `pausedAt`.
+ *
+ * `positions` (hyx7k.16) says where in its runner's order each fact came from: a changeable fact
+ * yields only to a later position. `opened` is the earliest evidence naming the run by its id
+ * that could have opened it, `backgrounded` the earliest saying so, and `ended` the real outcome
+ * that closed it. `parent` is the task its earliest start named, and that start's position.
  */
 const TaskRun = Schema.Struct({
 	key: TaskKey,
@@ -337,11 +345,21 @@ const TaskRun = Schema.Struct({
 	subagentType: optional(Schema.String),
 	description: mutable(Schema.String),
 	toolCallId: optional(Schema.String),
-	parent: optional(TaskKey),
-	backgrounded: mutable(Schema.Boolean),
+	parent: optional(
+		Schema.Struct({ taskId: Schema.String, position: Schema.Number }),
+	),
 	ambient: mutable(Schema.Boolean),
-	listed: optional(Schema.Literal(true)),
-	started: optional(Schema.Literal(true)),
+	positions: Schema.Struct({
+		opened: mutable(Schema.Number),
+		ended: optional(Schema.Number),
+		backgrounded: optional(Schema.Number),
+		taskType: optional(Schema.Number),
+		subagentType: optional(Schema.Number),
+		description: optional(Schema.Number),
+		ambient: optional(Schema.Number),
+		pausedMs: optional(Schema.Number),
+		paused: optional(Schema.Number),
+	}),
 	openedAt: Schema.Number,
 	pausedMs: optional(Schema.Number),
 	pausedAt: optional(Schema.Number),

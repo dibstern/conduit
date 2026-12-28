@@ -296,7 +296,10 @@ describe("Claude SDK captured-trace replay", () => {
 					taskId: frame.task_id,
 					...(frame.run_id === undefined ? {} : { runId: frame.run_id }),
 				});
-				return [reported];
+				// The runner fills the label and position (hyx7k.16).
+				const { position, ...evidence } = reported;
+				expect(position).toBe(0);
+				return [evidence];
 			});
 			const expected = join(
 				TRACES_DIR,

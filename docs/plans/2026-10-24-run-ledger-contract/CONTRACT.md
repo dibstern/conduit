@@ -2955,6 +2955,29 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   (Codex, older runner builds) stay on the per-label snapshot set, so each label's tasks live in
   exactly one place; for them per-task events only name lost work, show outcomes and identify the
   waking task, and a task is gone only when a later snapshot omits it.
+- **Task evidence carries its runner's position.** The runner numbers each task fact it emits, every
+  query's together, and a replay keeps its number. The host stores and replays the stamped output,
+  so a replaced query leaves gaps, never a reused or reordered position. The ledger decides by
+  position, never by comparing a fact with what it already shows:
+  - A changeable fact of a Task Run (description, type, ambient, paused, paused total,
+    backgrounded) changes only by a later position than the one it came from. A fact that changes
+    nothing is not written, so its position is not kept.
+  - A run opened at the earliest position of the evidence that names it by run id and could have
+    opened it: a current label's `started`, a list, or its end. A list that opens a run may precede
+    the run's `started`; that earlier position then becomes the run's opening.
+    Its parent is its parent task's latest run at the earliest such `started`.
+  - A frame with no run id names its runner's latest run of the task opened by the frame's
+    position, never a newer one, and nothing when there is none. A list's entry with no run id names
+    the latest such run that was live at the list's position.
+  - A real outcome ends its run, or replaces lost, from any position: there is no watermark per
+    runner.
+  - A list at or before its runner's last one never replaces the set, opens a run or starts a check.
+    It adds what it knew of the runs it names by id, settles an `Unknown` set and restarts the 60 s
+    off-list wait of the runs then checking. An unchanged list writes nothing. A later list omits
+    every background run opened before it that it does not name.
+  - Positions compare only within one runner. From another runner only a real outcome applies.
+  - A list with no position (an older runner build) replaces the snapshot set and names no run. A
+    position alone never opens a Task Run; only a run id does.
 - Older-label evidence follows L1.4 (3.4): recorded only where it changes a join, never authority,
   liveness or a wake Run.
 - **Wake executions (D47).** An unsolicited `turn_started` names no send, so the execution it
@@ -2993,7 +3016,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback); conduit-test-hyx7k.16 (a task fact carries its runner's position, so a replay changes nothing and a frame with no run id never reaches a run opened after it) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 

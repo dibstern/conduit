@@ -1488,6 +1488,7 @@ export const CanonicalEvents = {
 	"evidence.tasks_snapshot": live(
 		Schema.Struct({
 			label: Schema.String,
+			position: Schema.optionalKey(Schema.Number),
 			tasks: Schema.Array(
 				Schema.Struct({
 					key: Schema.Struct({
@@ -1512,12 +1513,14 @@ export const CanonicalEvents = {
 		}),
 	),
 	/**
-	 * One Task Run's evidence (8.3, hyx7k.4), by task id and the provider's run id; the daemon
-	 * stamps its label. A runner's list stays evidence.tasks_snapshot.
+	 * One Task Run's evidence (8.3, hyx7k.4), by task id and the provider's run id; the runner
+	 * stamps its position (hyx7k.16), the daemon its label. A runner's list stays
+	 * evidence.tasks_snapshot.
 	 */
 	"evidence.task_event": live(
 		Schema.Struct({
 			label: Schema.String,
+			position: Schema.Number,
 			key: Schema.Struct({
 				taskId: Schema.String,
 				runId: Schema.optionalKey(Schema.String),

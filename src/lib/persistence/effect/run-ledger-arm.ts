@@ -486,16 +486,19 @@ const silenceNote = (
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
 /** 8.2: the decider folds only a snapshot's 8.2 fields; the rest is display. */
-const snapshotFacts = (
-	tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"],
-) =>
-	tasks.map(({ key, taskType, subagentType, description, ambient }) => ({
+const snapshotFacts = ({
+	position,
+	tasks,
+}: EventPayloadMap["evidence.tasks_snapshot"]) => ({
+	...(position === undefined ? {} : { position }),
+	tasks: tasks.map(({ key, taskType, subagentType, description, ambient }) => ({
 		key,
 		taskType,
 		...(subagentType === undefined ? {} : { subagentType }),
 		description,
 		ambient,
-	}));
+	})),
+});
 
 /** 8.3 (hyx7k.4): the daemon names every Task Run it ends lost or stopped, and why. */
 const logEndedTaskRuns = (
@@ -888,7 +891,7 @@ export const commandFor = (
 						label: event.data.label,
 						eventId: event.eventId,
 						kind: "tasks_snapshot",
-						tasks: snapshotFacts(event.data.tasks),
+						...snapshotFacts(event.data),
 					},
 				};
 			case "evidence.task_event":
@@ -900,6 +903,7 @@ export const commandFor = (
 						label: event.data.label,
 						eventId: event.eventId,
 						kind: "task_event",
+						position: event.data.position,
 						key: event.data.key,
 						event: event.data.event,
 					},

@@ -394,6 +394,32 @@ describe("Session Activity", () => {
 		}),
 	);
 
+	// hyx7k.16: Claude's own wake turn names only a task. Run ids sort in the order runs opened; the
+	// ledger holds a run it first saw ending after the later runs it opened.
+	it.effect("names a wake that names only a task by its latest run", () =>
+		Effect.gen(function* () {
+			const { background } = yield* makeSessionActivity;
+			for (const order of [
+				["r1", "r2"],
+				["r2", "r1"],
+			]) {
+				background.publish("s", { tag: "none" }, undefined, {
+					active: {
+						runId: "wake",
+						inputs: [],
+						tag: "Running",
+						origin: "wake",
+						wakeTask: { taskId: "a" },
+					},
+					taskRuns: order.map((runId) =>
+						run("a", runId, { state: "ended", outcome: "completed" }),
+					),
+				});
+				expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
+			}
+		}),
+	);
+
 	it.effect(
 		"reads open foreground Task Runs from the ledger: work counts as working, never as a background task (F11)",
 		() =>

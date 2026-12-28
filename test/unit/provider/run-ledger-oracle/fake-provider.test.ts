@@ -2021,6 +2021,7 @@ describe("fake provider round 9 contract decisions", () => {
 					label: "host-0:2",
 					eventId: "e1",
 					kind: "task_event",
+					position: 1,
 					key: { taskId: "t", runId: "r" },
 					event: { tag: "ended", outcome: "completed" },
 				},

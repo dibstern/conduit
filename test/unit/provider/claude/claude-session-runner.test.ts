@@ -364,10 +364,10 @@ async function sendOnFreshQueries(
 								const { event } = roundTrip(output);
 								events.push(event);
 								if (event.type === "evidence.tasks_snapshot")
-									cleared = isDeepStrictEqual(event.data, {
-										label: "",
-										tasks: [],
-									});
+									cleared =
+										(
+											event.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
+										).tasks.length === 0;
 								if (settled(events)) Deferred.doneUnsafe(done, Effect.void);
 							}
 							return output.type === "read-subagent-transcript"
@@ -732,6 +732,7 @@ describe("in-process Claude session runner", () => {
 						);
 					expect(taskLists()).toContainEqual({
 						label: "",
+						position: expect.any(Number),
 						tasks: [
 							{
 								key: { taskId: "background-1" },
@@ -746,7 +747,7 @@ describe("in-process Claude session runner", () => {
 						type: "end-session",
 						sessionId: "session-1",
 					});
-					expect(taskLists().at(-1)).toEqual({ label: "", tasks: [] });
+					expect(taskLists().at(-1)).toMatchObject({ label: "", tasks: [] });
 					expect(ensureClaudeSubagentSession).not.toHaveBeenCalled();
 				}),
 			),
@@ -818,13 +819,18 @@ describe("in-process Claude session runner", () => {
 				: [],
 		);
 		// The query's end clears its tasks (CONTRACT.md 2825-2826).
-		expect(published.at(-1)).toEqual({ label: "", tasks: [] });
+		expect(published.at(-1)).toEqual({
+			label: "",
+			position: expect.any(Number),
+			tasks: [],
+		});
 		const listed = published.slice(0, -1);
 		// Ownership's later facts (detail, Child Session, parent) publish only when they change
 		// the set, so no publish repeats the one before it.
 		expect(
 			listed.filter(
-				(data, i) => i > 0 && isDeepStrictEqual(data, listed[i - 1]),
+				({ tasks }, i) =>
+					i > 0 && isDeepStrictEqual(tasks, listed[i - 1]?.tasks),
 			),
 		).toEqual([]);
 		// Every SDK list is forwarded in order (no two in this trace list the same tasks).
@@ -983,9 +989,9 @@ describe("in-process Claude session runner", () => {
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as object);
-		const expected: unknown[] = JSON.parse(
-			fixture("task-runs-resume-turn.evidence.json"),
-		);
+		const expected = (
+			JSON.parse(fixture("task-runs-resume-turn.evidence.json")) as object[]
+		).map((evidence) => ({ ...evidence, position: expect.any(Number) }));
 		const runEvidence = (events: readonly RunnerEvent[]) =>
 			events.flatMap((event) =>
 				event.type === "evidence.task_event" ? [event.data] : [],

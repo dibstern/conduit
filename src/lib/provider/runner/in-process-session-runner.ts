@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Effect, type Scope } from "effect";
+import { isRecord } from "../../utils.js";
 import type { TurnResult } from "../types.js";
 import type { RunnerPayload } from "./runner-payload.js";
 import { currentRunnerProcessId } from "./runner-receipts.js";
@@ -17,6 +18,28 @@ import type {
 	SessionOutputReply,
 } from "./session-runner.js";
 
+/**
+ * Numbers this runner's task facts in the order it emits them (CONTRACT 8.3, hyx7k.16). The count
+ * outlives every query, so an output a host drops leaves a gap, and a stored output replays under
+ * the position it already carries.
+ */
+const makeTaskPositions = () => {
+	let position = 0;
+	return (output: SessionOutput): SessionOutput =>
+		output.type === "event" &&
+		(output.event.type === "evidence.tasks_snapshot" ||
+			output.event.type === "evidence.task_event") &&
+		isRecord(output.event.data)
+			? {
+					...output,
+					event: {
+						...output.event,
+						data: { ...output.event.data, position: ++position },
+					},
+				}
+			: output;
+};
+
 export const makeInProcessSessionRunner = (
 	makePayload: (
 		sinks: RunnerSinkBindings,
@@ -28,8 +51,9 @@ export const makeInProcessSessionRunner = (
 	Effect.gen(function* () {
 		const scope = yield* Effect.scope;
 		const processId = randomUUID();
+		const stamp = makeTaskPositions();
 		const sinks = new RunnerSinkBindings((output) =>
-			emit(output).pipe(
+			Effect.suspend(() => emit(stamp(output))).pipe(
 				Effect.provideService(currentRunnerProcessId, processId),
 			),
 		);

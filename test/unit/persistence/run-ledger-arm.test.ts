@@ -1553,7 +1553,7 @@ describe("Run Ledger arm", () => {
 						canonicalEvent(
 							"evidence.task_event",
 							"s1",
-							{ label: "rn:1", key, event },
+							{ label: "rn:1", position: createdAt, key, event },
 							at(createdAt, {}, "claude"),
 						);
 					const started = {

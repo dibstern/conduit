@@ -34,6 +34,7 @@ import {
 	main,
 	noLifecycleChange,
 	observe,
+	placed,
 	request,
 	running,
 	scenarios,
@@ -42,6 +43,7 @@ import {
 	terminal,
 	tokenOf,
 	transmissions,
+	type Unstamped,
 	unsolicited,
 	visibleInput,
 	wake,
@@ -359,7 +361,7 @@ describe("[32.2.5] plain Run path differential", () => {
 					.tuple(
 						fc.nat(40),
 						fc.constantFrom(...labels),
-						fc.constantFrom<Unsolicited>(
+						fc.constantFrom<Unstamped>(
 							{ kind: "tasks_snapshot", tasks: [] },
 							{ kind: "tasks_snapshot", tasks: [shell] },
 							{ kind: "tasks_snapshot", tasks: [monitor, subagent] },
@@ -409,7 +411,11 @@ describe("[32.2.5] plain Run path differential", () => {
 								tag: "Unsolicited",
 								label,
 								eventId: `w${event}`,
-								...evidence,
+								// One place among the runner's facts for each event id of each label.
+								...placed(
+									evidence,
+									1 + event * labels.length + labels.indexOf(label),
+								),
 							},
 						}),
 					),
@@ -3133,7 +3139,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		});
 	});
 
-	it.each<Unsolicited>([
+	it.each<Unstamped>([
 		{ kind: "turn_started" },
 		{ kind: "tasks_snapshot", tasks: [shell] },
 		{
@@ -3157,7 +3163,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 					tag: "Unsolicited",
 					label: "r1:1",
 					eventId: "older",
-					...evidence,
+					...placed(evidence, d.next()),
 				},
 			});
 		});
@@ -3929,14 +3935,14 @@ describe("[32.2.13] core Codex policy: the bead's acceptance criteria", () => {
 	const result = (d: Driver, token: SendToken) =>
 		observe(d, token, { kind: "result", outcome: "completed" });
 	/** An unsolicited observation's decision tag, Rejected included. */
-	const offered = (d: Driver, evidence: Unsolicited) =>
+	const offered = (d: Driver, evidence: Unstamped) =>
 		d.step({
 			verb: "observe",
 			observation: {
 				tag: "Unsolicited",
 				label: d.label,
 				eventId: `offered-${d.next()}`,
-				...evidence,
+				...placed(evidence, d.next()),
 			},
 		}).tag;
 	const goalPause = {

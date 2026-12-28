@@ -213,16 +213,23 @@ const workOf = (
 	return live.length > 0 ? "monitoring" : undefined;
 };
 
+/** A wake naming a run is that run's; one naming only a task is any described run's of it. */
+const wokenBy =
+	(woke: TaskKey | undefined) =>
+	({ key, description }: TaskRunView) =>
+		description !== "" &&
+		key.taskId === woke?.taskId &&
+		(woke.runId === undefined || key.runId === woke.runId);
 const wakeRunOf = (facts: SessionActivityFacts): SessionTasks["wakeRun"] => {
 	if (facts.run?.origin !== "wake") return undefined;
-	const woke = facts.run.wakeTask;
-	// A wake naming a run is that run's; one naming only a task is its first described run.
-	const task = facts.runs.find(
-		({ key, description }) =>
-			description &&
-			key.taskId === woke?.taskId &&
-			(woke.runId === undefined || key.runId === woke.runId),
-	)?.description;
+	// The latest: run ids sort in the order runs opened.
+	const task = facts.runs
+		.filter(wokenBy(facts.run.wakeTask))
+		.reduce<TaskRunView | undefined>(
+			(latest, run) =>
+				(run.key.runId ?? "") >= (latest?.key.runId ?? "") ? run : latest,
+			undefined,
+		)?.description;
 	return task ? { task } : {};
 };
 
