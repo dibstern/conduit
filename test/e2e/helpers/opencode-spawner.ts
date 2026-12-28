@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { dieWithWorker } from "../../helpers/die-with-worker.js";
 
 /** Get a random available port. */
 async function getEphemeralPort(): Promise<number> {
@@ -82,6 +83,8 @@ export async function spawnOpenCode(opts?: {
 		detached: false,
 	});
 
+	dieWithWorker(proc);
+
 	// Propagate spawn errors
 	const spawnError = new Promise<never>((_, reject) => {
 		proc.once("error", reject);
@@ -104,7 +107,6 @@ export async function spawnOpenCode(opts?: {
 		process: proc,
 		tmpDir,
 		stop() {
-			proc.removeAllListeners();
 			proc.kill("SIGTERM");
 			// Give it a moment to exit gracefully, then force
 			setTimeout(() => {

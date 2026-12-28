@@ -17,6 +17,7 @@ import type { ProviderRuntimeEvent } from "../../../src/lib/contracts/providers/
 import { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { OpenCodeProviderInstance } from "../../../src/lib/provider/opencode-provider-instance.js";
 import type { TurnResult } from "../../../src/lib/provider/types.js";
+import { dieWithWorker } from "../../helpers/die-with-worker.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
 // Failure cases: a rewind restores workspace bytes, truncates the wrong native
@@ -99,6 +100,7 @@ it("truncates the real OpenCode transcript before prompting the same session wit
 				stdio: ["ignore", "pipe", "pipe"],
 			},
 		);
+		dieWithWorker(server);
 		const capture = (chunk: Buffer) => {
 			output = `${output}${chunk.toString("utf8")}`.slice(-8_000);
 		};

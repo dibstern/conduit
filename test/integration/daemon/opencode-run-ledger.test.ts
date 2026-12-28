@@ -46,6 +46,7 @@ import {
 } from "../../../src/lib/contracts/account.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
+import { dieWithWorker } from "../../helpers/die-with-worker.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
@@ -2303,6 +2304,7 @@ describe("OpenCode on the Run Ledger", () => {
 					stdio: ["ignore", "pipe", "ignore"],
 				},
 			);
+			dieWithWorker(server);
 			try {
 				let output = "";
 				const base = await new Promise<string>((done, fail) => {

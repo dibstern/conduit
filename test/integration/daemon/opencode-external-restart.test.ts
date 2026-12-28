@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { listenerOn } from "../../../src/lib/domain/persistence/Services/port-watcher.js";
 import { openCodePromptProcessId } from "../../../src/lib/provider/opencode-process-identity.js";
+import { dieWithWorker } from "../../helpers/die-with-worker.js";
 import {
 	serveLoopbackModel,
 	toolCall,
@@ -79,6 +80,7 @@ const serveOpenCode = async (port: number, data: string, config: object) => {
 			stdio: "ignore",
 		},
 	);
+	dieWithWorker(server);
 	// test-waits-allow polling: the real server takes a while to listen.
 	await vi.waitFor(
 		async () => {
