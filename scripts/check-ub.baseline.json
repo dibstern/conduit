@@ -155,7 +155,7 @@
 			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
 		},
 		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
-			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 48
+			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 47
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29
@@ -1570,8 +1570,7 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordSendReply": 44,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.refuseProjectCommand": 42,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runLedgerEffect": 34,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runProviderEffect": 216,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.writeFailure": 4
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runProviderEffect": 216
 		},
 		"src/lib/provider/orchestration-wiring.ts": {
 			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51

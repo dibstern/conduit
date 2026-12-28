@@ -390,8 +390,6 @@ const inspect = <Reason>(
 	const http = createHttpServer((request, response) => {
 		admit(request, target, inspection).then(
 			(upstream) => {
-				// The browser left during the check: nothing to answer.
-				if (client.destroyed) return;
 				if (upstream === undefined) response.writeHead(502).end();
 				else if (upstream === "refused")
 					response
