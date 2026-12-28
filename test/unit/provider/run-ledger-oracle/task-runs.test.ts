@@ -545,6 +545,33 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(guess("r1")).toBeUndefined();
 	});
 
+	it("[hyx7k.15] a failure only a notification reports keeps the provider's explanation", () => {
+		const ended = (status: string, summary: string) =>
+			claudeTaskRunEvidence(
+				decodeClaudeSDKMessage({
+					type: "system",
+					subtype: "task_notification",
+					task_id: "a",
+					run_id: "r1",
+					status,
+					summary,
+					output_file: "",
+					uuid: "00000000-0000-4000-8000-000000000001",
+					session_id: "s",
+				}) as SDKMessage,
+			)?.event;
+		expect(ended("failed", "ran out of turns")).toEqual({
+			tag: "ended",
+			outcome: "failed",
+			error: "ran out of turns",
+		});
+		expect(ended("failed", "")).toEqual({ tag: "ended", outcome: "failed" });
+		expect(ended("completed", "all done")).toEqual({
+			tag: "ended",
+			outcome: "completed",
+		});
+	});
+
 	it("N3: a frame without run_id applies to its task's latest run, or to nothing", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));

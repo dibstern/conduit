@@ -193,7 +193,8 @@
 		},
 		"event": {
 			"tag": "ended",
-			"outcome": "failed"
+			"outcome": "failed",
+			"error": "Agent hit its turn limit"
 		}
 	}
 ]

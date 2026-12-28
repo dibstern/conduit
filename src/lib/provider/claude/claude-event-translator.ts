@@ -209,7 +209,16 @@ export function claudeTaskRunEvidence(
 		case "task_notification":
 			// Either reason is a resumed process's guess that work was lost: it changes no run.
 			return message.reason === undefined
-				? runEvidence({ tag: "ended", outcome: message.status }, message)
+				? runEvidence(
+						{
+							tag: "ended",
+							outcome: message.status,
+							...(message.status === "failed" && message.summary
+								? { error: message.summary }
+								: {}),
+						},
+						message,
+					)
 				: undefined;
 		default:
 			return undefined;
