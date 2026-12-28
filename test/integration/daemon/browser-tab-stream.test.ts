@@ -1036,8 +1036,11 @@ describe("Browser tab stream", () => {
 
 			// A page that crashes says so on its navigation state and in the tab list.
 			const beforeCrash = viewer.received.length;
-			const cdp = await page.context().newCDPSession(page);
-			void cdp.send("Page.crash").catch(() => {});
+			// Page.crash dumps core: systemd-coredump copies 32 GiB before Chromium hears of it.
+			const cdp = await page.context().browser()?.newBrowserCDPSession();
+			const processes = await cdp?.send("SystemInfo.getProcessInfo");
+			for (const { type, id } of processes?.processInfo ?? [])
+				if (type === "renderer") process.kill(id, "SIGKILL");
 			const crashed = await viewer.seen(
 				(
 					message,
