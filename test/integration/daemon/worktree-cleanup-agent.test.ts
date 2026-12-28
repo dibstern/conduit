@@ -203,12 +203,23 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			git(session.path, "restore", "base.txt");
 		};
 		const send = async (sessionId: string) => {
+			const endedBefore = endedDispatches(fixture, sessionId).length;
 			const browser = await fixture.connect();
 			try {
 				await browser.send(sessionId, "Worktree cleanup agent guard", 60_000);
 			} finally {
 				await browser.close();
 			}
+			// The browser sees the turn end before its dispatch does. A session
+			// settled in between gets one more automatic cleanup when it ends.
+			// test-waits-allow polling: a dispatch ends with no browser event.
+			await vi.waitFor(
+				() =>
+					expect(endedDispatches(fixture, sessionId).length).toBeGreaterThan(
+						endedBefore,
+					),
+				{ timeout: 15_000 },
+			);
 			const runner = fixture.marks.find(
 				(mark) =>
 					mark.kind === "runner-started" && mark.sessionId === sessionId,
@@ -231,8 +242,12 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			: [];
 	}
 
-	function stopCommands(fixture: ProcessHarness, sessionId?: string) {
-		const path = join(fixture.root, "end-session-commands.ndjson");
+	function commandLog(
+		fixture: ProcessHarness,
+		file: string,
+		sessionId?: string,
+	) {
+		const path = join(fixture.root, file);
 		return existsSync(path)
 			? readFileSync(path, "utf8")
 					.trim()
@@ -245,6 +260,12 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 					)
 			: [];
 	}
+
+	const stopCommands = (fixture: ProcessHarness, sessionId?: string) =>
+		commandLog(fixture, "end-session-commands.ndjson", sessionId);
+
+	const endedDispatches = (fixture: ProcessHarness, sessionId: string) =>
+		commandLog(fixture, "ended-turn-dispatches.ndjson", sessionId);
 
 	function sessionState(fixture: ProcessHarness, sessionId: string) {
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });

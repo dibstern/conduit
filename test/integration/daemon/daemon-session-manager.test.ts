@@ -188,9 +188,11 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 		const { fixture, projects, create, listed, cwdOf } =
 			await start("two-projects");
 		const observations: Record<string, unknown>[] = [];
-		for (const { slug, folder } of projects) {
-			const plain = await create(slug, `Plain ${slug}`, false);
-			const worktree = await create(slug, `Worktree ${slug}`, true);
+		const exercise = async ({ slug, folder }: (typeof projects)[number]) => {
+			const [plain, worktree] = await Promise.all([
+				create(slug, `Plain ${slug}`, false),
+				create(slug, `Worktree ${slug}`, true),
+			]);
 			const worktreePath = (await listed(slug, worktree))?.workspace?.worktrees[
 				folder
 			];
@@ -201,8 +203,10 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 			const browser = await fixture.connect(plain, undefined, slug);
 			const plainPrompt = `Plain turn in ${slug}`;
 			const worktreePrompt = `Worktree turn in ${slug}`;
-			await browser.send(plain, plainPrompt);
-			await browser.send(worktree, worktreePrompt);
+			await Promise.all([
+				browser.send(plain, plainPrompt),
+				browser.send(worktree, worktreePrompt),
+			]);
 
 			await fixture.requestRpc({
 				_tag: "RenameSession",
@@ -221,8 +225,10 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 			});
 			const forkPrompt = `Fork turn in ${slug}`;
 			const worktreeForkPrompt = `Worktree fork turn in ${slug}`;
-			await browser.send(plainFork.sessionId, forkPrompt);
-			await browser.send(worktreeFork.sessionId, worktreeForkPrompt);
+			await Promise.all([
+				browser.send(plainFork.sessionId, forkPrompt),
+				browser.send(worktreeFork.sessionId, worktreeForkPrompt),
+			]);
 
 			const observation: Record<string, unknown> & {
 				cwd: Record<string, unknown>;
@@ -283,13 +289,14 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 					sessionRow(fixture, id),
 				),
 			};
-		}
-		// The first project's sessions outlived the second project's delete.
-		const first = observations[0]?.["rows"] as Record<string, Row | undefined>;
-		const firstDeleted = Object.keys(first)[2];
-		for (const id of Object.keys(first).filter((id) => id !== firstDeleted))
-			expect(sessionRow(fixture, id)?.project_id).toBe(projects[0].slug);
-		evidence["observations"] = observations;
+			return { slug, survivors: [plain, worktree, worktreeFork.sessionId] };
+		};
+		// Side by side, so each project works while the other one does.
+		const finished = await Promise.all(projects.map(exercise));
+		// Each project's sessions outlived the other project's delete.
+		for (const { slug, survivors } of finished)
+			for (const id of survivors)
+				expect(sessionRow(fixture, id)?.project_id).toBe(slug);
 	});
 
 	/**

@@ -351,6 +351,7 @@ exec '${realGit}' "$@"
 			toolTurn([...threePaths(second), join(main, "cancel.txt")]),
 		);
 		void clearingTurn.catch(() => {});
+		let beforeRelease = 0;
 		try {
 			await vi.waitFor(
 				() =>
@@ -369,15 +370,12 @@ exec '${realGit}' "$@"
 			).toHaveLength(3);
 			evidence["nextTurnCompletedDuringResolution"] = true;
 		} finally {
+			beforeRelease = browser.frames.length;
 			writeFileSync(join(fixture.root, "git-resolution-release"), "release\n");
 		}
-		await browser.waitFor(
-			(message) =>
-				message["type"] === "session_row" &&
-				message["id"] === sessionId &&
-				message["workspaceHint"] === first,
-			beforeDismiss,
-		);
+		// A row sent before the dismissal can still arrive after it, so only a
+		// shell row from after the release proves the hint came back.
+		await browser.waitFor(hintUpsert(sessionId, first), beforeRelease);
 		expect(shellRows(browser, sessionId).at(-1)?.workspaceHint).toBe(first);
 		expect(
 			storedEvents(fixture)

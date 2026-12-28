@@ -1308,7 +1308,19 @@ async function main(): Promise<void> {
 							join(root, "end-session-commands.ndjson"),
 							`${JSON.stringify({ sessionId: command.sessionId })}\n`,
 						);
-					return dispatch.call(this, command);
+					const run = dispatch.call(this, command);
+					return command.type === "send_turn"
+						? run.pipe(
+								Effect.ensuring(
+									Effect.sync(() =>
+										appendFileSync(
+											join(root, "ended-turn-dispatches.ndjson"),
+											`${JSON.stringify({ sessionId: command.input.sessionId })}\n`,
+										),
+									),
+								),
+							)
+						: run;
 				});
 			},
 		});
