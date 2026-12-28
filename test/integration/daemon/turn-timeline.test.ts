@@ -9,6 +9,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: queued admission being reset at dispatch, duplicate/retried
 // frames, subagent output attributed to the parent, and publication racing the
@@ -17,7 +18,7 @@ let harness: ProcessHarness | undefined;
 
 const readTimelines = (tracePath: string, sessionId: string) =>
 	existsSync(tracePath)
-		? readFileSync(tracePath, "utf8")
+		? readAppendedText(tracePath)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as TurnTimelineRecord)

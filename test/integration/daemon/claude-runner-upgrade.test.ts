@@ -22,6 +22,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const OLD_BUILD = "85kb-13-before-rebuild";
@@ -38,7 +39,7 @@ const evidenceDirectory =
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.trim()
 		.split("\n")
 		.filter(Boolean)

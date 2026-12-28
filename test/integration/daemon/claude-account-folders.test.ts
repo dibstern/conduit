@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 const checks: Record<string, unknown>[] = [];
@@ -126,10 +127,7 @@ it("uses one admitted account folder for discovery, pre-warm, sends and scratch 
 					.some(({ prompt: title }) => title.includes(prompt)),
 			).toBe(true),
 		);
-		const titles = readFileSync(
-			join(fixture.root, "claude-titles.jsonl"),
-			"utf8",
-		)
+		const titles = readAppendedText(join(fixture.root, "claude-titles.jsonl"))
 			.trim()
 			.split("\n")
 			.map(

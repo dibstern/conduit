@@ -15,7 +15,7 @@
 //     under the dead id, or waits for a user message;
 // 42. Pause or Resume reaches Claude, which has no goal pause, instead of being refused.
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import {
@@ -40,6 +40,7 @@ import {
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const EVIDENCE = "test-results/lane-3226-claude-goals.json";
 const processTable = makeProductionProcessTable();
@@ -473,7 +474,7 @@ describe("Claude goals as native commands", () => {
 			return ledger;
 		}, 15_000);
 		// The outliving runner's marks reach only the proof file, its daemon's IPC being gone.
-		const clears = readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		const clears = readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as ProcessMark)
@@ -520,7 +521,7 @@ describe("Claude goals as native commands", () => {
 		// marks reach only the proof file, its daemon's IPC being gone.
 		writeFileSync(join(fixture.root, "hold-next-initialization"), "hold");
 		const proof = (): ProcessMark[] =>
-			readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as ProcessMark);

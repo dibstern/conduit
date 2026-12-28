@@ -18,6 +18,7 @@ import {
 } from "../../../src/lib/frontend/utils/continuation.js";
 import { formatSnoozeTime } from "../../../src/lib/frontend/utils/format.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { openPickerAccounts, openPickerRoot } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { closeSettings } from "../helpers/settings.js";
@@ -71,7 +72,7 @@ const openDivider = async (page: Page) => {
 /** A runner that outlived a restart reports to the old server, so read its marks from the proof file. */
 const readProofMarks = (root: string): ProcessMark[] =>
 	existsSync(join(root, "sdk-proof.ndjson"))
-		? readFileSync(join(root, "sdk-proof.ndjson"), "utf8")
+		? readAppendedText(join(root, "sdk-proof.ndjson"))
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as ProcessMark)
@@ -3201,12 +3202,11 @@ for (const behavior of [
 				} else {
 					if (nativeParent?.kind !== "query")
 						throw new Error("No native parent query");
-					const parentTranscript = readFileSync(
+					const parentTranscript = readAppendedText(
 						join(
 							expectedAccount.configDir,
 							`conduit-test-transcript-${nativeParent.sessionId}.ndjson`,
 						),
-						"utf8",
 					)
 						.split("\n")
 						.filter(Boolean)
@@ -3243,7 +3243,7 @@ for (const behavior of [
 					await expect
 						.poll(() => readFileSync(childTranscriptPath, "utf8"))
 						.toContain(`done(${forkPrompt})`);
-					const childTranscript = readFileSync(childTranscriptPath, "utf8")
+					const childTranscript = readAppendedText(childTranscriptPath)
 						.split("\n")
 						.filter(Boolean)
 						.map(

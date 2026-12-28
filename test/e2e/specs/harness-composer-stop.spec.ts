@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
-	readFileSync,
 	renameSync,
 	unlinkSync,
 	writeFileSync,
@@ -23,6 +22,7 @@ import type {
 	ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -32,7 +32,7 @@ test.use({ harnessOptions: { restartProof: true } });
 function marks(harness: ProcessHarness): Record<string, unknown>[] {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(file)) return [];
-	return readFileSync(file, "utf8")
+	return readAppendedText(file)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => {

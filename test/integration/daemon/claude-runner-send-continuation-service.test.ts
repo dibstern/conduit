@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -15,6 +9,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface RunRow {
 	id: string;
@@ -64,7 +59,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 function proof(harness: ProcessHarness): Array<Record<string, unknown>> {
 	const file = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.trim()
 				.split("\n")
 				.filter(Boolean)

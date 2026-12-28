@@ -2,13 +2,14 @@
 // steers reach the text-only SDK call, terminal/cancel races strand an input,
 // a runner crash leaves Steering forever, or child waits block steering.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS } from "../../helpers/run-status.js";
 
 interface TraceRow {
@@ -41,7 +42,7 @@ const TEXT = "After the tool, say STEER_SEEN_7931.";
 
 function rows(path: string): TraceRow[] {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line) as TraceRow);

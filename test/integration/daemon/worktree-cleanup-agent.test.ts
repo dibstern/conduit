@@ -36,6 +36,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const gitOverrides = [
 	"GIT_DIR",
@@ -234,7 +235,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 	function sdkProof(fixture: ProcessHarness): Array<Record<string, unknown>> {
 		const path = join(fixture.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -249,7 +250,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 	) {
 		const path = join(fixture.root, file);
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)

@@ -10,6 +10,7 @@ import { controlFingerprintHash } from "../../../src/lib/provider/orchestration-
 import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const recoveryEvidence: Record<string, unknown>[] = [];
 
@@ -18,7 +19,7 @@ afterAll(() =>
 );
 
 function sdkProof(harness: ProcessHarness) {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.filter(Boolean)

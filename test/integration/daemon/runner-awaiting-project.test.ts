@@ -13,6 +13,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 let evidence: Record<string, unknown> = {};
@@ -125,7 +126,7 @@ it("P1: retires an awaiting-project Cursor runner without replay or account rest
 		await vi.waitFor(
 			() =>
 				expect(
-					readFileSync(`${runner.socketPath}.spool`, "utf8")
+					readAppendedText(`${runner.socketPath}.spool`)
 						.split("\n")
 						.filter(Boolean)
 						.map((line) => JSON.parse(line) as { sequence: number })

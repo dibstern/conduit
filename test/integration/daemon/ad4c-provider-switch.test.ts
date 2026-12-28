@@ -11,6 +11,7 @@ import { Effect } from "effect";
 import { afterEach, expect, it } from "vitest";
 import { rewindTo } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // ad4c: a provider switch hands the conversation to the next account. The
 // audit (failure catalogue 1-11) lives in the lane's audit.md; each test below
@@ -152,7 +153,7 @@ const switchFixture = async (
 			).plan,
 		cursorPrompts: () =>
 			existsSync(cursorCapture)
-				? readFileSync(cursorCapture, "utf8")
+				? readAppendedText(cursorCapture)
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line) as CursorCapture)
@@ -307,7 +308,7 @@ it("offers Cursor conduit_thread_read with its handoff, and a read returns the o
 	await s.switchTo(s.cursor, s.claude);
 	await s.browser.send(s.sessionId, "ad4c-cursor-two", 90_000);
 
-	const captured = readFileSync(s.cursorCapture, "utf8")
+	const captured = readAppendedText(s.cursorCapture)
 		.trim()
 		.split("\n")
 		.map(

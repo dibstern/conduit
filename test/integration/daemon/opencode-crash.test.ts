@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: a crash mid-turn leaving the session stranded, needing a
 // second user action, or never telling the browser; a crash while idle
@@ -36,7 +37,7 @@ describe("Managed OpenCode crash handling", () => {
 	function spawned(fixture: ProcessHarness) {
 		const file = join(fixture.configDir, "fake-opencode-pids.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.map(

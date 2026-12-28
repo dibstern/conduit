@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CURRENT_CONFIG_VERSION } from "../../../src/lib/daemon/config-persistence.js";
 import type { ProviderInfo } from "../../../src/lib/shared-types.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 const artifact = "/tmp/conduit-82tn9-5-cursor-accounts.json";
@@ -22,7 +23,7 @@ const scenarios: Record<string, unknown>[] = [];
 
 function rows(path: string): { kind: string; data: Record<string, unknown> }[] {
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)

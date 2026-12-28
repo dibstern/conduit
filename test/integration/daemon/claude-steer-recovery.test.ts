@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -21,6 +15,7 @@ import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 function inbox(harness: ProcessHarness, sessionId: string) {
@@ -435,7 +430,7 @@ describe("Claude pending steer recovery through the process seam", () => {
 		const running = harness;
 		// The adopted runner's marks reach only its proof file once its spawning daemon is gone.
 		const enqueued = () =>
-			readFileSync(join(running.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(running.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as { kind: string; prompt?: string })

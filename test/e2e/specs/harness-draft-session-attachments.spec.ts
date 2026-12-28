@@ -1,7 +1,7 @@
 // conduit-test-mryl.4: real RPC, browser and daemon checkpoints for session
 // Draft attachment ownership. All runs retain their catalogue and DB evidence.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as SqliteNode from "@effect/sql-sqlite-node/SqliteClient";
@@ -14,6 +14,7 @@ import type {
 	ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import {
 	expect,
 	test as harnessTest,
@@ -87,7 +88,7 @@ function inputState(harness: ProcessHarness, inputId: string) {
 function proofMarks(harness: ProcessHarness): Record<string, unknown>[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line): Record<string, unknown> => JSON.parse(line));

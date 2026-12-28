@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { recordReceiptReadings } from "../../helpers/receipt-readings.js";
 
 const gitOverrides = [
@@ -63,7 +64,7 @@ interface EngineCommand {
 const engineRecords = (fixture: ProcessHarness): EngineCommand[] => {
 	const path = join(fixture.root, "daemon-engine.ndjson");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)

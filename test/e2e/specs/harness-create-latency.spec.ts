@@ -8,6 +8,7 @@ import {
 	HEAVY_SESSION_ID,
 	seedSessionLoadFixture,
 } from "../../fixtures/session-load.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { find } from "../helpers/detail-wire.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -135,7 +136,7 @@ const distribution = (values: readonly number[]) => {
 
 const records = (file: string): Record<string, unknown>[] =>
 	existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.split("\n")
 				.slice(0, -1)
 				.filter((line) => line.startsWith("{"))

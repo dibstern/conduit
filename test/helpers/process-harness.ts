@@ -90,6 +90,7 @@ import {
 import { assembleDetailRows } from "./detail-rows.js";
 import { type ProcessMark, responseChunks } from "./fake-claude-process-sdk.js";
 import { MockOpenCodeServer } from "./mock-opencode-server.js";
+import { readAppendedText } from "./read-appended-text.js";
 import {
 	type RpcBuildIdentity,
 	RpcDecodeDiagnostics,
@@ -1719,7 +1720,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		return (
 			this.recordedOpenCode?.requestBodies ??
 			(existsSync(file)
-				? readFileSync(file, "utf8")
+				? readAppendedText(file)
 						.trim()
 						.split("\n")
 						.filter(Boolean)
@@ -1740,7 +1741,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	opencodeRequests() {
 		const file = join(this.configDir, "fake-opencode-requests.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -1760,7 +1761,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	opencodeStreamConnections() {
 		const file = join(this.configDir, "fake-opencode-stream-connections.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -1817,7 +1818,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	opencodeHeldStatusReads() {
 		const file = join(this.configDir, "fake-opencode-held-status.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -1861,7 +1862,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	opencodeDroppedEvents(): unknown[] {
 		const file = join(this.configDir, "fake-opencode-dropped-events.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -1906,7 +1907,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	}[] {
 		const file = join(this.root, "claude-options.jsonl");
 		if (!existsSync(file)) return [];
-		return readFileSync(file, "utf8")
+		return readAppendedText(file)
 			.split("\n")
 			.filter((line) => line.trim() !== "")
 			.map(
@@ -1924,7 +1925,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	claudeTitles(): readonly { prompt: string; cwd?: string }[] {
 		const file = join(this.root, "claude-titles.jsonl");
 		if (!existsSync(file)) return [];
-		return readFileSync(file, "utf8")
+		return readAppendedText(file)
 			.split("\n")
 			.filter((line) => line.trim() !== "")
 			.map((line) => JSON.parse(line) as { prompt: string; cwd?: string });
@@ -2333,7 +2334,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		}
 		const ledger = join(this.configDir, "fake-opencode-pids.jsonl");
 		if (!existsSync(ledger)) return;
-		for (const line of readFileSync(ledger, "utf8").split("\n")) {
+		for (const line of readAppendedText(ledger).split("\n")) {
 			let entry: unknown;
 			try {
 				entry = JSON.parse(line);

@@ -27,6 +27,7 @@ import {
 	type ReplayHarness,
 } from "../../e2e/helpers/e2e-harness.js";
 import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { TestWsClient } from "../helpers/test-ws-client.js";
 
 const ARTIFACT_DIR = resolve("test-results/85kb-11/second-pass");
@@ -203,7 +204,7 @@ test.afterAll(()=>writeFileSync(${JSON.stringify(releasePath)},'worker fixtures 
 			index?: number;
 		}> =>
 			existsSync(eventsPath)
-				? readFileSync(eventsPath, "utf8")
+				? readAppendedText(eventsPath)
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line))

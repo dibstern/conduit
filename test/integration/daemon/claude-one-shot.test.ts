@@ -1,13 +1,7 @@
 // Failure modes: the process fake never receives the call, one-shot options
 // drift, or a schema-invalid reply succeeds instead of returning a Failure.
 import { execFile } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,6 +9,7 @@ import { promisify } from "node:util";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 it("runs the shared call against the process harness fake SDK and rejects schema-invalid output", async () => {
 	const scratch = mkdtempSync(join(tmpdir(), "conduit-one-shot-"));
@@ -66,7 +61,7 @@ it("runs the shared call against the process harness fake SDK and rejects schema
 			},
 		);
 		const proof: Record<string, unknown> = JSON.parse(stdout);
-		const received = readFileSync(receivedFile, "utf8")
+		const received = readAppendedText(receivedFile)
 			.trim()
 			.split("\n")
 			.map((line): unknown => JSON.parse(line));

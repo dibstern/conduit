@@ -26,6 +26,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { stopManagedOpenCode } from "../../../src/lib/instance/managed-opencode-process.js";
 import { testRunnerAlive as alive } from "../../helpers/claude-runner-cleanup.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure cases: coupled process groups/pipes, lost credentials or dynamic port,
 // stale/reused PID, dead server during downtime, permissive/wrong-auth health,
@@ -930,9 +931,8 @@ process.kill(process.pid, "SIGKILL");`,
 					driver.once("exit", () => reject(new Error(driverErrors)));
 				},
 			);
-			const ledger = readFileSync(
+			const ledger = readAppendedText(
 				join(harness.root, "config", "fake-opencode-pids.jsonl"),
-				"utf8",
 			)
 				.trim()
 				.split("\n")

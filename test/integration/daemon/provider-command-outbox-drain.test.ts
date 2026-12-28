@@ -61,6 +61,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { createMockEventSink } from "../../helpers/mock-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface OutboxState {
 	status: string;
@@ -3186,7 +3187,7 @@ describe("provider command outbox drain", () => {
 	function dispatches(fixture: ProcessHarness, prompt: string) {
 		const path = join(fixture.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.trim()
 					.split("\n")
 					.filter(Boolean)
@@ -3533,7 +3534,7 @@ describe("provider command outbox drain", () => {
 		expect(proof.dispatches).toBe(1);
 		expect(dispatches(fixture, `later-${later}`)).toBe(1);
 		expect(
-			readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as { kind: string; request?: string })

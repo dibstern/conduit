@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
@@ -7,9 +7,10 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunnerSocket } from "../../../src/lib/provider/runner/runner-protocol.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 function sdkProof(harness: ProcessHarness) {
-	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+	return readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 		.trim()
 		.split("\n")
 		.filter(Boolean)

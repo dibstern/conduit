@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // A retired process cannot receive controls. Committed answers for that exact
 // owner fail durably while a later send can use a fresh runner.
@@ -143,7 +144,7 @@ describe("durable controls on retired runners", () => {
 					"SELECT id, status, provider_process_id FROM pending_approvals WHERE session_id = ? ORDER BY id",
 				)
 				.all(sessionId);
-			const sdk = readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+			const sdk = readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as Record<string, unknown>);

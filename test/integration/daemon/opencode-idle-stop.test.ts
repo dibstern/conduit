@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: an idle OpenCode never stopping, or stopping while a session
@@ -129,7 +130,7 @@ describe("Managed OpenCode stops when idle", () => {
 	function spawned(fixture: ProcessHarness) {
 		const file = join(fixture.configDir, "fake-opencode-pids.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.map(

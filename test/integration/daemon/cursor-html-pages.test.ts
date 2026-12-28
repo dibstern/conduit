@@ -17,6 +17,7 @@ import {
 	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
 } from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	readonly kind?: string;
@@ -34,7 +35,7 @@ const FIXTURE = resolve(
 	"test/fixtures/cursor-sdk-traces/html-preview-render.jsonl",
 );
 const rows = (path: string): TraceRow[] =>
-	readFileSync(path, "utf8")
+	readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line): TraceRow => JSON.parse(line));

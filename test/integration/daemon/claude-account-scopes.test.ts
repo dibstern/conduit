@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 const evidence: Record<string, unknown>[] = [];
@@ -295,7 +296,7 @@ it.each([
 	await fixture.restart({ buildId: "account-scope-new" });
 	const resumed = await fixture.connect(sessionId);
 	const marks = (): ProcessMark[] =>
-		readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+		readAppendedText(join(fixture.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.filter(Boolean)

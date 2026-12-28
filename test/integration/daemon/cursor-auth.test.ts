@@ -9,8 +9,8 @@ import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_CONFIG_VERSION } from "../../../src/lib/daemon/config-persistence.js";
-
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	kind?: string;
@@ -25,7 +25,7 @@ const BASIC_TEXT =
 
 function traceRows(path: string): TraceRow[] {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, "utf8")
+	return readAppendedText(path)
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => JSON.parse(line) as TraceRow);

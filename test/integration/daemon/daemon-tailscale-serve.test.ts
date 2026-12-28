@@ -40,6 +40,7 @@ import {
 	createKeepAwakeProbe,
 	isProcessAlive,
 } from "../../helpers/keep-awake-probe.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const dnsName = "conduit-test.example.ts.net";
 
@@ -90,7 +91,7 @@ describe("daemon Tailscale Serve", () => {
 	const invocations = (): string[][] => {
 		const file = join(root, "argv.jsonl");
 		return existsSync(file)
-			? readFileSync(file, "utf8")
+			? readAppendedText(file)
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line))
@@ -501,7 +502,7 @@ describe("daemon Tailscale Serve", () => {
 				fields?: string[];
 				path?: string;
 				cause?: unknown;
-			}> = readFileSync(join(configDir, "daemon.log"), "utf8")
+			}> = readAppendedText(join(configDir, "daemon.log"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line));
@@ -548,7 +549,7 @@ describe("daemon Tailscale Serve", () => {
 		await sendRpcRequest(socket, { _tag: "SetPageTools", enabled: false });
 		const warnings = () =>
 			existsSync(join(configDir, "daemon.log"))
-				? readFileSync(join(configDir, "daemon.log"), "utf8")
+				? readAppendedText(join(configDir, "daemon.log"))
 						.split("\n")
 						.filter((line) => /tailscale/i.test(line))
 				: [];
@@ -595,7 +596,7 @@ describe("daemon Tailscale Serve", () => {
 				})
 			).tailscaleServe,
 		).toBeUndefined();
-		const warnings = readFileSync(join(configDir, "daemon.log"), "utf8")
+		const warnings = readAppendedText(join(configDir, "daemon.log"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line))
@@ -720,7 +721,7 @@ describe("daemon Tailscale Serve", () => {
 		expect(
 			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
 		).toBe(beforeStatus.keepAwakeCommand);
-		const logs = readFileSync(join(configDir, "daemon.log"), "utf8")
+		const logs = readAppendedText(join(configDir, "daemon.log"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line));

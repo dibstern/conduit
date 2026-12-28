@@ -18,6 +18,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // The last runner before declared logins, which compared captured shell values;
 // it is now refused like every runner from an older build.
@@ -27,7 +28,7 @@ const currentDist = () => resolve(process.env["CONDUIT_TEST_DIST"] ?? "dist");
 function readMarks(harness: ProcessHarness): ProcessMark[] {
 	const path = join(harness.root, "sdk-proof.ndjson");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -147,7 +148,7 @@ async function recordEvidence(
 				if (existsSync(log)) evidence["log"] = readFileSync(log, "utf8");
 				const omissions = join(harness.root, "login-snapshot-omissions.ndjson");
 				if (existsSync(omissions))
-					evidence["snapshotOmissions"] = readFileSync(omissions, "utf8")
+					evidence["snapshotOmissions"] = readAppendedText(omissions)
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line) as unknown);
@@ -371,9 +372,8 @@ it("keeps an idle current runner after restart with missing login metadata", asy
 		expect(adopted).toMatchObject({
 			declaresLogin: true,
 		});
-		const omissions = readFileSync(
+		const omissions = readAppendedText(
 			join(harness.root, "login-snapshot-omissions.ndjson"),
-			"utf8",
 		)
 			.trim()
 			.split("\n")

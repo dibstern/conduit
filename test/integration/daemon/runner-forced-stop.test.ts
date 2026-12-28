@@ -30,6 +30,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const dist = process.env["CONDUIT_TEST_DIST"] ?? "dist";
 const processTable = makeProductionProcessTable();
@@ -390,7 +391,7 @@ async function expectRunSettled(
 function proof(harness: ProcessHarness): Array<Record<string, unknown>> {
 	const path = join(harness.root, "d1-stop-proof.jsonl");
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.trim()
 				.split("\n")
 				.flatMap((line) => {

@@ -55,6 +55,7 @@ import {
 	installPageBrowser,
 	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
 } from "../../helpers/page-browser.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { dragSheet } from "../helpers/sheet-drag.js";
@@ -603,7 +604,7 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 						refused: { status: refused?.status(), websocket: refusedSocket },
 						tunnels: [...new Set(tunnels)],
 						requests: seen,
-						tailscale: readFileSync(join(root, "argv.jsonl"), "utf8")
+						tailscale: readAppendedText(join(root, "argv.jsonl"))
 							.trim()
 							.split("\n")
 							.map((args) => JSON.parse(args)),

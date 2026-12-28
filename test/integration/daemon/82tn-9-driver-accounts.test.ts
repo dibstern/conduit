@@ -10,6 +10,7 @@ import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 type Driver = "claude" | "cursor" | "opencode";
 interface Observation {
@@ -45,7 +46,7 @@ const evidence: Record<string, unknown> = {};
 const rows = () => {
 	const file = harness && join(harness.root, "daemon-adapters.ndjson");
 	return file && existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.trim()
 				.split("\n")
 				.filter(Boolean)
@@ -297,7 +298,7 @@ it("proves daemon driver ownership, account isolation, launch context and contin
 			shellMarker: session.marker,
 		});
 	const cursorRows = () =>
-		readFileSync(cursorCapture, "utf8")
+		readAppendedText(cursorCapture)
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as CursorCapture);

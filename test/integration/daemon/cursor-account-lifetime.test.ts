@@ -17,6 +17,7 @@ import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { CURRENT_CONFIG_VERSION } from "../../../src/lib/daemon/config-persistence.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 const scenarios: Record<string, unknown>[] = [];
@@ -24,7 +25,7 @@ let evidence: Record<string, unknown> = {};
 
 function captureRows(path: string): { kind: string; data: unknown }[] {
 	return existsSync(path)
-		? readFileSync(path, "utf8")
+		? readAppendedText(path)
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line))

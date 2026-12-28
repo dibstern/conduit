@@ -35,6 +35,7 @@ import type { SessionInfo } from "../../../src/lib/contracts/ws-rpc.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const gitEnv = { ...process.env };
 const gitOverrides = [
@@ -607,10 +608,7 @@ process.exit(result.status ?? 1);
 			),
 		});
 		expect(state()).toEqual(before);
-		const attempts = readFileSync(
-			join(fixture.root, "git-renames.jsonl"),
-			"utf8",
-		)
+		const attempts = readAppendedText(join(fixture.root, "git-renames.jsonl"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -984,10 +982,7 @@ process.exit(result.status ?? 1);
 		expect(state().worktrees.map(({ head }) => head)).toEqual(
 			before.worktrees.map(({ head }) => head),
 		);
-		const attempts = readFileSync(
-			join(fixture.root, "git-renames.jsonl"),
-			"utf8",
-		)
+		const attempts = readAppendedText(join(fixture.root, "git-renames.jsonl"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as { folder: string });

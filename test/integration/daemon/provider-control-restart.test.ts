@@ -12,6 +12,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 describe("durable controls across daemon replacement", () => {
@@ -176,10 +177,7 @@ describe("durable controls across daemon replacement", () => {
 							"SELECT type, data, metadata FROM events WHERE session_id = ? ORDER BY sequence",
 						)
 						.all(sessionId),
-					nativeCalls: readFileSync(
-						join(harness.root, "sdk-proof.ndjson"),
-						"utf8",
-					)
+					nativeCalls: readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 						.trim()
 						.split("\n")
 						.filter(Boolean)
@@ -479,7 +477,7 @@ describe("durable controls across daemon replacement", () => {
 				},
 				{ timeout: 15_000 },
 			);
-			const sdk = readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+			const sdk = readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as Record<string, unknown>);

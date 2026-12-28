@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
@@ -6,6 +6,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure modes: a shared adapter loses history access, captures one project's
 // reader, keeps a disposed borrow, or recovers a runner without its reader.
@@ -46,7 +47,7 @@ it("routes Claude thread reads by session across projects, recovery and removal"
 		const reads: Record<string, unknown>[] = [];
 		// Retained runners lose their original parent's IPC connection at restart.
 		const marks = () =>
-			readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
+			readAppendedText(join(harness.root, "sdk-proof.ndjson"))
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as ProcessMark);
@@ -99,9 +100,8 @@ it("routes Claude thread reads by session across projects, recovery and removal"
 		await readHistory(a, sessionA, seedA, seedB, "after-restart-a");
 		// The fixture invokes the real callback before borrowing project services,
 		// and with A temporarily unregistered while its runner remains attached.
-		const probes = readFileSync(
+		const probes = readAppendedText(
 			join(harness.root, "thread-read-probes.ndjson"),
-			"utf8",
 		)
 			.trim()
 			.split("\n")

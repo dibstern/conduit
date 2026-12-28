@@ -1,7 +1,7 @@
 // Failure modes: lost native parameter ids, stale selections on the next send,
 // refresh/concurrent cache misses, account or credential cache collisions,
 // cached failures/empty catalogs, and displaying the requested rerouted model.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 interface TraceRow {
 	kind?: string;
@@ -26,7 +27,7 @@ interface TraceRow {
 }
 const TIMEOUT = 90_000;
 const rowsAt = (path: string): TraceRow[] =>
-	readFileSync(path, "utf8")
+	readAppendedText(path)
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as TraceRow);

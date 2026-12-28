@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 // Failure modes: the page tools are stored under Claude's qualified MCP names, so
 // the transcript never shows them as pages; the preview or page id is left in the
@@ -14,7 +15,7 @@ const FIXTURE =
 const RESULTS = "test-results/page-tools/claude";
 
 type Block = { type: string; text?: string; source?: { data?: string } };
-const recorded = readFileSync(FIXTURE, "utf8")
+const recorded = readAppendedText(FIXTURE)
 	.split("\n")
 	.filter((line) => line.trim() !== "")
 	.map(

@@ -1,7 +1,7 @@
 // Failure modes: login kind is lost on the wire, invalid paths inherit the
 // default, recovery loses a carried account's folder or duplicates a turn,
 // or an old runner reads a tagged object.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 let harness: ProcessHarness | undefined;
 let evidence: Record<string, unknown> = {};
@@ -75,7 +76,7 @@ it.each([
 		.catch(() => undefined);
 	await vi.waitFor(
 		() => {
-			const marks = readFileSync(proofPath, "utf8")
+			const marks = readAppendedText(proofPath)
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -156,7 +157,7 @@ it.each([
 		await running.waitForExit();
 		expect(running.proof().logTail).toContain(failure);
 		evidence["rejection"] = failure;
-		const queries = readFileSync(proofPath, "utf8")
+		const queries = readAppendedText(proofPath)
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as ProcessMark)
@@ -188,7 +189,7 @@ it.each([
 		},
 		{ timeout: 15_000 },
 	);
-	const queries = readFileSync(proofPath, "utf8")
+	const queries = readAppendedText(proofPath)
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as ProcessMark)
@@ -314,10 +315,7 @@ it.skipIf(!process.env["CONDUIT_LEGACY_DIST"]).each([
 		} else {
 			await vi.waitFor(
 				() => {
-					const marks = readFileSync(
-						join(running.root, "sdk-proof.ndjson"),
-						"utf8",
-					)
+					const marks = readAppendedText(join(running.root, "sdk-proof.ndjson"))
 						.trim()
 						.split("\n")
 						.map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -408,7 +406,7 @@ it.skipIf(!process.env["CONDUIT_LEGACY_DIST"]).each([
 				"release",
 			);
 		await continued;
-		const queries = readFileSync(join(running.root, "sdk-proof.ndjson"), "utf8")
+		const queries = readAppendedText(join(running.root, "sdk-proof.ndjson"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as ProcessMark)

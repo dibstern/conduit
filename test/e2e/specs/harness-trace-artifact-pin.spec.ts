@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 
 // Behaviour pin conduit-test-16c8.5: the local trace artifact honours its
@@ -44,7 +45,7 @@ type TraceSpan = {
 
 const readSpans = (file: string): TraceSpan[] =>
 	existsSync(file)
-		? readFileSync(file, "utf8")
+		? readAppendedText(file)
 				.split("\n")
 				.filter((line) => line.startsWith("{"))
 				.map((line) => JSON.parse(line) as Record<string, unknown>)

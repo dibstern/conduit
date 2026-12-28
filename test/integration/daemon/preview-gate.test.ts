@@ -29,6 +29,7 @@ import { afterEach, expect, it } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 
 const DNS = "gate-test.example.ts.net";
 const LINGER_MS = 1500;
@@ -209,7 +210,7 @@ it("the Preview Gate serves only Servers ports, behind conduit's login, to the l
 	const proxyOf = (port: number) =>
 		serve()[`${DNS}:${port}`]?.Handlers["/"]?.Proxy;
 	const invocations = (): string[][] =>
-		readFileSync(join(root, "argv.jsonl"), "utf8")
+		readAppendedText(join(root, "argv.jsonl"))
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line));

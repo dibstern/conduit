@@ -1,10 +1,11 @@
 // Failures: a folder wait never places a failed user message, tears down
 // background work, duplicates its timeout log, loses the draft, or cannot resend.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { responseChunks } from "../../helpers/fake-claude-process-sdk.js";
+import { readAppendedText } from "../../helpers/read-appended-text.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -24,7 +25,7 @@ test("folder admission places a failed message and restores a resendable draft",
 	const sdkMarks = () => {
 		const path = join(harness.root, "sdk-proof.ndjson");
 		return existsSync(path)
-			? readFileSync(path, "utf8")
+			? readAppendedText(path)
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line) as Record<string, unknown>)
