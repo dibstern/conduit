@@ -22,6 +22,8 @@ export default defineConfig({
 		},
 		testTimeout: 30_000,
 		hookTimeout: 30_000,
+		// Vitest's 1 s default is shorter than one request on a busy CI runner.
+		expect: { poll: { timeout: 10_000 } },
 		// Each file owns its servers and temp dirs, so files can run in parallel.
 		fileParallelism: true,
 		maxWorkers,
