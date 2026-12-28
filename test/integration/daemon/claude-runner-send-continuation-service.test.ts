@@ -346,6 +346,17 @@ describe("Send continuation through the provider service and engine", () => {
 				)?.request_sequence,
 			).toBeGreaterThan(control.request_sequence);
 		}
+		// A Stop whose messages all settled first ends no runner. Hold the message
+		// until this Stop has ended the runner, so the later message needs a new one.
+		if (mode === "23-after-stop")
+			// test-waits-allow polling: the fake SDK reports this mark through a file
+			await vi.waitFor(
+				() =>
+					expect(
+						proof(harness).some((mark) => mark["kind"] === "query-closed"),
+					).toBe(true),
+				{ timeout: 10_000 },
+			);
 		rmSync(sendGate(harness));
 		await stoppedBeforeDelivery(harness, sessionId, send);
 		await stopping;
