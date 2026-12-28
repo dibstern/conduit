@@ -1028,6 +1028,65 @@ describe("SSEStream reconnection", () => {
 		expect(String(disconnects[0])).toMatch(/stale/i);
 	});
 
+	/** An OpenCode whose nth connect sends its first frame after `firstFrameMs(n)`. */
+	const slowApi = (firstFrameMs: (connect: number) => number) => {
+		let connects = 0;
+		return {
+			event: {
+				subscribe: async ({ signal }: { signal?: AbortSignal } = {}) => {
+					const wait = firstFrameMs(++connects);
+					return {
+						stream: (async function* () {
+							const aborted = new Promise<void>((resolve) =>
+								signal?.addEventListener("abort", () => resolve(), {
+									once: true,
+								}),
+							);
+							const ready = new Promise<void>((resolve) => {
+								// test-waits-allow real-wait: runs on the fake clock.
+								setTimeout(resolve, wait);
+							});
+							await Promise.race([ready, aborted]);
+							if (signal?.aborted) return;
+							yield { type: "server.connected" };
+							await aborted;
+						})(),
+					};
+				},
+			},
+		};
+	};
+
+	// OpenCode accepts a request that arrives before it is ready and never answers it (yy05a).
+	it("reconnects within seconds when the server never answers a connect", async () => {
+		vi.useFakeTimers();
+		try {
+			const stream = track(
+				new SSEStream({ api: slowApi((n) => (n === 1 ? 3_600_000 : 0)) }),
+			);
+			await connect(stream);
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(stream.isConnected()).toBe(true);
+			// Once connected, a quiet stream still gets the full staleThreshold.
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(stream.isConnected()).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still connects to a server that takes 12 seconds to answer every connect", async () => {
+		vi.useFakeTimers();
+		try {
+			const stream = track(new SSEStream({ api: slowApi(() => 12_000) }));
+			await connect(stream);
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(stream.isConnected()).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("T6: a throwing listener cannot kill the stream", async () => {
 		const api = failingApi();
 		const stream = track(new SSEStream({ api, baseDelay: 1, maxDelay: 2 }));
