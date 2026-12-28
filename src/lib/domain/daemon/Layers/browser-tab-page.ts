@@ -141,21 +141,23 @@ export type CastFrame = Pick<
 	"width" | "height" | "zoom" | "scrollX" | "scrollY"
 > & { readonly data: Uint8Array; readonly at: number };
 
+// The latest seen on a loaded machine was half a second behind. Further back
+// than this, the clock was set back, and waiting for it would freeze the cast.
+const LATE_FRAME_MS = 2_000;
+
 /**
  * Acknowledges each frame as it arrives, so Chromium keeps casting. Chromium
  * encodes frames side by side, so a busy machine can finish an older one after
- * a newer one; that one is dropped, or the page would jump back.
+ * newer ones; that one is dropped, or the page would jump back.
  */
 export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) => {
-	let last = 0;
+	let newest = 0;
 	cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
 		cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
 		const at =
 			metadata.timestamp === undefined ? Date.now() : metadata.timestamp * 1000;
-		const late = at < last;
-		// Even a late one, so a clock set back costs one frame, not all until it catches up.
-		last = at;
-		if (late) return;
+		if (at < newest && newest - at < LATE_FRAME_MS) return;
+		newest = at;
 		emit({
 			data: Buffer.from(data, "base64"),
 			at,

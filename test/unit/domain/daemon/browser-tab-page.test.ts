@@ -413,7 +413,7 @@ describe("navigationReport", () => {
 });
 
 describe("onFrames", () => {
-	it("drops a frame drawn before the one it follows, and acknowledges every frame", () => {
+	it("drops every frame drawn before the newest, and acknowledges every frame", () => {
 		const acked: unknown[] = [];
 		const cdp = Object.assign(new EventEmitter(), {
 			send: async (_method: string, params: unknown) => acked.push(params),
@@ -422,9 +422,9 @@ describe("onFrames", () => {
 		onFrames(cdp as unknown as CDPSession, ({ scrollY }) =>
 			shown.push(scrollY),
 		);
-		// Chromium encodes frames side by side, so an older one can finish later.
+		// Chromium encodes frames side by side, so older ones can finish later.
 		// The last two come after the clock stepped back.
-		const drawn = [10, 30, 20, 40, 1, 2];
+		const drawn = [10, 10.4, 10.1, 10.2, 10.5, 1, 1.1];
 		for (const timestamp of drawn)
 			cdp.emit("Page.screencastFrame", {
 				data: "",
@@ -438,7 +438,7 @@ describe("onFrames", () => {
 					scrollOffsetY: timestamp,
 				},
 			});
-		expect(shown).toEqual([10, 30, 40, 2]);
+		expect(shown).toEqual([10, 10.4, 10.5, 1, 1.1]);
 		expect(acked).toHaveLength(drawn.length);
 	});
 });
