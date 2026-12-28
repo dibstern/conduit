@@ -246,16 +246,22 @@ const forward = (
 type Target = { readonly host: string; readonly port: number };
 
 /**
- * Connects to `target` and sends nothing; undefined when it cannot. Whoever
- * listens as it connects has the connection, so a check made after it, not
- * before, says who that is.
+ * Connects to `target` for `browser` and sends nothing; undefined when it
+ * cannot. Whoever listens as it connects has the connection, so a check made
+ * after it, not before, says who that is. It closes with `browser`.
  */
-export const dial = (target: Target) =>
+export const dial = (target: Target, browser: Socket) =>
 	new Promise<Socket | undefined>((resolve) => {
 		const socket = connect({ host: target.host, port: target.port });
+		const left = () => socket.destroy();
+		browser.once("close", left);
 		socket.on("error", () => socket.destroy());
 		socket.once("connect", () => resolve(socket));
-		socket.once("close", () => resolve(undefined));
+		socket.once("close", () => {
+			browser.off("close", left);
+			resolve(undefined);
+		});
+		if (browser.destroyed) left();
 	});
 
 /**
@@ -350,8 +356,7 @@ const admit = async <Reason>(
 	target: Target,
 	{ check, report, track }: Inspection<Reason>,
 ) => {
-	const upstream = await dial(target);
-	if (upstream !== undefined) track(upstream);
+	const upstream = await dial(target, browser);
 	let vouched = false;
 	try {
 		const reason = await check(headers);
@@ -359,7 +364,7 @@ const admit = async <Reason>(
 			report(reason);
 			return "refused";
 		}
-		vouched = !browser.destroyed;
+		vouched = true;
 	} finally {
 		if (!vouched) upstream?.destroy();
 	}

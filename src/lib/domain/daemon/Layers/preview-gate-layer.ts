@@ -63,12 +63,13 @@ const connectListed = (
 	activity: SessionActivity,
 	sessionId: string,
 	port: number,
+	browser: Socket,
 ) =>
 	Effect.gen(function* () {
 		const live = yield* liveServerOn(activity, sessionId, port);
 		if (live === undefined) return undefined;
 		const upstream = yield* Effect.promise(() =>
-			dial({ host: live.host, port }),
+			dial({ host: live.host, port }, browser),
 		);
 		const still = yield* liveServerOn(activity, sessionId, port);
 		if (upstream === undefined || upstream.destroyed) return undefined;
@@ -129,7 +130,7 @@ export const makePreviewGateLive = (configDir: string) =>
 			 * A connection to the listed listener on `port`, or the page to show if none. Node's
 			 * request callbacks are the boundary, so this is the gate's one run into Effect.
 			 */
-			const admit = (port: number, headers: IncomingHttpHeaders) =>
+			const admit = (port: number, { headers, socket }: IncomingMessage) =>
 				run(
 					Effect.gen(function* () {
 						const cookie = parseCookies(headers.cookie)["relay_session"];
@@ -141,7 +142,12 @@ export const makePreviewGateLive = (configDir: string) =>
 						const sessionId = activity.background.ports().get(port);
 						const stopped = { status: 503, page: STOPPED } as const;
 						if (sessionId === undefined) return stopped;
-						const upstream = yield* connectListed(activity, sessionId, port);
+						const upstream = yield* connectListed(
+							activity,
+							sessionId,
+							port,
+							socket,
+						);
 						return upstream === undefined ? stopped : { upstream };
 					}),
 				);
@@ -169,7 +175,7 @@ export const makePreviewGateLive = (configDir: string) =>
 							send(400, "");
 							return;
 						}
-						void admit(port, req.headers).then((admitted) => {
+						void admit(port, req).then((admitted) => {
 							if (!("upstream" in admitted)) {
 								send(admitted.status, admitted.page);
 								return;
@@ -242,7 +248,7 @@ export const makePreviewGateLive = (configDir: string) =>
 							socket.end(refuse(400));
 							return;
 						}
-						void admit(port, req.headers).then((admitted) => {
+						void admit(port, req).then((admitted) => {
 							if (!("upstream" in admitted)) {
 								socket.end(refuse(admitted.status));
 								return;

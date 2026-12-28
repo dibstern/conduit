@@ -20,16 +20,18 @@
 //     is not answered connection refused.
 // 11. The port changes hands around the check, and the process that took it
 //     receives a request, an upgrade or a TLS hello (conduit-test-gna0v.6).
+// 12. The browser leaves while the Server has yet to accept, and the proxy
+//     keeps its connection open.
 import { once } from "node:events";
 import {
 	createServer as createHttpServer,
 	type RequestListener,
 } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { connect, createServer, type Server, Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { Effect, PubSub } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	makeProxyCertificate,
 	type ProxyCertificate,
@@ -114,6 +116,17 @@ const httpServer = async (tls?: ProxyCertificate) => {
 	});
 	return { port: await listen(server), seen };
 };
+
+/** The next connection this process opens, held so that it never completes. */
+const nextDialHeld = () =>
+	new Promise<Socket>((resolve) => {
+		vi.spyOn(Socket.prototype, "connect").mockImplementationOnce(function (
+			this: Socket,
+		) {
+			resolve(this);
+			return this;
+		});
+	});
 
 const echoServer = () => listen(createServer((socket) => socket.pipe(socket)));
 
@@ -361,6 +374,20 @@ describe("publicProxy vouched connections", () => {
 			);
 			expect((await readAll(upgrade.socket)).toString()).toBe("");
 			expect(server.seen).toEqual([]);
+		});
+	});
+
+	it("drops a connection the Server has yet to accept when the browser leaves (12)", async () => {
+		const server = await httpServer();
+		await withProxy(new Map([[server.port, checked()]]), async (proxy) => {
+			for (const upgrade of ["", "connection: upgrade\r\nupgrade: ws\r\n"]) {
+				const { socket } = await socks(proxy, server.port);
+				const dialled = nextDialHeld();
+				socket.write(get("/", `x-allow: yes\r\n${upgrade}`));
+				const closed = once(await dialled, "close");
+				socket.destroy();
+				await closed;
+			}
 		});
 	});
 
