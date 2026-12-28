@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { loadOpenCodeRecording } from "../../e2e/helpers/recorded-loader.js";
 import {
 	createDaemonProject,
@@ -78,18 +78,18 @@ it("a recorded OpenCode html_preview and html_render keep canonical names and ty
 					`SELECT rowid AS id FROM ${table} WHERE ${column} LIKE '%data:image%' OR ${column} LIKE '%iVBORw0KGgo%'`,
 				)
 				.all();
-		const snapshots = db
-			.prepare<[], { rest_payload: string }>(
-				'SELECT rest_payload FROM message_parts WHERE rest_payload LIKE \'%"type":"tool"%\'',
-			)
-			.all()
-			.map(
-				({ rest_payload }) =>
-					JSON.parse(rest_payload) as {
-						tool: string;
-						state: { metadata?: Record<string, unknown> };
-					},
-			);
+		const stored = db.prepare<[], { rest_payload: string }>(
+			'SELECT rest_payload FROM message_parts WHERE rest_payload LIKE \'%"type":"tool"%\'',
+		);
+		// test-waits-allow polling: the history repair stores these after the turn ends and tells no browser.
+		await vi.waitFor(() => expect(stored.all()).toHaveLength(outputs.size));
+		const snapshots = stored.all().map(
+			({ rest_payload }) =>
+				JSON.parse(rest_payload) as {
+					tool: string;
+					state: { metadata?: Record<string, unknown> };
+				},
+		);
 		const dir = process.env["CONDUIT_TEST_ARTIFACT_DIR"] ?? "test-results";
 		mkdirSync(join(dir, "page-tools"), { recursive: true });
 		writeFileSync(
