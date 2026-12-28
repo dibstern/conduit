@@ -100,6 +100,7 @@ describe("Claude run ownership through an in-process replay daemon", () => {
 			};
 			cases.push(proof);
 			harness = await createReplayHarness("chat-streaming", {
+				inProcessRunner: true,
 				claudeReplay: {
 					turns: ["pong-thinking-text-turn"],
 					holdBefore: { turn: 1, message: status === "pending" ? 5 : 6 },
@@ -177,6 +178,7 @@ describe("Claude run ownership through an in-process replay daemon", () => {
 				};
 				cases.push(proof);
 				harness = await createReplayHarness("chat-streaming", {
+					inProcessRunner: true,
 					claudeReplay: {
 						turns: [
 							"pong-thinking-text-turn",
@@ -326,6 +328,7 @@ describe("Claude run ownership through an in-process replay daemon", () => {
 		};
 		cases.push(proof);
 		harness = await createReplayHarness("chat-streaming", {
+			inProcessRunner: true,
 			claudeReplay: {
 				turns: ["pong-thinking-text-turn", "pong-thinking-text-turn"],
 				holdBefore: [

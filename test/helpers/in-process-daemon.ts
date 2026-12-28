@@ -175,7 +175,8 @@ export async function createDaemonProject(
 		readonly defaultModel?: string | null;
 		/** More settings.jsonc fields, as the daemon reads them at start. */
 		readonly settings?: Readonly<Record<string, unknown>>;
-		readonly claudeSdk?: ClaudeSdkSeam;
+		/** Null runs real runner processes, on CONDUIT_TEST_CLAUDE_QUERY_MODULE's SDK. */
+		readonly claudeSdk?: ClaudeSdkSeam | null;
 		readonly titleQuery?: ClaudeSdkSeam["titleQuery"];
 		/** A real OpenCode server to use instead of the recording's mock. */
 		readonly opencodeUrl?: string;
@@ -227,7 +228,8 @@ export async function createDaemonProject(
 	const loaded = loadDaemonConfigStartupResult(configDir);
 	const saved = Result.isSuccess(loaded) ? loaded.success.config : undefined;
 	const pageBrowserPath = options.pageBrowserPath ?? saved?.pageBrowserPath;
-	const sdk = options.claudeSdk ?? fakeClaudeSdk;
+	const sdk =
+		options.claudeSdk === undefined ? fakeClaudeSdk : options.claudeSdk;
 	const daemon = makeDaemonRuntime({
 		configDir,
 		socketPath: join(root, "d.sock"),
@@ -259,14 +261,16 @@ export async function createDaemonProject(
 		// Stubbed session titles: no test makes a live title call. Capability and
 		// usage probes ask for no turn; the fake answers them, so no real Claude
 		// runs and a test's own query sees only its sessions.
-		claudeSdk: {
-			...sdk,
-			query: (params) =>
-				params.options?.maxTurns === 0
-					? fakeClaudeSdk.query(params)
-					: sdk.query(params),
-			titleQuery: options.titleQuery ?? sdk.titleQuery,
-		},
+		...(sdk && {
+			claudeSdk: {
+				...sdk,
+				query: (params) =>
+					params.options?.maxTurns === 0
+						? fakeClaudeSdk.query(params)
+						: sdk.query(params),
+				titleQuery: options.titleQuery ?? sdk.titleQuery,
+			},
+		}),
 		...(options.openCodeInstances && {
 			openCodeInstances: options.openCodeInstances,
 		}),

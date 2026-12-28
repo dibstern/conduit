@@ -26,6 +26,7 @@ import {
 import { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { createSdkClient } from "../../../src/lib/instance/sdk-factory.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
+import { stopRegisteredRunners } from "../../../src/lib/provider/runner/runner-retirement.js";
 import { stopPtyHost } from "../../../src/lib/terminal/pty-host-client.js";
 import {
 	createDaemonProject,
@@ -36,6 +37,7 @@ import {
 	isOpenCodeRunning,
 	switchModelViaWs,
 } from "../../helpers/opencode-utils.js";
+import { serveClaudeReplay } from "./claude-replay-link.js";
 import {
 	type ClaudeReplayPlan,
 	type ClaudeTraceReplayer,
@@ -221,6 +223,9 @@ export async function createReplayHarness(
 		/** Claude lane: open a Claude session whose SDK turns replay these
 		 *  committed traces. No live model call is possible. */
 		claudeReplay?: ClaudeReplayPlan;
+		/** Drive the runner inside the daemon, not as a process. The Run Ledger
+		 *  settles no background tasks from it, since it reports no start. */
+		inProcessRunner?: boolean;
 	} = {},
 ): Promise<ReplayHarness> {
 	const mock = new MockOpenCodeServer(loadOpenCodeRecording(recordingName));
@@ -282,6 +287,13 @@ export async function createReplayHarness(
 		agents: [],
 	}));
 
+	const processReplayer = options.inProcessRunner ? undefined : claudeReplayer;
+	const stopReplay =
+		processReplayer &&
+		(await serveClaudeReplay(
+			processReplayer,
+			path.join(configDir, "replay.sock"),
+		));
 	// Each start reads settings.jsonc as it stands, so a restart keeps what
 	// the run (or `whileStopped`) saved there.
 	const start = (port: number) =>
@@ -294,8 +306,19 @@ export async function createReplayHarness(
 			...(options.projectDir && { projectDir: options.projectDir }),
 			defaultModel: null,
 			settings: { ...loadGlobalSettings(configDir) },
-			...(claudeReplayer && { claudeSdk: claudeReplayer.sdk }),
+			...(claudeReplayer && {
+				claudeSdk: processReplayer ? null : claudeReplayer.sdk,
+			}),
 		});
+	// The daemon leaves its runners alive for the next one. A stop here is a
+	// full one, so end them as `conduit stop` does.
+	const stopProject = async () => {
+		await project.stop();
+		if (processReplayer)
+			await Effect.runPromise(
+				stopRegisteredRunners(options.projectDir ?? process.cwd(), configDir),
+			);
+	};
 	let project = await start(0);
 	let stoppedProject: DaemonProject | undefined;
 	let mockStopped = false;
@@ -329,7 +352,7 @@ export async function createReplayHarness(
 		...(claudeReplayer ? { claudeReplayer } : {}),
 		eventsDbPath,
 		async restart(whileStopped?: () => void): Promise<void> {
-			await project.stop();
+			await stopProject();
 			whileStopped?.();
 			project = await start(appPort);
 		},
@@ -337,7 +360,7 @@ export async function createReplayHarness(
 			try {
 				// A later cleanup failure must not stop the same daemon twice.
 				if (stoppedProject !== project) {
-					await project.stop();
+					await stopProject();
 					stoppedProject = project;
 				}
 				if (!mockStopped) {
@@ -345,6 +368,7 @@ export async function createReplayHarness(
 					mockStopped = true;
 				}
 			} finally {
+				await stopReplay?.();
 				__setProbeOverrideForTesting(undefined);
 				await stopPtyHost({ configDir, force: true });
 			}

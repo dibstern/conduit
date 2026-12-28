@@ -675,7 +675,11 @@ export function createClaudeTraceReplayer(
 										end_time: decoded.patch.end_time + clockShift,
 									},
 								}
-							: decoded;
+							: decoded.type === "system" && decoded.subtype === "init"
+								? // Claude reports the folder it was launched in. Another one
+									// reads as a moved session, and its runner holds the next send.
+									{ ...decoded, cwd: options?.cwd ?? decoded.cwd }
+								: decoded;
 					if (
 						turn === plan.holdTurnBeforeToolResult &&
 						!heldBeforeToolResult &&
