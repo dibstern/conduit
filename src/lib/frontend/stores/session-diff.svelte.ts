@@ -14,7 +14,11 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import { rpc } from "../transport/ws-rpc-client.js";
-import { localId, projectSockets } from "./environment-session.svelte.js";
+import {
+	allowsTool,
+	localId,
+	projectSockets,
+} from "./environment-session.svelte.js";
 import { fileTreeState } from "./file-tree.svelte.js";
 import { getCurrentSessionId } from "./router.svelte.js";
 
@@ -200,7 +204,8 @@ export class SessionDiffView {
 								folder,
 								file,
 								() => void this.#fetch(row),
-								this.scope.kind === "unstaged"
+								this.scope.kind === "unstaged" &&
+									allowsTool(this.sessionId, "sourceControl")
 									? (action, hunk) => this.#edit(row, action, hunk)
 									: undefined,
 							);

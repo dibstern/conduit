@@ -275,6 +275,46 @@ Needs Xcode with an iOS simulator runtime. `safaridriver` boots a simulator itse
 
 WebDriver lifts the finger at (0,0), which drags any live selection toward the top-left, so a screenshot can show a bigger highlight than a person would get. The assertions count only selections made while the finger is still down.
 
+### Private Tailscale Serve verification
+
+Run `pnpm build` and `pnpm verify:tailnet` on a Mac with the Tailscale CLI,
+MagicDNS, HTTPS and Serve enabled, and Playwright Chromium and WebKit installed.
+This opt-in test starts two disposable PIN-protected daemons with replay providers
+and private HTTPS listeners. It checks each mapping before removing it. It never
+needs Funnel, a production PIN or provider accounts.
+
+By default both processes run on one Mac. Desktop Chromium exercises the
+single-tab workspace, including pairing, remote tools, restart, revocation and
+re-pairing via a portable link. Phone-sized WebKit checks messaging, delivery to
+B exactly once, and revocation. Neither run counts as physical-device evidence.
+
+For two hosts, use a trusted, noninteractive SSH alias for a second Mac on
+the same tailnet. Install dependencies and build the same checkout there,
+including these test helpers. Node and Tailscale must be on the noninteractive
+SSH path. The runner checks the builds, host names and tailnet, then controls B
+over SSH. Run on A, substituting the alias and absolute path without spaces.
+
+```sh
+export CONDUIT_TEST_SSH=second-mac
+export CONDUIT_TEST_REMOTE_DIR=/absolute/path/to/conduit
+pnpm verify:tailnet
+CONDUIT_TEST_IPHONE=Duo pnpm verify:tailnet
+```
+
+The last command selects physical Safari only. Install Xcode, enable Safari
+WebDriver on the Mac (`safaridriver --enable` if needed), and enable Remote
+Automation in the iPhone's advanced Safari settings. Connect the trusted,
+unlocked iPhone by USB, turn on Tailscale and cellular data, and turn off Wi-Fi.
+Use a unique device name or substring. The runner refuses network-only devices
+and simulators. Record the cellular check separately since WebDriver cannot
+attest to the network path.
+
+Each run replaces its own `test-results/tailnet/{single,dual}-{playwright,safari}/`
+directory. Check the command exit status and each project's `proof.json`, plus
+desktop `operations.json` or mobile `admissions.json`. A release needs both
+physical hosts and off-LAN Safari. Keep raw failure output private as it can
+include test addresses or invitation links.
+
 ### Live E2E
 
 Run this for full-pipeline validation against a real, ephemeral OpenCode instance. Requires `opencode` on `$PATH` and valid API credentials. Do not assume the instance uses port `4096`; tests and logs report the active URL.

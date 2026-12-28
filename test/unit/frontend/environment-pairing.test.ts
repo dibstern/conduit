@@ -63,6 +63,26 @@ it("scrubs a single fragment before consent, retaining both explicit ports", () 
 	expect(parseInvitation(link(), profile.origin)).toBeUndefined();
 	expect(scopedKey("a:b", "c")).not.toEqual(scopedKey("a", "b:c"));
 });
+it("pastes a full host link into another Serve app without rewriting either port", () => {
+	const value = invitationLink(undefined, { ...profile, invitation });
+	const url = new URL(value);
+	expect(url.origin).toBe(profile.origin);
+	expect(url.search).toBe("");
+	expect(url.hash).toContain("invitation=");
+	expect(parseInvitation(value, app)).toEqual({
+		...profile,
+		invitation,
+		portable: true,
+	});
+	expect(parseInvitation(value, profile.origin)).toBeUndefined();
+	for (const invalid of [
+		value + "&invitation=x",
+		value.replace("#", "?invitation=x#"),
+		value.replace("https:", "http:"),
+		value.replace("#", "other#"),
+	])
+		expect(parseInvitation(invalid, app)).toBeUndefined();
+});
 it("rejects ambiguous, fallback and insecure links without retaining their secrets", () => {
 	for (const url of [
 		`${link()}&invitation=extra`,

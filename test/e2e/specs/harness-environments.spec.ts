@@ -24,6 +24,68 @@ function trace(page: Page, host: string) {
 	});
 	return (tag: string) => calls.filter((call) => call === tag).length;
 }
+test("paste a host URL with custom access without typing the receiving address", async ({
+	page: chrome,
+	hosts: { local, remote, host, webkitPage },
+}, info) => {
+	const page = process.env["CONDUIT_TEST_WEBKIT"] ? await webkitPage() : chrome;
+	const calls = trace(page, new URL(remote.origin).host);
+	await host.goto(remote.origin);
+	await signIn(host);
+	await settings(host);
+	await expect(host.getByLabel("App origin")).not.toBeVisible();
+	await host.getByRole("button", { name: "Standard", exact: true }).click();
+	await host
+		.getByText("Customize permissions", { exact: true })
+		.first()
+		.click();
+	const terminal = host
+		.getByRole("checkbox", { name: "Use terminals", exact: true })
+		.first();
+	await expect(terminal).toBeChecked();
+	await host.screenshot({ path: info.outputPath("permissions.png") });
+	await host.getByRole("button", { name: "Read only", exact: true }).click();
+	await expect(terminal).not.toBeChecked();
+	await expect(
+		host.getByRole("checkbox", { name: "View terminals", exact: true }).first(),
+	).toBeChecked();
+	await terminal.check();
+	await host
+		.getByRole("checkbox", { name: "View terminals", exact: true })
+		.first()
+		.uncheck();
+	await expect(terminal).not.toBeChecked();
+	await host
+		.getByRole("checkbox", { name: "View terminals", exact: true })
+		.first()
+		.check();
+	await host.getByRole("button", { name: "Create invitation" }).click();
+	const link = host.getByLabel("Invitation link");
+	await expect(link).toHaveValue(/^https:.*#.*invitation=/);
+	const value = await link.inputValue();
+	expect(new URL(value).origin).toBe(remote.origin);
+	await page.goto(local.origin);
+	await signIn(page);
+	await expect(page.locator("[data-session-id]").first()).toBeVisible();
+	await settings(page);
+	await page.getByLabel("Paste invitation").fill(value);
+	await page.getByRole("button", { name: "Add machine" }).click();
+	await page.getByRole("button", { name: "Pair machine" }).click();
+	await expect(page.getByTestId("paired-session")).toHaveCount(1);
+	expect(new URL(page.url()).origin).toBe(local.origin);
+	await host.getByRole("button", { name: "Refresh devices" }).click();
+	await expect(
+		host.getByText(local.origin, { exact: false }).first(),
+	).toBeVisible();
+	await closeSettings(page);
+	await page.getByTestId("paired-session").click();
+	await page.getByTestId("views-rail-terminal").click();
+	await expect(
+		page.getByText("No terminals are running on this machine."),
+	).toBeVisible();
+	expect(calls("CreatePty")).toBe(0);
+	await page.screenshot({ path: info.outputPath("paired-from-host-link.png") });
+});
 test("one isolated shell per paired installation", async ({
 	page,
 	hosts: { a, local, remote, host, invite },

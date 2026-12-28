@@ -15,6 +15,59 @@ test.use({ ...environmentOptions, projectFolders: true });
 test.beforeEach(({ projectFolders }, info) => {
 	if (projectFolders) checkouts(info);
 });
+test("read-only devices can open remote files without task access", async ({
+	page,
+	hosts: { a, b, host, local, remote, invite },
+}, info) => {
+	serveFiles(info, a, b);
+	const log = recordEnvironment(page, local.origin, remote.origin);
+	await host.goto(remote.origin);
+	await signIn(host);
+	await settings(host);
+	await host.getByRole("button", { name: "Read only", exact: true }).click();
+	await page.goto(await invite());
+	await signIn(page);
+	await page.getByRole("button", { name: "Pair machine" }).click();
+	await page.getByTestId("paired-session").click();
+	await page.getByTestId("views-rail-files").click();
+	const pane = page.getByTestId("side-pane-files");
+	await pane.locator('[data-path="same.txt"]').click({ timeout: 10000 });
+	await expect(pane.locator(".fv-content")).toContainText("checkout-B");
+	expect(log.count("B", "GetFileContent")).toBe(1);
+	expect(log.count("A", "GetFileContent")).toBe(0);
+	await page.screenshot({ path: info.outputPath("read-only.png") });
+});
+
+test("project-only devices can manage projects without server controls", async ({
+	page,
+	hosts: { host, local, remote, invite },
+}, info) => {
+	const log = recordEnvironment(page, local.origin, remote.origin);
+	await host.goto(remote.origin);
+	await signIn(host);
+	await settings(host);
+	await host.getByText("Customize permissions", { exact: true }).click();
+	await host.getByRole("checkbox", { name: "Manage projects" }).check();
+	await page.goto(await invite());
+	await signIn(page);
+	await page.getByRole("button", { name: "Pair machine" }).click();
+	await page.getByTestId("paired-session").click();
+	await settings(page);
+	await page
+		.locator("summary")
+		.filter({ hasText: "Projects on" })
+		.click({ timeout: 10000 });
+	await expect(
+		page.getByRole("button", { name: "Add remote project" }),
+	).toBeVisible();
+	await expect(page.getByTestId("server-access-settings")).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Create invitation" }),
+	).toHaveCount(0);
+	expect(log.count("B", "GetStatus")).toBe(0);
+	await page.screenshot({ path: info.outputPath("projects-only.png") });
+});
+
 test("late file replies and mentions stay with their checkout", async ({
 	page,
 	hosts: { a, b, host, local, remote, invite },
@@ -54,9 +107,7 @@ test("late file replies and mentions stay with their checkout", async ({
 	await host
 		.getByRole("checkbox", { name: "Allow interactive access" })
 		.check();
-	await host
-		.getByRole("checkbox", { name: "Allow administrative access" })
-		.check();
+	await host.getByRole("checkbox", { name: "Allow server controls" }).check();
 	await page.goto(await invite());
 	await signIn(page);
 	await page.getByRole("button", { name: "Pair machine" }).click();

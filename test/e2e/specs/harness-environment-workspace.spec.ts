@@ -1,39 +1,32 @@
 // Exercise one application lifetime. Fail on local fallback, double delivery,
 // stale replies, residual viewers or opening another app tab to switch hosts.
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { Effect } from "effect";
-import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
-import { publishAlert } from "../../../src/lib/domain/project-services/Services/alerts.js";
-import { fixtureRows } from "../../helpers/codex-app-server.js";
 import {
-	checkouts,
-	openTab,
-	publish,
-	serveFiles,
-} from "../helpers/environment-content.js";
-import {
-	environmentOptions,
+	createInvitation,
 	settings,
 	signIn,
-	environmentTest as test,
 } from "../helpers/environment-harness.js";
 import { recordEnvironment } from "../helpers/environment-recorder.js";
+import { safariJourney } from "../helpers/physical-safari.js";
+import { liveServe } from "../helpers/private-serve.js";
+import { workspaceTest as test } from "../helpers/workspace-fixture.js";
+import {
+	admissions,
+	toolsEnabled,
+	type workspacePeer,
+} from "../helpers/workspace-peer.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { PermissionPage } from "../page-objects/permission.page.js";
 import { SidebarPage } from "../page-objects/sidebar.page.js";
 
-test.use({
-	...environmentOptions,
-	projectFolders: true,
-	workspaceJourney: true,
-});
-test.beforeEach(({ projectFolders }, info) => {
-	if (projectFolders) checkouts(info);
-});
-
-async function deviceLogin(page: Page, info: TestInfo, id: string) {
+async function deviceLogin(
+	page: Page,
+	info: TestInfo,
+	id: string,
+	codex: string,
+	command: ReturnType<typeof workspacePeer>,
+) {
 	const target = page.getByLabel("Settings machine");
 	const account = page
 		.locator('[data-driver="codex"]')
@@ -49,31 +42,12 @@ async function deviceLogin(page: Page, info: TestInfo, id: string) {
 		await page.getByTestId("instance-form-name").fill("Same account");
 		await page
 			.getByTestId("instance-form-configdir")
-			.fill(info.outputPath(dir, "codex"));
+			.fill(dir === "B" ? codex : info.outputPath(dir, "codex"));
 		await page.getByTestId("instance-form-save").click();
 		await expect(account).toBeVisible();
 	}
 	await account.getByRole("button").first().click();
-	// The actual Codex app-server replay is gated before login completion.
-	const trace = resolve(
-		"test/fixtures/codex-app-server-traces/login-device-code.jsonl",
-	);
-	const map = info.outputPath("trace-map.json");
-	const gate = info.outputPath("login-gate");
-	const done = fixtureRows("login-device-code").find(
-		(r) => r.message?.method === "account/login/completed",
-	);
-	writeFileSync(gate, String(Number(done?.["at"]) - 1));
-	writeFileSync(map, JSON.stringify({ "*": { "codex-login": { trace } } }));
-	const vars = {
-		NODE_ENV: "test",
-		CONDUIT_TEST_CODEX_TRACE_MAP: map,
-		CONDUIT_CODEX_APP_SERVER_TRACE_GATE: gate,
-	};
-	const previous = Object.keys(vars).map(
-		(key) => [key, process.env[key]] as const,
-	);
-	Object.assign(process.env, vars);
+	await command("hold");
 	try {
 		await page.getByTestId("codex-login-device-code").click();
 		await expect(page.getByTestId("codex-login-code")).toHaveText("ABCD-EFGH");
@@ -82,33 +56,60 @@ async function deviceLogin(page: Page, info: TestInfo, id: string) {
 		await expect(page.getByTestId("codex-auth-account")).toBeVisible();
 		await expect(page.getByTestId("codex-login-code")).toHaveCount(0);
 	} finally {
-		writeFileSync(gate, String(Number.MAX_SAFE_INTEGER));
-		for (const [key, value] of previous) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
+		await command("release");
 	}
 }
 
 test("one app tab owns the whole journey across two machines", async ({
 	page,
 	isMobile,
-	hosts: { a, b, local, remote, host, invite },
+	workspace: {
+		a,
+		local,
+		remote,
+		host,
+		invite,
+		sessionId,
+		command,
+		codex,
+		udid,
+	},
 }, info) => {
 	test.setTimeout(120_000);
-	const sessionId = decodeURIComponent(a.projectUrl.slice(3));
+	const localSession = decodeURIComponent(a.projectUrl.slice(3));
 	const log = recordEnvironment(page, local.origin, remote.origin);
 	const errors: string[] = [];
 	page.on("pageerror", (err) => errors.push(err.name));
 	if (isMobile) {
 		await host.goto(remote.origin);
-		await signIn(host);
+		await signIn(host, remote.pin);
 		await settings(host);
 		await host
 			.getByRole("checkbox", { name: "Allow interactive access" })
 			.check();
+		const revoke = async () => {
+			await host.getByRole("button", { name: "Refresh devices" }).click();
+			await host.getByRole("button", { name: "Revoke device" }).click();
+		};
+		const verifyAdmissions = async () => {
+			const counts = { A: admissions(a), B: await command("admitted") };
+			expect(counts).toEqual({ A: 0, B: 1 });
+			writeFileSync(info.outputPath("admissions.json"), JSON.stringify(counts));
+		};
+		if (udid) {
+			if (!local.pin) throw new Error("Expected real Serve");
+			await safariJourney(
+				udid,
+				await invite(),
+				local.pin,
+				remote.origin,
+				revoke,
+			);
+			await verifyAdmissions();
+			return;
+		}
 		await page.goto(await invite());
-		await signIn(page);
+		await signIn(page, local.pin);
 		await page.getByRole("button", { name: "Pair machine" }).tap();
 		const remoteRow = page.getByTestId("paired-session");
 		await remoteRow.tap({ timeout: 10000 });
@@ -123,11 +124,12 @@ test("one app tab owns the whole journey across two machines", async ({
 		);
 		expect(log.count("A", "input.submit")).toBe(0);
 		expect(log.count("B", "input.submit")).toBe(1);
+		await verifyAdmissions();
 		expect(page.context().pages()).toHaveLength(1);
 		expect(new URL(page.url()).origin).toBe(local.origin);
-		await page.screenshot({ path: info.outputPath("phone.png") });
-		await host.getByRole("button", { name: "Refresh devices" }).click();
-		await host.getByRole("button", { name: "Revoke device" }).click();
+		if (!liveServe)
+			await page.screenshot({ path: info.outputPath("phone.png") });
+		await revoke();
 		await expect(phone.messages).toHaveCount(0);
 		await expect(
 			page.getByText("Hello, reply with just the word pong"),
@@ -140,9 +142,6 @@ test("one app tab owns the whole journey across two machines", async ({
 		await log.attach(info);
 		return;
 	}
-	serveFiles(info, a, b);
-	publish(b.eventsDbPath, sessionId);
-	b.mock.holdRepliesUntilAnswered();
 	await page.addInitScript((origin) => {
 		if (window !== window.top) return;
 		Object.defineProperty(navigator.serviceWorker, "getRegistration", {
@@ -216,7 +215,7 @@ test("one app tab owns the whole journey across two machines", async ({
 		};
 	}, remote.origin);
 	await host.goto(remote.origin);
-	await signIn(host);
+	await signIn(host, remote.pin);
 	const source = host.locator(`.session-item[data-session-id="${sessionId}"]`);
 	const title = (
 		await source.locator(".session-title-inner").innerText()
@@ -225,15 +224,17 @@ test("one app tab owns the whole journey across two machines", async ({
 	await host.getByTestId("session-ctx-archive").click();
 	await expect(source).toHaveCount(0);
 	await settings(host);
-	const grant = async () => {
-		for (const kind of ["interactive", "administrative"])
-			await host
-				.getByRole("checkbox", { name: `Allow ${kind} access` })
-				.check();
-		return invite();
+	const grant = async (portable = false) => {
+		await host
+			.getByRole("button", { name: "Admin", exact: true })
+			.first()
+			.click();
+		if (!portable) return invite();
+		await host.getByRole("checkbox", { name: "Restrict to one app" }).uncheck();
+		return createInvitation(host, remote.origin);
 	};
 	await page.goto(await grant());
-	await signIn(page);
+	await signIn(page, local.pin);
 	const pair = page.getByRole("button", { name: "Pair machine" });
 	await pair.click();
 	const origins = new Set([new URL(page.url()).origin]);
@@ -249,12 +250,6 @@ test("one app tab owns the whole journey across two machines", async ({
 	};
 	const actions = (operation: string) =>
 		log.since().filter((e) => e.operation === operation && !e.background);
-	const toolsEnabled = (h: typeof a) =>
-		h.project.daemon.runPromise(
-			Effect.gen(function* () {
-				return (yield* (yield* DaemonSettings).get).sessionTools === true;
-			}),
-		);
 	const accepted = async (operation: string, recipient = "B", n = 1) => {
 		await expect
 			.poll(
@@ -274,7 +269,7 @@ test("one app tab owns the whole journey across two machines", async ({
 		single();
 	};
 	const here = page
-		.locator(`[data-session-id="${sessionId}"]:not([data-environment])`)
+		.locator(`[data-session-id="${localSession}"]:not([data-environment])`)
 		.first();
 	const other = page.getByTestId("paired-session");
 	const app = new AppPage(page);
@@ -322,7 +317,8 @@ test("one app tab owns the whole journey across two machines", async ({
 			new URL(remote.origin).host,
 		);
 		await expect(other).toHaveAttribute("aria-current", "page");
-		await page.screenshot({ path: info.outputPath("media.png") });
+		if (!liveServe)
+			await page.screenshot({ path: info.outputPath("media.png") });
 		await page
 			.getByRole("button", { name: "New session on e2e-replay" })
 			.click();
@@ -365,41 +361,34 @@ test("one app tab owns the whole journey across two machines", async ({
 			page.getByTestId("session-diff-file").filter({ hasText: "same.txt" }),
 		).toBeVisible();
 		const active = decodeURIComponent(new URL(page.url()).pathname.slice(3));
-		const { target } = await openTab(active, b, "blue");
+		await command("open", active);
 		await page.getByTestId("views-rail-browser").click();
 		const toggle = page.getByTestId("browser-driver-toggle");
 		await toggle.click();
 		await expect(toggle).toHaveAttribute("data-driver", "user");
 		await accepted("SetBrowserDriver");
 		await page.getByTestId("browser-frame").click();
-		await expect.poll(() => target.title()).toBe("clicked");
+		await expect.poll(() => command("clicked")).toBe(true);
 		await settings(page);
 		await page.getByRole("switch", { name: "Toggle session tools" }).click();
 		await accepted("SetSessionTools");
-		await deviceLogin(page, info, id);
+		await deviceLogin(page, info, id, codex, command);
 		await accepted("StartCodexLogin");
 		await dismiss.click();
 		await here.click();
 		await expect(page).toHaveURL(local.origin + a.projectUrl);
-		await b.project.daemon.runPromise(
-			publishAlert({
-				_tag: "alert",
-				sessionId,
-				alertId: "return-to-B",
-				kind: "done",
-			}),
-		);
+		await command("alert");
 		await page
 			.getByRole("status")
 			.filter({ hasText: title })
 			.getByRole("button", { name: "Open session", exact: true })
 			.click();
-		await expect(page).toHaveURL(`${local.origin + a.projectUrl}?env=${id}`);
+		await expect(page).toHaveURL(`${local.origin}/s/${sessionId}?env=${id}`);
 		await expect(photo).toHaveAttribute("src", /^blob:/);
 		await here.click();
 		await paired.click();
 		const before = log.count("B", "SubscribeShell");
-		await b.restart();
+		await command("restart");
 		await expect
 			.poll(() => log.count("B", "SubscribeShell"))
 			.toBeGreaterThan(before);
@@ -408,29 +397,34 @@ test("one app tab owns the whole journey across two machines", async ({
 		).toBeVisible();
 		await host.context().clearCookies();
 		await host.goto(remote.origin);
-		await signIn(host);
+		await signIn(host, remote.pin);
 		await settings(host);
 		await host.getByRole("button", { name: "Refresh devices" }).click();
 		await settings(page);
 		const tools = page.getByRole("switch", { name: "Toggle session tools" });
 		await expect(tools).toHaveAttribute("aria-checked", "true");
+		await expect(page.getByLabel("Settings machine")).toHaveValue(id);
+		await expect(page.getByLabel("Paste invitation")).toHaveCount(0);
+		await createInvitation(page, remote.origin);
+		await expect(page.getByText("This device", { exact: true })).toBeVisible();
 		await host
-			.getByRole("checkbox", { name: "Administrative access", exact: true })
+			.getByRole("checkbox", { name: "Server controls", exact: true })
 			.uncheck();
 		await expect(tools).toHaveCount(0);
+		await expect(page.getByLabel("Invitation link")).toHaveCount(0);
 		await dismiss.click();
 		await expect(app.input).toBeEditable();
 		await expect(
 			frame.contentFrame().getByText("Published on B"),
 		).toBeVisible();
-		const saved = await Promise.all([toolsEnabled(a), toolsEnabled(b)]);
+		const saved = await Promise.all([toolsEnabled(a), command("tools")]);
 		expect(saved).toEqual([false, true]);
 		await page.evaluate(() => window.dispatchEvent(new Event("attemptSave")));
 		await expect(page.locator("body")).toHaveAttribute(
 			"data-denial",
 			"forbidden",
 		);
-		expect(await Promise.all([toolsEnabled(a), toolsEnabled(b)])).toEqual(
+		expect(await Promise.all([toolsEnabled(a), command("tools")])).toEqual(
 			saved,
 		);
 		await page.evaluate(() => {
@@ -462,7 +456,7 @@ test("one app tab owns the whole journey across two machines", async ({
 		await here.click();
 		await expect(app.input).toBeEditable();
 		await settings(page);
-		await page.getByLabel("Paste invitation").fill(await grant());
+		await page.getByLabel("Paste invitation").fill(await grant(true));
 		await page
 			.getByRole("button", { name: "Add machine", exact: true })
 			.click();
@@ -526,7 +520,8 @@ test("one app tab owns the whole journey across two machines", async ({
 						!["SetSessionTools", "descriptor"].includes(e.operation),
 				),
 		).toEqual([]);
-		await page.screenshot({ path: info.outputPath("repaired.png") });
+		if (!liveServe)
+			await page.screenshot({ path: info.outputPath("repaired.png") });
 		single();
 	} finally {
 		writeFileSync(

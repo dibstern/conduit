@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { useSettings } from "../../stores/settings-target.svelte.js";
 	const target = useSettings();
+	const maintain = $derived(!target.machine || target.machine.rights?.maintenance);
+	const configure = $derived(!target.machine || target.machine.rights?.administrative);
 	const { daemonSettings, pageTools, rpc } = target;
 	import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../contracts/page-constants.js";
 	import { clock } from "../../stores/clock.svelte.js";
@@ -80,7 +82,7 @@
 		autocomplete="off"
 		spellcheck={false}
 		invalid={badPath}
-		disabled={daemonSettings.settings === null || saving}
+		disabled={!maintain || daemonSettings.settings === null || saving}
 		onchange={(event) => { const path = event.currentTarget.value; void save(() => rpc("SetPageBrowserPath", { path }), "Could not save the browser path. Try again."); }}
 	/>
 {/snippet}
@@ -92,7 +94,7 @@
 		ariaLabel="Toggle page tools"
 		description="Agents can check HTML pages in a browser and show them in chat."
 		checked={on}
-		disabled={daemonSettings.settings === null || saving}
+		disabled={!configure || daemonSettings.settings === null || saving}
 		onchange={() => void save(() => rpc("SetPageTools", { enabled: !on }), "Could not change page tools. Try again.")}
 	/>
 	<SettingsRow
@@ -101,7 +103,7 @@
 		ariaLabel="Toggle browser tools"
 		description="Agents can open, read and close tabs on their session's dev servers."
 		checked={browserToolsOn}
-		disabled={daemonSettings.settings === null || saving}
+		disabled={!configure || daemonSettings.settings === null || saving}
 		onchange={() => void save(() => rpc("SetBrowserTools", { enabled: !browserToolsOn }), "Could not change browser tools. Try again.")}
 	/>
 	<!-- The browser installs whatever the switches say, so its row always shows the install. -->
@@ -122,7 +124,7 @@
 			{#snippet control()}
 				{#if browser?.percent !== undefined}
 					<span class="font-mono text-[12px] text-text-muted">{browser.percent}%</span>
-				{:else if canRetry}
+				{:else if canRetry && maintain}
 					<Button touchTarget variant="settings" size="content" icon="refresh-cw" iconSize={13} data-testid="server-page-browser-retry" disabled={saving} onclick={() => void save(() => rpc("RetryPageBrowserInstall", {}), "Could not retry the download. Try again.")}>Retry</Button>
 				{/if}
 			{/snippet}

@@ -756,11 +756,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					const caller = yield* RpcCaller;
 					const denied = new WsRpcError({
 						message:
-							"Environment administration requires the signed-in Tailscale host.",
+							"Device management requires a signed-in Serve host or a paired Admin.",
 					});
 					if (
 						caller.kind !== "browser" ||
-						caller.paired ||
 						!caller.servedOrigin ||
 						Option.isNone(environments)
 					)
@@ -768,7 +767,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					const host = yield* caller.servedOrigin;
 					if (!host) return yield* denied;
 					const result = yield* environments.value.admit(host, (store) =>
-						store.manage(action, host),
+						store.manage(action, host, caller.paired),
 					);
 					if (!result) return yield* denied;
 					return result;

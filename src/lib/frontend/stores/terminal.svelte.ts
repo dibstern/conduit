@@ -10,7 +10,11 @@ import { supervise } from "../transport/supervise.js";
 import type { PtyEnvelope } from "../transport/ws-rpc.js";
 import type { Immutable, TabEntry } from "../types.js";
 import { STATUS_MESSAGE_MS } from "../ui-constants.js";
-import { ownerOf, projectSockets } from "./environment-session.svelte.js";
+import {
+	allowsTool,
+	ownerOf,
+	projectSockets,
+} from "./environment-session.svelte.js";
 
 const SCROLLBACK_MAX_BYTES = 50 * 1024; // 50 KB per tab
 const textEncoder = new TextEncoder();
@@ -72,6 +76,9 @@ const clientTerminal = $state({
 /** Read view over both halves. The server half is readable but has no setter:
  *  write it by applying a PTY envelope. */
 export const terminalState = {
+	get writable() {
+		return allowsTool(view?.project, "terminalWrite");
+	},
 	get view() {
 		return view;
 	},
@@ -149,7 +156,11 @@ export function getTabCount(): number {
 
 /** Get whether we can create more tabs. */
 export function getCanCreateTab(): boolean {
-	return !clientTerminal.pendingCreate && serverPtys.size < DEFAULT_MAX_TABS;
+	return (
+		terminalState.writable &&
+		!clientTerminal.pendingCreate &&
+		serverPtys.size < DEFAULT_MAX_TABS
+	);
 }
 
 /** The label a terminal being created will get, or null when none is. */

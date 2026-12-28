@@ -5,6 +5,8 @@
 <script lang="ts">
 	import {useSettings} from "../../stores/settings-target.svelte.js";
 	const target=useSettings();
+	const maintain = $derived(!target.machine || target.machine.rights?.maintenance);
+	const configure = $derived(!target.machine || target.machine.rights?.administrative);
 	const {server:{loadServerStatus}}=target;
 	import { onMount, tick } from "svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
@@ -38,14 +40,22 @@
 
 <div bind:this={sectionEl} class="flex flex-col" data-testid="server-settings">
 	<ServerStatusSettings {openForm} onToggleForm={toggleForm} {onClose} />
-	<ServerPageToolsSettings />
+	{#if configure || maintain}<ServerPageToolsSettings />{/if}
+	{#if configure}
 	<ServerSessionToolsSettings />
+	{/if}
+	{#if maintain}
 	<ServerAccessSettings />
 	<ServerSecuritySettings {openForm} onToggleForm={toggleForm} />
 	<ServerPowerSettings {openForm} onToggleForm={toggleForm} />
+	{/if}
+	{#if configure}
 	<SettingsGroup title="Advanced">
 		<ServerStartupSettings />
 		<ServerLogsSettings />
 	</SettingsGroup>
+	{/if}
+	{#if !target.machine || target.machine.rights?.providers}
 	<InstancesSettingsTab {openForm} onToggleForm={toggleForm} {onOpenUsage} />
+	{/if}
 </div>

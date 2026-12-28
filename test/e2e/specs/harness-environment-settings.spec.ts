@@ -72,10 +72,8 @@ test("a delayed setting response cannot change the replacement pane", async ({
 	await host.goto(remote.origin);
 	await signIn(host);
 	await settings(host);
-	for (const access of ["interactive", "administrative"])
-		await host
-			.getByRole("checkbox", { name: `Allow ${access} access` })
-			.check();
+	for (const access of ["interactive access", "server controls"])
+		await host.getByRole("checkbox", { name: `Allow ${access}` }).check();
 	await page.goto(await invite());
 	await signIn(page);
 	await page.getByRole("button", { name: "Pair machine" }).click();
@@ -105,7 +103,7 @@ test("a delayed setting response cannot change the replacement pane", async ({
 		await expect(toggle).toHaveAttribute("aria-checked", "true");
 		await host.getByRole("button", { name: "Refresh devices" }).click();
 		await host
-			.getByRole("checkbox", { name: "Administrative access", exact: true })
+			.getByRole("checkbox", { name: "Server controls", exact: true })
 			.uncheck();
 		await expect(toggle).toHaveCount(0);
 		await expect(target).toHaveValue(id);
@@ -124,9 +122,7 @@ test("equal provider names retain their own config, auth and polling lifetime", 
 	await host.goto(remote.origin);
 	await signIn(host);
 	await settings(host);
-	await host
-		.getByRole("checkbox", { name: "Allow administrative access" })
-		.check();
+	await host.getByRole("checkbox", { name: "Allow server controls" }).check();
 	await page.goto(await invite());
 	await signIn(page);
 	await page.getByRole("button", { name: "Pair machine" }).click();

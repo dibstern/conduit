@@ -91,7 +91,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "terminal",
-		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.terminalRead,
 		label: "Terminal",
 		icon: "terminal",
 		shortcut: 2,
@@ -112,7 +112,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "diff",
-		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.files,
 		label: "Diff",
 		icon: "code",
 		shortcut: 3,
@@ -125,7 +125,7 @@ export const sessionViews: readonly SessionView[] = [
 	},
 	{
 		id: "files",
-		hidden: () => remoteRoute() && !routeMachine()?.rights?.interactive,
+		hidden: () => remoteRoute() && !routeMachine()?.rights?.files,
 		label: "Files",
 		icon: "folder-tree",
 		shortcut: 4,
@@ -143,7 +143,7 @@ export const sessionViews: readonly SessionView[] = [
 		shortcut: 5,
 		badge: () => currentServers().length || undefined,
 		hidden: () =>
-			(remoteRoute() && !routeMachine()?.rights?.interactive) ||
+			(remoteRoute() && !routeMachine()?.rights?.previews) ||
 			currentServers().length === 0,
 		loadPane: () => import("../session/SessionServers.svelte"),
 		isOn: () =>

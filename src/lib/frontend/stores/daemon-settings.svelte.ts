@@ -31,9 +31,13 @@ export class MachineSettings {
 						this.settings = settings;
 						this.usage.limits = settings.usageLimits;
 					}),
-					follow(subscriptions.usage(), (frame) => {
-						this.usage.readings = frame.readings;
-					}),
+					...(machine.rights?.diagnostics
+						? [
+								follow(subscriptions.usage(), (frame) => {
+									this.usage.readings = frame.readings;
+								}),
+							]
+						: []),
 				],
 			);
 		}

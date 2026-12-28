@@ -5,7 +5,6 @@
 		rpc,
 		server: { refreshServerStatus, serverStatus },
 	} = target;
-	import MachineProjects from "../project/MachineProjects.svelte";
 	import EnvironmentSettings from "./EnvironmentSettings.svelte";
 	import { serveOrigin } from "../../transport/pairing.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
@@ -58,8 +57,6 @@
 	/>
 	{#if error}<p data-testid="server-tailscale-error" role="alert" class="px-3 py-2 text-[12px] text-error">{error}</p>{/if}
 </SettingsGroup>
-{#if target.machine}
-<MachineProjects machine={target.machine}/>
-{:else if typeof location!=="undefined" && serveOrigin(location.origin)}
+{#if target.machine ? target.machine.rights?.manageAccess : typeof location !== "undefined" && serveOrigin(location.origin)}
 	<EnvironmentSettings/>
 {/if}

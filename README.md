@@ -138,15 +138,26 @@ app on machine A at its HTTPS address. Use a trusted browser profile and
 app origin. Anyone with access to that profile or code running on that
 origin can use its saved device credential.
 
-1. Sign in on B and open **Settings → Server → Paired machines**. Enter
-   A's exact app origin, including the port and excluding any path.
-2. Choose what the browser can do on B. Read access exposes conversations.
-   Interactive access includes running commands as your user. Administrative
-   access permits changes to the daemon and provider accounts. Grant only
-   what you need.
-3. Choose **Create invitation**. Keep the link private. Within five minutes,
-   paste it into **Paired machines** in A's tab and choose **Add machine**.
-   Check the destination before confirming **Pair machine**.
+1. Sign in on B and open **Settings → Server → Access to this machine**.
+   By default the browser can read conversations. **Read only** adds files,
+   diffs, terminal output and diagnostics. **Standard** enables all tools
+   and server settings. **Admin** adds the ability to invite devices and
+   change or revoke other devices' access, including other Admins. Select
+   B in **Settings → Server** to do this from A. Removing a permission
+   also removes Admin access. Existing grants keep their permissions.
+   Tasks and terminal input can run commands as your user, even when file
+   access in the UI is disabled.
+2. Choose **Create invitation** and **Copy invitation**. Keep the link
+   private. The first browser on your tailnet to redeem it gets access.
+3. Within five minutes, paste the complete link into **Settings → Server →
+   Paired machines** in A's tab and choose **Add machine**. Check B's
+   address before confirming **Pair machine**. B binds the device grant
+   to A's exact HTTPS origin, including the port.
+
+To restrict the link in advance, select **Restrict to one app** before
+creating the invitation and enter A's exact HTTPS origin, including any
+non-default port and excluding the path. You can open that link directly
+in the receiving browser.
 
 Use the machine headings in the sidebar to switch sessions. Settings has
 its own machine selector. Projects, files, terminals, Browser Tabs and

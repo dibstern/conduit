@@ -4,13 +4,57 @@ export const pairedProtocol = "conduit.paired.v1";
 export const EnvironmentRights = Schema.Struct({
 	interactive: Schema.Boolean,
 	administrative: Schema.Boolean,
+	terminalRead: Schema.optionalKey(Schema.Boolean),
+	terminalWrite: Schema.optionalKey(Schema.Boolean),
+	files: Schema.optionalKey(Schema.Boolean),
+	sourceControl: Schema.optionalKey(Schema.Boolean),
+	previews: Schema.optionalKey(Schema.Boolean),
+	providers: Schema.optionalKey(Schema.Boolean),
+	diagnostics: Schema.optionalKey(Schema.Boolean),
+	maintenance: Schema.optionalKey(Schema.Boolean),
+	projects: Schema.optionalKey(Schema.Boolean),
+	manageAccess: Schema.optionalKey(Schema.Boolean),
 });
 export type EnvironmentRights = typeof EnvironmentRights.Type;
+export const instanceReaders = [
+	"interactive",
+	"administrative",
+	"providers",
+	"diagnostics",
+] as const;
+
+// Older devices stored just two switches. Explicit restrictions always win.
+export function devicePermissions(
+	rights: EnvironmentRights,
+): Required<EnvironmentRights> {
+	const { manageAccess = false, ...tools } = rights;
+	const { interactive, administrative } = tools;
+	const resolved = {
+		terminalRead: interactive,
+		terminalWrite: interactive,
+		files: interactive,
+		sourceControl: interactive,
+		previews: interactive,
+		providers: administrative,
+		diagnostics: administrative,
+		maintenance: administrative,
+		projects: administrative,
+		...tools,
+	};
+	if (!resolved.terminalRead) resolved.terminalWrite = false;
+	if (!resolved.files) resolved.sourceControl = false;
+	// Delegation can mint another Admin, so it requires explicit full access.
+	return {
+		...resolved,
+		manageAccess: manageAccess && Object.values(resolved).every(Boolean),
+	};
+}
+
 export const EnvironmentAction = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("list") }),
 	Schema.Struct({
 		kind: Schema.Literal("invite"),
-		origin: Schema.String,
+		origin: Schema.optionalKey(Schema.String),
 		rights: EnvironmentRights,
 	}),
 	Schema.Struct({

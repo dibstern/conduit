@@ -462,8 +462,10 @@ export function watchSelection(): () => void {
 				]),
 			};
 		});
-		const fileKey = $derived(canInteract && fileScope?.key);
 		const fileMachine = $derived(routeMachine());
+		const fileKey = $derived(
+			(!fileMachine || fileMachine.rights?.files) && fileScope?.key,
+		);
 		$effect(() => {
 			const key = fileKey;
 			void fileTreeState.revision;

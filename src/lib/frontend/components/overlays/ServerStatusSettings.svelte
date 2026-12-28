@@ -51,12 +51,14 @@
 					<p class="mt-1 text-[12px] text-text-muted">Start conduit again from the terminal with <code class="font-mono">conduit serve</code>.</p>
 				{/if}
 			</div>
+			{#if !target.machine || target.machine.rights?.maintenance}
 			<div class="flex w-full gap-[6px] md:w-auto md:shrink-0" data-testid="server-status-actions">
 				{#if status.supervised}
 					<Button touchTarget variant="settings" size="content" icon="refresh-cw" iconSize={13} class="flex-1 md:flex-none max-md:h-[34px] max-md:text-[14px]" data-testid="server-restart-btn" disabled={busy} onclick={restartServer}>{restarting ? "Restarting…" : "Restart"}</Button>
 				{/if}
 				<Button touchTarget variant="settings" tone="error" size="content" icon="power" iconSize={13} class="flex-1 md:flex-none max-md:h-[34px] max-md:text-[14px]" data-testid="server-shutdown-btn" aria-expanded={openForm === "shutdown"} disabled={busy} onclick={() => onToggleForm("shutdown")}>Stop</Button>
 			</div>
+			{/if}
 		</div>
 		{#if openForm === "shutdown"}
 {#if target.machine}<p>Stopping {target.machine.profile.name} will disconnect this device.</p>{/if}

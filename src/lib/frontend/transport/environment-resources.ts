@@ -18,8 +18,8 @@ export async function openViewer(
 	viewer: BrowserViewerKind,
 	lifetime?: AbortSignal,
 ) {
-	if (!machine.rights?.interactive)
-		throw new DOMException("Interactive access required", "NotAllowedError");
+	if (!machine.rights?.previews)
+		throw new DOMException("Preview access required", "NotAllowedError");
 	const path = `${BROWSER_STREAM_PATH}?${new URLSearchParams({ tabId, viewer, format: BROWSER_STREAM_FORMAT })}`;
 	const { ticket, signal } = await machine.authorize(path);
 	lifetime?.throwIfAborted();

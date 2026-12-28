@@ -393,12 +393,15 @@ const runRpcWebSocketConnection = <R>(
 			kind: "browser",
 			ip,
 			secure,
-			paired: !!paired,
+			paired,
 			servedOrigin,
 		}),
 	);
 
-type VerifyHost = (req: IncomingMessage) => Effect.Effect<string | undefined>;
+type VerifyHost = (
+	req: IncomingMessage,
+	paired?: PairedAccess,
+) => Effect.Effect<string | undefined>;
 export const makeRoutedWsRpcWebSocketHandler = (
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: DaemonRpcHandlers,
@@ -550,7 +553,7 @@ export class WsRpcWebSocketHandler {
 				(isLoopbackAddress(req.socket.remoteAddress) &&
 					req.headers["x-forwarded-proto"] === "https"),
 			paired,
-			paired ? undefined : this.verifyHost?.(req),
+			this.verifyHost?.(req, paired),
 		);
 	}
 
