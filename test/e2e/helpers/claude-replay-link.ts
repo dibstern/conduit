@@ -105,7 +105,10 @@ export async function serveClaudeReplay(
 					boolean,
 				];
 				const canUseTool: CanUseTool = (tool, input, { signal, ...rest }) => {
-					signal.addEventListener("abort", () => call("abortTools"));
+					signal.addEventListener("abort", () => {
+						// Returned, Node would throw a closed link's rejection.
+						void call("abortTools");
+					});
 					return call("canUseTool", tool, input, rest, signal.aborted);
 				};
 				query = sdk.query({
