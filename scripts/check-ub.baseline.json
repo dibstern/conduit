@@ -1608,7 +1608,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.decide": 10,
 			"lib.provider.run-ledger.run-ledger-decider.dispatched": 32,
 			"lib.provider.run-ledger.run-ledger-decider.effectOutcome": 26,
-			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 13,
+			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 12,
 			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
 			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
 			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,
