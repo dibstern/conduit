@@ -280,6 +280,7 @@ export const Evidence = Schema.Union([
 	}),
 	Schema.Struct({
 		kind: kind("turn_started"),
+		turnId: Schema.optionalKey(Schema.String),
 		wakeTask: Schema.optionalKey(TaskKey),
 	}),
 	/** A Claude wake's end (8.3). */

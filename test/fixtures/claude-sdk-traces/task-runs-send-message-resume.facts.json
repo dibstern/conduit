@@ -32,7 +32,10 @@
 				"description": "count one",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01Jt1b4DRi4yDi2YmHdrsxcz"
+				"toolCallId": "toolu_01Jt1b4DRi4yDi2YmHdrsxcz",
+				"launchedIn": {
+					"runId": "run-of-turn-1"
+				}
 			}
 		}
 	},
@@ -80,7 +83,10 @@
 				"description": "long sleep",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ"
+				"toolCallId": "toolu_01X9e6GMoorph3dvQs1hMvzZ",
+				"launchedIn": {
+					"runId": "run-of-turn-1"
+				}
 			}
 		}
 	},
@@ -210,7 +216,10 @@
 				"description": "count one",
 				"backgrounded": true,
 				"ambient": false,
-				"toolCallId": "toolu_01CCTa1G5dgJSDF6My8kwGwg"
+				"toolCallId": "toolu_01CCTa1G5dgJSDF6My8kwGwg",
+				"launchedIn": {
+					"turnId": "wake-2"
+				}
 			}
 		}
 	},

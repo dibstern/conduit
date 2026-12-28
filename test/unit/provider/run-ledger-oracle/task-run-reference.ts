@@ -31,8 +31,6 @@ export interface TaskRunRec {
 	readonly runnerId: string;
 	readonly openedAt: number;
 	readonly facts: RunFact[];
-	/** hyx7k.15: the main Run whose turn it started in. */
-	turnOf?: string | undefined;
 	checking?: { readonly at: number; readonly opened: number };
 }
 
@@ -75,6 +73,10 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 		toolCallId: own
 			.flatMap((says) => (says.tag === "started" ? [says.toolCallId] : []))
 			.find((id) => id !== undefined),
+		/** hyx7k.15: the main turn a start first said launched it. */
+		launchedIn: own
+			.flatMap((says) => (says.tag === "started" ? [says.launchedIn] : []))
+			.find((turn) => turn !== undefined),
 		parent: facts.find(({ parent }) => parent !== undefined)?.parent,
 		...pauses(facts),
 	};

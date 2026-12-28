@@ -2612,6 +2612,7 @@
 			},
 			"data": {
 				"label": "",
+				"turnId": "<minted-2>",
 				"wakeTask": {
 					"taskId": "ab898d312e2e126b5"
 				}
@@ -2739,7 +2740,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVk8dQemFquExeySJL5",
-				"partId": "<minted-2>",
+				"partId": "<minted-3>",
 				"text": "Agent A finished."
 			}
 		}
@@ -3065,13 +3066,13 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-3>"
+				"providerMessageId": "<minted-4>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-3>",
+				"messageId": "<minted-4>",
 				"role": "user",
 				"sessionId": "claude-subagent-753a3de57e36330853fe9edd"
 			}
@@ -3085,14 +3086,14 @@
 			"providerId": "claude",
 			"sessionId": "claude-subagent-753a3de57e36330853fe9edd",
 			"providerRefs": {
-				"providerMessageId": "<minted-3>"
+				"providerMessageId": "<minted-4>"
 			},
 			"rawSource": {
 				"kind": "claude.subagent.transcript"
 			},
 			"data": {
-				"messageId": "<minted-3>",
-				"partId": "<minted-3>-0",
+				"messageId": "<minted-4>",
+				"partId": "<minted-4>-0",
 				"text": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done."
 			}
 		}
@@ -3133,6 +3134,7 @@
 			},
 			"data": {
 				"label": "",
+				"turnId": "<minted-5>",
 				"wakeTask": {
 					"taskId": "ab4839874dc3ac775"
 				}
@@ -3260,7 +3262,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVkWgxx9BEJXzuyJGmf",
-				"partId": "<minted-4>",
+				"partId": "<minted-6>",
 				"text": "Agent B finished."
 			}
 		}
@@ -3474,6 +3476,7 @@
 			},
 			"data": {
 				"label": "",
+				"turnId": "<minted-7>",
 				"wakeTask": {
 					"taskId": "b66c4l9s4"
 				}
@@ -3589,14 +3592,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-5>"
+				"providerToolUseId": "<minted-8>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-5>"
+				"partId": "<minted-8>"
 			}
 		}
 	},
@@ -3609,14 +3612,14 @@
 			"sessionId": "session-1",
 			"providerRefs": {
 				"providerMessageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"providerToolUseId": "<minted-5>"
+				"providerToolUseId": "<minted-8>"
 			},
 			"rawSource": {
 				"kind": "claude.sdk.translator"
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-5>"
+				"partId": "<minted-8>"
 			}
 		}
 	},
@@ -3635,7 +3638,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-6>",
+				"partId": "<minted-9>",
 				"text": "The top-level "
 			}
 		}
@@ -3655,7 +3658,7 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVmfX3tKRTyYnVs9sY1",
-				"partId": "<minted-6>",
+				"partId": "<minted-9>",
 				"text": "40-second shell finished."
 			}
 		}

@@ -489,6 +489,33 @@ const startsParentTurn = (message: SDKMessage): boolean =>
 					message.event.type === "message_start")) &&
 			message.parent_tool_use_id == null;
 
+/** The turn running now: its Run, or a wake the CLI began itself. */
+const runningTurn = (ctx: ClaudeSessionContext) =>
+	ctx.currentRunId
+		? { runId: ctx.currentRunId }
+		: ctx.wakeTurn
+			? { turnId: ctx.wakeTurn }
+			: undefined;
+
+/** 8.3 (hyx7k.15): a task can start after the turn that asked for it, so the call remembers it. */
+function recordToolTurns(ctx: ClaudeSessionContext, message: SDKMessage): void {
+	const turn = runningTurn(ctx);
+	if (message.type !== "assistant" || turn === undefined) return;
+	for (const block of message.message.content)
+		if (block.type === "tool_use" && !ctx.toolTurns?.has(block.id))
+			(ctx.toolTurns ??= new Map()).set(block.id, turn);
+}
+
+/** Names the main turn whose tool call launched a run; an agent's own launch names none. */
+function withLaunchingTurn(
+	ctx: ClaudeSessionContext,
+	event: ProviderRuntimeEventPayloadMap["evidence.task_event"]["event"],
+) {
+	if (event.tag !== "started" || event.toolCallId === undefined) return event;
+	const launchedIn = ctx.toolTurns?.get(event.toolCallId);
+	return launchedIn ? { ...event, launchedIn } : event;
+}
+
 class ClaudeRunnerPayload implements RunnerPayload {
 	readonly providerId = "claude";
 	private readonly sourceDeliveries = new WeakMap<
@@ -2671,9 +2698,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				if (startsParentTurn(message)) {
 					// 2.1 row 215: a wake starts where turnInFlight sets with no send's run.
 					if (!ctx.turnInFlight && !ctx.currentRunId && !ctx.wakeTurn) {
-						ctx.wakeTurn = true;
+						ctx.wakeTurn = randomUUID();
 						yield* this.pushEvidenceEffect(ctx, "evidence.turn_started", {
 							label: "",
+							turnId: ctx.wakeTurn,
 							...(message.type === "system" &&
 							message.subtype === "task_notification"
 								? { wakeTask: taskRunKey(message) }
@@ -2682,6 +2710,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					}
 					ctx.turnInFlight = true;
 					this.deps.onTurnStateChanged?.(ctx.sessionId, true);
+					recordToolTurns(ctx, message);
 				}
 				let unacceptedResultInputs: ResolvedSendTurnInput[] = [];
 				let terminalRunIds: string[] = [];
@@ -3362,7 +3391,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	): Effect.Effect<void> {
 		const taskRun = claudeTaskRunEvidence(message);
 		return taskRun
-			? this.pushEvidenceEffect(ctx, "evidence.task_event", taskRun)
+			? this.pushEvidenceEffect(ctx, "evidence.task_event", {
+					...taskRun,
+					event: withLaunchingTurn(ctx, taskRun.event),
+				})
 			: Effect.void;
 	}
 
@@ -3372,7 +3404,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		result?: ProviderRuntimeEventPayloadMap["evidence.turn_ended"]["result"],
 	): Effect.Effect<void> {
 		if (!ctx.wakeTurn || ctx.turnInFlight) return Effect.void;
-		ctx.wakeTurn = false;
+		ctx.wakeTurn = undefined;
 		return this.pushEvidenceEffect(ctx, "evidence.turn_ended", {
 			label: "",
 			...(result ? { result } : {}),

@@ -482,8 +482,27 @@ function outlivesRun(book: Book, run: TaskRun): boolean {
 	return false;
 }
 /**
+ * Whether the main turn that launched a run has ended, and by a Stop: with its Run, or by itself
+ * when it is a wake that began behind an input's Run and so has none.
+ */
+function launchingTurnEnded(
+	book: Book,
+	{ launchedIn }: TaskRun,
+): { readonly stopped: boolean } | undefined {
+	if (launchedIn === undefined) return undefined;
+	const wake =
+		"turnId" in launchedIn
+			? book.wakes.find(({ turnId }) => turnId === launchedIn.turnId)
+			: undefined;
+	if (wake !== undefined && wake.runId === undefined)
+		return wake.ended && { stopped: wake.ended === "forced" };
+	const runId = "runId" in launchedIn ? launchedIn.runId : wake?.runId;
+	const main = findRun(book, runId)?.ended;
+	return main && { stopped: main.outcome === "interrupted" };
+}
+/**
  * Whether what launched a foreground run has ended, and by a Stop: the run it is nested in, or the
- * main Run whose turn it started in.
+ * main turn whose tool call it was.
  */
 function launcherEnded(
 	book: Book,
@@ -492,10 +511,7 @@ function launcherEnded(
 	const launcher = launcherOf(book, run);
 	if (launcher?.state === "Ended")
 		return { stopped: launcher.outcome === "stopped" };
-	const main = findRun(book, run.launchedIn)?.ended;
-	return main && !outlivesRun(book, run)
-		? { stopped: main.outcome === "interrupted" }
-		: undefined;
+	return outlivesRun(book, run) ? undefined : launchingTurnEnded(book, run);
 }
 /** Ends each open foreground run whose launcher has ended, to a fixpoint: ends reach down. */
 function endOrphans(book: Book, now: number): void {
@@ -509,36 +525,6 @@ function endOrphans(book: Book, now: number): void {
 			moved = true;
 		}
 	}
-}
-/**
- * 8.3 (hyx7k.15): whether a Run's turn may have run. A Run never handed over, or a steer still
- * waiting to start its own, launched nothing.
- */
-const turnRan = (book: Book, run: Run): boolean =>
-	run.origin === "wake" ||
-	(!notYetDelivered(book, run) &&
-		(run.exec.evidence ||
-			deliverySends(book, run)[0]?.effect.kind !== "steer"));
-/**
- * 8.3 (hyx7k.15): the Run whose turn a task that starts now started in: an input Run seen to start,
- * else its label's outstanding wake execution, else an active Run handed over. Failing those, the
- * wake a Stop's deadline ended (L6), whose turn may go on. A task no turn started, a workflow
- * agent's, has none.
- */
-function launchingRun(book: Book, label: Label): string | undefined {
-	const active = book.runs.filter(
-		(run) => run.phase !== "Ended" && turnRan(book, run),
-	);
-	const wakeThat = (ended: "forced" | undefined) =>
-		book.wakes
-			.filter((wake) => wake.label === label && wake.ended === ended)
-			.at(-1)?.runId;
-	return (
-		active.find((run) => run.origin === "input" && run.exec.evidence)?.runId ??
-		wakeThat(undefined) ??
-		active[0]?.runId ??
-		wakeThat("forced")
-	);
 }
 
 /** 8.4: the current runner's tasks; a pending address has none. */
@@ -2589,13 +2575,11 @@ function startRun(
 		return;
 	const { runnerId } = splitLabel(label);
 	const run = held ?? addRun(book, now, runnerId, key);
-	if (held === undefined) {
-		handOff(book, run);
-		run.launchedIn = launchingRun(book, label);
-	}
+	if (held === undefined) handOff(book, run);
 	mergeDisplay(run, event);
 	run.backgrounded ||= event.backgrounded;
 	run.toolCallId ??= event.toolCallId;
+	run.launchedIn ??= event.launchedIn;
 	// F14: a nested run's parent is its parent task's latest run when its start came.
 	if (event.parentTaskId !== undefined)
 		run.parent ??= namedRun(book, runnerId, {
@@ -2766,8 +2750,10 @@ function unsolicited(
 					runId = wakeRun.runId;
 				}
 			}
-			if (wake === undefined) book.wakes.push({ label, runId, seq: book.seq });
-			else wake.runId = runId;
+			const { turnId } = observation;
+			if (wake === undefined)
+				book.wakes.push({ label, turnId, runId, seq: book.seq });
+			else Object.assign(wake, { turnId, runId });
 			return changed;
 		}
 		case "turn_ended":

@@ -593,6 +593,16 @@ export const TaskRunEventSchema = Schema.Union([
 		toolCallId: Schema.optionalKey(Schema.String),
 		/** A nested run's parent task; the ledger reads it as that task's latest run. */
 		parentTaskId: Schema.optionalKey(Schema.String),
+		/**
+		 * The main turn whose own tool call launched the run: an input's Run, or the turn_started of a
+		 * turn the provider started itself. Absent when no main turn did: a nested run, or a workflow agent's.
+		 */
+		launchedIn: Schema.optionalKey(
+			Schema.Union([
+				Schema.Struct({ runId: Schema.String }),
+				Schema.Struct({ turnId: Schema.String }),
+			]),
+		),
 	}),
 	Schema.Struct({
 		tag: Schema.Literal("updated"),
@@ -1477,6 +1487,8 @@ export const CanonicalEvents = {
 	"evidence.turn_started": live(
 		Schema.Struct({
 			label: Schema.String,
+			/** The runner's name for the turn, by which a Task Run's start says it launched the run. */
+			turnId: Schema.optionalKey(Schema.String),
 			wakeTask: Schema.optionalKey(
 				Schema.Struct({
 					taskId: Schema.String,

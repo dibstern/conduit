@@ -292,10 +292,11 @@ describe("a subagent's child Run settles from its Task Run (hyx7k.15)", () => {
 						const commit = yield* makeCommitAndSignal;
 						const nested = { taskId: "t3", runId: "c" };
 						const under = { taskId: "t4", runId: "d" };
+						const launchedIn = { runId: "main" };
 						yield* commit([
 							...prefix(["c1", "c2", "c3", "c4"]),
-							task(2000, t1, started({ backgrounded: false })),
-							task(2001, t2, started({})),
+							task(2000, t1, started({ backgrounded: false, launchedIn })),
+							task(2001, t2, started({ launchedIn })),
 							task(
 								2002,
 								nested,
@@ -708,7 +709,9 @@ const evaluate = (steps: typeof Trace.Type) =>
 										key,
 										started({
 											backgrounded: false,
-											...(key.taskId === "t3" ? { parentTaskId: "t1" } : {}),
+											...(key.taskId === "t3"
+												? { parentTaskId: "t1" }
+												: { launchedIn: { runId: "main" } }),
 										}),
 									),
 									...childStart(1500, `c-${key.taskId}`, runId, key),

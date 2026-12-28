@@ -430,6 +430,32 @@ function childPromptId(event: RuntimeEvent): string | undefined {
 		: undefined;
 }
 
+/** The runs of a child's task after its open one, in the order they started. */
+function unopenedTaskRuns(
+	ctx: ClaudeSessionContext,
+	childSessionId: string,
+	openTaskRunId: string | undefined,
+) {
+	const [taskId, task] =
+		[...(ctx.tasks?.facts ?? [])].find(
+			([, fact]) => fact.childSessionId === childSessionId,
+		) ?? [];
+	const runs = task?.runs ?? [];
+	return runs
+		.slice(runs.findIndex(({ runId }) => runId === openTaskRunId) + 1)
+		.flatMap((run) => (taskId ? [{ ...run, taskId }] : []));
+}
+
+/** The run whose start named the longest prompt a message holds, since one prompt can hold another. */
+const runNamedBy = (runs: ReturnType<typeof unopenedTaskRuns>, text: string) =>
+	runs
+		.flatMap((run) =>
+			run.prompt && text.includes(run.prompt)
+				? [{ run, length: run.prompt.length }]
+				: [],
+		)
+		.sort((a, b) => b.length - a.length)[0]?.run;
+
 /**
  * The Task Run a child's user message began, or undefined when it joins the one already open. A read
  * can return after the task resumed, and an agent also receives messages and notices mid-run, so the
@@ -442,21 +468,14 @@ function promptedTaskRun(
 	openTaskRunId: string | undefined,
 	text: string,
 ) {
-	const [taskId, task] =
-		[...(ctx.tasks?.facts ?? [])].find(
-			([, fact]) => fact.childSessionId === childSessionId,
-		) ?? [];
-	const runs = task?.runs ?? [];
-	const unopened = runs.slice(
-		runs.findIndex(({ runId }) => runId === openTaskRunId) + 1,
-	);
+	const unopened = unopenedTaskRuns(ctx, childSessionId, openTaskRunId);
 	const next = unopened[0];
 	const run =
-		unopened.find(({ prompt }) => prompt && text.includes(prompt)) ??
+		runNamedBy(unopened, text) ??
 		(openTaskRunId === undefined || next?.prompt === undefined
 			? next
 			: undefined);
-	return taskId && run ? { taskId, runId: run.runId } : undefined;
+	return run && { taskId: run.taskId, runId: run.runId };
 }
 
 function reportChildToolProgressEffect(

@@ -497,6 +497,19 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		expect(opened(events).at(-1)).toEqual(openedBy("u2", "r2"));
 	});
 
+	it("gives a message that holds two runs' prompts to the run with the longer one", async () => {
+		const { ctx, events } = session();
+		running(
+			ctx,
+			{ ...r1, prompt: "Review the patch" },
+			{ ...r2, prompt: "Review the patch again" },
+		);
+		await read(ctx, [
+			said("u2", "The coordinator sent:\nReview the patch again"),
+		]);
+		expect(opened(events)).toEqual([openedBy("u2", "r2")]);
+	});
+
 	it("skips a run that left no prompt", async () => {
 		const { ctx, events } = session();
 		running(ctx, r1, r2);

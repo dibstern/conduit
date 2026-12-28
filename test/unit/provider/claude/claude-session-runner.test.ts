@@ -320,7 +320,16 @@ async function sendOnFreshQueries(
 	};
 	const queries = turns.map(({ messages }, n) =>
 		createMockQuery(
-			[...messages, makeSuccessResult()].map((message, i) => {
+			[
+				// Claude Code reports each input as it starts, before any of its output.
+				{
+					type: "command_lifecycle",
+					state: "started",
+					command_uuid: `turn-${n + 1}`,
+				},
+				...messages,
+				makeSuccessResult(),
+			].map((message, i) => {
 				const own = (message: object) => ({
 					...message,
 					session_id: "sdk-parent",
@@ -385,7 +394,11 @@ async function sendOnFreshQueries(
 					now = at;
 					cleared = false;
 					ended = Deferred.makeUnsafe<void>();
-					yield* admitRunnerCommand(admission, runner, send(`turn-${n + 1}`));
+					const command = send(`turn-${n + 1}`);
+					yield* admitRunnerCommand(admission, runner, {
+						...command,
+						input: { ...command.input, runId: `run-of-turn-${n + 1}` },
+					});
 					yield* Deferred.await(ended);
 				}
 				yield* Deferred.await(done);
@@ -994,6 +1007,13 @@ describe("in-process Claude session runner", () => {
 		).toContainEqual({ taskId: "a7f3c9e2b4d6a8f01", runId: "r02" });
 	});
 
+	const wakeTurns = (events: readonly RunnerEvent[]) =>
+		events.flatMap(({ type, data }) =>
+			type === "evidence.turn_started"
+				? [(data as CanonicalEvent<"evidence.turn_started">["data"]).turnId]
+				: [],
+		);
+
 	// The lists too, between the run evidence as the runner sent them. The first is a real capture.
 	it.each([
 		"task-runs-send-message-resume",
@@ -1014,7 +1034,74 @@ describe("in-process Claude session runner", () => {
 			[{ at: T0, messages: trace }],
 			(events) => facts(events).length === expected.length,
 		);
-		expect(facts(events)).toEqual(expected);
+		// The runner makes up each wake's id, so the fixture names a wake by its place.
+		const said = wakeTurns(events).reduce<string>(
+			(text, turnId, index) =>
+				text.replaceAll(`${turnId}`, `wake-${index + 1}`),
+			JSON.stringify(facts(events)),
+		);
+		expect(JSON.parse(said)).toEqual(expected);
+	});
+
+	// conduit-test-hyx7k.15. The turn a start names could be: the one running when the start arrives,
+	// not when its tool call was made; or a main turn's, for a call an agent made.
+	it("names the turn that made a run's tool call, though its result came first", async () => {
+		const assistant = (id: string, parent: string | null = null) => ({
+			type: "assistant",
+			parent_tool_use_id: parent,
+			message: {
+				id: `msg-${id}`,
+				role: "assistant",
+				model: "claude-opus-4-8",
+				content: [{ type: "tool_use", id, name: "Bash", input: {} }],
+			},
+		});
+		const started = (id: string) => ({
+			type: "system",
+			subtype: "task_started",
+			task_id: `task-${id}`,
+			run_id: "r1",
+			tool_use_id: id,
+			task_type: "local_bash",
+			description: id,
+		});
+		const starts = (events: readonly RunnerEvent[]) =>
+			events.flatMap((event) => {
+				if (event.type !== "evidence.task_event") return [];
+				const { event: fact } =
+					event.data as CanonicalEvent<"evidence.task_event">["data"];
+				return fact.tag === "started"
+					? [[fact.toolCallId, fact.launchedIn]]
+					: [];
+			});
+		const events = await sendOnFreshQueries(
+			[
+				{
+					at: T0,
+					messages: [
+						assistant("sent"),
+						assistant("by-agent", "toolu_agent"),
+						makeSuccessResult(),
+						started("sent"),
+						started("by-agent"),
+						assistant("woken"),
+						makeSuccessResult(),
+						assistant("woken-again"),
+						started("woken"),
+						started("woken-again"),
+					],
+				},
+			],
+			(events) => starts(events).length === 4,
+		);
+		const [first, second] = wakeTurns(events);
+		expect(first).not.toEqual(second);
+		expect(starts(events)).toEqual([
+			["sent", { runId: "run-of-turn-1" }],
+			["by-agent", undefined],
+			["woken", { turnId: first }],
+			["woken-again", { turnId: second }],
+		]);
 	});
 
 	// conduit-test-hyx7k.4: each wake for a finished run names that run, so a resumed task's wake is
@@ -1037,12 +1124,14 @@ describe("in-process Claude session runner", () => {
 		expect(wakes(events)).toEqual([
 			{
 				label: "",
+				turnId: expect.any(String),
 				wakeTask: { taskId: agent, runId: "0my6wsfz3-f6eab87d" },
 			},
 			// The turn that resumed it was sent, not woken; this replay sent only the first.
-			{ label: "" },
+			{ label: "", turnId: expect.any(String) },
 			{
 				label: "",
+				turnId: expect.any(String),
 				wakeTask: { taskId: agent, runId: "0my6wsp72-cf3d33ca" },
 			},
 		]);

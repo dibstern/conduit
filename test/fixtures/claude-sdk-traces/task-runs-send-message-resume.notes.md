@@ -26,5 +26,6 @@ with no outcome. `task-runs-resume-turn.jsonl`, which is synthetic, covers pause
 change and a list drop ahead of the outcome.
 
 `task-runs-send-message-resume.facts.json` is the task evidence, lists included, that the Claude
-adapter must report for it, in order. `test/unit/provider/task-fact-delivery.test.ts` delivers it
+adapter must report for it, in order. The replay sends only the first prompt, as `run-of-turn-1`, so
+the turn that resumed the agent counts as one Claude Code began itself. `test/unit/provider/task-fact-delivery.test.ts` delivers it
 over a real runner connection.

@@ -326,7 +326,7 @@ stop's deadline step ends its work and its Run ends as	pointer
 ows are exempt from the session lane in `nextPendingRequ	owner
 eadonly retryAt: number } | { readonly tag: "permanent";	pointer
 eadonly retryAt: number } // host never called the provi	pointer
-kind: "alarm_fired" } | { readonly kind: "hold_exhauste	pointer
+{ readonly kind: "alarm_fired" } | { readonly kind: "da	pointer
 eadonly retryAt: number } } | { readonly kind: "process_	pointer
 kind: "process_started"; readonly label: Label; readonl	pointer
 in the stop commit's post-commit step (6.11). That scop	unrelated
@@ -377,10 +377,10 @@ art the stop commit released `JournalAbsent` has unlaunc	unrelated
 kind: "process_started"; label: Label; reattached: bool	pointer
 does a `process_started` settlement; an effect's outcome	pointer
 top and wake labels:** 3.7 L6. - **Wake Runs.** A `turn_started` folded	pointer
+a `process_started`, or the current process retiring. T	pointer
+`process_started` settlements, and the decision that ra	pointer
 stop's deadline step never destroys on its own. A confir	pointer
-hot, a `process_started`, or the current process retirin	pointer
 stop's deadline step when the stop ends (L6, D43): what	pointer
-dence, `process_started` settlements, and the decision t	pointer
 ts for `process_started`; the feeder spawns for it (H3,	pointer
 stop's deadline step (L6) | - **Effect interpreter.** M	pointer
 nd lane exemption are 32.3's (3.12, 2.1 rows 215, 216).	pointer

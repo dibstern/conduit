@@ -346,6 +346,7 @@ export class FakeProvider {
 	private readonly decidedLabels = new Set<string>();
 	private readonly latestQuerySeq = new Map<string, number>();
 	private readonly wakes = new Map<string, string>();
+	private readonly turnIds: string[] = [];
 	/** Execution labels of each wake Run in join order (8.3, D28). */
 	private readonly wakeExecutions = new Map<string, string[]>();
 	private readonly wakeLabels = new Set<string>();
@@ -1507,6 +1508,12 @@ export class FakeProvider {
 			)
 		);
 	}
+	/** hyx7k.15: a name for a turn it starts itself. */
+	private turnId(): string {
+		const turnId = `turn:${this.turnIds.length}`;
+		this.turnIds.push(turnId);
+		return turnId;
+	}
 	private supportsTasks(): boolean {
 		return this.provider === "claude" || this.provider === "codex";
 	}
@@ -1527,6 +1534,7 @@ export class FakeProvider {
 			label: this.label,
 			eventId: this.eventId(),
 			kind: "turn_started",
+			turnId: this.turnId(),
 			...(wakeTask ? { wakeTask } : {}),
 		});
 	}
@@ -3872,6 +3880,16 @@ export class FakeProvider {
 			case 26:
 			case 27: {
 				const task = this.task(action);
+				const runId = [...this.sends.values()]
+					.flatMap(({ send }) => runIdOf(send.effect) ?? [])
+					.at(-1);
+				const launcher =
+					action.input % 4 === 1
+						? // Its latest turn, an earlier one, or one it never reported.
+							{ turnId: this.turnIds.at(-1 - (action.variant % 3)) ?? "turn:?" }
+						: action.input % 4 === 3 && runId !== undefined
+							? { runId }
+							: undefined;
 				// hyx7k.4 (8.3): a run's started, updated (pause, resume, background) and ended frames.
 				const events: readonly TaskRunEvent[] = [
 					{
@@ -3880,6 +3898,8 @@ export class FakeProvider {
 						description: task.description,
 						backgrounded: action.input % 2 === 0,
 						ambient: task.ambient,
+						// hyx7k.15: a main turn's own tool call, or no main turn's.
+						...(launcher === undefined ? {} : { launchedIn: launcher }),
 					},
 					{ tag: "updated", paused: action.input % 2 === 0 },
 					{ tag: "updated", backgrounded: true, description: "moved" },
@@ -3909,6 +3929,7 @@ export class FakeProvider {
 				return {
 					...base,
 					kind: "turn_started",
+					turnId: this.turnId(),
 					...(action.input % 2 === 0 && this.supportsTasks()
 						? { wakeTask: this.task(action).key }
 						: {}),

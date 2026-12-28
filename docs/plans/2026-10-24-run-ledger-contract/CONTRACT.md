@@ -1390,7 +1390,7 @@ export type Evidence =
       readonly ambient: boolean }[] }
   | { readonly kind: "task_event"; readonly key: TaskKey;
       readonly event: "started" | "completed" | "failed" | "killed" | "notification" }
-  | { readonly kind: "turn_started"; readonly wakeTask?: TaskKey }
+  | { readonly kind: "turn_started"; readonly turnId?: string; readonly wakeTask?: TaskKey }
   | { readonly kind: "turn_ended" } // a Claude wake's (8.3)
   | { readonly kind: "command_lifecycle"; readonly commandId: string;
       readonly state: "queued" | "started" | "completed" | "cancelled" }
@@ -2883,7 +2883,7 @@ At startup, in one recovery pass:
                                                description: string; ambient: boolean }[] }
 | { kind: "tasks_confirmed" } // nothing the runner sent is missing (8.3)
 | { kind: "task_event"; key: TaskKey; event: Started | Updated | Ended } // 8.3's Task Runs
-| { kind: "turn_started"; wakeTask?: TaskKey }
+| { kind: "turn_started"; turnId?: string; wakeTask?: TaskKey }
 | { kind: "turn_ended" } // a Claude wake's end (2.1 row 215)
 | { kind: "command_lifecycle"; commandId: string; state: "queued" | "started" | "completed" | "cancelled" }
 | { kind: "command_result"; commandId: string }
@@ -3003,11 +3003,12 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - **Run ended.** When a Run ends, each of its open Task Runs with no backgrounded self or ancestor
   ends with it: stopped when the Run ended interrupted, else lost, reason "Run ended" either way. A
   foreground Task Run that another launched ends when its launcher does. A background run, and
-  everything under it, runs on. A Task Run records the Run it started in, since the label alone cannot
-  say which of its turns that was: the input Run seen to start, else the label's outstanding wake,
-  else the active Run handed over. Failing those, it is the wake a Stop's deadline ended, whose turn
-  may go on, so a foreground start that arrives after it ends at once. A task that no turn started,
-  such as a workflow agent's shell between turns, belongs to no Run and stays open until its own end
+  everything under it, runs on. The provider says which main turn's tool call launched a run
+  (`launchedIn`): the Run of the input being answered, or, for a turn the provider began itself, the
+  id the runner gave that turn in its `turn_started` (`turnId`). The ledger never infers it from what
+  is running when the start arrives, because a start can follow its turn's end; it then ends at once.
+  A wake that began behind an input's Run has no Run, so what it launched ends with the wake. A start
+  that names no turn, such as a workflow agent's shell, stays open until its own end, its launcher's
   or its process's.
 - **A child's Run ends with its Task Run.** A Claude subagent's main Run is a record in its own
   session, opened at its first prompt with the key of the Task Run that launched it. That record is
@@ -3017,7 +3018,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   Neither ledger commits without the other. A late real outcome corrects the Task Run
   only. A resume is a new Task Run, so its prompt opens a new Run, and the child never has two
   open. Each start names its prompt and the child's transcript can be read long after, so a prompt
-  opens the Run of the start that named it, however late it is read. One that no unopened start
+  opens the Run of the start that named it, however late it is read. When a message holds two
+  starts' prompts, the longer one names it. One that no unopened start
   named joins the open Run. It opens the next unopened start's only when that start named no prompt
   or the child has no Run yet. A child whose task names no run id starts no Run; its messages still land. The runner
   reports facts and settles nothing. Runner loss still settles a child's Run that names no Task Run
