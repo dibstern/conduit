@@ -92,6 +92,13 @@ export const NO_TASKS: TurnTasks = {
 export const turnStart = (turn: Turn | undefined): number | undefined =>
 	turn?.user?.createdAt ?? turn?.segments[0]?.activity[0]?.createdAt;
 
+const kindOf = (run: RootTaskRun): TaskKind =>
+	taskKind({ type: run.taskType, kind: run.kind });
+
+/** A shell its agent waits on is an ordinary step; a subagent is a task either way. */
+const isListed = (run: RootTaskRun): boolean =>
+	!run.ambient && (run.backgrounded || kindOf(run).group === "subagent");
+
 /** The tasks of one turn, from its session's `runs`; `until` is when the next turn starts. */
 export function turnTasks(
 	turn: Turn,
@@ -111,13 +118,13 @@ export function turnTasks(
 		until,
 	}).map(({ run, nested }) => ({
 		run,
-		task: turnTask(run, nested, tools.get(run.toolCallId ?? "")),
+		task: turnTask(
+			run,
+			nested.filter(isListed),
+			tools.get(run.toolCallId ?? ""),
+		),
 	}));
-	// A shell the agent waits on is an ordinary step; a subagent is a task either way.
-	const listed = rows.filter(
-		({ run, task }) =>
-			!run.ambient && (run.backgrounded || task.kind.group === "subagent"),
-	);
+	const listed = rows.filter(({ run }) => isListed(run));
 	const tasksOf = (kept: typeof rows) => kept.map(({ task }) => task);
 	const open = listed.filter(({ run }) => run.state !== "ended");
 	return {
@@ -217,7 +224,7 @@ function turnTask(
 	return {
 		id: runKey(run.key),
 		taskId: run.key.taskId,
-		kind: taskKind({ type: run.taskType, kind: run.kind }),
+		kind: kindOf(run),
 		title: run.description,
 		...(run.detail ? { detail: run.detail } : {}),
 		state,

@@ -397,8 +397,9 @@ test.describe("Claude launching rows", () => {
 				claudeReplay: {
 					turns: ["foreground-agent-backgrounded-turn"],
 					plan: {
-						// Before the task_updated that moves agent F to the background.
-						holdBefore: { turn: 1, message: 34 },
+						// Before the background list that first names agent F: the ledger
+						// moves it to the background there, one message before its task_updated.
+						holdBefore: { turn: 1, message: 33 },
 						holdAfterResult: true,
 					},
 					subagentReads: true,

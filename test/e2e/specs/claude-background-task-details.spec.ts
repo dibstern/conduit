@@ -563,12 +563,15 @@ test.describe("Claude ended stream task liveness", () => {
 				page.getByRole("button", { name: /^4 background tasks(:|$)/ }),
 			).toBeVisible();
 			await report.record("live-before-stream-end", snapshots.tasks);
-			const childId = snapshots.tasks.find(
-				(task) => task.description === "agent A",
-			)?.childSessionId;
-			const siblingId = snapshots.tasks.find(
-				(task) => task.description === "agent B",
-			)?.childSessionId;
+			// An agent's session joins its task once its child run starts, after the task is listed.
+			const childOf = (description: string) =>
+				snapshots.tasks.find((task) => task.description === description)
+					?.childSessionId;
+			await expect
+				.poll(() => [childOf("agent A"), childOf("agent B")])
+				.toEqual([expect.any(String), expect.any(String)]);
+			const childId = childOf("agent A");
+			const siblingId = childOf("agent B");
 			if (!childId || !siblingId)
 				throw new Error("agents have no child sessions");
 			const siblingStatus = () => {

@@ -525,11 +525,11 @@ describe("Claude subagent transcripts and session establishment", () => {
 				subagent_type,
 			}),
 		},
-	])("a later $name call that says what it launches replaces its row's input; a sparse one does not", ({
+	])("a later $name call that says what it launches replaces its row's input; a sparse one or one already read does not", ({
 		name,
 		input,
 	}) => {
-		const cursor = newCursor();
+		let cursor = newCursor();
 		const seen = (observed: unknown) => {
 			const stage = stageSessionMessagesToEvents({
 				childSessionId: "child-session",
@@ -556,9 +556,17 @@ describe("Claude subagent transcripts and session establishment", () => {
 		expect(JSON.stringify(replaced?.data)).toContain("second");
 		for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
 			expect(seen(sparse)).toEqual([]);
+		// Each read starts from the first message again, so an input already read is not a later one.
+		expect(seen(input("first"))).toEqual([]);
 		expect(JSON.stringify(cursor.toolInputs?.get("toolu-1"))).toContain(
 			"second",
 		);
+		// A new process knows only that the tool started; its row already shows the input.
+		cursor = { ...newCursor(), toolStarts: new Set(["toolu-1"]) };
+		expect(seen(input("first"))).toEqual([]);
+		expect(seen(input("second")).map(({ type }) => type)).toEqual([
+			"tool.running",
+		]);
 	});
 
 	it("does not create empty user messages for tool_result-only snapshots", () => {

@@ -75,6 +75,7 @@ export type ClaudeTraceName =
 	| "stop-with-steer-pending"
 	| "subagent-task-error-turn"
 	| "subagent-task-turn"
+	| "task-runs-resume-among-four"
 	| "tool-file-changes-turn"
 	| "two-steers-one-boundary";
 

@@ -722,6 +722,7 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 				["t4", "m1"],
 			]),
 			toolInputs: new Map(),
+			toolLaunches: new Set(),
 		});
 	});
 

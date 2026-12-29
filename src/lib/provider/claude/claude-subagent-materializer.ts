@@ -47,6 +47,8 @@ export interface ClaudeSubagentTranscriptCursor {
 	readonly toolCompletions: Set<string>;
 	readonly toolMessageIds?: Map<string, string>;
 	readonly toolInputs?: Map<string, CanonicalToolInput>;
+	/** Each thing a call has said it launches: a transcript is read from its start every time. */
+	readonly toolLaunches?: Set<string>;
 }
 
 export interface ClaudeSubagentTranscriptStage {
@@ -62,6 +64,7 @@ type MutableClaudeSubagentTranscriptCursor = {
 	toolCompletions: Set<string>;
 	toolMessageIds?: Map<string, string>;
 	toolInputs?: Map<string, CanonicalToolInput>;
+	toolLaunches?: Set<string>;
 };
 
 export const defaultClaudeSubagentSdk: ClaudeSubagentSdk = {
@@ -105,6 +108,7 @@ export function cloneClaudeSubagentTranscriptCursor(
 		toolCompletions: new Set(cursor.toolCompletions),
 		toolMessageIds: new Map(cursor.toolMessageIds ?? []),
 		toolInputs: new Map(cursor.toolInputs ?? []),
+		toolLaunches: new Set(cursor.toolLaunches ?? []),
 	};
 }
 
@@ -127,6 +131,11 @@ export function commitClaudeSubagentTranscriptCursor(
 		((target as MutableClaudeSubagentTranscriptCursor).toolInputs ??=
 			new Map()),
 		source.toolInputs ?? new Map(),
+	);
+	replaceSet(
+		((target as MutableClaudeSubagentTranscriptCursor).toolLaunches ??=
+			new Set()),
+		source.toolLaunches ?? new Set(),
 	);
 }
 
@@ -418,13 +427,20 @@ function appendToolCallEvents(
 			: `${input.messageId}-${input.index}`;
 	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
 	const toolInput = normalizeToolInput(name, block["input"]);
-	const held = launches(input.toolInputs.get(partId));
 	const said = launches(toolInput);
 	const started = input.cursor.toolStarts.has(partId);
+	const held = input.toolInputs.get(partId);
+	const launch = `${partId}\0${said}`;
 	input.toolMessageIds.set(partId, input.messageId);
-	if (held && !said) return;
+	if (
+		started &&
+		(said ? input.cursor.toolLaunches?.has(launch) : launches(held))
+	)
+		return;
+	if (said) input.cursor.toolLaunches?.add(launch);
 	input.toolInputs.set(partId, toolInput);
-	if (started && said === held) return;
+	// Started with no input held: an earlier process stored it, and its row already shows one.
+	if (started && (!said || !held)) return;
 	input.cursor.toolStarts.add(partId);
 	input.events.push(
 		providerRuntimeEvent(
