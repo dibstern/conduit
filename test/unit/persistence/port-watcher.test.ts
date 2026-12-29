@@ -49,6 +49,8 @@
 // 32. a run that has ended, one of another cwd or command, or either of two that match gets it.
 // 33. a server seen in its command's turn, before the Task Run opens at the turn's end, is never
 //     linked, or a linked server is recorded again or loses its link once its run ends.
+// 34. a listener marked by a session of a project this daemon does not serve has that session's
+//     ledger read, so a record there this build cannot decode fails every scan.
 import { spawn } from "node:child_process";
 import {
 	cpSync,
@@ -62,7 +64,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { ConfigProvider, Context, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Context, Effect, Exit, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
@@ -89,7 +91,10 @@ import {
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
 import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
-import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
+import {
+	createLedgerSession,
+	loadLedgerView,
+} from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
 	type Details,
@@ -1004,6 +1009,34 @@ describe("PortWatcher over a memory process table", () => {
 						]);
 						expect(ended).toEqual(linked);
 						expect(events).toBe(2);
+					}),
+				),
+			),
+	);
+
+	it.live(
+		"34: an unserved session's unreadable ledger does not keep a served session's server from going",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					yield* sessions(commit);
+					const sql = yield* SqlClient.SqlClient;
+					yield* sql`UPDATE sessions SET project_id = 'elsewhere' WHERE id = 's2'`;
+					yield* createLedgerSession("s2", "claude");
+					yield* sql`INSERT INTO run_ledger_records (session_id, kind, key, value_json)
+						VALUES ('s2', 'server', '5173', '{')`;
+					const unreadable = yield* Effect.exit(loadLedgerView("s2"));
+					host.show({ procs: world, listeners: [[600, 3000]] });
+					yield* eventsUntil(1);
+					host.show({ listeners: [[610, 5173]] });
+					yield* scans(host, 2);
+					return { unreadable, events: yield* serverEvents };
+				}),
+			).pipe(
+				Effect.tap(({ unreadable, events }) =>
+					Effect.sync(() => {
+						expect(Exit.isFailure(unreadable)).toBe(true);
+						expect(events).toEqual([seen600, gone600]);
 					}),
 				),
 			),

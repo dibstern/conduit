@@ -12,26 +12,73 @@
 // 6. a subagent thread's command opens a run no list of the main thread would ever name;
 // 7. a list Codex fails to give loses a start or an end, or lets the runner idle out;
 // 8. a list that says nothing new is sent again;
-// 9. a process id used again keeps the key of the command that had it before.
+// 9. a process id used again keeps the key of the command that had it before;
+// 10. a list Codex never answers holds back the starts and ends read after it, so a reconnected
+//     daemon hears its tasks confirmed before them;
+// 11. an app-server replaced while the daemon has yet to acknowledge a start or an end says it again;
+// 12. a start or an end the daemon has yet to acknowledge holds up the frames behind it.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Queue } from "effect";
-import { expect } from "vitest";
+import { Context, Deferred, Effect, Fiber, Layer, Option, Queue } from "effect";
+import { SqlClient } from "effect/sql";
+import { expect, vi } from "vitest";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
 } from "../../../../src/lib/contracts/providers/provider-runtime-event.js";
+import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
+import { connectClaudeRunner } from "../../../../src/lib/provider/claude/claude-runner-connection.js";
 import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/claude-sdk-env.js";
+import type { AppServerTransport } from "../../../../src/lib/provider/codex/app-server/transport.js";
 import { makeCodexSessionRunner } from "../../../../src/lib/provider/codex/codex-runner-payload.js";
+import { makeRunnerAuthority } from "../../../../src/lib/provider/runner/runner-authority.js";
+import type { RunnerLaunchCallbacks } from "../../../../src/lib/provider/runner/runner-host.js";
+import { makeRunnerReceiptStore } from "../../../../src/lib/provider/runner/runner-receipts.js";
 import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
+import type { SessionOutput } from "../../../../src/lib/provider/runner/session-runner.js";
 import {
 	fixtureRows,
 	type TraceRow,
 } from "../../../helpers/codex-app-server.js";
+import { startRunnerHost } from "../../../helpers/runner-host-fixture.js";
 
-const captured = fixtureRows("background-terminals");
+/** The replayed app-server: a trace answers every list, so its silence is made here. */
+const appServer: {
+	silent: boolean;
+	/** What the runner says that silences it. */
+	silencedBy?: string | undefined;
+	transport?: AppServerTransport;
+} = { silent: false };
+vi.mock(
+	import("../../../../src/lib/provider/codex/app-server/app-server.js"),
+	async (original) => {
+		const real = await original();
+		return {
+			...real,
+			openAppServerTransport: (options) =>
+				real.openAppServerTransport(options).pipe(
+					Effect.map((transport) => {
+						appServer.transport = transport;
+						return {
+							...transport,
+							send: (message) =>
+								appServer.silent &&
+								JSON.stringify(message).includes("backgroundTerminals/list")
+									? Effect.void
+									: transport.send(message),
+						};
+					}),
+				),
+		};
+	},
+);
+
+/** A capture without its exit: the app-server stays up past its last frame. */
+const capture = (name: string) =>
+	fixtureRows(name).filter(({ dir }) => dir !== "exit");
+const captured = capture("background-terminals");
 /** The rows from the first of one method to the first of another after it, both kept. */
 const between = (rows: TraceRow[], from: number, method: string) =>
 	rows.slice(
@@ -126,6 +173,7 @@ function said({ type, data }: ProviderRuntimeEvent): string | undefined {
 		const { tasks } = data as ProviderRuntimeEventPayloadMap[typeof type];
 		return ["list", ...tasks.map(({ key }) => key.runId ?? "?")].join(" ");
 	}
+	if (type === "evidence.tasks_confirmed") return "confirmed";
 	if (type !== "evidence.task_event") return undefined;
 	const { key, event } = data as ProviderRuntimeEventPayloadMap[typeof type];
 	return [
@@ -135,8 +183,118 @@ function said({ type, data }: ProviderRuntimeEvent): string | undefined {
 	].join(" ");
 }
 
+/** What is said of the commands on one side of the wire, and a wait for as much as expected. */
+function transcript() {
+	const evidence: ProviderRuntimeEvent[] = [];
+	const lines: string[] = [];
+	const waits: {
+		readonly count: number;
+		readonly heard: Deferred.Deferred<void>;
+	}[] = [];
+	return {
+		evidence,
+		/** The line an output adds, if it is evidence. */
+		hear: (output: SessionOutput) => {
+			const line = output.type === "event" ? said(output.event) : undefined;
+			if (output.type !== "event" || line === undefined) return undefined;
+			evidence.push(output.event);
+			lines.push(line);
+			for (const { count, heard } of waits)
+				if (lines.length >= count) Deferred.doneUnsafe(heard, Effect.void);
+			return line;
+		},
+		/** All that was said, once it is as much as expected. */
+		says: (...expected: readonly string[]) =>
+			Effect.gen(function* () {
+				const heard = yield* Deferred.make<void>();
+				waits.push({ count: expected.length, heard });
+				if (lines.length < expected.length)
+					yield* Deferred.await(heard).pipe(Effect.timeoutOption("5 seconds"));
+				expect([...lines]).toEqual(expected);
+			}),
+	};
+}
+
+type Emit = Parameters<typeof makeCodexSessionRunner>[1];
+type Make = (
+	emit: Emit,
+	callbacks?: Pick<RunnerLaunchCallbacks, "queryStarted">,
+) => ReturnType<typeof makeCodexSessionRunner>;
+
+/** The real host and spool around a runner, and a daemon that acknowledges all but `withheld`. */
+const hosted = (withheld?: string) => {
+	const daemon = transcript();
+	const released = Deferred.makeUnsafe<void>();
+	let host: Effect.Success<ReturnType<typeof startRunnerHost>>;
+	/** The daemon's own memory of what it acknowledged, which a reconnect starts from. */
+	let receipts: Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>;
+	let authority: Effect.Success<ReturnType<typeof makeRunnerAuthority>>;
+	let drop: (() => void) | undefined;
+	const connect = Effect.gen(function* () {
+		const { grants } = yield* authority.adopt(
+			[{ runnerId: "r-1", sessionId: "session-1" }],
+			"live",
+		);
+		const grant = grants.get("r-1");
+		if (!grant) return yield* Effect.die("The runner must have a grant");
+		yield* connectClaudeRunner({
+			socketPath: host.socketPath,
+			sessionId: "session-1",
+			runnerId: "r-1",
+			deps: { workspaceRoot: host.directory, daemonConfigDir: host.directory },
+			receipts,
+			checkpoint: (operation) =>
+				authority
+					.guarded(grant, { kind: "evidence" }, operation)
+					.pipe(Effect.map(Option.isSome)),
+			runFork: Effect.runFork,
+			onHello: (_hello, socket) =>
+				Effect.sync(() => {
+					drop = () => socket.destroy();
+				}),
+			emit: (output) =>
+				Effect.suspend(() =>
+					(daemon.hear(output) ?? "") === withheld
+						? Deferred.await(released).pipe(Effect.as({}))
+						: Effect.succeed({}),
+				),
+			onClose: () => {},
+		});
+	});
+	const disconnect = Effect.suspend(() => {
+		const close = drop;
+		drop = undefined;
+		return close ? host.closing(Effect.sync(close)) : Effect.void;
+	});
+	return {
+		hears: daemon.says,
+		start: (make: Make) =>
+			Effect.gen(function* () {
+				const store = yield* Layer.build(
+					makePersistenceEffectLayer(":memory:", "test-project"),
+				);
+				receipts = yield* makeRunnerReceiptStore(
+					Context.get(store, SqlClient.SqlClient),
+				);
+				authority = yield* makeRunnerAuthority(receipts);
+				host = yield* startRunnerHost((callbacks, emit) =>
+					make(emit, callbacks),
+				);
+				yield* Effect.addFinalizer(() => disconnect);
+				yield* connect;
+				return (yield* host.ready).runner;
+			}),
+		disconnect,
+		connect,
+		release: Deferred.succeed(released, undefined),
+	};
+};
+
 /** A runner on one trace, whose frames wait for the gate to reach them. */
-const replay = (rows: readonly TraceRow[]) =>
+const replay = (
+	rows: readonly TraceRow[],
+	start: ReturnType<typeof hosted>["start"] | undefined = undefined,
+) =>
 	Effect.gen(function* () {
 		const root = yield* Effect.acquireRelease(
 			Effect.sync(() => mkdtempSync(join(tmpdir(), "codex-background-"))),
@@ -144,14 +302,12 @@ const replay = (rows: readonly TraceRow[]) =>
 				Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 		);
 		const trace = join(root, "trace.jsonl");
-		// The app-server stays up past its last frame.
-		writeFileSync(
-			trace,
-			rows
-				.filter(({ dir }) => dir !== "exit")
-				.map((row) => `${JSON.stringify(row)}\n`)
-				.join(""),
-		);
+		const record = (recorded: readonly TraceRow[]) =>
+			writeFileSync(
+				trace,
+				recorded.map((row) => `${JSON.stringify(row)}\n`).join(""),
+			);
+		record(rows);
 		const gate = join(root, "gate");
 		const reach = (at: number) =>
 			Effect.sync(() => writeFileSync(gate, String(at)));
@@ -163,45 +319,62 @@ const replay = (rows: readonly TraceRow[]) =>
 			() =>
 				Effect.sync(() => {
 					delete process.env["CONDUIT_CODEX_APP_SERVER_TRACE_GATE"];
+					appServer.silent = false;
+					appServer.silencedBy = undefined;
 				}),
 		);
 		const tasks = makeRunnerTaskTable();
-		const evidence: ProviderRuntimeEvent[] = [];
-		const lines: string[] = [];
-		const waits: {
-			readonly count: number;
-			readonly heard: Deferred.Deferred<void>;
-		}[] = [];
+		const { evidence, hear, says } = transcript();
 		const ended = yield* Queue.unbounded<void>();
-		const runner = yield* makeCodexSessionRunner(
-			{
-				workspaceRoot: root,
-				daemonConfigDir: root,
-				environment: () => ({
-					CODEX_HOME: root,
-					NODE_ENV: "test",
-					CONDUIT_CODEX_APP_SERVER_TRACE: trace,
-				}),
-				tasks,
-			},
-			(output) =>
-				Effect.sync(() => {
-					if (output.type === "release-sink")
-						Queue.offerUnsafe(ended, undefined);
-					const line = output.type === "event" ? said(output.event) : undefined;
-					if (output.type !== "event" || line === undefined) return {};
-					evidence.push(output.event);
-					lines.push(line);
-					for (const { count, heard } of waits)
-						if (lines.length >= count) Deferred.doneUnsafe(heard, Effect.void);
-					return {};
-				}),
-		);
+		const make: Make = (
+			emit,
+			{ queryStarted } = { queryStarted: () => false },
+		) =>
+			makeCodexSessionRunner(
+				{
+					workspaceRoot: root,
+					daemonConfigDir: root,
+					environment: () => ({
+						CODEX_HOME: root,
+						NODE_ENV: "test",
+						CONDUIT_CODEX_APP_SERVER_TRACE: trace,
+					}),
+					tasks,
+					queryStarted,
+				},
+				(output) =>
+					Effect.suspend(() => {
+						if (output.type === "release-sink")
+							Queue.offerUnsafe(ended, undefined);
+						const line = hear(output);
+						if (line !== undefined && line === appServer.silencedBy)
+							appServer.silent = true;
+						return emit(output);
+					}),
+			);
+		const runner = yield* start ? start(make) : make(() => Effect.succeed({}));
 		let turns = 0;
+		const input = {
+			sessionId: "session-1",
+			providerState: {},
+			workspaceRoot: root,
+			extraFolders: [],
+			configDir: configuredClaudeConfigDir(root),
+			folderSource: "account",
+			model: { providerId: "codex", modelId: "gpt-5.4" },
+			facts: {
+				_tag: "Codex",
+				skill: { _tag: "None" },
+				truncate: { _tag: "None" },
+			},
+		} as const;
 		return {
 			tasks,
 			evidence,
+			says,
 			reach,
+			/** What the next app-server replays. */
+			record: (next: readonly TraceRow[]) => Effect.sync(() => record(next)),
 			/** Sends a turn and waits for its end, a goal's whole chain included. */
 			send: Effect.suspend(() => {
 				const n = ++turns;
@@ -211,42 +384,26 @@ const replay = (rows: readonly TraceRow[]) =>
 					sinkId: `input-${n}`,
 					aborted: false,
 					input: {
-						sessionId: "session",
+						...input,
 						inputId: `input-${n}`,
 						runId: `run-${n}`,
 						prompt: "Run a command",
 						history: [],
-						providerState: {},
-						workspaceRoot: root,
-						extraFolders: [],
-						configDir: configuredClaudeConfigDir(root),
-						folderSource: "account",
-						model: { providerId: "codex", modelId: "gpt-5.4" },
-						facts: {
-							_tag: "Codex",
-							skill: { _tag: "None" },
-							truncate: { _tag: "None" },
-						},
 					},
 				});
 				return sent.pipe(Effect.andThen(Queue.take(ended)));
 			}),
+			/** Opens the app-server with no turn, as a goal action made while none is live does. */
+			warm: runner.executeNativeEffect({
+				type: "pre-warm",
+				sessionId: "session-1",
+				input,
+			}),
 			stop: (taskId: string) =>
 				runner.executeNativeEffect({
 					type: "stop-task",
-					sessionId: "session",
+					sessionId: "session-1",
 					taskId,
-				}),
-			/** All the runner has said, once it has said as much as expected. */
-			says: (...expected: readonly string[]) =>
-				Effect.gen(function* () {
-					const heard = yield* Deferred.make<void>();
-					waits.push({ count: expected.length, heard });
-					if (lines.length < expected.length)
-						yield* Deferred.await(heard).pipe(
-							Effect.timeoutOption("5 seconds"),
-						);
-					expect(lines).toEqual(expected);
 				}),
 		};
 	});
@@ -358,7 +515,7 @@ describe("Codex background commands as Task Run evidence (hyx7k.12)", () => {
 	it.live("starts a goal chain's command at its own turn's end", () =>
 		Effect.gen(function* () {
 			// Codex notified the goal, so the send need not set it.
-			const chain = fixtureRows("goal-chain").filter(
+			const chain = capture("goal-chain").filter(
 				({ message }) =>
 					message?.method !== "thread/goal/set" && !message?.result?.["goal"],
 			);
@@ -427,7 +584,7 @@ describe("Codex background commands as Task Run evidence (hyx7k.12)", () => {
 
 	it.live("opens no run for a subagent thread's command", () =>
 		Effect.gen(function* () {
-			const spawn = fixtureRows("subagent-spawn");
+			const spawn = capture("subagent-spawn");
 			const child = spawn.findIndex(
 				({ message }) =>
 					message?.params?.["threadId"] === "fixture-subagent" &&
@@ -533,6 +690,116 @@ describe("Codex background commands as Task Run evidence (hyx7k.12)", () => {
 			yield* reach(2569);
 			yield* send;
 			yield* says(...one, "started 22431/call_late", "list call_late call_bg");
+		}),
+	);
+
+	it.live(
+		"delivers starts and ends behind a list Codex never answers, before the tasks are confirmed",
+		() =>
+			Effect.gen(function* () {
+				const daemon = hosted();
+				const { reach, says, send } = yield* replay(
+					[...firstTurn, item(2000, BG, { turnId: turnIdOf(firstTurn) }, 0)],
+					daemon.start,
+				);
+				yield* reach(600);
+				const turn = yield* Effect.forkChild(send);
+				yield* says("list");
+				yield* daemon.hears("confirmed", "list");
+				appServer.silent = true;
+				yield* daemon.disconnect;
+				yield* reach(2000);
+				const facts = [
+					"started 26952/call_bg",
+					"ended 26952/call_bg completed",
+				];
+				yield* says("list", ...facts);
+				yield* Fiber.join(turn);
+				yield* daemon.connect;
+				yield* daemon.hears("confirmed", "list", ...facts, "confirmed");
+			}),
+	);
+
+	it.live(
+		"says an end once when its app-server is replaced before the daemon acknowledges it",
+		() =>
+			Effect.gen(function* () {
+				const end = "ended 26952/call_bg completed";
+				const daemon = hosted(end);
+				const { reach, record, says, send, warm } = yield* replay(
+					[
+						...firstTurn,
+						...list(1040, [BG]),
+						item(2000, BG, { turnId: turnIdOf(firstTurn) }, 0),
+						{ dir: "exit", at: 2001, code: 1, signal: null },
+					],
+					daemon.start,
+				);
+				yield* reach(600);
+				const turn = yield* Effect.forkChild(send);
+				yield* says("list");
+				yield* reach(1040);
+				yield* Fiber.join(turn);
+				const ran = ["list", "started 26952/call_bg", "list call_bg"];
+				yield* says(...ran);
+				appServer.silencedBy = end;
+				yield* reach(2000);
+				yield* says(...ran, end);
+				yield* reach(2001);
+				yield* appServer.transport?.exit ?? Effect.die("No app-server");
+				const resumed = capture("resume-after-crash");
+				const old = resumed.find(({ message }) => message?.params?.["threadId"])
+					?.message?.params?.["threadId"];
+				yield* record(
+					JSON.parse(
+						JSON.stringify(resumed).replaceAll(String(old), String(THREAD)),
+					),
+				);
+				const opened = yield* Effect.forkChild(warm);
+				// The new app-server's own first list.
+				yield* says(...ran, end, "list");
+				yield* daemon.release;
+				yield* Fiber.join(opened);
+				yield* says(...ran, end, "list");
+				yield* daemon.hears("confirmed", ...ran, end, "list");
+			}),
+	);
+
+	it.live("reads on while the daemon has yet to acknowledge an end", () =>
+		Effect.gen(function* () {
+			const end = "ended 26952/call_bg completed";
+			const other = command("call_other", "31337");
+			const turn = { turnId: turnIdOf(firstTurn) };
+			const daemon = hosted(end);
+			const { reach, says, send } = yield* replay(
+				[
+					...firstTurn.slice(0, -1),
+					item(1039, other, turn),
+					...list(1040, [BG, other]),
+					...firstTurn.slice(-1),
+					item(2000, BG, turn, 0),
+					item(2000, other, turn, 0),
+				],
+				daemon.start,
+			);
+			yield* reach(600);
+			const sent = yield* Effect.forkChild(send);
+			yield* says("list");
+			yield* reach(1040);
+			yield* Fiber.join(sent);
+			const ran = [
+				"list",
+				"started 26952/call_bg",
+				"started 31337/call_other",
+				"list call_bg call_other",
+			];
+			yield* says(...ran);
+			appServer.silencedBy = end;
+			yield* reach(2000);
+			const ends = [end, "ended 31337/call_other completed"];
+			yield* says(...ran, ...ends);
+			yield* daemon.release;
+			yield* daemon.hears("confirmed", ...ran, ...ends);
 		}),
 	);
 });

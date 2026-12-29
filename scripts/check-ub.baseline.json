@@ -1292,7 +1292,6 @@
 			"lib.provider.codex.codex-runner-launch.makeCodexRunnerLaunch": 9
 		},
 		"src/lib/provider/codex/codex-runner-payload.ts": {
-			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.hasPendingSubagentFinalizers": 4,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.interrupt": 21,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.interruptChildren": 7,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.open": 102,

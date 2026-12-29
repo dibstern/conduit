@@ -2929,9 +2929,11 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   `turn/completed` arriving before its own `item/completed` starts one, already backgrounded, with the
   command and its working directory. The task id is the process id, which is also the stop handle, and
   the run id is the command's item id. Its late `item/completed` ends it: completed at exit 0, else
-  failed, a terminated one (exit -1 or 137) included until conduit-test-hyx7k.7. The runner lists only
-  those commands, though Codex also lists one whose turn still runs. A subagent thread's commands are
-  no Task Runs, because no list covers them.
+  failed, a terminated one (exit -1 or 137) included until conduit-test-hyx7k.7. The runner hands each
+  start and end to its spool as it reads the frame that shows it, waiting for neither a list nor the
+  daemon, so a list that fails or never comes holds none back (8.3). The runner lists
+  only those commands, though Codex also lists one whose turn still runs. A subagent thread's commands
+  are no Task Runs, because no list covers them.
   <!-- src: conduit-test-hyx7k.12; codex-cli 0.162.1 probe trace, background-terminals.jsonl -->
 - Native commands are opaque. A zero-turn result correlated by input UUID (`user_message_uuid(s)`)
   completes the command and never starts or ends a Run. Only the waiting variants of
@@ -3247,8 +3249,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   nothing. After a restart the first successful scan does the same comparison. Until that scan and
   one hold have passed, a session's servers are unknown, not absent: auto-settle waits.
 - **Task link.** Claude: the server's stdout is `tasks/<task_id>.output`. Codex: one unique match of
-  command and cwd among the session's open Task Runs, read through the ledger's view
-  (conduit-test-hyx7k.12). A server seen before its command's turn ended is recorded again once its run
+  command and cwd among the session's open Task Runs, read through the ledger's view in the write that
+  records the server, so only for sessions of projects this daemon serves (conduit-test-hyx7k.12). A server seen before its command's turn ended is recorded again once its run
   opens, and keeps its link when the run ends. Otherwise, and always for OpenCode, the
   server is session-level and no task changes class. Cursor's SDK kills servers at turn end; it is
   out of scope.

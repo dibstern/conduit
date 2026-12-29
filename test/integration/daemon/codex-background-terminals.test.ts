@@ -1305,6 +1305,7 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 							servers?: readonly { port: number }[];
 							activity?: { background?: string };
 							backgroundTasks?: readonly { id: string }[];
+							tasksChecking?: true;
 						})
 					: undefined;
 			const working = await browser.waitFor(
@@ -1339,11 +1340,14 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 				moved: null,
 			});
 
-			// The twins and the moved one end: the linked task serves, so the row is calm.
+			// The twins and the moved one end: the linked task serves, so the row is calm. A list may
+			// leave one out before its end frame is read; the row is checking until that end (8.3).
 			const cursor = browser.frames.length;
 			writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 			const calm = await browser.waitFor(
-				(frame) => row(frame)?.backgroundTasks?.length === 1,
+				(frame) =>
+					row(frame)?.backgroundTasks?.length === 1 &&
+					!row(frame)?.tasksChecking,
 				cursor,
 			);
 			expect(row(calm)).toMatchObject({

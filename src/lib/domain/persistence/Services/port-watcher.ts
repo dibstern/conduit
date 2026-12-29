@@ -47,7 +47,10 @@ interface Scanned {
 	readonly server: ServerKey;
 	readonly command: string;
 	readonly cwd: string;
+	/** The Claude background task its stdout file names. */
 	readonly taskKey?: TaskKey;
+	/** The commands of its process and that process's ancestors. */
+	readonly chain: readonly string[];
 }
 
 /**
@@ -57,13 +60,13 @@ interface Scanned {
 const runServing = (
 	view: LedgerView | undefined,
 	cwd: string,
-	commands: readonly string[],
+	chain: readonly string[],
 ) => {
 	const [only, another] = (view?.taskRuns ?? []).filter(
 		(run) =>
 			run.state === "open" &&
 			run.cwd === cwd &&
-			commands.some(
+			chain.some(
 				(command) =>
 					command === run.description ||
 					command.endsWith(` -c ${run.description}`) ||
@@ -399,7 +402,9 @@ export const makePortWatcherLive = (
 						mark && ("pid" in mark ? yield* resolve(mark.pid) : mark.sessionId);
 					if (marked.length === 0 && target === undefined)
 						return { scanned: [], servers, caller };
-					const describe = (server: ServerKey): Omit<Scanned, "sessionId"> => {
+					const describe = (
+						server: ServerKey,
+					): Omit<Scanned, "sessionId" | "chain"> => {
 						const found = details.get(server.pid);
 						const taskId = TASK_OUTPUT.exec(found?.stdout ?? "")?.[1];
 						return {
@@ -409,30 +414,15 @@ export const makePortWatcherLive = (
 							...(taskId === undefined ? {} : { taskKey: { taskId } }),
 						};
 					};
-					// 8.7 Task link: a server no task output file links goes to its session's Task Run that
-					// serves it, or stays session-level. Only Codex runs carry a cwd.
-					const linked = (scanned: Scanned) =>
-						scanned.taskKey !== undefined
-							? Effect.succeed(scanned)
-							: loadLedgerView(scanned.sessionId).pipe(
-									Effect.mapError(
-										(cause) =>
-											new PortScanError({ reason: "task link lookup", cause }),
-									),
-									Effect.map((view) => {
-										const run = runServing(
-											view,
-											scanned.cwd,
-											chainOf(scanned.server.pid).map(
-												(pid) => details.get(pid)?.command ?? "",
-											),
-										);
-										return run ? { ...scanned, taskKey: run.key } : scanned;
-									}),
-								);
 					return {
-						scanned: yield* Effect.forEach(marked, ({ server, sessionId }) =>
-							linked({ sessionId, ...describe(server) }),
+						scanned: marked.map(
+							({ server, sessionId }): Scanned => ({
+								sessionId,
+								...describe(server),
+								chain: chainOf(server.pid).map(
+									(pid) => details.get(pid)?.command ?? "",
+								),
+							}),
 						),
 						servers,
 						caller,
@@ -566,7 +556,8 @@ export const makePortWatcherLive = (
 							scanned.map((entry) => entry.sessionId),
 							yield* served,
 						)) {
-							const servers = (yield* loadLedgerView(session.id))?.servers;
+							const view = yield* loadLedgerView(session.id);
+							const servers = view?.servers;
 							const mine = scanned.filter(
 								(entry) => entry.sessionId === session.id,
 							);
@@ -585,7 +576,11 @@ export const makePortWatcherLive = (
 										),
 									);
 							}
-							for (const { server, command, cwd, taskKey } of mine) {
+							for (const { server, command, cwd, chain, ...output } of mine) {
+								// 8.7 Task link: a server no task output file links goes to its session's Task Run
+								// that serves it, or stays session-level. Only Codex runs carry a cwd.
+								const taskKey =
+									output.taskKey ?? runServing(view, cwd, chain)?.key;
 								const entry = servers?.get(server.port);
 								const since = held.get(server.port)?.since ?? now;
 								// A server seen in its command's turn is recorded before that Task Run opens, so it
