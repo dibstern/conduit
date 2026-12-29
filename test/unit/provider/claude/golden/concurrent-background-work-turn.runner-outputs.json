@@ -199,9 +199,8 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000
+						"ambient": false
 					}
 				]
 			}
@@ -354,19 +353,16 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000
+						"ambient": false
 					}
 				]
 			}
@@ -576,30 +572,24 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000
+						"ambient": false
 					}
 				]
 			}
@@ -879,41 +869,32 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "b1oikywh4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 15 seconds then print a marker",
-						"firstSeenAt": 1700000076000
+						"ambient": false
 					}
 				]
 			}
@@ -1584,52 +1565,40 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "b1oikywh4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 15 seconds then print a marker",
-						"firstSeenAt": 1700000076000,
-						"detail": "sleep 15; echo nested-shell-done",
-						"parentTaskId": "ab898d312e2e126b5"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "bpdadyngc"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "wait for nested-shell-done in background task output",
-						"firstSeenAt": 1700000092000
+						"ambient": false
 					}
 				]
 			}
@@ -2031,43 +2000,32 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "bpdadyngc"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "wait for nested-shell-done in background task output",
-						"firstSeenAt": 1700000092000,
-						"detail": "until grep -q nested-shell-done /private/tmp/claude-501/-private-tmp-conduit-process-ytBA0b-process-test/ecb50e44-f167-45a3-9aa4-573f828424c1/tasks/b1oikywh4.output 2>/dev/null; do sleep 0.5; done; echo background-finished",
-						"parentTaskId": "ab898d312e2e126b5"
+						"ambient": false
 					}
 				]
 			}
@@ -2234,32 +2192,24 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab898d312e2e126b5"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent A",
-						"firstSeenAt": 1700000044000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-b9f46568c63e4994779e20bc"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+						"ambient": false
 					}
 				]
 			}
@@ -2444,21 +2394,16 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "ab4839874dc3ac775"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent B",
-						"firstSeenAt": 1700000061000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-753a3de57e36330853fe9edd"
+						"ambient": false
 					}
 				]
 			}
@@ -2993,10 +2938,8 @@
 							"taskId": "b66c4l9s4"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Sleep 40 seconds then print done marker",
-						"firstSeenAt": 1700000025000,
-						"detail": "sleep 40; echo top-shell-done"
+						"ambient": false
 					}
 				]
 			}

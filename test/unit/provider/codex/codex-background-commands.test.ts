@@ -443,7 +443,6 @@ describe("Codex background commands as Task Run evidence (hyx7k.12)", () => {
 							taskType: "local_bash",
 							description: "sleep 300",
 							ambient: false,
-							firstSeenAt: expect.any(Number),
 						},
 					],
 				},

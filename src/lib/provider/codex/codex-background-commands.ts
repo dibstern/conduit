@@ -13,8 +13,6 @@ export interface UnfinishedCommand {
 	readonly turnId: string;
 	readonly command: string;
 	readonly cwd: string;
-	/** Epoch ms when the runner read its start. */
-	readonly startedAt: number;
 	/** Its turn completed without it. Only then is it a Task Run. */
 	readonly outlived: boolean;
 }
@@ -56,16 +54,13 @@ function endCommand(
 
 /** Codex's list as tasks, each keyed as its command's frames key it. */
 export const listedCommands = (
-	commands: ReadonlyMap<string, UnfinishedCommand>,
 	terminals: typeof ThreadBackgroundTerminalsListResponseSchema.Type.data,
-	now: number,
 ) =>
 	terminals.map(({ itemId, processId, command }) => ({
 		key: { taskId: processId, runId: itemId },
 		taskType: "local_bash",
 		description: command,
 		ambient: false,
-		firstSeenAt: commands.get(itemId)?.startedAt ?? now,
 	}));
 
 /** The listed commands that are Task Runs: Codex also lists one whose turn still runs. */
@@ -82,7 +77,6 @@ export const outlivedCommands = (
 export function readCommandFrame(
 	commands: Map<string, UnfinishedCommand>,
 	frame: KnownNotification,
-	at: number,
 ): TaskRunEvidence[] {
 	if (frame.method === "turn/completed")
 		return outliveTurn(commands, frame.params.turn.id);
@@ -97,7 +91,6 @@ export function readCommandFrame(
 			turnId,
 			command: item.command,
 			cwd: item.cwd,
-			startedAt: at,
 			outlived: false,
 		});
 	return [];

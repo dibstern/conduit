@@ -88,8 +88,7 @@ const sparseFrames = [
 		{ subagent_type: 42 },
 		{ subagent_type: " \n\t " },
 	]),
-	// Stream input starts usable and ends sparse: this specifically exercises
-	// rememberToolInput at content_block_stop, independently of registerIssuer.
+	// Stream input starts usable and ends sparse.
 	...[
 		{
 			type: "content_block_start",

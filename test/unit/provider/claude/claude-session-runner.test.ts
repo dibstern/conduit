@@ -114,7 +114,6 @@ const list = (
 		kinds.map((kind, index) => ({
 			id: `task-${index}`,
 			description: "Task",
-			firstSeenAt: 0,
 			...kind,
 		})),
 	);
@@ -756,7 +755,6 @@ describe("in-process Claude session runner", () => {
 								taskType: "local_bash",
 								description: "Watch tests",
 								ambient: false,
-								firstSeenAt: expect.any(Number),
 							},
 						],
 					});
@@ -940,34 +938,6 @@ describe("in-process Claude session runner", () => {
 		expect(resumed).not.toContainEqual(
 			expect.objectContaining({ pausedMs: 5_000 }),
 		);
-	});
-
-	// conduit-test-hyx7k.3 review: a runner without a host first sees a task per query, as one
-	// with a host does. The next query that lists it again saw it first when it listed it.
-	it("dates a task the next query lists again from that list", async () => {
-		const listShell = {
-			type: "system",
-			subtype: "background_tasks_changed",
-			tasks: [
-				{ task_id: "shell-1", task_type: "local_bash", description: "Serve" },
-			],
-		};
-		const firstSeen = (events: readonly RunnerEvent[]) =>
-			events.flatMap((event) =>
-				event.type === "evidence.tasks_snapshot"
-					? (
-							event.data as CanonicalEvent<"evidence.tasks_snapshot">["data"]
-						).tasks.map((task) => task.firstSeenAt)
-					: [],
-			);
-		const events = await sendOnFreshQueries(
-			[
-				{ at: T0, messages: [listShell] },
-				{ at: T1, messages: [listShell] },
-			],
-			(events) => firstSeen(events).length === 2,
-		);
-		expect(firstSeen(events)).toEqual([T0, T1]);
 	});
 
 	const fixture = (name: string) =>

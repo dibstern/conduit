@@ -2103,9 +2103,9 @@ export const makeTurnProjector = defineProjector(() => ({
 				if (!runId) return { sessions: [], messages: [] };
 				if (event.data.requestedRunId === runId)
 					yield* sql`INSERT INTO provider_runs
-					(id, session_id, status, requested_at, started_at, task_run)
+					(id, session_id, status, requested_at, started_at, task_run, version)
 					VALUES (${runId}, ${event.sessionId}, 'running', ${event.createdAt}, ${event.createdAt},
-						${event.data.taskRun ? JSON.stringify(event.data.taskRun) : null})
+						${event.data.taskRun ? JSON.stringify(event.data.taskRun) : null}, ${ctx.version})
 					ON CONFLICT (id) DO NOTHING`;
 
 				const [resolved] = yield* sql<{

@@ -110,20 +110,28 @@ it.each([
 		Effect.scoped(
 			Effect.gen(function* () {
 				const activity = yield* makeSessionActivity;
-				activity.background.publish("s", { tag: "none" }, undefined, {
-					servers: new Map([
-						[
-							port,
-							{
-								key: { port, pid: SERVER_PID, startedAt: Date.parse(STARTED) },
-								command: "node app.js",
-								cwd: "/w",
-								source: "declared",
-								role: "serving",
-							},
-						],
-					]),
-				});
+				activity.background.publish(
+					"s",
+					{ tag: "none" },
+					{
+						servers: new Map([
+							[
+								port,
+								{
+									key: {
+										port,
+										pid: SERVER_PID,
+										startedAt: Date.parse(STARTED),
+									},
+									command: "node app.js",
+									cwd: "/w",
+									source: "declared",
+									role: "serving",
+								},
+							],
+						]),
+					},
+				);
 				const config = {
 					...makeDaemonConfigFromOptions({}),
 					tailscaleServeEnabled: true,

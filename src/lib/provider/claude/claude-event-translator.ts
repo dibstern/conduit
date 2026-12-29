@@ -33,7 +33,6 @@ import { createLogger, type Logger } from "../../logger.js";
 import { runTerminalStatus } from "../../persistence/effect/projectors-effect.js";
 import type { CanonicalToolInput } from "../../persistence/events.js";
 import { createEventId } from "../../persistence/events.js";
-import type { BackgroundTask } from "../../shared-types.js";
 import { isRecord } from "../../utils.js";
 import {
 	CONDUIT_TOOLS,
@@ -42,7 +41,7 @@ import {
 } from "../conduit-tools.js";
 import type { EventSinkError } from "../event-sink-errors.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
-import type { ListedTask, TaskFact } from "../runner/runner-task-table.js";
+import type { ListedTask } from "../runner/runner-task-table.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
 import { isSameModelIdentity } from "./claude-api-model-id.js";
@@ -665,18 +664,9 @@ function apiRetryReason(
 	].join(" · ");
 }
 
-const TOOL_DETAIL_FIELDS = new Map([
-	["Bash", "command"],
-	["Monitor", "command"],
-	["Agent", "subagent_type"],
-	["Task", "subagent_type"],
-]);
-
-/** The SDK's list as the task table holds it: plans are no tasks, and a listed task keeps its time. */
+/** The SDK's list as the task table holds it: plans are no tasks. */
 function listedTasks(
-	ctx: ClaudeSessionContext,
 	message: SDKSystemLike & { subtype: "background_tasks_changed" },
-	now: number,
 ): readonly ListedTask[] {
 	return message.tasks
 		.filter(
@@ -688,78 +678,7 @@ function listedTasks(
 			type: task.task_type,
 			description: task.description,
 			...(task.ambient ? { ambient: true as const } : {}),
-			firstSeenAt:
-				ctx.tasks?.listed?.find(({ id }) => id === task.task_id)?.firstSeenAt ??
-				now,
 		}));
-}
-
-function publishedBackgroundTask(
-	ctx: ClaudeSessionContext,
-	task: ListedTask,
-): PublishedTask {
-	const known = ctx.tasks?.facts.get(task.id);
-	const ancestorTaskIds = taskAncestors(ctx, task.id, known?.parentTaskId);
-	return {
-		id: task.id,
-		...(task.runId === undefined ? {} : { runId: task.runId }),
-		type: task.type,
-		description: task.description,
-		...(task.ambient ? { ambient: true as const } : {}),
-		firstSeenAt: Math.min(
-			task.firstSeenAt,
-			known?.startedAt ?? task.firstSeenAt,
-		),
-		...backgroundTaskDetail(ctx, task.type, known),
-		...knownTaskLinks(known),
-		...(ancestorTaskIds.length > 1 ? { ancestorTaskIds } : {}),
-	};
-}
-
-function backgroundTaskDetail(
-	ctx: ClaudeSessionContext,
-	type: string,
-	known: TaskFact | undefined,
-): { readonly detail?: string } {
-	const tool = known && ctx.messageOwnership?.toolInputFor(known.toolUseId);
-	if (!tool) return {};
-	const detail =
-		type === "local_workflow" ? known?.workflowName : toolDetail(tool);
-	return typeof detail === "string" && detail.trim() ? { detail } : {};
-}
-
-function toolDetail(tool: {
-	readonly name: string;
-	readonly input: unknown;
-}): unknown {
-	const field = TOOL_DETAIL_FIELDS.get(tool.name);
-	return field && isRecord(tool.input) ? tool.input[field] : undefined;
-}
-
-function knownTaskLinks(known: TaskFact | undefined): {
-	readonly childSessionId?: string;
-	readonly parentTaskId?: string;
-} {
-	return {
-		...(known?.childSessionId ? { childSessionId: known.childSessionId } : {}),
-		...(known?.parentTaskId ? { parentTaskId: known.parentTaskId } : {}),
-	};
-}
-
-/** The task's parent chain, nearest first, stopping at a cycle. */
-export function taskAncestors(
-	ctx: Pick<ClaudeSessionContext, "tasks">,
-	taskId: string,
-	parentTaskId: string | undefined,
-): string[] {
-	const ancestors: string[] = [];
-	const seen = new Set([taskId]);
-	for (let parent = parentTaskId; parent && !seen.has(parent); ) {
-		seen.add(parent);
-		ancestors.push(parent);
-		parent = ctx.tasks?.facts.get(parent)?.parentTaskId;
-	}
-	return ancestors;
 }
 
 function serializeToolResultBlock(block: unknown): string {
@@ -915,14 +834,6 @@ function taskIdentity(source: {
 	};
 }
 
-/** A listed task as the translator publishes it. */
-type PublishedTask = BackgroundTask & {
-	/** The SDK's run id (8.3): the list names that Task Run. */
-	readonly runId?: string;
-	/** The SDK's: not activity, but still a live task (8.2). */
-	readonly ambient?: true;
-};
-
 /**
  * Claude's background task list as the translator hands it on. Driven by the SDK's level
  * signal (`background_tasks_changed`, the full live set) rather than start/finish pairs, so a
@@ -932,11 +843,7 @@ export type BackgroundTaskTransition =
 	| {
 			readonly sessionId: string;
 			readonly kind: "snapshot";
-			// firstSeenAt is stamped by the runner; absent from runners that
-			// predate it.
-			readonly tasks: readonly (Omit<PublishedTask, "firstSeenAt"> & {
-				readonly firstSeenAt?: number;
-			})[];
+			readonly tasks: readonly ListedTask[];
 	  }
 	| {
 			// The query ended: its stream's tasks end with it.
@@ -1414,16 +1321,16 @@ export class ClaudeEventTranslator {
 		ctx: ClaudeSessionContext,
 		message: SDKSystemLike & { subtype: "background_tasks_changed" },
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			const now = yield* Clock.currentTimeMillis;
-			const listed = listedTasks(ctx, message, now);
-			ctx.tasks?.list(listed);
-			const published = this.deps.onBackgroundTask?.({
-				sessionId: ctx.sessionId,
-				kind: "snapshot",
-				tasks: listed.map((task) => publishedBackgroundTask(ctx, task)),
-			});
-			if (published) yield* published;
+		return Effect.suspend(() => {
+			const tasks = listedTasks(message);
+			ctx.tasks?.list(tasks);
+			return (
+				this.deps.onBackgroundTask?.({
+					sessionId: ctx.sessionId,
+					kind: "snapshot",
+					tasks,
+				}) ?? Effect.void
+			);
 		});
 	}
 
@@ -1892,11 +1799,6 @@ export class ClaudeEventTranslator {
 		tool: ToolInFlight,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			ctx.messageOwnership?.rememberToolInput(
-				tool.itemId,
-				tool.toolName,
-				tool.bufferedInput ?? tool.input,
-			);
 			if (!tool.pendingStart) return;
 			yield* this.pushBufferedToolStart(ctx, tool);
 			yield* this.push(

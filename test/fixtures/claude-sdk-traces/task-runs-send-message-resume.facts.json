@@ -11,8 +11,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000
+					"description": "count one"
 				}
 			]
 		}
@@ -48,10 +47,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"detail": "general-purpose",
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+					"description": "count one"
 				},
 				{
 					"key": {
@@ -60,8 +56,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000
+					"description": "long sleep"
 				}
 			]
 		}
@@ -158,9 +153,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
+					"description": "long sleep"
 				}
 			]
 		}
@@ -177,10 +170,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "count one",
-					"firstSeenAt": 1700000000000,
-					"detail": "general-purpose",
-					"childSessionId": "claude-subagent-565e1bba156a3851fe1a441b"
+					"description": "count one"
 				},
 				{
 					"key": {
@@ -189,9 +179,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
+					"description": "long sleep"
 				}
 			]
 		}
@@ -289,9 +277,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "long sleep",
-					"firstSeenAt": 1700000000000,
-					"detail": "sleep 300"
+					"description": "long sleep"
 				}
 			]
 		}

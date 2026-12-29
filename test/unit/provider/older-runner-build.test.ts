@@ -9,7 +9,8 @@
 // 4. a daemon restart forgets that the current list has a task the ledger cannot name;
 // 5. its empty list leaves the tasks Unknown, or the mark, so its idle runner is never retired;
 // 6. after a daemon restart an idle runner's repeated empty list, sent at each turn's end, is taken
-//    for no news, so its tasks read Unknown for good.
+//    for no news, so its tasks read Unknown for good;
+// 7. its lists' display fields (detail, first seen, Child Session, parent) are stored as facts.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -244,6 +245,22 @@ describe("an older runner build (hyx7k.14)", () => {
 			taskRuns: [],
 			mayAct: false,
 		});
+	});
+
+	it("has its lists stored without what they show: only facts about each task (hyx7k.5)", async () => {
+		await report(outputs);
+		const stored = await daemon.runPromise(
+			Effect.flatMap(
+				SqlClient.SqlClient,
+				(sql) => sql<{ data: string }>`
+					SELECT data FROM events WHERE type = 'evidence.tasks_snapshot'`,
+			),
+		);
+		const tasks = stored.flatMap(({ data }) => JSON.parse(data).tasks);
+		expect(JSON.stringify(outputs)).toContain('"childSessionId"');
+		expect(new Set(tasks.flatMap(Object.keys))).toEqual(
+			new Set(["key", "taskType", "description", "ambient"]),
+		);
 	});
 
 	it("is not retired while a task of its is live, before and after a daemon restart", async () => {

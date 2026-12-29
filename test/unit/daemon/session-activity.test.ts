@@ -276,12 +276,16 @@ describe("Session Activity", () => {
 					taskRuns: readonly LedgerTaskRun[],
 					...servers: (typeof server | Record<string, unknown>)[]
 				) =>
-					activity.background.publish("s", { tag: "none" }, undefined, {
-						taskRuns,
-						servers: new Map(
-							servers.map((entry) => [3000, { ...server, ...entry }]),
-						),
-					});
+					activity.background.publish(
+						"s",
+						{ tag: "none" },
+						{
+							taskRuns,
+							servers: new Map(
+								servers.map((entry) => [3000, { ...server, ...entry }]),
+							),
+						},
+					);
 				const read = () => ({
 					background: activity.background.backgroundOf("s"),
 					label: activity.background.activityOf("s", {
@@ -336,19 +340,23 @@ describe("Session Activity", () => {
 	it.effect("names a wake by the run it names, not its task's first run", () =>
 		Effect.gen(function* () {
 			const { background } = yield* makeSessionActivity;
-			background.publish("s", { tag: "none" }, undefined, {
-				active: {
-					runId: "wake",
-					inputs: [],
-					tag: "Running",
-					origin: "wake",
-					wakeTask: { taskId: "a", runId: "r2" },
+			background.publish(
+				"s",
+				{ tag: "none" },
+				{
+					active: {
+						runId: "wake",
+						inputs: [],
+						tag: "Running",
+						origin: "wake",
+						wakeTask: { taskId: "a", runId: "r2" },
+					},
+					taskRuns: [
+						run("a", "r1", { state: "ended", outcome: "completed" }),
+						run("a", "r2", { state: "ended", outcome: "completed" }),
+					],
 				},
-				taskRuns: [
-					run("a", "r1", { state: "ended", outcome: "completed" }),
-					run("a", "r2", { state: "ended", outcome: "completed" }),
-				],
-			});
+			);
 			expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
 		}),
 	);
@@ -362,18 +370,22 @@ describe("Session Activity", () => {
 				["r1", "r2"],
 				["r2", "r1"],
 			]) {
-				background.publish("s", { tag: "none" }, undefined, {
-					active: {
-						runId: "wake",
-						inputs: [],
-						tag: "Running",
-						origin: "wake",
-						wakeTask: { taskId: "a" },
+				background.publish(
+					"s",
+					{ tag: "none" },
+					{
+						active: {
+							runId: "wake",
+							inputs: [],
+							tag: "Running",
+							origin: "wake",
+							wakeTask: { taskId: "a" },
+						},
+						taskRuns: order.map((runId) =>
+							run("a", runId, { state: "ended", outcome: "completed" }),
+						),
 					},
-					taskRuns: order.map((runId) =>
-						run("a", runId, { state: "ended", outcome: "completed" }),
-					),
-				});
+				);
 				expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
 			}
 		}),
@@ -401,7 +413,6 @@ describe("Session Activity", () => {
 							},
 						],
 					},
-					undefined,
 					{ taskRuns: [run("a", "r1", { backgrounded: false }), listed] },
 				);
 				expect(
@@ -409,15 +420,23 @@ describe("Session Activity", () => {
 				).toEqual(["b"]);
 				expect(background.activityOf("s", noPrompts).label).toBe("working");
 				for (const quiet of [{ paused: true }, { ambient: true }]) {
-					background.publish("s", { tag: "none" }, undefined, {
-						taskRuns: [run("a", "r1", { backgrounded: false, ...quiet })],
-					});
+					background.publish(
+						"s",
+						{ tag: "none" },
+						{
+							taskRuns: [run("a", "r1", { backgrounded: false, ...quiet })],
+						},
+					);
 					expect(background.activityOf("s", noPrompts).label).toBe("idle");
 					expect(background.backgroundOf("s")).toBeUndefined();
 				}
-				background.publish("s", { tag: "none" }, undefined, {
-					taskRuns: [run("a", "r1", { backgrounded: false })],
-				});
+				background.publish(
+					"s",
+					{ tag: "none" },
+					{
+						taskRuns: [run("a", "r1", { backgrounded: false })],
+					},
+				);
 				expect(background.activityOf("s", noPrompts)).toMatchObject({
 					foreground: "idle",
 					label: "working",
@@ -443,8 +462,7 @@ describe("Session Activity", () => {
 		it.effect("shows as unknown background work, never as a task", () =>
 			Effect.gen(function* () {
 				const { background } = yield* makeSessionActivity;
-				const bare = { tasks: [listed({ taskId: "old" })], at: 1 };
-				background.publish("s", marked, bare, {});
+				background.publish("s", marked, {});
 				expect(background.backgroundOf("s")).toEqual({
 					tasks: [],
 					checking: true,
@@ -457,7 +475,6 @@ describe("Session Activity", () => {
 				background.publish(
 					"s",
 					{ tag: "none" },
-					{ tasks: [], at: 2 },
 					{
 						active: {
 							runId: "wake",
@@ -484,7 +501,6 @@ describe("Session Activity", () => {
 					background.publish(
 						"s",
 						{ ...marked, tasks: [ledgerTask(listed(named.key))] },
-						{ tasks: [listed(named.key), listed({ taskId: "old" })], at: 1 },
 						{
 							taskRuns: [named],
 							pendingConfirm: {
@@ -588,20 +604,24 @@ describe("Session Activity", () => {
 					return yield* Effect.die("no listener read");
 				const activity = yield* makeSessionActivity;
 				const list = (key: typeof listener.server) =>
-					activity.background.publish("s", { tag: "none" }, undefined, {
-						servers: new Map([
-							[
-								port,
-								{
-									key,
-									command: "node",
-									cwd: "/w",
-									source: "detected",
-									role: "serving",
-								},
-							],
-						]),
-					});
+					activity.background.publish(
+						"s",
+						{ tag: "none" },
+						{
+							servers: new Map([
+								[
+									port,
+									{
+										key,
+										command: "node",
+										cwd: "/w",
+										source: "detected",
+										role: "serving",
+									},
+								],
+							]),
+						},
+					);
 				const read = (sessionId = "s", on = port) =>
 					liveServerOn(activity, sessionId, on);
 				list(listener.server);

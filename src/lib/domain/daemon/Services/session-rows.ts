@@ -8,6 +8,7 @@ import {
 	ReadQueryEffectTag,
 	type SessionScope,
 } from "../../../persistence/effect/read-query-effect.js";
+import { loadOpenRunLinks } from "../../../persistence/effect/root-tasks-store.js";
 import { readPublishedSessionGit } from "../../../persistence/effect/session-git-publication.js";
 import { sessionRunOwnersQuery } from "../../../provider/session-run-settlement.js";
 import { rowStatus } from "../../../session/session-activity-view.js";
@@ -66,10 +67,16 @@ export const makeSessionRows = (
 		const sessionScope: SessionScope | undefined = first && {
 			projectIds: [first.slug, ...rest.map(({ slug }) => slug)],
 		};
-		/** The sessions with an open Run, read in the rows' snapshot: their busy (5dwwx.35). */
-		const runs = openRuns.pipe(Effect.provideService(SqlClient.SqlClient, sql));
-		const overlay = (open: ReadonlySet<string>) => ({
-			backgroundOf: activity.background.backgroundOf,
+		/**
+		 * Read in the rows' snapshot: the sessions with an open Run, their busy (5dwwx.35), and what
+		 * each open Task Run shows from its owners.
+		 */
+		const runs = Effect.all({ open: openRuns, links: loadOpenRunLinks }).pipe(
+			Effect.provideService(SqlClient.SqlClient, sql),
+		);
+		const overlay = ({ open, links }: Effect.Success<typeof runs>) => ({
+			backgroundOf: (sessionId: string) =>
+				activity.background.backgroundOf(sessionId, links.get(sessionId)),
 			// 8.1: what a session is doing, the one answer every row and roll-up reads.
 			activityOf: (
 				sessionId: string,
@@ -207,10 +214,10 @@ export const makeSessionRows = (
 				? Effect.succeed({ value: [], owners: undefined })
 				: readOwned(
 						runs.pipe(
-							Effect.flatMap((open) =>
+							Effect.flatMap((found) =>
 								readQuery.listSessionInfos(sessionScope, {
 									...options,
-									...overlay(open),
+									...overlay(found),
 								}),
 							),
 						),
@@ -273,10 +280,10 @@ export const makeSessionRows = (
 					: sql.withTransaction(
 							readOwned(
 								runs.pipe(
-									Effect.flatMap((open) =>
+									Effect.flatMap((found) =>
 										readQuery.readSessionList(sessionScope, {
 											...range,
-											...overlay(open),
+											...overlay(found),
 										}),
 									),
 								),

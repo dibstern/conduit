@@ -1162,11 +1162,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			if (ctx)
 				yield* this.publishTasksEffect(
 					ctx,
-					tasks.map(({ id, runId, type, ambient, ...display }) => ({
+					tasks.map(({ id, runId, type, description, ambient }) => ({
 						key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
 						taskType: type,
+						description,
 						ambient: ambient === true,
-						...display,
 					})),
 				);
 		});

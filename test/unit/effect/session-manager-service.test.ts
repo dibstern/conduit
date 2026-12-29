@@ -1816,7 +1816,7 @@ describe("SessionManagerService", () => {
 				{ projectIds: [makeMockConfig().slug] },
 				{
 					roots: true,
-					backgroundOf: activity.background.backgroundOf,
+					backgroundOf: expect.any(Function),
 					activityOf: expect.any(Function),
 					hintDismissals: activity.hintDismissals,
 				},

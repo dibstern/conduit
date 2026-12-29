@@ -1904,7 +1904,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 						) {
 							const { threadId, terminals } = session;
 							yield* Effect.forEach(
-								readCommandFrame(terminals.commands, decoded, Date.now()),
+								readCommandFrame(terminals.commands, decoded),
 								(data) =>
 									this.emitTaskEvidence(
 										input.sessionId,
@@ -2186,15 +2186,14 @@ export class CodexRunnerPayload implements RunnerPayload {
 					if (!threadId) return undefined;
 					const { commands } = session.terminals;
 					const terminals = yield* read(threadId);
-					const listed = listedCommands(commands, terminals, Date.now());
+					const listed = listedCommands(terminals);
 					// Every terminal needs the runner, one whose turn still runs too (8.3).
 					if (table) {
 						table.session(sessionId).list(
-							listed.map(({ key, taskType, description, firstSeenAt }) => ({
+							listed.map(({ key, taskType, description }) => ({
 								id: key.taskId,
 								type: taskType,
 								description,
-								firstSeenAt,
 							})),
 						);
 						table.markListsKnown();

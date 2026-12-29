@@ -1527,9 +1527,9 @@ export const CanonicalEvents = {
 		}),
 	),
 	/**
-	 * A runner's background task set (8.2, 8.3), replacing its last. The ledger folds the 8.2
-	 * fields; detail onward are only the task list's display. The daemon stamps its label and when
-	 * it received the list, which one stored by an older build lacks.
+	 * A runner's background task set (8.2, 8.3), replacing its last: facts about each task and
+	 * nothing it only shows, which its owners hold. The daemon stamps its label and when it received
+	 * the list. One stored by an older build lacks the time and carries more on each task.
 	 */
 	"evidence.tasks_snapshot": live(
 		Schema.Struct({
@@ -1545,13 +1545,6 @@ export const CanonicalEvents = {
 					subagentType: Schema.optionalKey(Schema.String),
 					description: Schema.String,
 					ambient: Schema.Boolean,
-					detail: Schema.optional(Schema.String),
-					firstSeenAt: Schema.optional(Schema.Number),
-					childSessionId: Schema.optional(Schema.String).pipe(
-						SessionRef(false),
-					),
-					parentTaskId: Schema.optional(Schema.String),
-					ancestorTaskIds: Schema.optional(Schema.Array(Schema.String)),
 				}),
 			),
 		}),

@@ -71,7 +71,6 @@ const core = () => {
 				id,
 				type: "local_agent",
 				description: id,
-				firstSeenAt: 0,
 			})),
 		);
 	return { ...ownership, list };

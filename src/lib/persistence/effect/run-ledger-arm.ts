@@ -30,8 +30,8 @@ import {
 } from "../../provider/run-ledger/run-ledger-decider.js";
 import type {
 	DecideContext,
-	Decision,
 	LedgerCommand,
+	LedgerTaskRun,
 	LedgerView,
 	ProviderKind,
 	QuietTool,
@@ -41,6 +41,7 @@ import type {
 	TaskKey,
 } from "../../provider/run-ledger/run-ledger-model.js";
 import { sendToken } from "../../provider/runner/runner-protocol.js";
+import { runKey } from "../../root-tasks.js";
 import { backgroundTaskText } from "../../shared-types.js";
 import { canonicalEvent, type StoredEvent } from "../events.js";
 import { sealHistoryNode } from "./history-graph.js";
@@ -55,6 +56,7 @@ import {
 	runTerminalStatus,
 	stampMessage,
 } from "./projectors-effect.js";
+import { loadRunLinks } from "./root-tasks-store.js";
 import {
 	commitLedger,
 	createLedgerSession,
@@ -155,10 +157,6 @@ export const ledgerNativeCommandsWakes = new WeakMap<
 	SqlClient.SqlClient,
 	Set<(sessionId: string, commands: LedgerView["nativeCommands"]) => void>
 >();
-type TasksSnapshot = {
-	readonly tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"];
-	readonly at: number;
-};
 /**
  * What SessionActivity reads beyond tasks (8.1): the active Run, input or wake, Servers, the
  * pending confirm's snapshot entry (8.4) and the Task Runs (8.3).
@@ -175,8 +173,7 @@ const activityOf = (view: LedgerView) =>
 /**
  * SessionActivity's wakes for a committed change of a session's tasks view, active Run, Servers or
  * pending confirm (8.1 "a read-only view"), with that view (8.4: callers copy the confirm's snapshot
- * entry, never compute it) and, for a snapshot, its tasks with their display and
- * its time.
+ * entry, never compute it).
  */
 export const ledgerTasksWakes = new WeakMap<
 	SqlClient.SqlClient,
@@ -184,7 +181,6 @@ export const ledgerTasksWakes = new WeakMap<
 		(
 			sessionId: string,
 			tasks: LedgerView["tasks"],
-			snapshot: TasksSnapshot | undefined,
 			ledger: Pick<
 				LedgerView,
 				"active" | "servers" | "pendingConfirm" | "taskRuns"
@@ -485,7 +481,7 @@ const silenceNote = (
 	});
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
-/** 8.2: the decider folds only a snapshot's 8.2 fields; the rest is display. */
+/** 8.2: the decider folds only a snapshot's 8.2 fields; one stored by an older build has more. */
 const snapshotFacts = ({
 	tasks,
 	receivedAt,
@@ -1248,23 +1244,6 @@ const endThinking = (runs: readonly string[], ctx: ProjectionContext) =>
 		);
 	});
 
-/**
- * 8.1: a fact that moves no entry hands the view over on its session's first touch in this
- * process. conduit-test-hyx7k.2 (F5): a repeat of the live list moves none either, yet its display
- * (detail, Child Session, parent task) can be newer than the one last handed over.
- */
-const handsOverUnmoved = (
-	event: StoredEvent,
-	decision: Decision<unknown>,
-	view: LedgerView,
-	handedOver: ReadonlySet<string>,
-) =>
-	!handedOver.has(event.sessionId) ||
-	(decision.tag === "Accepted" &&
-		event.type === "evidence.tasks_snapshot" &&
-		view.tasks.tag !== "none" &&
-		view.tasks.label === event.data.label);
-
 /** A function declaration: projectors-effect imports it while this module imports that one. */
 export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 	readonly handles: typeof HANDLES;
@@ -1279,47 +1258,17 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 		project: (event: StoredEvent, ctx: ProjectionContext) =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				const handOver = (
-					sessionId: string,
-					view: LedgerView,
-					snapshot: TasksSnapshot | undefined,
-				) =>
+				// 8.1: on a session's first touch in this process, and then when its view moves.
+				const handOver = (sessionId: string, view: LedgerView) =>
 					queuePendingWrite(sql, `run-ledger-tasks:${sessionId}`, {
 						apply: Effect.void,
 						committed: () => {
 							const wakes = ledgerTasksWakes.get(sql);
 							if (!wakes?.size) return;
 							handedOver.add(sessionId);
-							for (const wake of wakes)
-								wake(sessionId, view.tasks, snapshot, view);
+							for (const wake of wakes) wake(sessionId, view.tasks, view);
 						},
 					});
-				// The display of a first hand-over's tasks, live or last known: its latest stored snapshot.
-				// The runner sends no list again after a restart (8.3), so nothing later restores it.
-				const storedSnapshot = (
-					sessionId: string,
-					tasks: LedgerView["tasks"],
-					upTo = Number.MAX_SAFE_INTEGER,
-				) =>
-					tasks.tag === "none"
-						? Effect.succeed(undefined)
-						: sql<{ data: string; created_at: number }>`
-								SELECT data, created_at FROM events WHERE session_id = ${sessionId}
-								AND type = 'evidence.tasks_snapshot' AND sequence <= ${upTo}
-								ORDER BY sequence DESC LIMIT 1`.pipe(
-								Effect.map(([row]) =>
-									row
-										? {
-												tasks: (
-													JSON.parse(
-														row.data,
-													) as EventPayloadMap["evidence.tasks_snapshot"]
-												).tasks,
-												at: row.created_at,
-											}
-										: undefined,
-								),
-							);
 				if (!warmed) {
 					// 3.12 Load: rebuild only sessions with open work; others load on first touch.
 					warmed = true;
@@ -1328,14 +1277,8 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					}>`SELECT session_id FROM run_ledger_sessions WHERE state = 'Open'`) {
 						const warm = yield* loadLedger(session_id);
 						// 8.1: the reader learns a restarted session's open work now, not at its next event.
-						if (warm && session_id !== event.sessionId) {
-							const view = viewLedger(warm.state);
-							handOver(
-								session_id,
-								view,
-								yield* storedSnapshot(session_id, view.tasks),
-							);
-						}
+						if (warm && session_id !== event.sessionId)
+							handOver(session_id, viewLedger(warm.state));
 					}
 				}
 				// 3.3 (CONTRACT.md 312): the Session's provider, stored when the session is created so
@@ -1366,17 +1309,8 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						{ events: [], alarmAt: ledger.row?.alarmAt ?? undefined },
 						{ event: event.sequence },
 					);
-					const view = viewLedger(ledger.state);
-					if (handsOverUnmoved(event, decision, view, handedOver))
-						handOver(
-							event.sessionId,
-							view,
-							yield* storedSnapshot(
-								event.sessionId,
-								view.tasks,
-								event.sequence,
-							),
-						);
+					if (!handedOver.has(event.sessionId))
+						handOver(event.sessionId, viewLedger(ledger.state));
 					return untouched;
 				}
 				const before = viewLedger(ledger.state);
@@ -1404,48 +1338,31 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						},
 					});
 				// 8.4 L5 (CONTRACT.md 2907-2913): each label's lost work, decided once, is a timeline notice
-				// at the fact that decided it, so it replays after a reload. The names come from that
-				// label's latest stored snapshot, which carries each task's command.
+				// at the fact that decided it, so it replays after a reload. A run's command comes from
+				// the tool row that launched it.
 				const notes: {
 					readonly key: string;
 					readonly index?: number;
 					readonly text: string;
 				}[] = [];
+				const named = (
+					run: Pick<LedgerTaskRun, "key" | "kind" | "taskType" | "description">,
+				) =>
+					Effect.map(loadRunLinks([event.sessionId]), (links) =>
+						backgroundTaskText({
+							...links.get(event.sessionId)?.get(runKey(run.key)),
+							kind: run.kind,
+							type: run.taskType,
+							description: run.description,
+						}),
+					);
 				const told = new Set(before.lostWork.map(({ label }) => label));
 				for (const [index, lost] of view.lostWork
 					.filter(({ label }) => !told.has(label))
 					.entries()) {
-					const [stored] =
-						lost.tag === "known"
-							? yield* sql<{ data: string }>`
-									SELECT data FROM events WHERE session_id = ${event.sessionId}
-									AND type = 'evidence.tasks_snapshot' AND sequence <= ${event.sequence}
-									AND json_extract(data, '$.label') = ${lost.label}
-									ORDER BY sequence DESC LIMIT 1`
-							: [];
-					const details = new Map(
-						(stored
-							? (
-									JSON.parse(
-										stored.data,
-									) as EventPayloadMap["evidence.tasks_snapshot"]
-								).tasks
-							: []
-						).map((task) => [task.key.taskId, task.detail]),
-					);
 					const text =
 						lost.tag === "known"
-							? `Background work ended: ${lost.tasks
-									.map((task) => {
-										const detail = details.get(task.key.taskId);
-										return backgroundTaskText({
-											kind: task.kind,
-											type: task.taskType,
-											description: task.description,
-											...(detail ? { detail } : {}),
-										});
-									})
-									.join(", ")}`
+							? `Background work ended: ${(yield* Effect.forEach(lost.tasks, named)).join(", ")}`
 							: "Background work may have been lost";
 					notes.push({ key: "lost-work", index, text });
 				}
@@ -1470,21 +1387,9 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						key.runId === stopKey.runId,
 				);
 				if (stillLive) {
-					const detail = (yield* storedSnapshot(
-						event.sessionId,
-						view.tasks,
-						event.sequence,
-					))?.tasks.find(
-						(task) => task.key.taskId === stillLive.key.taskId,
-					)?.detail;
 					notes.push({
 						key: "stop-failed",
-						text: `Could not stop ${backgroundTaskText({
-							kind: stillLive.kind,
-							type: stillLive.taskType,
-							description: stillLive.description,
-							...(detail ? { detail } : {}),
-						})}; it is still running`,
+						text: `Could not stop ${yield* named(stillLive)}; it is still running`,
 					});
 				}
 				// D64: a silence is a timeline notice at the alarm that noticed it; the model's in the old timer's words.
@@ -1511,19 +1416,11 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					],
 					ctx,
 				);
-				if (event.type === "evidence.tasks_snapshot")
-					handOver(event.sessionId, view, {
-						tasks: event.data.tasks,
-						at: event.createdAt,
-					});
-				else if (!handedOver.has(event.sessionId))
-					handOver(
-						event.sessionId,
-						view,
-						yield* storedSnapshot(event.sessionId, view.tasks, event.sequence),
-					);
-				else if (activityOf(view) !== activityOf(before))
-					handOver(event.sessionId, view, undefined);
+				if (
+					!handedOver.has(event.sessionId) ||
+					activityOf(view) !== activityOf(before)
+				)
+					handOver(event.sessionId, view);
 				// 3.1: during replay nothing is issued; the fold alone is rebuilt.
 				if (!ctx.replaying) {
 					yield* logEndedTaskRuns(event.sessionId, before, view);

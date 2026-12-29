@@ -5,7 +5,16 @@
  * status, attention, why-busy reasons and header count. Foreground and background stay separate
  * facts; the label is derived from them.
  */
-import type { TaskKey } from "../provider/run-ledger/run-ledger-model.js";
+import type {
+	RootMessage,
+	RootSessionStatus,
+	RootTaskRun,
+} from "../contracts/root-tasks.js";
+import type {
+	LedgerView,
+	TaskKey,
+} from "../provider/run-ledger/run-ledger-model.js";
+import { activeRuns, runKey, runsUnder } from "../root-tasks.js";
 import {
 	type BackgroundTask,
 	type BackgroundWork,
@@ -17,39 +26,8 @@ import {
 	type SessionInfo,
 } from "../shared-types.js";
 
-/** One Task Run as the Run Ledger shows it (hyx7k): all Session Activity reads of a task. */
-export interface TaskRunView {
-	readonly key: TaskKey;
-	readonly parent?: TaskKey | undefined;
-	/** The tool call that launched the run, where the provider names one. */
-	readonly toolCallId?: string | undefined;
-	/** The provider's own type; `kind` is the name the ledger gives it (8.2). */
-	readonly taskType: string;
-	readonly kind: string;
-	readonly description: string;
-	readonly state: "open" | "stopping" | "ended";
-	/** Open but unconfirmed: off its provider's list, or its runner's list is Unknown (8.3). */
-	readonly checking: boolean;
-	readonly paused: boolean;
-	/** The ledger's pause clock: paused time before `pausedAt`, and when the current pause began. */
-	readonly pausedMs?: number | undefined;
-	readonly pausedAt?: number | undefined;
-	readonly backgrounded: boolean;
-	readonly ambient: boolean;
-	readonly outcome?: "completed" | "failed" | "stopped" | "lost" | undefined;
-	readonly reason?:
-		| "off list"
-		| "stop unconfirmed"
-		| "process ended"
-		| "Run ended"
-		| "runner exited idle"
-		| undefined;
-	readonly openedAt: number;
-	/** What the row shows beside the run. */
-	readonly detail?: string | undefined;
-	readonly childSessionId?: string | undefined;
-	readonly ancestorTaskIds?: readonly string[] | undefined;
-}
+/** One Task Run, all Session Activity reads of a task: the ledger's state and its owners' links. */
+export type TaskRunView = Omit<RootTaskRun, "class">;
 
 export interface SessionActivityFacts {
 	/** The ledger's active Run, any phase from Queued to Settling; a wake names its waking task. */
@@ -71,22 +49,47 @@ export interface SessionActivityFacts {
 	readonly goal?: SessionActivityView["goal"];
 }
 
-const sameKey = (a: TaskKey, b: TaskKey) =>
-	a.taskId === b.taskId && a.runId === b.runId;
+/** What a run's row shows from the run's own owners, by `runKey` (hyx7k.5). */
+export type RunLinks = ReadonlyMap<
+	string,
+	Pick<TaskRunView, "detail" | "childSessionId">
+>;
+
+/** Session Activity's input from the Run Ledger: a session's runs, servers and active Run. */
+export const ledgerFacts = (
+	ledger: Pick<LedgerView, "active" | "tasks" | "servers" | "taskRuns">,
+	links: RunLinks,
+): Omit<SessionActivityFacts, "prompts" | "goal"> => ({
+	...(ledger.active ? { run: ledger.active } : {}),
+	runs: (ledger.taskRuns ?? []).map(({ cwd: _, ...run }) => ({
+		...run,
+		...links.get(runKey(run.key)),
+	})),
+	...(ledger.tasks.tag === "unknown" ? { listUnknown: true as const } : {}),
+	servers: [...(ledger.servers?.values() ?? [])],
+});
+
+/** The servers linked to any of `runs` (8.7). */
+const serversOf = (
+	runs: readonly TaskRunView[],
+	servers: SessionActivityFacts["servers"],
+) => {
+	const keys = new Set(runs.map(({ key }) => runKey(key)));
+	return servers.filter(
+		({ taskKey }) => taskKey !== undefined && keys.has(runKey(taskKey)),
+	);
+};
 
 /**
  * 8.2 (CONTRACT.md 2778-2782): a run's class, derived and never stored. A work run whose linked
- * servers are all serving reads serving, so it falls back the moment its server goes. A paused or
- * ambient run is listed as monitoring, and never counts toward the status (F11).
+ * servers are all serving reads serving, so it falls back the moment its server goes.
  */
 const classOf = (
 	run: TaskRunView,
 	servers: SessionActivityFacts["servers"],
 ): "work" | "monitoring" | "serving" => {
-	if (run.ambient || run.paused || run.kind === "monitor") return "monitoring";
-	const own = servers.filter(
-		(server) => server.taskKey && sameKey(server.taskKey, run.key),
-	);
+	if (run.kind === "monitor") return "monitoring";
+	const own = serversOf([run], servers);
 	return own.length > 0 && own.every((server) => server.role !== "awaited")
 		? "serving"
 		: "work";
@@ -105,24 +108,23 @@ const openRuns = (facts: SessionActivityFacts) => {
 	};
 };
 
-const awaitsServer = ({ servers }: SessionActivityFacts) =>
+const awaitsServer = ({ servers }: Pick<SessionActivityFacts, "servers">) =>
 	servers.some((server) => server.role === "awaited");
 
 /**
  * F11: the runs the status reads: every open one, checking and stopping included, not the rows
  * drawn as live. Paused and ambient runs never count, and a foreground run counts only as work.
  */
-const countedRuns = ({ runs, servers }: SessionActivityFacts) =>
-	runs.filter(
-		(run) =>
-			run.state !== "ended" &&
-			!run.paused &&
-			!run.ambient &&
-			(run.backgrounded || classOf(run, servers) === "work"),
+const countedRuns = ({
+	runs,
+	servers,
+}: Pick<SessionActivityFacts, "runs" | "servers">) =>
+	activeRuns(runs).filter(
+		(run) => run.backgrounded || classOf(run, servers) === "work",
 	);
 
 const backgroundOf = (
-	facts: SessionActivityFacts,
+	facts: Omit<SessionActivityFacts, "prompts" | "goal">,
 ): SessionBackgroundActivity => {
 	const counted = countedRuns(facts);
 	const classes = new Set(counted.map((run) => classOf(run, facts.servers)));
@@ -182,7 +184,24 @@ export interface SessionTasks {
 	readonly wakeRun?: { readonly task?: string };
 }
 
-const rowTask = (run: TaskRunView): BackgroundTask => ({
+/** The tasks a run was started under, nearest first; a loop ends. */
+const ancestorsOf = (
+	runs: readonly TaskRunView[],
+	{ parent }: TaskRunView,
+): string[] => {
+	const chain: string[] = [];
+	let id = parent?.taskId;
+	while (id !== undefined && !chain.includes(id)) {
+		chain.push(id);
+		id = runs.filter(({ key }) => key.taskId === id).at(-1)?.parent?.taskId;
+	}
+	return chain;
+};
+
+const rowTask = (
+	run: TaskRunView,
+	ancestorTaskIds: readonly string[],
+): BackgroundTask => ({
 	id: run.key.taskId,
 	type: run.taskType,
 	kind: run.kind,
@@ -193,13 +212,13 @@ const rowTask = (run: TaskRunView): BackgroundTask => ({
 		? {}
 		: { childSessionId: run.childSessionId }),
 	...(run.parent === undefined ? {} : { parentTaskId: run.parent.taskId }),
-	...(run.ancestorTaskIds === undefined
-		? {}
-		: { ancestorTaskIds: run.ancestorTaskIds }),
+	...(ancestorTaskIds.length > 1 ? { ancestorTaskIds } : {}),
 });
 
-const listed = (runs: readonly TaskRunView[]) =>
-	runs.map(rowTask).sort((a, b) => a.firstSeenAt - b.firstSeenAt);
+const listed = (runs: readonly TaskRunView[], facts: SessionActivityFacts) =>
+	runs
+		.map((run) => rowTask(run, ancestorsOf(facts.runs, run)))
+		.sort((a, b) => a.firstSeenAt - b.firstSeenAt);
 
 /** A serving server alone is no task; its calm shows through the activity view. */
 const workOf = (
@@ -209,7 +228,7 @@ const workOf = (
 	if (unknown) return undefined;
 	if (
 		awaitsServer(facts) ||
-		live.some((run) => classOf(run, facts.servers) === "work")
+		activeRuns(live).some((run) => classOf(run, facts.servers) === "work")
 	)
 		return "working";
 	return live.length > 0 ? "monitoring" : undefined;
@@ -246,10 +265,94 @@ export const deriveSessionTasks = (
 	if (!work && !open.unknown && !wakeRun) return undefined;
 	return {
 		...(work ? { work } : {}),
-		tasks: listed(open.live),
+		tasks: listed(open.live, facts),
 		...(open.unknown ? { checking: true as const } : {}),
-		...(open.stale.length > 0 ? { stale: listed(open.stale) } : {}),
+		...(open.stale.length > 0 ? { stale: listed(open.stale, facts) } : {}),
 		...(wakeRun ? { wakeRun } : {}),
+	};
+};
+
+/** One runtime root as the store holds it at `version`. */
+export interface RootFacts
+	extends Omit<SessionActivityFacts, "runs" | "prompts" | "goal"> {
+	readonly rootId: string;
+	readonly version: number;
+	/** The root's runs in the order they opened, each with the version that last changed it. */
+	readonly runs: readonly (TaskRunView & { readonly version: number })[];
+	/** The root's child sessions; `running`: its own Run is open. */
+	readonly children: readonly {
+		readonly id: string;
+		readonly running: boolean;
+	}[];
+}
+
+/** A row's status: what runs, else paused when a pause is all that keeps it from running. */
+const statusOf = (
+	facts: Omit<SessionActivityFacts, "prompts" | "goal">,
+): RootSessionStatus => {
+	const running = runningOf({
+		foreground: facts.run ? "working" : "idle",
+		background: backgroundOf(facts),
+	});
+	return running === "idle" &&
+		facts.runs.some(
+			(run) => run.state !== "ended" && run.paused && !run.ambient,
+		)
+		? "paused"
+		: running;
+};
+
+/**
+ * A child session's facts: the Task Run it is stands for its own Run, so a paused one pauses it
+ * whatever its turn says, and the runs nested under it are its background.
+ */
+const childFacts = (
+	{ runs, servers }: RootFacts,
+	{ id, running }: RootFacts["children"][number],
+) => {
+	const agent = runs.filter((run) => run.childSessionId === id);
+	// Ambient keeps a run out of its root's count, not out of the session it is.
+	const paused = agent
+		.filter((run) => run.state !== "ended" && run.paused)
+		.map((run) => ({ ...run, ambient: false }));
+	const nested = runsUnder(runs, agent);
+	return {
+		...(paused.length === 0 && (running || activeRuns(agent).length > 0)
+			? { run: { origin: "input" as const } }
+			: {}),
+		runs: [...paused, ...nested],
+		servers: serversOf([...agent, ...nested], servers),
+	};
+};
+
+/**
+ * hyx7k.5: a root's message for a stream that last sent `after`, or its first. The ended runs are
+ * those a newer version changed; the open runs and the statuses are always whole.
+ */
+export const deriveRootMessage = (
+	root: RootFacts,
+	after?: number,
+): RootMessage => {
+	const shown = (run: RootFacts["runs"][number]): RootTaskRun => {
+		const { version: _, ...rest } = run;
+		return { ...rest, class: classOf(run, root.servers) };
+	};
+	return {
+		rootId: root.rootId,
+		version: root.version,
+		open: root.runs.filter((run) => run.state !== "ended").map(shown),
+		ended: root.runs
+			.filter(
+				(run) =>
+					run.state === "ended" && (after === undefined || run.version > after),
+			)
+			.map(shown),
+		statuses: Object.fromEntries([
+			[root.rootId, statusOf(root)],
+			...root.children.map(
+				(child) => [child.id, statusOf(childFacts(root, child))] as const,
+			),
+		]),
 	};
 };
 

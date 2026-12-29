@@ -540,11 +540,8 @@
 							"taskId": "a881174de78335b2f"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent F",
-						"firstSeenAt": 1700000023000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
+						"ambient": false
 					}
 				]
 			}
@@ -657,20 +654,16 @@
 							"taskId": "a881174de78335b2f"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent F",
-						"firstSeenAt": 1700000023000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "b1l5vmrke"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Wait 25 seconds then print f-done",
-						"firstSeenAt": 1700000037000
+						"ambient": false
 					}
 				]
 			}
@@ -1102,31 +1095,24 @@
 							"taskId": "a881174de78335b2f"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent F",
-						"firstSeenAt": 1700000023000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "b1l5vmrke"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "Wait 25 seconds then print f-done",
-						"firstSeenAt": 1700000037000,
-						"detail": "sleep 25; echo f-done",
-						"parentTaskId": "a881174de78335b2f"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "bzg4bjihj"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "wait for background sleep task to print f-done",
-						"firstSeenAt": 1700000066000
+						"ambient": false
 					}
 				]
 			}
@@ -1507,22 +1493,16 @@
 							"taskId": "a881174de78335b2f"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent F",
-						"firstSeenAt": 1700000023000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
+						"ambient": false
 					},
 					{
 						"key": {
 							"taskId": "bzg4bjihj"
 						},
 						"taskType": "local_bash",
-						"ambient": false,
 						"description": "wait for background sleep task to print f-done",
-						"firstSeenAt": 1700000066000,
-						"detail": "f=/private/tmp/claude-501/-private-var-folders-w8-dy5dn1nx2pl4xn0hhtlj4ybh0000gn-T-conduit-fg-capture-ItSyCe/02d99f8b-a73e-486e-ac4a-3e50a12a8907/tasks/b1l5vmrke.output; until grep -q \"f-done\" \"$f\" 2>/dev/null; do sleep 1; done; cat \"$f\"",
-						"parentTaskId": "a881174de78335b2f"
+						"ambient": false
 					}
 				]
 			}
@@ -1667,11 +1647,8 @@
 							"taskId": "a881174de78335b2f"
 						},
 						"taskType": "local_agent",
-						"ambient": false,
 						"description": "agent F",
-						"firstSeenAt": 1700000023000,
-						"detail": "general-purpose",
-						"childSessionId": "claude-subagent-713d579d2b33d5100f01d764"
+						"ambient": false
 					}
 				]
 			}

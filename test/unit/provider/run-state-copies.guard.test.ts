@@ -60,9 +60,10 @@ describe("Run state", () => {
 				// Schema history: the session-delete cascade trigger, one backfill, the
 				// upgrade's mark on an older build's unstarted claims (0097), 0104's
 				// removal of the `seen` records and their log changes, 0128's
-				// ledger delete trigger and its cleanup of deleted sessions' rows, and
-				// 0130's rewrite of the records that held a runner's task list.
-				["src/lib/persistence/effect/migrations.ts", 15],
+				// ledger delete trigger and its cleanup of deleted sessions' rows,
+				// 0130's rewrite of the records that held a runner's task list, and 0131's
+				// two triggers that stamp the version a Task Run's record changed at.
+				["src/lib/persistence/effect/migrations.ts", 17],
 				["src/lib/persistence/effect/projectors-effect.ts", 8],
 				["src/lib/persistence/effect/run-ledger-store.ts", 5],
 			]),

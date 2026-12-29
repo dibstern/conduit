@@ -287,13 +287,8 @@ const open = <A, E>(
 			ledgerTasksWakes.set(
 				yield* SqlClient.SqlClient,
 				new Set([
-					(sessionId, tasks, snapshot, ledger) =>
-						void activity.background.publish(
-							sessionId,
-							tasks,
-							snapshot,
-							ledger,
-						),
+					(sessionId, tasks, ledger) =>
+						void activity.background.publish(sessionId, tasks, ledger),
 				]),
 			);
 			const watcher = yield* Layer.build(

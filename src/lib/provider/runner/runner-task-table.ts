@@ -5,8 +5,6 @@ export interface ListedTask {
 	readonly runId?: string;
 	readonly type: string;
 	readonly description: string;
-	/** When the runner first saw it listed: the runner outlives server restarts, and the SDK gives no start time. */
-	readonly firstSeenAt: number;
 	/** The provider's: still live, but nothing waits on it. */
 	readonly ambient?: true;
 }

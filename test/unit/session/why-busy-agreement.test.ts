@@ -165,31 +165,35 @@ describe("Why busy agrees with the busy indicator", () => {
 				activity: "work",
 				tasks: [{ label: expect.stringContaining("sleep 8"), since: 2_000 }],
 			});
-			background.publish("root", { tag: "none" }, undefined, {
-				active: {
-					runId: "wake",
-					inputs: [],
-					origin: "wake",
-					wakeTask: { taskId: "shell" },
-					tag: "Running",
-				},
-				taskRuns: [
-					{
-						key: { taskId: "shell", runId: "shell-run" },
-						taskType: "local_bash",
-						kind: "shell",
-						description: "sleep 8",
-						state: "ended",
-						outcome: "completed",
-						checking: false,
-						paused: false,
-						pausedMs: 0,
-						backgrounded: true,
-						ambient: false,
-						openedAt: 2_000,
+			background.publish(
+				"root",
+				{ tag: "none" },
+				{
+					active: {
+						runId: "wake",
+						inputs: [],
+						origin: "wake",
+						wakeTask: { taskId: "shell" },
+						tag: "Running",
 					},
-				],
-			});
+					taskRuns: [
+						{
+							key: { taskId: "shell", runId: "shell-run" },
+							taskType: "local_bash",
+							kind: "shell",
+							description: "sleep 8",
+							state: "ended",
+							outcome: "completed",
+							checking: false,
+							paused: false,
+							pausedMs: 0,
+							backgrounded: true,
+							ambient: false,
+							openedAt: 2_000,
+						},
+					],
+				},
+			);
 			const wake = yield* expectView("a wake Run", ["run"]);
 			expect(wake?.reasons[0]).toEqual({
 				kind: "run",
@@ -217,7 +221,6 @@ describe("Why busy agrees with the busy indicator", () => {
 			background.publish(
 				"root",
 				{ tag: "unknown", label: "root-runner:2" },
-				undefined,
 				{
 					taskRuns: [
 						{
@@ -250,9 +253,13 @@ describe("Why busy agrees with the busy indicator", () => {
 				source: "detected" as const,
 				role: "serving" as const,
 			};
-			background.publish("root", { tag: "none" }, undefined, {
-				servers: new Map([[5173, server]]),
-			});
+			background.publish(
+				"root",
+				{ tag: "none" },
+				{
+					servers: new Map([[5173, server]]),
+				},
+			);
 			const serving = yield* expectView("serving", ["background"]);
 			expect(serving?.reasons[0]).toEqual({
 				kind: "background",
@@ -362,8 +369,8 @@ describe("Why busy agrees with the busy indicator", () => {
 			ledgerTasksWakes.set(
 				sql,
 				new Set([
-					(sessionId, tasks, snapshot, ledger) =>
-						void background.publish(sessionId, tasks, snapshot, ledger),
+					(sessionId, tasks, ledger) =>
+						void background.publish(sessionId, tasks, ledger),
 				]),
 			);
 			const claude = (createdAt: number) => ({
@@ -474,8 +481,8 @@ describe("Why busy agrees with the busy indicator", () => {
 				ledgerTasksWakes.set(
 					sql,
 					new Set([
-						(sessionId, tasks, snapshot, ledger) =>
-							void background.publish(sessionId, tasks, snapshot, ledger),
+						(sessionId, tasks, ledger) =>
+							void background.publish(sessionId, tasks, ledger),
 					]),
 				);
 				const claude = (createdAt: number) => ({

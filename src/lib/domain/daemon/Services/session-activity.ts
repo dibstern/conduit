@@ -9,9 +9,7 @@ import {
 	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import type { EventPayloadMap } from "../../../contracts/stored-event.js";
 import type {
-	LedgerTaskRun,
 	LedgerView,
 	TaskKey,
 } from "../../../provider/run-ledger/run-ledger-model.js";
@@ -22,9 +20,10 @@ import type {
 import {
 	deriveSessionActivity,
 	deriveSessionTasks,
+	ledgerFacts,
+	type RunLinks,
 	type SessionActivityFacts,
 	type SessionTasks,
-	type TaskRunView,
 } from "../../../session/session-activity-view.js";
 import { makeSessionCompactions } from "../../../session/session-compactions.js";
 import { makeSessionGoals } from "../../../session/session-goals.js";
@@ -62,35 +61,16 @@ export type LedgerActivity = Pick<
 	"active" | "servers" | "pendingConfirm" | "taskRuns"
 >;
 
-type TaskDisplay = Pick<
-	BackgroundTask,
-	"detail" | "childSessionId" | "ancestorTaskIds"
->;
-
-/** A Task Run as the ledger shows it, beside the display its latest list carried (hyx7k.4). */
-const withDisplay = (
-	run: LedgerTaskRun,
-	display: TaskDisplay | undefined,
-): TaskRunView => ({
-	...run,
-	detail: display?.detail,
-	childSessionId: display?.childSessionId,
-	ancestorTaskIds: display?.ancestorTaskIds,
-});
-
 /**
- * 8.1: each session's background tasks as the Run Ledger's arm last committed its tasks view, with
- * the display its latest snapshot carried. A reader's copy: the ledger decides, this only shows.
+ * 8.1: each session's tasks view as the Run Ledger's arm last committed it. A reader's copy: the
+ * ledger decides, this only shows. What a run shows from its own owners is read with the rows.
  */
 function makeLedgerTasks(changed: (sessionId: string) => void) {
 	const views = new Map<
 		string,
 		{
 			readonly view: LedgerView["tasks"];
-			readonly display: ReadonlyMap<string, TaskDisplay>;
 			readonly ledger: LedgerActivity | undefined;
-			/** The ledger's Task Runs, in every state. */
-			readonly runs: readonly TaskRunView[];
 		}
 	>();
 	const wakeOf = (ledger: LedgerActivity | undefined) =>
@@ -105,11 +85,11 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 	/** Session Activity's input: the session's runs, its servers and the ledger's active Run. */
 	const factsOf = (
 		entry: ReturnType<typeof views.get>,
+		links: RunLinks = new Map(),
 	): SessionActivityFacts => ({
-		...(entry?.ledger?.active ? { run: entry.ledger.active } : {}),
-		runs: entry?.runs ?? [],
-		...(entry?.view.tag === "unknown" ? { listUnknown: true as const } : {}),
-		servers: serversOf(entry?.ledger),
+		...(entry
+			? ledgerFacts({ ...entry.ledger, tasks: entry.view }, links)
+			: { runs: [], servers: [] }),
 		prompts: { approvals: 0, questions: 0 },
 	});
 	// Sessions whose Stop is past its deadline and waiting on the confirm gate (U2, row 213).
@@ -123,39 +103,14 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				if (held.delete(sessionId)) changed(sessionId);
 			};
 		},
-		/** The arm's committed view, and for a snapshot its tasks; true when what shows moved. */
+		/** The arm's committed view; true when what shows moved. */
 		publish(
 			sessionId: string,
 			view: LedgerView["tasks"],
-			snapshot?: {
-				readonly tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"];
-				readonly at: number;
-			},
 			ledger?: LedgerActivity,
 		): boolean {
 			const previous = views.get(sessionId);
-			const display = snapshot
-				? new Map(
-						snapshot.tasks.map(
-							({
-								key,
-								taskType,
-								subagentType,
-								description,
-								ambient,
-								...display
-							}) => [key.taskId, display],
-						),
-					)
-				: (previous?.display ?? new Map<string, TaskDisplay>());
-			const next = {
-				view,
-				display,
-				ledger,
-				runs: (ledger?.taskRuns ?? []).map((run) =>
-					withDisplay(run, display.get(run.key.taskId)),
-				),
-			};
+			const next = { view, ledger };
 			views.set(sessionId, next);
 			// A session not yet handed over shows no tasks, so a restart's first hand-over of none moves
 			// nothing and announces nothing.
@@ -163,7 +118,6 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				const ledger = entry?.ledger;
 				return JSON.stringify([
 					entry?.view ?? { tag: "none" },
-					[...(entry?.display ?? [])],
 					ledger?.active?.origin,
 					wakeOf(ledger),
 					serversOf(ledger),
@@ -175,9 +129,13 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 			if (moved) changed(sessionId);
 			return moved;
 		},
-		backgroundOf(sessionId: string): SessionBackground | undefined {
+		/** `links`: what the session's runs show from their owners, read in the rows' snapshot. */
+		backgroundOf(
+			sessionId: string,
+			links?: RunLinks,
+		): SessionBackground | undefined {
 			const entry = views.get(sessionId);
-			const tasks = entry && deriveSessionTasks(factsOf(entry));
+			const tasks = entry && deriveSessionTasks(factsOf(entry, links));
 			if (entry === undefined || tasks === undefined) return undefined;
 			// 8.4: the ask shows while U2 holds the Stop on a pending confirm, or while the gate holds
 			// an end_session step, which waits with no turn (CONTRACT.md 2875-2899).

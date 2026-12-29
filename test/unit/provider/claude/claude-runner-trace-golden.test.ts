@@ -23,8 +23,8 @@ import {
 } from "../../../helpers/runner-provider-admission.js";
 
 // conduit-test-hyx7k.3: the runner's task facts moved into one table. Every output a captured
-// trace publishes, in order, must not change: task lists, pause totals, firstSeenAt, parent and
-// ancestor links, detail, Child Session ids and the agents' final transcript reads.
+// trace publishes, in order, must not change: task lists, pause totals, Child Session ids
+// and the agents' final transcript reads.
 
 const TRACES = join(import.meta.dirname, "../../../fixtures/claude-sdk-traces");
 const SESSION_ID = "session-1";

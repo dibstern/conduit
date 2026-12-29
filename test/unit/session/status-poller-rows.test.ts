@@ -134,7 +134,7 @@ it("the poller returns source statuses without parent augmentation", async () =>
 				const processing = yield* poller.isProcessing("parent");
 				expect(processing).toBe(true);
 				yield* poller.stop();
-				background.publish("child", { tag: "none" }, undefined, {});
+				background.publish("child", { tag: "none" }, {});
 				yield* poller.start();
 				const finished = yield* poller.isProcessing("parent");
 				expect(finished).toBe(false);

@@ -404,8 +404,8 @@ export const makeProviderAdaptersLive = (
 			// the arm hands over after each commit that moves them.
 			const onLedgerTasks: Parameters<
 				NonNullable<ReturnType<typeof ledgerTasksWakes.get>>["add"]
-			>[0] = (sessionId, tasks, snapshot, ledger) => {
-				if (activity.background.publish(sessionId, tasks, snapshot, ledger))
+			>[0] = (sessionId, tasks, ledger) => {
+				if (activity.background.publish(sessionId, tasks, ledger))
 					announce(sessionId);
 			};
 			// 8.5: the goal tracker reads each goal action's send from the same hand-over.
@@ -515,7 +515,7 @@ export const makeProviderAdaptersLive = (
 				);
 				// Published without an announcement: a restart alone moves no row.
 				if (view?.servers?.size)
-					activity.background.publish(session_id, view.tasks, undefined, view);
+					activity.background.publish(session_id, view.tasks, view);
 			}
 			// A server's gate link moves its session's row too.
 			activity.onServersMoved.add(announce);

@@ -1491,7 +1491,7 @@ describe("Run Ledger arm", () => {
 	);
 
 	it.effect(
-		"writes no entry for a repeated task list, yet hands its newer display over (31)",
+		"writes no entry for a repeated task list and hands nothing over (31)",
 		() =>
 			withStore(
 				Effect.gen(function* () {
@@ -1499,11 +1499,9 @@ describe("Run Ledger arm", () => {
 					const handed: unknown[] = [];
 					ledgerTasksWakes.set(
 						yield* SqlClient.SqlClient,
-						new Set([
-							(_session, _tasks, snapshot) => void handed.push(snapshot),
-						]),
+						new Set([(_session, tasks) => void handed.push(tasks)]),
 					);
-					const listed = (createdAt: number, detail?: string) =>
+					const listed = (createdAt: number) =>
 						canonicalEvent(
 							"evidence.tasks_snapshot",
 							"s1",
@@ -1515,7 +1513,6 @@ describe("Run Ledger arm", () => {
 										taskType: "local_bash",
 										description: "Watch tests",
 										ambient: false,
-										...(detail ? { detail } : {}),
 									},
 								],
 							},
@@ -1535,13 +1532,11 @@ describe("Run Ledger arm", () => {
 						listed(1002),
 					]);
 					const { entries } = yield* ledgerRows;
-					// The list again, now with the command its task_started brought.
-					yield* commit([listed(1003, "pnpm test --watch")]);
+					const before = handed.length;
+					expect(before).toBeGreaterThan(0);
+					yield* commit([listed(1003)]);
 					expect((yield* ledgerRows).entries).toEqual(entries);
-					expect(handed.at(-1)).toEqual({
-						tasks: [expect.objectContaining({ detail: "pnpm test --watch" })],
-						at: 1003,
-					});
+					expect(handed).toHaveLength(before);
 				}),
 			),
 	);
@@ -1641,7 +1636,6 @@ describe("Run Ledger arm", () => {
 			type: "started" | "listed" | "lost",
 			createdAt: number,
 			runner = "rn",
-			detail?: string,
 		) => {
 			const label = `${runner}:1`;
 			const task = {
@@ -1665,7 +1659,12 @@ describe("Run Ledger arm", () => {
 						{
 							label,
 							key,
-							event: { tag: "started", ...facts, backgrounded: true },
+							event: {
+								tag: "started",
+								...facts,
+								backgrounded: true,
+								toolCallId: `call-${runner}`,
+							},
 						},
 						at(createdAt, {}, "claude"),
 					),
@@ -1676,10 +1675,7 @@ describe("Run Ledger arm", () => {
 						"s1",
 						{
 							label,
-							tasks: [
-								{ ...task, ...(detail ? { detail } : {}) },
-								{ ...task, key: { taskId: "old" } },
-							],
+							tasks: [task, { ...task, key: { taskId: "old" } }],
 						},
 						at(createdAt, {}, "claude"),
 					),
@@ -1698,6 +1694,20 @@ describe("Run Ledger arm", () => {
 			provider: "claude",
 			createdAt: 1000,
 		});
+		/** The tool call that launched `runner`'s shell: its row owns the command a notice names. */
+		const launched = (createdAt: number, runner = "rn") =>
+			canonicalEvent(
+				"tool.started",
+				"s1",
+				{
+					messageId: `m-${runner}`,
+					partId: `p-${runner}`,
+					toolName: "Bash",
+					callId: `call-${runner}`,
+					input: { tool: "Bash", command: `pnpm test --watch ${runner}` },
+				},
+				at(createdAt, {}, "claude"),
+			);
 		const notices = Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			return (yield* sql<{
@@ -1708,16 +1718,14 @@ describe("Run Ledger arm", () => {
 			);
 		});
 
-		it.effect("hands a repeated list's newer display over (32)", () =>
+		it.effect("hands nothing over for a repeated list (32)", () =>
 			withStore(
 				Effect.gen(function* () {
 					const commit = yield* makeCommitAndSignal;
 					const handed: unknown[] = [];
 					ledgerTasksWakes.set(
 						yield* SqlClient.SqlClient,
-						new Set([
-							(_session, _tasks, snapshot) => void handed.push(snapshot),
-						]),
+						new Set([(_session, tasks) => void handed.push(tasks)]),
 					);
 					yield* commit([
 						session,
@@ -1725,12 +1733,11 @@ describe("Run Ledger arm", () => {
 						...claude("listed", 1002),
 					]);
 					const { entries } = yield* ledgerRows;
-					yield* commit(claude("listed", 1003, "rn", "pnpm test --watch"));
+					const before = handed.length;
+					expect(before).toBeGreaterThan(0);
+					yield* commit(claude("listed", 1003));
 					expect((yield* ledgerRows).entries).toEqual(entries);
-					expect(handed.at(-1)).toMatchObject({
-						tasks: [{ detail: "pnpm test --watch" }, {}],
-						at: 1003,
-					});
+					expect(handed).toHaveLength(before);
 				}),
 			),
 		);
@@ -1741,8 +1748,9 @@ describe("Run Ledger arm", () => {
 					const commit = yield* makeCommitAndSignal;
 					yield* commit([
 						session,
+						launched(1001),
 						...claude("started", 1001),
-						...claude("listed", 1002, "rn", "pnpm test --watch"),
+						...claude("listed", 1002),
 						canonicalEvent(
 							"tasks.stop_requested",
 							"s1",
@@ -1765,7 +1773,7 @@ describe("Run Ledger arm", () => {
 						),
 					]);
 					expect(yield* notices).toEqual([
-						"Could not stop pnpm test --watch (shell); it is still running",
+						"Could not stop pnpm test --watch rn (shell); it is still running",
 					]);
 				}),
 			),
@@ -1814,13 +1822,14 @@ describe("Run Ledger arm", () => {
 						...claude("started", 1003, "r2"),
 						...claude("listed", 1004, "r2"),
 						...claude("lost", 1005, "r2"),
+						launched(1006, "r3"),
 						...claude("started", 1006, "r3"),
 						...claude("lost", 1007, "r3"),
 					]);
 					expect(yield* notices).toEqual([
 						"Background work ended: (shell): Watch tests",
 						"Background work may have been lost",
-						"Background work ended: (shell): Watch tests",
+						"Background work ended: pnpm test --watch r3 (shell)",
 					]);
 				}),
 			),

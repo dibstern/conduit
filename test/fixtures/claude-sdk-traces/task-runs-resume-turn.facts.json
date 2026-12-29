@@ -49,8 +49,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "Run the parser tests",
-					"firstSeenAt": 1700000000000
+					"description": "Run the parser tests"
 				}
 			]
 		}
@@ -99,8 +98,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "audit the parser",
-					"firstSeenAt": 1700000000000
+					"description": "audit the parser"
 				},
 				{
 					"key": {
@@ -109,8 +107,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "Run the parser tests",
-					"firstSeenAt": 1700000000000
+					"description": "Run the parser tests"
 				},
 				{
 					"key": {
@@ -119,8 +116,7 @@
 					},
 					"taskType": "monitor_mcp",
 					"ambient": true,
-					"description": "Watch the build log",
-					"firstSeenAt": 1700000000000
+					"description": "Watch the build log"
 				}
 			]
 		}
@@ -151,8 +147,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "audit the parser and lexer",
-					"firstSeenAt": 1700000000000
+					"description": "audit the parser and lexer"
 				},
 				{
 					"key": {
@@ -161,8 +156,7 @@
 					},
 					"taskType": "local_bash",
 					"ambient": false,
-					"description": "Run the parser tests",
-					"firstSeenAt": 1700000000000
+					"description": "Run the parser tests"
 				},
 				{
 					"key": {
@@ -171,8 +165,7 @@
 					},
 					"taskType": "monitor_mcp",
 					"ambient": true,
-					"description": "Watch the build log",
-					"firstSeenAt": 1700000000000
+					"description": "Watch the build log"
 				}
 			]
 		}
@@ -246,8 +239,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "audit the parser and lexer",
-					"firstSeenAt": 1700000000000
+					"description": "audit the parser and lexer"
 				},
 				{
 					"key": {
@@ -256,8 +248,7 @@
 					},
 					"taskType": "monitor_mcp",
 					"ambient": true,
-					"description": "Watch the build log",
-					"firstSeenAt": 1700000000000
+					"description": "Watch the build log"
 				}
 			]
 		}
@@ -288,8 +279,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "audit the parser and lexer",
-					"firstSeenAt": 1700000000000
+					"description": "audit the parser and lexer"
 				}
 			]
 		}
@@ -374,8 +364,7 @@
 					},
 					"taskType": "local_agent",
 					"ambient": false,
-					"description": "audit the parser and lexer",
-					"firstSeenAt": 1700000000000
+					"description": "audit the parser and lexer"
 				}
 			]
 		}

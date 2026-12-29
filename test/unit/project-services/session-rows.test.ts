@@ -27,6 +27,7 @@ import {
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
+import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { publishLedgerTasks, publishRun } from "../../helpers/ledger-tasks.js";
@@ -110,6 +111,122 @@ describe("Session Rows read paths", () => {
 				),
 		);
 	}
+
+	it.effect(
+		"a row's task takes its command and Child Session from their owners, learned after it started (hyx7k.5)",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const commit = yield* makeCommitAndSignal;
+				const activity = yield* SessionActivityTag;
+				ledgerTasksWakes.set(
+					sql,
+					new Set([
+						(id, tasks, ledger) =>
+							void activity.background.publish(id, tasks, ledger),
+					]),
+				);
+				const rows = yield* makeSessionRows({
+					slug: "project",
+					folders: ["/tmp"],
+				});
+				const claude = (metadata = {}) => ({ provider: "claude", metadata });
+				const key = { taskId: "a", runId: "r-a" };
+				const shown = rows
+					.list()
+					.pipe(
+						Effect.map(
+							(list) =>
+								list.find(({ id }) => id === sessionId)?.backgroundTasks,
+						),
+					);
+				yield* commit([
+					canonicalEvent(
+						"session.created",
+						sessionId,
+						{ sessionId, title: "Root", provider: "claude" },
+						claude(),
+					),
+					canonicalEvent(
+						"session.created",
+						"child",
+						{
+							sessionId: "child",
+							title: "Child",
+							provider: "claude",
+							parentId: sessionId,
+						},
+						claude(),
+					),
+					canonicalEvent(
+						"evidence.process_started",
+						sessionId,
+						{ runnerId: "rn", label: "rn:1", reattached: false },
+						claude(),
+					),
+					canonicalEvent(
+						"evidence.task_event",
+						sessionId,
+						{
+							label: "rn:1",
+							key,
+							event: {
+								tag: "started",
+								taskType: "local_agent",
+								description: "Look around",
+								backgrounded: true,
+								ambient: false,
+								toolCallId: "call-a",
+							},
+						},
+						claude(),
+					),
+				]);
+				expect(yield* shown).toMatchObject([{ id: "a" }]);
+				expect((yield* shown)?.[0]).not.toHaveProperty("detail");
+				yield* commit([
+					canonicalEvent(
+						"tool.started",
+						sessionId,
+						{
+							messageId: "m",
+							partId: "p",
+							toolName: "Task",
+							callId: "call-a",
+							input: {
+								tool: "Task",
+								description: "Look",
+								prompt: "Look",
+								subagentType: "Explore",
+							},
+						},
+						claude(),
+					),
+					canonicalEvent(
+						"run.started",
+						"child",
+						{ inputId: "in-c", requestedRunId: "run-c", taskRun: key },
+						claude({ runId: "run-c" }),
+					),
+				]);
+				expect(yield* shown).toMatchObject([
+					{ id: "a", detail: "Explore", childSessionId: "child" },
+				]);
+			}).pipe(
+				Effect.provide(
+					Layer.mergeAll(
+						makePersistenceEffectLayer(
+							":memory:",
+							"project",
+							undefined,
+							SessionEventBusLive,
+						),
+						Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
+						Layer.effect(SessionActivityTag, makeSessionActivity),
+					),
+				),
+			),
+	);
 
 	for (const provider of ["claude", "cursor", "opencode"]) {
 		it.effect(

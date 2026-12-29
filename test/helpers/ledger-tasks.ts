@@ -7,13 +7,23 @@ import {
 	deriveSessionActivity,
 } from "../../src/lib/session/session-activity-view.js";
 
+type Snapshot = Extract<BackgroundTaskTransition, { kind: "snapshot" }>;
+/** `firstSeenAt` is when the task's run opened; without one, when it is published. */
+type Transition =
+	| Exclude<BackgroundTaskTransition, Snapshot>
+	| (Omit<Snapshot, "tasks"> & {
+			readonly tasks: readonly (Snapshot["tasks"][number] & {
+				readonly firstSeenAt?: number;
+			})[];
+	  });
+
 /**
  * Publishes what the Run Ledger's arm would after folding this Claude transition: a snapshot's
  * tasks as open background Task Runs, each in its own run, and an end as none.
  */
 export const publishLedgerTasks = (
 	background: SessionActivity["background"],
-	transition: BackgroundTaskTransition,
+	transition: Transition,
 	at = Date.now(),
 ): boolean => {
 	const tasks = transition.kind === "snapshot" ? transition.tasks : [];
@@ -33,7 +43,6 @@ export const publishLedgerTasks = (
 					label: `${transition.sessionId}-runner:1`,
 					tasks: listed,
 				},
-		{ tasks: snapshot, at },
 		{
 			taskRuns: listed.map(
 				({ class: _class, subagentType: _subagentType, ...run }, index) => ({
@@ -55,14 +64,18 @@ export const publishRun = (
 	background: SessionActivity["background"],
 	sessionId: string,
 ): boolean =>
-	background.publish(sessionId, { tag: "none" }, undefined, {
-		active: {
-			runId: `${sessionId}-run`,
-			inputs: [],
-			origin: "input",
-			tag: "Running",
+	background.publish(
+		sessionId,
+		{ tag: "none" },
+		{
+			active: {
+				runId: `${sessionId}-run`,
+				inputs: [],
+				origin: "input",
+				tag: "Running",
+			},
 		},
-	});
+	);
 
 /**
  * What SessionActivity answers (82tn.32.30) when `running` sessions have an active Run and each
@@ -90,6 +103,7 @@ export const activityFrom =
 							state: "open",
 							checking: false,
 							paused: false,
+							pausedMs: 0,
 							backgrounded: true,
 							ambient: false,
 							openedAt: 0,

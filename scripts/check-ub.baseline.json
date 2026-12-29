@@ -280,7 +280,7 @@
 			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
 		},
 		"src/lib/domain/daemon/Services/session-activity.ts": {
-			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 55
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 41
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
 			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
@@ -1080,7 +1080,7 @@
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
 			"lib.persistence.effect.run-ledger-arm.commandFor": 103,
-			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 75
+			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 67
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
@@ -1143,8 +1143,7 @@
 			"lib.project-folders.checkFolders": 11
 		},
 		"src/lib/provider/claude/claude-message-ownership.ts": {
-			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 81,
-			"lib.provider.claude.claude-message-ownership.launcherInput": 11
+			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 75
 		},
 		"src/lib/provider/claude/claude-permission-service.ts": {
 			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleQuestionEffect": 10,

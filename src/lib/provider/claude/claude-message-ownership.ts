@@ -91,30 +91,6 @@ export interface ClaudeMessageOwnership {
 	// makes an owner known is followed by the held messages it releases, in
 	// arrival order.
 	decide(input: ClaudeOwnershipInput): readonly ClaudeOwnershipDecision[];
-	/** Launcher input has the issuer's lifetime, including after its call returns. */
-	toolInputFor(
-		toolUseId: string,
-	): { readonly name: string; readonly input: unknown } | undefined;
-	rememberToolInput(toolUseId: string, name: string, input: unknown): void;
-}
-
-// Issuers outlive their calls. Keep the launcher field, rather than retaining
-// every tool's file contents and agent prompts for the whole session.
-function launcherInput(
-	name: string,
-	input: unknown,
-	previous?: { readonly name: string; readonly input: unknown },
-) {
-	const field =
-		name === "Bash" || name === "Monitor"
-			? "command"
-			: name === "Agent" || name === "Task"
-				? "subagent_type"
-				: undefined;
-	const value = field && isRecord(input) ? input[field] : undefined;
-	return field && typeof value === "string" && value.trim()
-		? { name, input: { [field]: value } }
-		: (previous ?? { name, input: {} });
 }
 
 /**
@@ -157,7 +133,6 @@ export function createClaudeMessageOwnership(deps: {
 		{
 			owner: ClaudeMessageOwner;
 			issuingMessageId?: string;
-			toolInput?: { readonly name: string; readonly input: unknown };
 		}
 	>();
 	const agents = new Map<string, ChildOwner>();
@@ -174,17 +149,6 @@ export function createClaudeMessageOwnership(deps: {
 	}[] = [];
 
 	return {
-		toolInputFor(toolUseId) {
-			return issuers.get(toolUseId)?.toolInput;
-		},
-		rememberToolInput(toolUseId, name, input) {
-			const issuer = issuers.get(toolUseId);
-			if (issuer)
-				issuers.set(toolUseId, {
-					...issuer,
-					toolInput: launcherInput(name, input, issuer.toolInput),
-				});
-		},
 		decide(input) {
 			const decisions: ClaudeOwnershipDecision[] = [];
 			const finalRead = (taskId: string) => {
@@ -226,18 +190,13 @@ export function createClaudeMessageOwnership(deps: {
 				toolUseId: string,
 				owner: ClaudeMessageOwner,
 				issuingMessageId?: string,
-				toolInput?: { readonly name: string; readonly input: unknown },
 			) => {
 				const issuer = issuers.get(toolUseId);
 				const uuid = issuingMessageId ?? issuer?.issuingMessageId;
-				const launcher =
-					toolInput &&
-					launcherInput(toolInput.name, toolInput.input, issuer?.toolInput);
 				issuers.set(toolUseId, {
 					...issuer,
 					owner,
 					...(uuid === undefined ? {} : { issuingMessageId: uuid }),
-					...(launcher ? { toolInput: launcher } : {}),
 				});
 				if (issuer === undefined) newlyKnown.add(toolUseId);
 			};
@@ -386,7 +345,7 @@ export function createClaudeMessageOwnership(deps: {
 				if (message.type === "assistant") {
 					for (const block of message.message.content) {
 						if (block.type === "tool_use") {
-							registerIssuer(block.id, owner, message.uuid, block);
+							registerIssuer(block.id, owner, message.uuid);
 						}
 					}
 				} else if (
@@ -395,12 +354,7 @@ export function createClaudeMessageOwnership(deps: {
 					message.event.type === "content_block_start" &&
 					message.event.content_block.type === "tool_use"
 				) {
-					registerIssuer(
-						message.event.content_block.id,
-						owner,
-						undefined,
-						message.event.content_block,
-					);
+					registerIssuer(message.event.content_block.id, owner);
 				}
 				return;
 			};
@@ -431,14 +385,7 @@ export function createClaudeMessageOwnership(deps: {
 							block["type"] === "tool_use" &&
 							typeof block["id"] === "string"
 						)
-							registerIssuer(
-								block["id"],
-								owner,
-								message.uuid,
-								typeof block["name"] === "string"
-									? { name: block["name"], input: block["input"] }
-									: undefined,
-							);
+							registerIssuer(block["id"], owner, message.uuid);
 					}
 				}
 			} else {

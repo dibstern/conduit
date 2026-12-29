@@ -4,7 +4,7 @@
 // earlier frames arrive after the new query's, live or replayed.
 import { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { Clock, Deferred, Effect, Exit, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { expect, it, vi } from "vitest";
 import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
 import { getConfigDir } from "../../../src/lib/daemon/config-persistence.js";
@@ -825,52 +825,6 @@ it("keeps a listed ambient agent's feed across a quiet rebind until the provider
 				},
 			),
 		),
-	);
-});
-
-// conduit-test-hyx7k.3 review: a hosted runner first sees a task per query, as one without a
-// host does (claude-session-runner.test.ts).
-it("dates a task a replacing query lists again from that list", async () => {
-	const T0 = 1_700_000_000_000;
-	const T1 = T0 + 60_000;
-	let now = T0;
-	// Only time reads are set; sleeps run on the default clock.
-	const sleeper = Clock.Clock.defaultValue();
-	const clock: Clock.Clock = {
-		currentTimeMillisUnsafe: () => now,
-		currentTimeMillis: Effect.sync(() => now),
-		currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-		currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-		monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-		monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-		sleep: (duration) => sleeper.sleep(duration),
-	};
-	const firstSeen = (frames: readonly OutputFrame[]) =>
-		taskSets(frames).flatMap((tasks) => tasks.map((task) => task.firstSeenAt));
-	await Effect.runPromise(
-		Effect.scoped(
-			withClaudeHost(
-				({ runner, outputs, untilOutputs }) =>
-					Effect.gen(function* () {
-						const admission = yield* makeRunnerAdmission(runner, "claude");
-						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
-						// The first query's end clears its set.
-						yield* untilOutputs((frames) => taskSets(frames).length === 2);
-						now = T1;
-						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
-						expect(firstSeen(outputs())).toEqual([T0, T1]);
-					}),
-				{
-					answer: (query, turn) =>
-						sdkAnswer(query, turn, [
-							backgroundTasks([
-								{ task_id: "shell-1", task_type: "local_bash" },
-							]),
-						]),
-					exitAfterAnswer: true,
-				},
-			),
-		).pipe(Effect.provideService(Clock.Clock, clock)),
 	);
 });
 
