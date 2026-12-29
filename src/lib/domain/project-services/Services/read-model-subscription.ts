@@ -212,6 +212,19 @@ interface LatestWindow {
 	readonly read: Effect.Effect<unknown, unknown>;
 }
 
+/** Whether a read's tombstones no longer reach back to a cursor. */
+const forgotSince = (
+	cursor: number,
+	{ removedSince = cursor }: { readonly removedSince?: number },
+) => cursor < removedSince;
+
+/** The version a window's read answered through: its end, or its own when it read ahead. */
+const answeredThrough = (
+	{ readsAhead }: { readonly readsAhead?: boolean },
+	through: number,
+	version: number,
+) => (readsAhead ? version : through);
+
 const deltaEnvelopes = <T>(
 	rows: readonly VersionedRow<T>[],
 	removed: readonly {
@@ -384,7 +397,7 @@ export const stream = <T, E = never>(options: {
 				resumed !== undefined &&
 				resumed !== "snapshot" &&
 				after !== undefined &&
-				after >= (resumed.removedSince ?? after) &&
+				!forgotSince(after, resumed) &&
 				after <= resumed.version &&
 				(resumeBase === undefined || resumed.listing !== undefined);
 			const checksum =
@@ -484,17 +497,18 @@ export const stream = <T, E = never>(options: {
 						// and a re-create that land together settle on the survivor.
 						const cursor = yield* Ref.get(seen);
 						// An earlier read ran ahead of this advance and answered it.
-						const readsAhead = options.source.readsAhead === true;
-						if (readsAhead && through <= cursor)
+						if (options.source.readsAhead && through <= cursor)
 							return deltaEnvelopes<T>([], removed);
 						const window = yield* readWindow(
 							cursor,
 							through,
 							overflow ? "overflow" : "window",
 						);
-						if (overflow && cursor < (window.removedSince ?? cursor))
-							return yield* replace;
-						yield* Ref.set(seen, readsAhead ? window.version : through);
+						if (overflow && forgotSince(cursor, window)) return yield* replace;
+						yield* Ref.set(
+							seen,
+							answeredThrough(options.source, through, window.version),
+						);
 						return deltaEnvelopes(window.rows, [
 							...removed,
 							...(window.removed ?? []),

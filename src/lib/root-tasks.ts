@@ -134,6 +134,11 @@ export interface TurnRow {
 	readonly nested: readonly RootTaskRun[];
 }
 
+const openedIn = (turn: TurnSpan, run: RootTaskRun) =>
+	run.openedAt >= turn.from && run.openedAt < turn.until;
+
+const isOpenWork = (run: RootTaskRun) => run.state !== "ended" && !run.ambient;
+
 /**
  * A turn's rows, from its session's runs in opening order: each run its tool calls launched, so a
  * resumed task's runs each show in the call that launched them, and each run no call launched that
@@ -146,16 +151,13 @@ export function turnRows(
 	heads: (run: RootTaskRun) => boolean = () => true,
 ): TurnRow[] {
 	const tree = runTree(runs);
-	// By one of its calls, or by none while it was the latest turn.
 	const launched = runs.filter((run) =>
 		run.toolCallId === undefined
-			? run.openedAt >= turn.from &&
-				run.openedAt < turn.until &&
-				tree.parentOf(run) === undefined
+			? openedIn(turn, run) && tree.parentOf(run) === undefined
 			: turn.calls.has(run.toolCallId),
 	);
 	const beneath = (tops: readonly RootTaskRun[]) =>
-		tree.under(tops).filter((run) => run.state !== "ended" && !run.ambient);
+		tree.under(tops).filter(isOpenWork);
 	const rows = new Map<RootTaskRun, RootTaskRun[]>();
 	const listed = new Set<RootTaskRun>();
 	const add = (run: RootTaskRun) => {
