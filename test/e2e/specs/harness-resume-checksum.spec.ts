@@ -214,28 +214,30 @@ test("a resume is checked against the server, and the server wins", async ({
 			db.close();
 		}
 	};
-	// Whether any read model row was stamped above `version`. The counter alone
-	// is not the fact: a restart reports the runner it adopts live again
-	// (CONTRACT.md 2121-2125, "true on every `recover()` adoption after a daemon
-	// restart"), and projecting that report moves the counter with no row.
+	// Whether any read model row was stamped above `version`, apart from the
+	// session row of the runner the restart adopts: that runner is reported live
+	// again and confirms its background tasks (CONTRACT.md 8.3), and the Run
+	// Ledger's fold of each stamps its own session.
 	const stampedSince = (version: number) => {
 		const db = new DatabaseSync(store, { readOnly: true });
 		try {
 			return [
-				"sessions",
-				"messages",
-				"message_parts",
-				"pending_approvals",
-				"pending_inputs",
-				"message_tombstones",
-				"message_part_tombstones",
-				"session_sidebar",
-				"session_sidebar_horizon",
+				["sessions", " AND id != ?"],
+				["messages", ""],
+				["message_parts", ""],
+				["pending_approvals", ""],
+				["pending_inputs", ""],
+				["message_tombstones", ""],
+				["message_part_tombstones", ""],
+				["session_sidebar", " AND session_id != ?"],
+				["session_sidebar_horizon", ""],
 			].some(
-				(table) =>
+				([table, others]) =>
 					db
-						.prepare(`SELECT 1 FROM ${table} WHERE version > ? LIMIT 1`)
-						.get(version) !== undefined,
+						.prepare(
+							`SELECT 1 FROM ${table} WHERE version > ?${others} LIMIT 1`,
+						)
+						.get(version, ...(others ? [SESSION] : [])) !== undefined,
 			);
 		} finally {
 			db.close();
@@ -592,19 +594,16 @@ test("a resume is checked against the server, and the server wins", async ({
 		async () => {
 			for (const { live, kept } of files)
 				if (existsSync(live)) copyFileSync(live, kept);
-			// Two turns, so the session's feed runs more than one version ahead:
-			// the rollback's own restart takes one with no row, projecting the
-			// runner it reports reattached (CONTRACT.md 2121-2125, 82tn.32.11),
-			// and a feed only one ahead would tie the server and resume by
-			// checksum instead. The rename moves the sidebar, not this feed.
-			await seed(
-				store,
-				turns(SESSION, 6, "ahead", 1, () => "Ahead reply."),
-			);
-			await seed(
-				store,
-				turns(SESSION, 7, "further", 1, () => "Further reply."),
-			);
+			// Each turn moves the session's feed a version or more past the rollback.
+			// The rollback's own restart takes two with no row: the runner it reports
+			// reattached (CONTRACT.md 2121-2125, 82tn.32.11) and that runner's
+			// confirmation (8.3). A feed no further ahead would tie the server and
+			// resume by checksum instead. The rename moves the sidebar, not this feed.
+			for (const [turn, name] of ["ahead", "further", "furthest"].entries())
+				await seed(
+					store,
+					turns(SESSION, 6 + turn, name, 1, () => `${name} reply.`),
+				);
 			await seed(store, [renamed(6, "Resume check ahead")]);
 		},
 		async () => {

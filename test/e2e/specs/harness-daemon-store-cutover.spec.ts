@@ -439,8 +439,9 @@ cutoverTest(
 			const after = daemonStoreManifest(destination);
 			// The restart adopts the surviving runner and reports it live again,
 			// reattached (CONTRACT.md 2121-2125: "true on every `recover()` adoption
-			// after a daemon restart"). That one event, and the sequence, cursor,
-			// counter and ledger position it advances, is the only change the restart may make.
+			// after a daemon restart"), and the runner then confirms it has nothing more to
+			// report (8.3). Those two events, and the sequences, cursors, ledger entries and
+			// versions they advance, are the only change the restart may make.
 			const beforeIds = new Set(
 				before.tables["events"]?.map(({ event_id }) => event_id),
 			);
@@ -452,7 +453,10 @@ cutoverTest(
 					type,
 					reattached: JSON.parse(String(data)).reattached,
 				})),
-			).toEqual([{ type: "evidence.process_started", reattached: true }]);
+			).toEqual([
+				{ type: "evidence.process_started", reattached: true },
+				{ type: "evidence.tasks_confirmed" },
+			]);
 			const advance = (table: string, column: string) =>
 				(after.tables[table] ?? []).map(
 					(row, index) =>
@@ -461,36 +465,70 @@ cutoverTest(
 				);
 			expect(advance("sqlite_sequence", "seq")).toEqual(
 				(before.tables["sqlite_sequence"] ?? []).map(({ name }) =>
-					name === "events" ? 1 : 0,
+					name === "events" ? 2 : 0,
 				),
 			);
-			// Projecting it takes one or more read model versions, with no row to show.
+			// The ledger folds both, which stamps the runner's own session row.
 			expect(advance("read_model_counter", "value")[0]).toBeGreaterThan(0);
-			// Each daemon start fences earlier runner writers with a fresh attachment id.
+			const reported = added[0]?.["session_id"];
+			const addedSequences = new Set(added.map(({ sequence }) => sequence));
+			const parsed = (value: unknown): Record<string, unknown> =>
+				JSON.parse(String(value));
 			const durable = ({ tables }: typeof before) => {
 				const {
-					projector_cursors: cursors,
 					read_model_counter: _counter,
 					sqlite_sequence: _sequence,
 					...rest
 				} = tables;
+				// Rows of the session whose runner reported, without what the two
+				// events advance; every other row must match exactly.
+				const following = (
+					table: string,
+					advanced: (row: Record<string, unknown>) => Record<string, unknown>,
+				) =>
+					tables[table]?.map((row) =>
+						row["session_id"] === reported ? { ...row, ...advanced(row) } : row,
+					);
 				return {
 					...rest,
-					events: tables["events"]?.filter(({ event_id }) =>
-						beforeIds.has(event_id),
+					events: tables["events"]?.filter(
+						({ sequence }) => !addedSequences.has(sequence),
 					),
-					projector_cursors: cursors?.map(
+					projector_cursors: tables["projector_cursors"]?.map(
 						({ last_applied_seq: _seq, updated_at: _at, ...row }) => row,
 					),
-					claude_runner_cursors: tables["claude_runner_cursors"]?.map(
-						({ attachment_id: _attachment, ...row }) => row,
+					// Each daemon start fences earlier runner writers with a fresh
+					// attachment id, and reads the confirmation off the runner's spool.
+					claude_runner_cursors: following("claude_runner_cursors", () => ({
+						sequence: null,
+					}))?.map(({ attachment_id: _attachment, ...row }) => row),
+					run_ledger_entries: tables["run_ledger_entries"]?.filter(
+						({ event_sequence }) => !addedSequences.has(event_sequence),
 					),
-					// The Run Ledger folds the added event, so its session's row follows it.
-					run_ledger_sessions: tables["run_ledger_sessions"]?.map((row) =>
-						row["session_id"] === added[0]?.["session_id"]
-							? { ...row, event_sequence: added[0]?.["sequence"] }
-							: row,
+					run_ledger_records: following(
+						"run_ledger_records",
+						({ kind, value_json }) =>
+							kind === "session"
+								? {
+										value_json: {
+											...parsed(value_json),
+											entry: null,
+											snapshotEntry: null,
+										},
+									}
+								: {},
 					),
+					run_ledger_sessions: following("run_ledger_sessions", () => ({
+						entry_seq: null,
+						event_sequence: null,
+					})),
+					sessions: tables["sessions"]?.map((row) =>
+						row["id"] === reported ? { ...row, version: null } : row,
+					),
+					session_sidebar: following("session_sidebar", ({ row }) => ({
+						version: null,
+						row: { ...parsed(row), version: null },
+					})),
 				};
 			};
 			expect(durable(after)).toEqual(durable(before));
