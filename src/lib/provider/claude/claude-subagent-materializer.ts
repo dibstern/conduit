@@ -414,9 +414,28 @@ function launches(input: CanonicalToolInput | undefined): string | undefined {
 }
 
 /**
- * A tool call starts its tool. A later snapshot of it that says it launches something else replaces
- * the input on its row, which a Task Run's detail is read from; one that says nothing does not.
+ * What reading a call's input does to its row: starts it, replaces its input, or nothing. A later
+ * snapshot that says the call launches something else replaces the input, which a Task Run's detail
+ * is read from; one that says nothing does not.
  */
+function readToolInput(
+	input: Parameters<typeof appendContentBlockEvents>[0],
+	partId: string,
+	toolInput: CanonicalToolInput,
+): "tool.started" | "tool.running" | undefined {
+	const said = launches(toolInput);
+	const started = input.cursor.toolStarts.has(partId);
+	const held = input.toolInputs.get(partId);
+	const launch = `${partId}\0${said}`;
+	const known = said ? input.cursor.toolLaunches?.has(launch) : launches(held);
+	if (started && known) return undefined;
+	if (said) input.cursor.toolLaunches?.add(launch);
+	input.toolInputs.set(partId, toolInput);
+	if (!started) return "tool.started";
+	// Started with no input held: an earlier process stored it, and its row already shows one.
+	return said && held ? "tool.running" : undefined;
+}
+
 function appendToolCallEvents(
 	input: Parameters<typeof appendContentBlockEvents>[0],
 	block: Record<string, unknown>,
@@ -427,24 +446,13 @@ function appendToolCallEvents(
 			: `${input.messageId}-${input.index}`;
 	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
 	const toolInput = normalizeToolInput(name, block["input"]);
-	const said = launches(toolInput);
-	const started = input.cursor.toolStarts.has(partId);
-	const held = input.toolInputs.get(partId);
-	const launch = `${partId}\0${said}`;
 	input.toolMessageIds.set(partId, input.messageId);
-	if (
-		started &&
-		(said ? input.cursor.toolLaunches?.has(launch) : launches(held))
-	)
-		return;
-	if (said) input.cursor.toolLaunches?.add(launch);
-	input.toolInputs.set(partId, toolInput);
-	// Started with no input held: an earlier process stored it, and its row already shows one.
-	if (started && (!said || !held)) return;
+	const type = readToolInput(input, partId, toolInput);
+	if (!type) return;
 	input.cursor.toolStarts.add(partId);
 	input.events.push(
 		providerRuntimeEvent(
-			started ? "tool.running" : "tool.started",
+			type,
 			input.sessionId,
 			{
 				messageId: input.messageId,
