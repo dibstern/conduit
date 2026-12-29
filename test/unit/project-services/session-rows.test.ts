@@ -28,7 +28,11 @@ import {
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
-import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import {
+	type CanonicalEvent,
+	canonicalEvent,
+	type EventPayloadMap,
+} from "../../../src/lib/persistence/events.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { publishLedgerTasks, publishRun } from "../../helpers/ledger-tasks.js";
 import {
@@ -49,6 +53,34 @@ const rowFields = (row: SessionInfo | undefined) => {
 		status: row.status,
 	};
 };
+
+const claude = (metadata = {}) => ({ provider: "claude", metadata });
+
+/** A store whose Task Runs reach the session rows, as a daemon wires them. */
+const rowsOfTasks = Effect.gen(function* () {
+	const activity = yield* SessionActivityTag;
+	ledgerTasksWakes.set(
+		yield* SqlClient.SqlClient,
+		new Set([
+			(id, tasks, ledger) =>
+				void activity.background.publish(id, tasks, ledger),
+		]),
+	);
+	return {
+		commit: yield* makeCommitAndSignal,
+		rows: yield* makeSessionRows({ slug: "project", folders: ["/tmp"] }),
+	};
+});
+const rowsOfTasksLayer = Layer.mergeAll(
+	makePersistenceEffectLayer(
+		":memory:",
+		"project",
+		undefined,
+		SessionEventBusLive,
+	),
+	Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
+	Layer.effect(SessionActivityTag, makeSessionActivity),
+);
 
 const snapshotRow = (snapshot: Option.Option<Envelope<SessionInfo>>) => {
 	if (Option.isNone(snapshot) || snapshot.value._tag !== "snapshot")
@@ -116,21 +148,7 @@ describe("Session Rows read paths", () => {
 		"a row's task takes its command and Child Session from their owners; learning or losing one after it started sends the row (hyx7k.5)",
 		() =>
 			Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const commit = yield* makeCommitAndSignal;
-				const activity = yield* SessionActivityTag;
-				ledgerTasksWakes.set(
-					sql,
-					new Set([
-						(id, tasks, ledger) =>
-							void activity.background.publish(id, tasks, ledger),
-					]),
-				);
-				const rows = yield* makeSessionRows({
-					slug: "project",
-					folders: ["/tmp"],
-				});
-				const claude = (metadata = {}) => ({ provider: "claude", metadata });
+				const { commit, rows } = yield* rowsOfTasks;
 				const key = { taskId: "a", runId: "r-a" };
 				let seen = 0;
 				/** The tasks of the root's row, when it changed since the last look. */
@@ -251,20 +269,112 @@ describe("Session Rows read paths", () => {
 				const lost = yield* sent;
 				expect(lost).toMatchObject([{ id: "a", childSessionId: "child" }]);
 				expect(lost?.[0]).not.toHaveProperty("detail");
-			}).pipe(
-				Effect.provide(
-					Layer.mergeAll(
-						makePersistenceEffectLayer(
-							":memory:",
-							"project",
-							undefined,
-							SessionEventBusLive,
-						),
-						Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-						Layer.effect(SessionActivityTag, makeSessionActivity),
+			}).pipe(Effect.provide(rowsOfTasksLayer)),
+	);
+
+	it.effect(
+		"after each commit the rows sent show an open run what a fresh list does, whichever session joins or leaves its family late (hyx7k.5)",
+		() =>
+			Effect.gen(function* () {
+				const { commit, rows } = yield* rowsOfTasks;
+				const session = (id: string, more = {}) =>
+					canonicalEvent(
+						"session.created",
+						id,
+						{ sessionId: id, title: id, provider: "claude", ...more },
+						claude(),
+					);
+				const a = { taskId: "a", runId: "r-a" };
+				const task = (
+					key: { taskId: string; runId: string },
+					event: EventPayloadMap["evidence.task_event"]["event"],
+				) =>
+					canonicalEvent(
+						"evidence.task_event",
+						sessionId,
+						{ label: "rn:1", key, event },
+						claude(),
+					);
+				const start = (key: { taskId: string; runId: string }) =>
+					task(key, {
+						tag: "started",
+						taskType: "local_bash",
+						description: key.taskId,
+						backgrounded: true,
+						ambient: false,
+						toolCallId: `call-${key.taskId}`,
+					});
+				let seen = 0;
+				let held: unknown;
+				/** Commits, and reads the root's row the way a browser that stays is sent it. */
+				const shows = (step: string, ...events: CanonicalEvent[]) =>
+					Effect.gen(function* () {
+						yield* commit(events);
+						const sent = yield* rows.read({ after: seen });
+						seen = sent.version;
+						const row = sent.rows.find(({ item }) => item.id === sessionId);
+						if (row) held = row.item.backgroundTasks;
+						const fresh = (yield* rows.read({ after: 0 })).rows.find(
+							({ item }) => item.id === sessionId,
+						)?.item.backgroundTasks;
+						expect(held, step).toEqual(fresh);
+						return fresh?.find(({ id }) => id === "n");
+					});
+				yield* shows(
+					"n starts",
+					session(sessionId),
+					session("child"),
+					canonicalEvent(
+						"evidence.process_started",
+						sessionId,
+						{ runnerId: "rn", label: "rn:1", reattached: false },
+						claude(),
 					),
-				),
-			),
+					start(a),
+					task(a, { tag: "ended", outcome: "completed" }),
+					canonicalEvent(
+						"tool.started",
+						"child",
+						{
+							messageId: "m",
+							partId: "p",
+							toolName: "Bash",
+							callId: "call-n",
+							input: { tool: "Bash", command: "pnpm dev" },
+						},
+						claude(),
+					),
+					start({ taskId: "n", runId: "r-n" }),
+				);
+				expect(
+					yield* shows(
+						"its session joins",
+						session("child", { parentId: sessionId }),
+					),
+				).toMatchObject({ detail: "pnpm dev" });
+				expect(
+					yield* shows(
+						"its session is the ended a",
+						canonicalEvent(
+							"run.started",
+							"child",
+							{ inputId: "in-c", requestedRunId: "run-c", taskRun: a },
+							claude({ runId: "run-c" }),
+						),
+					),
+				).toMatchObject({ parentTaskId: "a" });
+				expect(
+					yield* shows(
+						"its session is deleted",
+						canonicalEvent(
+							"session.deleted",
+							"child",
+							{ sessionId: "child" },
+							claude(),
+						),
+					),
+				).not.toHaveProperty("detail");
+			}).pipe(Effect.provide(rowsOfTasksLayer)),
 	);
 
 	for (const provider of ["claude", "cursor", "opencode"]) {

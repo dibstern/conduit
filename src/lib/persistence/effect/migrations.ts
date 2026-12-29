@@ -552,6 +552,7 @@ const appendedSessionColumns = [
 	"launch_branch",
 	"worktree_markers",
 	"new_worktree",
+	"family_version",
 ] as const;
 
 function sameStrings(
@@ -2766,10 +2767,12 @@ export const effectMigrationEntries = {
 			) WHERE kind = 'lostWork';
 		`);
 	}),
-	// hyx7k.5: when a Task Run last changed, so a root's stream sends an ended run once: its own record,
-	// and the child Run that names it. Triggers stamp the record because an older migration writes
-	// records through today's commitLedger, before this column exists. A record that comes with a version,
-	// as a store import copies it, keeps it.
+	// hyx7k.5: when what a root's stream shows of a Task Run last changed, so it sends an ended run once.
+	// The record's version is its own, and that of the turn its launching message is in and the Run that
+	// turn is in; a Run's is its own; a session's family_version is when a session below it last joined
+	// or left. Triggers stamp them because an older migration writes records through today's
+	// commitLedger, before the column exists, and so that no writer can move what a run is read through
+	// and leave it unmarked. A record that comes with a version, as a store import copies it, keeps it.
 	"0131_task_run_versions": Effect.gen(function* () {
 		yield* runAddColumnMigrationIfMissing(
 			"run_ledger_records",
@@ -2781,14 +2784,47 @@ export const effectMigrationEntries = {
 			"version",
 			"ALTER TABLE provider_runs ADD COLUMN version INTEGER NOT NULL DEFAULT 0",
 		);
+		yield* runAddColumnMigrationIfMissing(
+			"sessions",
+			"family_version",
+			"ALTER TABLE sessions ADD COLUMN family_version INTEGER NOT NULL DEFAULT 0",
+		);
 		yield* executeSqlStatements(`
-			CREATE TRIGGER IF NOT EXISTS stamp_new_task_run AFTER INSERT ON run_ledger_records WHEN NEW.kind = 'taskRun' AND NEW.version = 0
-			BEGIN UPDATE run_ledger_records SET version = (SELECT value FROM read_model_counter WHERE id = 1) WHERE id = NEW.id; END;
-			CREATE TRIGGER IF NOT EXISTS stamp_changed_task_run AFTER UPDATE OF value_json ON run_ledger_records WHEN NEW.kind = 'taskRun' AND NEW.value_json IS NOT OLD.value_json
-			BEGIN UPDATE run_ledger_records SET version = (SELECT value FROM read_model_counter WHERE id = 1) WHERE id = NEW.id; END;
 			CREATE INDEX IF NOT EXISTS idx_run_ledger_records_open_task_run ON run_ledger_records (session_id)
 				WHERE kind = 'taskRun' AND json_extract(value_json, '$.state') = 'Open';
+			CREATE INDEX IF NOT EXISTS idx_run_ledger_records_task_run_call
+				ON run_ledger_records (json_extract(value_json, '$.toolCallId')) WHERE kind = 'taskRun';
 		`);
+		const now = "(SELECT value FROM read_model_counter WHERE id = 1)";
+		const stamp = (which: string) =>
+			`UPDATE run_ledger_records SET version = ${now} WHERE kind = 'taskRun' AND ${which};`;
+		const stampCalls = (rows: string) =>
+			stamp(
+				`json_extract(value_json, '$.toolCallId') IN (SELECT part.call_id FROM ${rows})`,
+			);
+		const stampParents = (which: string) =>
+			`UPDATE sessions SET family_version = ${now} WHERE id IN (${which});`;
+		const triggers = {
+			new_task_run: `AFTER INSERT ON run_ledger_records WHEN NEW.kind = 'taskRun' AND NEW.version = 0
+				BEGIN ${stamp("id = NEW.id")} END`,
+			changed_task_run: `AFTER UPDATE OF value_json ON run_ledger_records
+				WHEN NEW.kind = 'taskRun' AND NEW.value_json IS NOT OLD.value_json
+				BEGIN ${stamp("id = NEW.id")} END`,
+			moved_message: `AFTER UPDATE OF turn_id ON messages WHEN NEW.turn_id IS NOT OLD.turn_id
+				BEGIN ${stampCalls("message_parts part WHERE part.message_id = NEW.id AND part.type = 'tool'")} END`,
+			moved_turn: `AFTER UPDATE OF run_id ON turns WHEN NEW.run_id IS NOT OLD.run_id
+				BEGIN ${stampCalls(`messages message JOIN message_parts part ON part.message_id = message.id
+					AND part.type = 'tool' WHERE message.turn_id = NEW.id`)} END`,
+			moved_session: `AFTER UPDATE OF parent_id, side_thread ON sessions
+				WHEN NEW.parent_id IS NOT OLD.parent_id OR NEW.side_thread IS NOT OLD.side_thread
+				BEGIN ${stampParents("OLD.parent_id, NEW.parent_id")} END`,
+			deleted_session: `AFTER DELETE ON sessions BEGIN ${stampParents("OLD.parent_id")} END`,
+		};
+		const sql = yield* SqlClient.SqlClient;
+		for (const [name, trigger] of Object.entries(triggers))
+			yield* sql.unsafe(
+				`CREATE TRIGGER IF NOT EXISTS stamp_${name} ${trigger}`,
+			);
 	}),
 } satisfies Record<
 	string,

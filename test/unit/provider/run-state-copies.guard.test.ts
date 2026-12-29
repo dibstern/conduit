@@ -62,8 +62,8 @@ describe("Run state", () => {
 				// removal of the `seen` records and their log changes, 0128's
 				// ledger delete trigger and its cleanup of deleted sessions' rows,
 				// 0130's rewrite of the records that held a runner's task list, and 0131's
-				// two triggers that stamp the version a Task Run's record changed at.
-				["src/lib/persistence/effect/migrations.ts", 17],
+				// triggers that stamp the version a Task Run's record changed at.
+				["src/lib/persistence/effect/migrations.ts", 16],
 				["src/lib/persistence/effect/projectors-effect.ts", 8],
 				["src/lib/persistence/effect/run-ledger-store.ts", 5],
 			]),

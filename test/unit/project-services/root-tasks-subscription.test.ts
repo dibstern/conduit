@@ -1,8 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import fc from "fast-check";
 import { expect } from "vitest";
 import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
@@ -22,6 +25,7 @@ import {
 import {
 	applyRootMessage,
 	type HeldRoot,
+	runKey,
 	runsOf,
 } from "../../../src/lib/root-tasks.js";
 import { makeMockConfig } from "../../helpers/mock-factories.js";
@@ -42,7 +46,10 @@ import { makeMockConfig } from "../../helpers/mock-factories.js";
 // 11. a launching row or a Child Session goes, by a removal, a rewind or a deletion, and a browser
 //     keeps the detail, link or parent it gave; or a session deleted elsewhere sends the history;
 // 12. nested work discovered after its parent task resumed shows under the task's later run;
-// 13. a read overtakes the change that asked for it, and what it already sent is sent again.
+// 13. a read overtakes the change that asked for it, and what it already sent is sent again;
+// 14. what an ended run shows changes through a row the change detection does not watch: the turn
+//     its call was made in moves to a later Run, or a session joins or leaves the root, and a
+//     browser that was there keeps the old answer until it reconnects.
 
 const ROOT = "root";
 const LABEL = "rn:1";
@@ -714,5 +721,251 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 				}
 			}),
 		),
+	);
+});
+
+/**
+ * One root's life as a provider tells it, for any `root`: `a` runs as c1, which launches `n`; `n`
+ * runs as c2, which launches `e`; then `a` is resumed in c1 and launches `m`. `cuts` take parts of
+ * it away again.
+ */
+const story = (root: string) => {
+	const [c1, c2] = [`${root}-c1`, `${root}-c2`];
+	const resumed = { taskId: "a", runId: "s-a" };
+	const prompt = (session: string, name: string, run: string) => () =>
+		canonicalEvent(
+			"message.created",
+			session,
+			{ messageId: `u-${session}-${name}`, role: "user", sessionId: session },
+			at({ runId: `run-${session}-${run}` }),
+		);
+	const begins = (session: string, name: string, taskRun: Key) => () =>
+		canonicalEvent(
+			"run.started",
+			session,
+			{
+				inputId: `u-${session}-${name}`,
+				requestedRunId: `run-${session}-${name}`,
+				taskRun,
+			},
+			at({ runId: `run-${session}-${name}` }),
+		);
+	const reply = (session: string, name: string, task: string) => () =>
+		canonicalEvent(
+			"message.created",
+			session,
+			{
+				messageId: `m-${session}-${task}`,
+				role: "assistant",
+				sessionId: session,
+				parentID: `u-${session}-${name}`,
+			},
+			at(),
+		);
+	const ids = (session: string, taskId: string) => ({
+		messageId: `m-${session}-${taskId}`,
+		partId: `p-${session}-${taskId}`,
+	});
+	const input = (session: string, taskId: string) => () =>
+		canonicalEvent(
+			"tool.running",
+			session,
+			{ ...ids(session, taskId), input: bash(`run ${taskId}`) },
+			at(),
+		);
+	const removed = (session: string, taskId: string) => () =>
+		canonicalEvent("message.part.removed", session, ids(session, taskId), at());
+	const rewound = (session: string, messageId: string) => () =>
+		canonicalEvent("session.rewind_committed", session, { messageId }, at());
+	return {
+		seed: [
+			created(root),
+			created(c1, { parentId: root }),
+			created(c2),
+			process(root),
+		],
+		told: {
+			"a's call": () => toolStarts("a", bash(""), root),
+			"a's input": input(root, "a"),
+			"a starts": () => start("a", {}, root),
+			"c1's first prompt": prompt(c1, "1", "1"),
+			"c1 is a": begins(c1, "1", key("a")),
+			"c1's first reply": reply(c1, "1", "n"),
+			"n's call": () => toolStarts("n", bash(""), c1),
+			"n's input": input(c1, "n"),
+			"n starts": () => start("n", {}, root),
+			"c2 joins": () => created(c2, { parentId: c1 }),
+			"c2's prompt": prompt(c2, "1", "1"),
+			"c2 is n": begins(c2, "1", key("n")),
+			"c2's reply": reply(c2, "1", "e"),
+			"e's call": () => toolStarts("e", bash("run e"), c2),
+			"e starts": () => start("e", {}, root),
+			"e ends": () => end("e", root),
+			"n ends": () => end("n", root),
+			"a ends": () => end("a", root),
+			"c1's first run ends": () =>
+				canonicalEvent(
+					"turn.completed",
+					c1,
+					{ messageId: `m-${c1}-n` },
+					at({ runId: `run-${c1}-1` }),
+				),
+			"c1's second prompt, read in its first run": prompt(c1, "2", "1"),
+			"c1's second reply": reply(c1, "2", "m"),
+			"m's call": () => toolStarts("m", bash(""), c1),
+			"m's input": input(c1, "m"),
+			"m starts": () => start("m", {}, root),
+			"m ends": () => end("m", root),
+			"a resumes": () =>
+				task(
+					resumed,
+					{
+						tag: "started",
+						taskType: "local_agent",
+						description: "Run a again",
+						backgrounded: true,
+						ambient: false,
+						toolCallId: "call-resume",
+					},
+					root,
+				),
+			"c1 is a again": begins(c1, "2", resumed),
+			"c1's second prompt": prompt(c1, "2", "2"),
+			"a ends again": () =>
+				task(resumed, { tag: "ended", outcome: "completed" }, root),
+		} satisfies Record<string, () => CanonicalEvent>,
+		cuts: {
+			"n's call is removed": removed(c1, "n"),
+			"a's call is removed": removed(root, "a"),
+			"m's message is removed": () =>
+				canonicalEvent("message.removed", c1, { messageId: `m-${c1}-m` }, at()),
+			"c1 is rewound to its second prompt": rewound(c1, `u-${c1}-2`),
+			"c1 is rewound to its first": rewound(c1, `u-${c1}-1`),
+			"c2 is deleted": () =>
+				canonicalEvent("session.deleted", c2, { sessionId: c2 }, at()),
+			"c2 is a fork": () =>
+				canonicalEvent(
+					"session.forked",
+					c2,
+					{ sessionId: c2, parentId: c1 },
+					at(),
+				),
+			"c2 is a side thread": () =>
+				created(c2, { parentId: c1, sideThread: true }),
+		} satisfies Record<string, () => CanonicalEvent>,
+	};
+};
+type Told = keyof ReturnType<typeof story>["told"];
+type Cut = keyof ReturnType<typeof story>["cuts"];
+const TOLD = Object.keys(story("").told) as Told[];
+const CUTS = Object.keys(story("").cuts) as Cut[];
+
+/** The story's events, each arriving any number of places late, with some cuts, in commits of up to 3. */
+const deliveries = fc
+	.record({
+		late: fc.array(fc.nat(TOLD.length), {
+			minLength: TOLD.length,
+			maxLength: TOLD.length,
+		}),
+		cuts: fc.array(fc.tuple(fc.constantFrom(...CUTS), fc.nat(TOLD.length)), {
+			maxLength: 2,
+		}),
+		sizes: fc.infiniteStream(fc.integer({ min: 1, max: 3 })),
+	})
+	.map(({ late, cuts, sizes }) => {
+		const order: (Told | Cut)[] = [
+			...TOLD.map((name, n) => ({ name, place: n + (late[n] ?? 0) })),
+			...cuts.map(([name, place]) => ({ name, place })),
+		]
+			.sort((a, b) => a.place - b.place)
+			.map(({ name }) => name)
+			// The store takes nothing more for a deleted session.
+			.filter(
+				(name, n, names) =>
+					!/^(c2|e's call)/.test(name) ||
+					!names.slice(0, n).includes("c2 is deleted"),
+			);
+		const commits: (Told | Cut)[][] = [];
+		while (order.length > 0) commits.push(order.splice(0, sizes.next().value));
+		return commits;
+	});
+
+const shown = (held: HeldRoot | undefined) => ({
+	runs: Object.fromEntries(
+		runsOf(held, held?.rootId ?? "").map((run) => [runKey(run.key), run]),
+	),
+	statuses: held?.statuses,
+});
+
+let roots = 0;
+/** After every commit, a browser that was there holds what one that opens now is given. */
+const staysCurrent = (commits: readonly (readonly (Told | Cut)[])[]) =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const root = `root${++roots}`;
+			const { seed: first, told, cuts } = story(root);
+			yield* commit(...first);
+			const browser = yield* open(root);
+			yield* browser.next;
+			for (const [n, names] of commits.entries()) {
+				yield* commit(...names.map((name) => ({ ...told, ...cuts })[name]()));
+				const fresh = yield* Effect.scoped(
+					Effect.gen(function* () {
+						const opened = yield* open(root);
+						yield* opened.next;
+						return shown(opened.held());
+					}),
+				);
+				const current = () => isDeepStrictEqual(shown(browser.held()), fresh);
+				while (!current()) {
+					// Real time: a change nobody announces sends nothing to wait for.
+					const sent = yield* browser.next.pipe(
+						Effect.timeoutOption("5 seconds"),
+						TestClock.withLive,
+					);
+					if (sent._tag === "None") break;
+				}
+				expect(
+					shown(browser.held()),
+					`after ${JSON.stringify(commits.slice(0, n + 1))}`,
+				).toEqual(fresh);
+			}
+		}),
+	);
+
+describe("[hyx7k.5] a browser that stays holds what a browser that opens is given", () => {
+	it.effect(
+		"when a resumed child's transcript arrives before the start of its Run",
+		() =>
+			inStore(
+				staysCurrent([
+					["a starts", "c1's first prompt", "c1 is a", "a ends"],
+					["c1's second prompt, read in its first run", "c1's second reply"],
+					["m starts", "m's call", "m ends"],
+					["a resumes", "c1 is a again"],
+				]),
+			),
+	);
+
+	it.effect(
+		"after every commit, in any order the story arrives in",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					const context =
+						yield* Effect.context<
+							Effect.Services<ReturnType<typeof staysCurrent>>
+						>();
+					yield* Effect.promise(() =>
+						fc.assert(
+							fc.asyncProperty(deliveries, (commits) =>
+								Effect.runPromiseWith(context)(staysCurrent(commits)),
+							),
+							{ numRuns: 60 },
+						),
+					);
+				}),
+			),
+		120_000,
 	);
 });

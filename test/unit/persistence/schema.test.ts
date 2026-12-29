@@ -601,6 +601,11 @@ describe("Schema Migration", () => {
 					unique: false,
 				},
 				{
+					name: "idx_run_ledger_records_task_run_call",
+					table: "run_ledger_records",
+					unique: false,
+				},
+				{
 					name: "idx_run_ledger_sessions_alarm",
 					table: "run_ledger_sessions",
 					unique: false,

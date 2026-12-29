@@ -102,8 +102,9 @@ const joinLinks = (
  * What each root's Task Runs show from their own owners, by `runKey`: the detail from the launching
  * tool row, the Child Session from the Run that names the Task Run, and the parent, for a start that
  * named none, from the Run whose turn made that call, or by the session's task alone when no turn
- * holds it. `version` is when any of them, the run's record included, last changed: something learned
- * late is a change to that run. With `open`, only the runs still open.
+ * holds it. `version` is when any of them last changed: the tool row and the two Runs carry their own,
+ * and the triggers of migration 0131 stamp the record for itself and for the turn and Run that hold
+ * the call. Which sessions are the root's, and what was removed, are `lastWholeChange`. With `open`, only the runs still open.
  */
 export const loadRunLinks = (
 	rootIds: readonly string[],
@@ -115,7 +116,7 @@ export const loadRunLinks = (
 		const runs = yield* sql.unsafe<RunRow>(
 			`${FAMILY}
 			SELECT record.session_id AS root_id, json_extract(record.value_json, '$.key') AS key,
-				MAX(record.version, COALESCE(part.version, 0)) AS version,
+				MAX(record.version, COALESCE(part.version, 0), COALESCE(launching.version, 0)) AS version,
 				TRIM(COALESCE(
 					json_extract(part.metadata, '$.workflowName'),
 					json_extract(part.input, '$.command'), json_extract(part.input, '$.raw.command'),
@@ -160,7 +161,7 @@ export const loadOpenRunLinks = Effect.gen(function* () {
 	);
 });
 
-/** What can take a launching tool row away. */
+/** What can take a launching tool row away, which names no run. */
 const REMOVALS: ReadonlySet<StoredEvent["type"]> = new Set([
 	"message.part.removed",
 	"message.removed",
@@ -169,9 +170,10 @@ const REMOVALS: ReadonlySet<StoredEvent["type"]> = new Set([
 ]);
 
 /**
- * The roots with an open run that one of these events tells more about: its launching tool row, or
- * the Run that names it; or may tell less about, by a removal. The session row shows both, so it is
- * sent again.
+ * The roots with an open run that one of these events can change the session row of: a run's own
+ * launching tool row, or, for any run of the root, a removal or a session named as a task's, which
+ * is the parent of whatever was launched in it. A session that joins or leaves moves its root's row
+ * already.
  */
 export const rootsLearning = (events: readonly StoredEvent[]) =>
 	Effect.gen(function* () {
@@ -180,15 +182,9 @@ export const rootsLearning = (events: readonly StoredEvent[]) =>
 				type,
 				sessionId,
 				data,
-			}): {
-				sessionId: string;
-				taskId?: string;
-				partId?: string;
-				removes?: true;
-			}[] => {
-				if (REMOVALS.has(type)) return [{ sessionId, removes: true }];
-				if (type === "run.started" && data.taskRun)
-					return [{ sessionId, taskId: data.taskRun.taskId }];
+			}): { sessionId: string; partId?: string; anyRun?: true }[] => {
+				if (REMOVALS.has(type) || (type === "run.started" && data.taskRun))
+					return [{ sessionId, anyRun: true }];
 				return type === "tool.started" ||
 					(type === "tool.running" &&
 						(data.input || data.metadata?.["workflowName"]))
@@ -205,8 +201,7 @@ export const rootsLearning = (events: readonly StoredEvent[]) =>
 			JOIN run_ledger_records record ON record.session_id IN (session.id, session.root_id)
 				AND record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') = 'Open'
 			WHERE json_extract(record.value_json, '$.toolCallId') = part.call_id
-				OR json_extract(record.value_json, '$.key.taskId') = source.value ->> 'taskId'
-				OR source.value ->> 'removes'`;
+				OR source.value ->> 'anyRun'`;
 		return roots.map(({ session_id }) => session_id);
 	});
 
@@ -233,39 +228,31 @@ const loadFamily = (rootId: string) =>
 	});
 
 /**
- * When something a run of this root shows was last removed, by the tombstones the store keeps: a
- * launching row with its part or message, or a child session. What is gone names no run, so it
- * counts as a change to each of them. A deleted session's creation says whose child it was; one
- * whose events were trimmed counts as this root's.
+ * When a change that names no run was last made to this root, which counts as one to each of its runs:
+ * a message or part was removed, by the tombstones the store keeps, or a session joined or left.
  */
-const lastRemoval = (rootId: string, after: number) =>
+const lastWholeChange = (rootId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const [removal] = yield* sql.unsafe<{ version: number | null }>(
+		const [change] = yield* sql.unsafe<{ version: number | null }>(
 			`${FAMILY}
 			SELECT MAX(version) AS version FROM (
 				SELECT version FROM message_tombstones WHERE session_id IN (SELECT id FROM family)
 				UNION ALL
 				SELECT version FROM message_part_tombstones WHERE session_id IN (SELECT id FROM family)
 				UNION ALL
-				SELECT version FROM session_sidebar gone
-				WHERE row IS NULL AND version > ?
-					AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = gone.session_id)
-					AND COALESCE((
-						SELECT MAX(COALESCE(data ->> 'parentId', '') IN (SELECT id FROM family)) FROM events
-						WHERE session_id = gone.session_id AND type = 'session.created'
-					), 1)
+				SELECT family_version FROM sessions WHERE id IN (SELECT id FROM family)
 			)`,
-			[JSON.stringify([rootId]), after],
+			[JSON.stringify([rootId])],
 		);
-		return removal?.version ?? 0;
+		return change?.version ?? 0;
 	});
 
 /** What a root's Run Ledger holds, each run with the version it last changed at. */
 const loadFacts = (
 	rootId: string,
 	links: ReadonlyMap<string, VersionedLink>,
-	removedAt: number,
+	wholeAt: number,
 ) =>
 	Effect.map(loadLedgerView(rootId), (ledger) => {
 		if (!ledger) return { runs: [], servers: [] };
@@ -274,15 +261,15 @@ const loadFacts = (
 			...facts,
 			runs: facts.runs.map((run) => ({
 				...run,
-				version: Math.max(removedAt, links.get(runKey(run.key))?.version ?? 0),
+				version: Math.max(wholeAt, links.get(runKey(run.key))?.version ?? 0),
 			})),
 		};
 	});
 
 /**
  * One runtime root at one store version, or the version alone when the root is gone or nothing it
- * shows can have changed since `after`: every ledger decision and child Run stamps a session row of
- * the root, a detail arrives on the launching tool row alone, and what is removed leaves a tombstone.
+ * shows has changed since `after`: a session row, a run (`loadRunLinks`) or all of it
+ * (`lastWholeChange`).
  */
 export const loadRootFacts = (rootId: string, after?: number) =>
 	Effect.gen(function* () {
@@ -295,13 +282,13 @@ export const loadRootFacts = (rootId: string, after?: number) =>
 				const sessions = yield* loadFamily(rootId);
 				if (sessions.length === 0) return { version };
 				const links = (yield* loadRunLinks([rootId])).get(rootId) ?? new Map();
-				const removedAt =
-					after === undefined ? 0 : yield* lastRemoval(rootId, after);
-				const moved = [...sessions, ...links.values(), { version: removedAt }];
+				const wholeAt =
+					after === undefined ? 0 : yield* lastWholeChange(rootId);
+				const moved = [...sessions, ...links.values(), { version: wholeAt }];
 				if (after !== undefined && moved.every((row) => row.version <= after))
 					return { version };
 				const root: RootFacts = {
-					...(yield* loadFacts(rootId, links, removedAt)),
+					...(yield* loadFacts(rootId, links, wholeAt)),
 					rootId,
 					version,
 					children: sessions.filter(({ id }) => id !== rootId),
