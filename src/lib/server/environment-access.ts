@@ -213,6 +213,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SubscribeProjectSettings: ["interactive", "administrative"],
 	SubscribePtys: "terminalRead",
 	SubscribeRecaps: "read",
+	SubscribeRootTasks: "read",
 	SubscribeServerStatus: "read",
 	SubscribeSessionDetail: "read",
 	SubscribeSessionDiff: "files",

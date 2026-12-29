@@ -120,6 +120,15 @@ const sessionAudience = (
 		};
 	});
 
+/** A family outlives the member it was opened on, so its stream belongs to the project. */
+const familyAudience = (
+	request: { readonly sessionId: string },
+	producer: SubscriptionProducer,
+): Effect.Effect<Audience, WsRpcError> =>
+	sessionAudience(request.sessionId, producer).pipe(
+		Effect.map(({ projectId }) => ({ _tag: "project", projectId })),
+	);
+
 /** Every streaming RPC chooses its address once, before its producer opens. */
 export const subscriptionAudiences = {
 	SubscribeShell: globalAudience,
@@ -129,15 +138,8 @@ export const subscriptionAudiences = {
 		sessionAudience(request.sessionId, producer),
 	SubscribeSessionTodos: (request, producer) =>
 		sessionAudience(request.sessionId, producer),
-	SubscribeSessionFamily: (request, producer) =>
-		sessionAudience(request.sessionId, producer).pipe(
-			Effect.map(
-				(audience): Audience => ({
-					_tag: "project",
-					projectId: audience.projectId,
-				}),
-			),
-		),
+	SubscribeSessionFamily: familyAudience,
+	SubscribeRootTasks: familyAudience,
 	SubscribeSessionDiff: (request, producer) =>
 		sessionAudience(request.sessionId, producer),
 	SubscribePtys: projectAudience,

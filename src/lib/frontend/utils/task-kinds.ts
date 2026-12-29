@@ -82,11 +82,3 @@ export const TASK_GROUP_LOOKS: Readonly<
 	workflow: { name: "Workflows", icon: taskKind({ type: "local_workflow" }) },
 	other: { name: "Other", icon: taskKind({}) },
 };
-
-/**
- * Whether a stored value is an SDK task_type rather than an agent type: a type
- * conduit knows, or one shaped like the SDK's (local_bash, monitor_mcp).
- */
-export function isTaskType(value: string): boolean {
-	return Object.hasOwn(KINDS, value) || /^[a-z]+(?:_[a-z]+)+$/.test(value);
-}

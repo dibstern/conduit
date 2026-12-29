@@ -7,6 +7,7 @@ import {
 	getToolCategory,
 	type ToolCategory,
 } from "../../utils/tool-category.js";
+import type { LaunchState } from "../../utils/turn-tasks.js";
 import type { ActivityPart } from "../../utils/turns.js";
 
 export interface PartStyle {
@@ -84,19 +85,26 @@ export function partStyle(part: ActivityPart): PartStyle {
 	}
 }
 
+const shownState = (launched: LaunchState) =>
+	launched.kind === "finished" ? launched.outcome : launched.kind;
+
 /**
  * Failures always read as failures, whatever kind of work they were. A step
- * breathes while the server holds it open.
+ * breathes while the server holds it open. A step that launched a Task Run
+ * shows that run's state, not its own.
  */
 export function segmentAppearance(
 	part: ActivityPart,
 	live = false,
+	launched?: LaunchState,
 ): { tone: PartStyle["tone"]; running: boolean } {
 	if (part.type === "thinking" && live && !part.done)
 		return { tone: "live", running: true };
 	if (part.type !== "tool")
 		return { tone: partStyle(part).tone, running: false };
-	if (part.status === "error") return { tone: "fail", running: false };
-	if (part.status === "running") return { tone: "live", running: true };
+	const state = launched ? shownState(launched) : part.status;
+	if (state === "failed" || state === "error")
+		return { tone: "fail", running: false };
+	if (state === "running") return { tone: "live", running: true };
 	return { tone: toolStyle(part).tone, running: false };
 }

@@ -113,7 +113,7 @@ describe("Session Rows read paths", () => {
 	}
 
 	it.effect(
-		"a row's task takes its command and Child Session from their owners, learned after it started (hyx7k.5)",
+		"a row's task takes its command and Child Session from their owners; learning one after it started sends the row (hyx7k.5)",
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
@@ -132,14 +132,15 @@ describe("Session Rows read paths", () => {
 				});
 				const claude = (metadata = {}) => ({ provider: "claude", metadata });
 				const key = { taskId: "a", runId: "r-a" };
-				const shown = rows
-					.list()
-					.pipe(
-						Effect.map(
-							(list) =>
-								list.find(({ id }) => id === sessionId)?.backgroundTasks,
-						),
-					);
+				let seen = 0;
+				/** The tasks of the root's row, when it changed since the last look. */
+				const sent = Effect.suspend(() => rows.read({ after: seen })).pipe(
+					Effect.map((list) => {
+						seen = list.version;
+						return list.rows.find(({ item }) => item.id === sessionId)?.item
+							.backgroundTasks;
+					}),
+				);
 				yield* commit([
 					canonicalEvent(
 						"session.created",
@@ -182,8 +183,10 @@ describe("Session Rows read paths", () => {
 						claude(),
 					),
 				]);
-				expect(yield* shown).toMatchObject([{ id: "a" }]);
-				expect((yield* shown)?.[0]).not.toHaveProperty("detail");
+				const started = yield* sent;
+				expect(started).toMatchObject([{ id: "a" }]);
+				expect(started?.[0]).not.toHaveProperty("detail");
+				expect(yield* sent).toBeUndefined();
 				yield* commit([
 					canonicalEvent(
 						"tool.started",
@@ -202,6 +205,9 @@ describe("Session Rows read paths", () => {
 						},
 						claude(),
 					),
+				]);
+				expect(yield* sent).toMatchObject([{ id: "a", detail: "Explore" }]);
+				yield* commit([
 					canonicalEvent(
 						"run.started",
 						"child",
@@ -209,9 +215,31 @@ describe("Session Rows read paths", () => {
 						claude({ runId: "run-c" }),
 					),
 				]);
-				expect(yield* shown).toMatchObject([
+				expect(yield* sent).toMatchObject([
 					{ id: "a", detail: "Explore", childSessionId: "child" },
 				]);
+				yield* commit([
+					canonicalEvent(
+						"tool.running",
+						sessionId,
+						{ messageId: "m", partId: "p", metadata: { toolUses: 3 } },
+						claude(),
+					),
+				]);
+				expect(yield* sent).toBeUndefined();
+				yield* commit([
+					canonicalEvent(
+						"tool.running",
+						sessionId,
+						{
+							messageId: "m",
+							partId: "p",
+							metadata: { workflowName: "Audit" },
+						},
+						claude(),
+					),
+				]);
+				expect(yield* sent).toMatchObject([{ id: "a", detail: "Audit" }]);
 			}).pipe(
 				Effect.provide(
 					Layer.mergeAll(

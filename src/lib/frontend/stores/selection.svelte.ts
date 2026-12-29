@@ -25,6 +25,7 @@ import {
 import { viewInputDraft } from "./input-draft.js";
 import { clearMachineAnswers } from "./permissions.svelte.js";
 import { composerProjects, getDraftProject } from "./project-state.svelte.js";
+import { viewRootTasks } from "./root-tasks.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentRoute,
@@ -427,6 +428,7 @@ export function watchSelection(): () => void {
 				viewTranscript(project, id);
 				viewTodos(project, id);
 				viewFamily(project, id);
+				viewRootTasks(project, id);
 			});
 		});
 
@@ -445,6 +447,7 @@ export function watchSelection(): () => void {
 			viewTodos("", null);
 			viewInputDraft("", null);
 			viewFamily("", null);
+			viewRootTasks("", null);
 		});
 
 		const fileScope = $derived.by(() => {

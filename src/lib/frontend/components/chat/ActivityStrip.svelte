@@ -17,14 +17,17 @@
 		type Segment,
 		type Turn,
 	} from "../../utils/turns.js";
+	import { NO_TASKS, type TurnTasks } from "../../utils/turn-tasks.js";
 	import { partStyle, segmentAppearance } from "./activity-style.js";
 	import ActivityTimeline from "../ui/ActivityTimeline.svelte";
 	import Icon from "../ui/Icon.svelte";
 	type TimelineProps = ComponentProps<typeof import("../ui/ActivityTimeline.svelte").default>;
 
-	let { turn, segment, final, now, width = $bindable(0), active = null, markers, cardSlot, card, openAsk, belowLevel, cited, preview, sliderText, oninteraction, onpick, onstep, oncommand, phone = false }: {
+	let { turn, segment, tasks = NO_TASKS, final, now, width = $bindable(0), active = null, markers, cardSlot, card, openAsk, belowLevel, cited, preview, sliderText, oninteraction, onpick, onstep, oncommand, phone = false }: {
 		turn: Turn;
 		segment: Segment;
+		/** The turn's tasks: a step that launched one shows its run's state. */
+		tasks?: TurnTasks;
 		final: boolean;
 		now: number;
 		width?: number;
@@ -55,7 +58,7 @@
 			left: positions[index]?.left ?? 0,
 			width: positions[index]?.width ?? 0,
 			label: title(part, index),
-			...segmentAppearance(part, final && turn.live && index === segment.activity.length - 1),
+			...segmentAppearance(part, final && turn.live && index === segment.activity.length - 1, part.type === "tool" ? tasks.byCall.get(part.id)?.state : undefined),
 		}];
 	}));
 

@@ -1,6 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
-import { FLAKY_TEST_PROMPT, sessionIdOf } from "./launchingRows.js";
+import {
+	FLAKY_TEST_PROMPT,
+	nameTaskCommand,
+	recheckLaunches,
+	sessionIdOf,
+} from "./launchingRows.js";
 import { requireRpcControl } from "./shared.js";
 
 const turn = (page: Page) => page.locator("#messages .turn-activity").last();
@@ -41,7 +46,8 @@ export const turnTasksHandlers: StepHandler[] = [
 	{
 		name: "name a live task's command",
 		match: /^the live "([^"]+)" task runs "([^"]+)"$/,
-		run: ({ world, match }) =>
+		run: ({ world, match }) => {
+			nameTaskCommand(world.page, match[1] ?? "", match[2] ?? "");
 			patchRow(world.page, (row) => ({
 				...row,
 				backgroundTasks: (
@@ -49,19 +55,22 @@ export const turnTasksHandlers: StepHandler[] = [
 				).map((task) =>
 					task.description === match[1] ? { ...task, detail: match[2] } : task,
 				),
-			})),
+			}));
+		},
 	},
 	{
 		name: "re-check the session's tasks",
 		match: /^the server re-checks the session's tasks$/,
 		// While it re-checks, the server keeps the last known tasks as stale.
-		run: ({ world }) =>
+		run: ({ world }) => {
+			recheckLaunches(world.page);
 			patchRow(world.page, (row) => ({
 				...row,
 				tasksChecking: true,
 				staleTasks: row["backgroundTasks"],
 				backgroundTasks: undefined,
-			})),
+			}));
+		},
 	},
 	{
 		name: "select the turn Tasks tab",
@@ -172,14 +181,14 @@ export const turnTasksHandlers: StepHandler[] = [
 	{
 		name: "assert a Tasks row",
 		match:
-			/^the "([^"]+)" task is running and reads "([^"]+)"(?: at "([^"]+)")?$/,
+			/^the "([^"]+)" task is (running|paused) and reads "([^"]+)"(?: at "([^"]+)")?$/,
 		run: async ({ world, match }) => {
-			const [, title = "", detail = "", time] = match;
+			const [, title = "", state = "", detail = "", time] = match;
 			const row = taskRow(world.page, title);
-			await expect(row).toHaveAttribute("data-state", "running");
+			await expect(row).toHaveAttribute("data-state", state);
 			await expect(row.getByTestId("turn-task-detail")).toHaveText(detail);
 			await expect(
-				row.getByRole("img", { name: "running", exact: true }),
+				row.getByRole("img", { name: state, exact: true }),
 			).toBeVisible();
 			await expect(row.getByTestId("turn-task-stop")).toHaveCount(1);
 			await expect(row.getByTestId("turn-task-time")).toHaveText(time ?? "");
@@ -215,7 +224,7 @@ export const turnTasksHandlers: StepHandler[] = [
 			);
 			await expect(
 				tab(world.page).locator(
-					'[data-testid="turn-task"][data-state="finished"], [data-testid="turn-task"][data-state="ended"]',
+					'[data-testid="turn-task"][data-state="finished"]',
 				),
 			).toHaveCount(open ? Number(match[2]) : 0);
 		},

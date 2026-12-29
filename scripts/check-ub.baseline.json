@@ -799,7 +799,7 @@
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 14,
 			"lib.frontend.transport.shared-client.logRpcFrames": 17,
-			"lib.frontend.transport.shared-client.makeSubscriptions": 19
+			"lib.frontend.transport.shared-client.makeSubscriptions": 16
 		},
 		"src/lib/frontend/transport/subscription-state.ts": {
 			"lib.frontend.transport.subscription-state.reduce": 13
@@ -896,9 +896,6 @@
 		"src/lib/frontend/utils/turn-stops.ts": {
 			"lib.frontend.utils.turn-stops.cardLevelFor": 13,
 			"lib.frontend.utils.turn-stops.pendingMessage": 6
-		},
-		"src/lib/frontend/utils/turn-tasks.ts": {
-			"lib.frontend.utils.turn-tasks.launchedTask": 36
 		},
 		"src/lib/frontend/utils/turns.ts": {
 			"lib.frontend.utils.turns.currentStepLabel": 6,
@@ -1227,7 +1224,7 @@
 			"lib.provider.claude.claude-settings-resolver.runClaudeSettingsChild": 5
 		},
 		"src/lib/provider/claude/claude-subagent-materializer.ts": {
-			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 25,
+			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 18,
 			"lib.provider.claude.claude-subagent-materializer.stageSessionMessagesToEvents": 11
 		},
 		"src/lib/provider/claude/claude-usage-limit.ts": {

@@ -278,11 +278,62 @@ const projectSettingsEnvelopes = [
 	},
 ] as const;
 
+const rootEnvelopes = [
+	{
+		_tag: "upsert",
+		item: {
+			rootId: "session-1",
+			version: 8,
+			open: [
+				{
+					key: { taskId: "agent", runId: "2" },
+					toolCallId: "call-send-message",
+					taskType: "local_agent",
+					kind: "agent",
+					class: "work",
+					description: "Resumed audit",
+					state: "open",
+					checking: false,
+					paused: true,
+					pausedMs: 10,
+					pausedAt: 20,
+					backgrounded: true,
+					ambient: false,
+					openedAt: 5,
+					childSessionId: "claude-subagent-agent",
+				},
+			],
+			ended: [
+				{
+					key: { taskId: "agent", runId: "1" },
+					taskType: "local_agent",
+					kind: "agent",
+					class: "work",
+					description: "Audit",
+					state: "ended",
+					checking: false,
+					paused: false,
+					pausedMs: 0,
+					backgrounded: true,
+					ambient: false,
+					outcome: "lost",
+					reason: "The runner stopped",
+					openedAt: 1,
+					detail: "Explore",
+				},
+			],
+			statuses: { "session-1": "paused", "claude-subagent-agent": "paused" },
+		},
+		sequence: 8,
+	},
+] as const;
+
 const group = RpcGroup.make(
 	Contracts.SubscribeShell,
 	Contracts.SubscribeApprovals,
 	Contracts.SubscribeSessionDetail,
 	Contracts.SubscribeSessionTodos,
+	Contracts.SubscribeRootTasks,
 	Contracts.SubscribeProjectSettings,
 	Contracts.SubscribePtys,
 	Contracts.PtyInput,
@@ -344,6 +395,13 @@ const handlers = group.toLayer({
 			resumeFromSequence: 7,
 		});
 		return Rpc.fork(Stream.fromIterable(todoEnvelopes));
+	},
+	SubscribeRootTasks: (payload) => {
+		expect(payload).toEqual({
+			sessionId: "session-1",
+			resumeFromSequence: 7,
+		});
+		return Rpc.fork(Stream.fromIterable(rootEnvelopes));
 	},
 	SubscribePtys: (payload) => {
 		expect(payload).toEqual({ projectSlug: "project" });
@@ -608,6 +666,23 @@ it("SubscribeSessionTodos preserves the session id and todo items through JSON",
 						},
 					}),
 				);
+			}),
+		).pipe(Effect.timeout("3 seconds")),
+	);
+});
+
+it("SubscribeRootTasks preserves runs and row statuses through JSON", async () => {
+	await Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { client } = yield* connect;
+				const result = yield* Stream.runCollect(
+					client.SubscribeRootTasks({
+						sessionId: "session-1",
+						resumeFromSequence: 7,
+					}),
+				);
+				expect(Array.from(result)).toEqual(rootEnvelopes);
 			}),
 		).pipe(Effect.timeout("3 seconds")),
 	);

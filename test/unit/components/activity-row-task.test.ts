@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
 import type { ToolMessage } from "../../../src/lib/frontend/types.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 
 const openTask = vi.hoisted(() => vi.fn());
 const openSession = vi.hoisted(() => vi.fn());
@@ -30,10 +32,17 @@ const agent: ToolMessage = {
 	},
 	result: "Launch result",
 	background: true,
-	metadata: { providerTaskId: "agent", childSessionId: "child" },
+	metadata: { childSessionId: "child" },
 };
-/** The row's props, with the tasks its turn card would read from its turn. */
-const rowProps = (part: ToolMessage) => ({
+const agentRun = rootTaskRun("agent", "run-1", {
+	toolCallId: agent.id,
+	description: "Review the router",
+	childSessionId: "child",
+	state: "ended",
+	outcome: "completed",
+});
+/** The row's props, with the tasks its turn card would read from the root's runs. */
+const rowProps = (part: ToolMessage, ...runs: RootTaskRun[]) => ({
 	part,
 	tasks: turnTasks(
 		{
@@ -43,10 +52,11 @@ const rowProps = (part: ToolMessage) => ({
 			notices: [],
 			live: false,
 		},
-		[],
+		runs,
+		Number.POSITIVE_INFINITY,
 	),
 });
-const props = rowProps(agent);
+const props = rowProps(agent, agentRun);
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
@@ -63,6 +73,7 @@ describe("ActivityRow task actions", () => {
 		const { container } = render(ActivityRow, {
 			props: {
 				...props,
+				tasks: rowProps(agent).tasks,
 				part: {
 					...agent,
 					name: "Bash",
@@ -80,7 +91,11 @@ describe("ActivityRow task actions", () => {
 			container.querySelector("button") as HTMLButtonElement,
 		);
 		expect(openTask).toHaveBeenCalledWith(
-			{ id: "agent", sessionId: "child", description: "Review the router" },
+			{
+				id: "agent",
+				sessionId: "child",
+				description: "Review the router",
+			},
 			{ messageId: "message", partId: "part" },
 		);
 		expect(container.querySelector(".tool-result")).toBeNull();
@@ -88,12 +103,19 @@ describe("ActivityRow task actions", () => {
 
 	it("keeps a background shell inert with no drill-in arrow", async () => {
 		const { container } = render(ActivityRow, {
-			props: rowProps({
-				...agent,
-				name: "Bash",
-				input: { tool: "Bash", command: "pnpm dev" },
-				metadata: { providerTaskId: "shell" },
-			}),
+			props: rowProps(
+				{
+					...agent,
+					name: "Bash",
+					input: { tool: "Bash", command: "pnpm dev" },
+					metadata: {},
+				},
+				rootTaskRun("shell", "run-1", {
+					toolCallId: agent.id,
+					taskType: "local_bash",
+					kind: "shell",
+				}),
+			),
 		});
 		expect(
 			(container.querySelector("button") as HTMLButtonElement).disabled,
@@ -108,11 +130,9 @@ describe("ActivityRow task actions", () => {
 	});
 
 	it("waits for an agent's Child Session and opens it when its id arrives", async () => {
+		const { childSessionId: _, ...unlinked } = agentRun;
 		const view = render(ActivityRow, {
-			props: rowProps({
-				...agent,
-				metadata: { providerTaskId: "agent" },
-			}),
+			props: rowProps({ ...agent, metadata: {} }, unlinked),
 		});
 		expect(
 			(view.container.querySelector("button") as HTMLButtonElement).disabled,
@@ -129,15 +149,61 @@ describe("ActivityRow task actions", () => {
 		expect(openTask).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		[{ state: "open" }, "running", "running"],
+		[{ state: "open", checking: true }, "running", "running"],
+		[{ state: "open", paused: true }, "paused", "paused"],
+		[{ outcome: "completed" }, "completed", "done"],
+		[{ outcome: "failed" }, "failed", "failed"],
+		[{ outcome: "stopped" }, "interrupted", "interrupted"],
+		[
+			{ outcome: "lost", reason: "process ended" },
+			"interrupted",
+			"interrupted: process ended",
+		],
+	] satisfies [
+		Partial<RootTaskRun>,
+		string,
+		string,
+	][])("a row the call resumed shows its run, not the call's own result: %o reads %s", (state, launch, says) => {
+		const { container } = render(ActivityRow, {
+			props: rowProps(
+				{
+					type: "tool",
+					uuid: "message/resume",
+					id: "resume",
+					name: "SendMessage",
+					status: "completed",
+					input: {
+						tool: "Unknown",
+						name: "SendMessage",
+						raw: { to: "agent", message: "Carry on" },
+					},
+					result: "Message queued",
+				},
+				{ ...agentRun, key: { taskId: "agent", runId: "run-1" } },
+				{
+					...agentRun,
+					...state,
+					key: { taskId: "agent", runId: "run-2" },
+					toolCallId: "resume",
+					openedAt: 2,
+				},
+			),
+		});
+		const row = container.querySelector(".tool-item");
+		expect(row?.getAttribute("data-launch-state")).toBe(launch);
+		expect(row?.querySelector(".tool-desc")?.textContent).toContain(
+			"Review the router",
+		);
+		const label = row?.querySelector("button")?.getAttribute("aria-label");
+		expect(label).toContain(`Review the router, ${says}`);
+		expect(container.querySelector(".subagent-link")).not.toBeNull();
+	});
+
 	it("retains expansion and separate child navigation for foreground agents", async () => {
 		const { container } = render(ActivityRow, {
-			props: {
-				...props,
-				part: {
-					...agent,
-					metadata: { childSessionId: "child" },
-				},
-			},
+			props: rowProps(agent, { ...agentRun, backgrounded: false }),
 		});
 		await fireEvent.click(
 			container.querySelector("button") as HTMLButtonElement,

@@ -1,35 +1,31 @@
-// The Turn tasks one Turn's Steps launched: each task's state, kind and nested
-// tasks, read once per turn for the turn card and its step rows.
+// How a turn's Task Runs show: `turnRows` picks the runs, each run says its own state, and the tool
+// row that launched it adds its progress. Read once per turn for the turn card and its step rows.
 
-import type { CanonicalToolInput } from "../../persistence/events.js";
-import type { BackgroundTask, ToolEndedBy } from "../../shared-types.js";
+import type { RootTaskRun } from "../../contracts/root-tasks.js";
+import { activeRuns, runKey, turnRows } from "../../root-tasks.js";
+import type { ToolEndedBy } from "../../shared-types.js";
 import type { ToolMessage } from "../types.js";
-import { isSubagentToolName, subagentSessionId } from "./subagent-tools.js";
 import {
-	isTaskType,
 	TASK_GROUPS,
 	type TaskGroup,
 	type TaskKind,
 	taskKind,
 } from "./task-kinds.js";
-import { tasksUnder } from "./task-tree.js";
 import { ensureCanonical } from "./tool-summarizers/ensure-canonical.js";
-import {
-	fmtDuration,
-	fmtTokens,
-	plural,
-	type Turn,
-	toolSubject,
-} from "./turns.js";
+import { fmtDuration, fmtTokens, plural, type Turn } from "./turns.js";
 
-export type LaunchOutcome = "completed" | "failed" | "stopped";
+/** A stopped run and a lost one were both cut short; a lost one says why. */
+export type LaunchOutcome = "completed" | "failed" | "interrupted";
 
 export type LaunchState =
 	| { readonly kind: "foreground" }
 	| { readonly kind: "running" }
-	| { readonly kind: "finished"; readonly outcome: LaunchOutcome }
-	/** The server ended the step before its outcome arrived. */
-	| { readonly kind: "ended"; readonly by: ToolEndedBy };
+	| { readonly kind: "paused" }
+	| {
+			readonly kind: "finished";
+			readonly outcome: LaunchOutcome;
+			readonly reason?: string;
+	  };
 
 /** What ended a tool that has no outcome of its own. */
 export const ENDED_BY_LABEL: Readonly<Record<ToolEndedBy, string>> = {
@@ -38,17 +34,11 @@ export const ENDED_BY_LABEL: Readonly<Record<ToolEndedBy, string>> = {
 	lost: "Lost",
 };
 
-/** What `elapsed` reads; nothing else should. */
-export interface TaskTiming {
-	readonly startedAt: number | undefined;
-	readonly endTime: number | undefined;
-	readonly pausedMs: number;
-	readonly pausedAt: number | undefined;
-	readonly durationMs: number | undefined;
-}
-
 export interface TurnTask {
+	/** Its run's key: a resumed task has a row for each of its runs. */
 	readonly id: string;
+	/** The provider's id for the task, which Stop and the task drawer name it by. */
+	readonly taskId: string;
 	readonly kind: TaskKind;
 	readonly title: string;
 	/** The shell command, agent type or workflow name, when known. */
@@ -56,177 +46,207 @@ export interface TurnTask {
 	readonly state: LaunchState;
 	/** What a running task is doing now, e.g. "Running pnpm test". */
 	readonly step?: string;
-	readonly timing: TaskTiming;
+	/** What `elapsed` reads; nothing else should. */
+	readonly timing: {
+		readonly startedAt: number;
+		readonly endTime: number | undefined;
+		readonly pausedMs: number;
+		readonly pausedAt: number | undefined;
+		readonly durationMs: number | undefined;
+	};
 	readonly tokens?: number;
 	readonly toolCalls?: number;
 	readonly childSessionId?: string;
 	/** What a subagent was asked to do. */
 	readonly prompt?: string;
-	/** The launching Step, as transcript anchors name it. */
-	readonly stepRef: { readonly messageId: string; readonly partId?: string };
-	/** Live tasks under this one, parents first: what its row lists and Stop ends with it. */
-	readonly nested: readonly BackgroundTask[];
+	/** The launching Step, as transcript anchors name it; absent when no tool call launched the run. */
+	readonly stepRef?: { readonly messageId: string; readonly partId?: string };
+	/** Open runs under this one, parents first: what its row lists and Stop ends with it. */
+	readonly nested: readonly RootTaskRun[];
 }
 
 export interface TurnTasks {
-	/** Running and foreground tasks by kind, in TASK_GROUPS order. */
+	/** Unfinished tasks by kind, in TASK_GROUPS order. */
 	readonly groups: readonly {
 		readonly kind: TaskGroup;
 		readonly tasks: readonly TurnTask[];
+		/** How many of them are not paused, which is what the badge and chips count. */
+		readonly running: number;
 	}[];
 	readonly finished: readonly TurnTask[];
-	/** Every task the turn launched, by id. */
-	readonly byId: ReadonlyMap<string, TurnTask>;
+	/**
+	 * Every backgrounded task by the row that shows its launch: the tool call that launched it, or
+	 * for one in `uncalled` a row of its own, under its own id. Ambient tasks are here alone.
+	 */
+	readonly byCall: ReadonlyMap<string, TurnTask>;
+	readonly uncalled: readonly TurnTask[];
+}
+
+export const NO_TASKS: TurnTasks = {
+	groups: [],
+	finished: [],
+	byCall: new Map(),
+	uncalled: [],
+};
+
+export const turnStart = (turn: Turn | undefined): number | undefined =>
+	turn?.user?.createdAt ?? turn?.segments[0]?.activity[0]?.createdAt;
+
+/** The tasks of one turn, from its session's `runs`; `until` is when the next turn starts. */
+export function turnTasks(
+	turn: Turn,
+	runs: readonly RootTaskRun[],
+	until: number,
+): TurnTasks {
+	const tools = new Map(
+		turn.segments.flatMap((segment) =>
+			segment.activity.flatMap((part) =>
+				part.type === "tool" ? [[part.id, part] as const] : [],
+			),
+		),
+	);
+	const rows = turnRows(runs, {
+		calls: new Set(tools.keys()),
+		from: turnStart(turn) ?? until,
+		until,
+	}).map(({ run, nested }) => ({
+		run,
+		task: turnTask(run, nested, tools.get(run.toolCallId ?? "")),
+	}));
+	// A shell the agent waits on is an ordinary step; a subagent is a task either way.
+	const listed = rows.filter(
+		({ run, task }) =>
+			!run.ambient && (run.backgrounded || task.kind.group === "subagent"),
+	);
+	const tasksOf = (kept: typeof rows) => kept.map(({ task }) => task);
+	const open = listed.filter(({ run }) => run.state !== "ended");
+	return {
+		groups: TASK_GROUPS.map((kind) => {
+			const group = open.filter(({ task }) => task.kind.group === kind);
+			return {
+				kind,
+				tasks: tasksOf(group),
+				running: activeRuns(group.map(({ run }) => run)).length,
+			};
+		}).filter((group) => group.tasks.length > 0),
+		finished: tasksOf(listed.filter(({ run }) => run.state === "ended")),
+		byCall: new Map(
+			rows
+				.filter(({ run }) => run.backgrounded)
+				.map(({ run, task }) => [run.toolCallId ?? task.id, task]),
+		),
+		uncalled: tasksOf(
+			listed.filter(
+				({ run }) => run.backgrounded && run.toolCallId === undefined,
+			),
+		),
+	};
+}
+
+function launchState(run: RootTaskRun): LaunchState {
+	if (run.state !== "ended")
+		return {
+			kind: run.paused ? "paused" : run.backgrounded ? "running" : "foreground",
+		};
+	switch (run.outcome) {
+		case "failed":
+			return { kind: "finished", outcome: "failed" };
+		case "stopped":
+			return { kind: "finished", outcome: "interrupted" };
+		case "lost":
+			return {
+				kind: "finished",
+				outcome: "interrupted",
+				reason: run.reason ?? "lost",
+			};
+		default:
+			return { kind: "finished", outcome: "completed" };
+	}
+}
+
+const NO_METADATA: Readonly<Record<string, unknown>> = {};
+
+/** The first of `keys` that holds a number. */
+const numberIn = (
+	meta: Readonly<Record<string, unknown>>,
+	...keys: readonly string[]
+) =>
+	keys
+		.map((key) => meta[key])
+		.find((value): value is number => typeof value === "number");
+
+/** What the launching call's own progress says of the run it launched. */
+function progressOf(tool: ToolMessage | undefined, run: RootTaskRun) {
+	const meta = tool?.metadata ?? NO_METADATA;
+	const step = [
+		meta["currentStep"] ?? meta["activeToolName"],
+		meta["lastToolName"],
+	].find((value) => typeof value === "string" && value !== run.description);
+	const tokens = numberIn(meta, "taskTotalTokens", "totalTokens");
+	const toolCalls = numberIn(meta, "taskToolUses", "toolUses");
+	return {
+		endTime: numberIn(meta, "endTime"),
+		durationMs: numberIn(meta, "taskDurationMs"),
+		counts: {
+			...(tokens ? { tokens } : {}),
+			...(toolCalls ? { toolCalls } : {}),
+		},
+		...(typeof step === "string" && step ? { step } : {}),
+	};
+}
+
+/** The launching call itself: what it asked for, and where the transcript has it. */
+function launchOf(tool: ToolMessage): Pick<TurnTask, "prompt" | "stepRef"> {
+	const input = ensureCanonical(tool.name, tool.input);
+	const prompt = input.tool === "Task" ? input.prompt : undefined;
+	// Transcript step uuids read "<message id>/<part id>".
+	const [messageId = "", partId] = tool.uuid.split(/\/(.*)/s);
+	return {
+		...(prompt ? { prompt } : {}),
+		stepRef: partId === undefined ? { messageId } : { messageId, partId },
+	};
+}
+
+function turnTask(
+	run: RootTaskRun,
+	nested: readonly RootTaskRun[],
+	tool: ToolMessage | undefined,
+): TurnTask {
+	const { step, counts, endTime, durationMs } = progressOf(tool, run);
+	const state = launchState(run);
+	return {
+		id: runKey(run.key),
+		taskId: run.key.taskId,
+		kind: taskKind({ type: run.taskType, kind: run.kind }),
+		title: run.description,
+		...(run.detail ? { detail: run.detail } : {}),
+		state,
+		...(isRunning(state) && step ? { step } : {}),
+		timing: {
+			startedAt: run.openedAt,
+			endTime,
+			pausedMs: run.pausedMs,
+			pausedAt: run.pausedAt,
+			durationMs,
+		},
+		...counts,
+		...(run.childSessionId ? { childSessionId: run.childSessionId } : {}),
+		...(tool && launchOf(tool)),
+		nested,
+	};
 }
 
 const isRunning = (state: LaunchState) =>
 	state.kind === "running" || state.kind === "foreground";
 
-/**
- * Each task's state is its launching step's: the server's outcome, else its
- * end, else running while the step has no end. `live` is the root session's
- * task list (the SDK keeps one per Claude process, so a Child Session reads its
- * root's); it only names and nests a task.
- */
-export function turnTasks(
-	turn: Turn,
-	live: readonly BackgroundTask[],
-): TurnTasks {
-	const byId = new Map<string, TurnTask>();
-	for (const part of turn.segments.flatMap((segment) => segment.activity)) {
-		if (part.type !== "tool") continue;
-		const id = part.metadata?.["providerTaskId"];
-		if (typeof id !== "string" || byId.has(id)) continue;
-		const task = launchedTask(part, id, live);
-		if (task) byId.set(id, task);
-	}
-	const tasks = [...byId.values()];
-	const shown = tasks.filter((task) => isRunning(task.state));
-	return {
-		groups: TASK_GROUPS.map((kind) => ({
-			kind,
-			tasks: shown.filter((task) => task.kind.group === kind),
-		})).filter((group) => group.tasks.length > 0),
-		finished: tasks.filter((task) => !isRunning(task.state)),
-		byId,
-	};
-}
-
-// A launch's own outcome is its status.
-function launchOutcome(tool: ToolMessage): LaunchOutcome | undefined {
-	if (tool.status === "error") return "failed";
-	return tool.status === "completed" || tool.status === "stopped"
-		? tool.status
-		: undefined;
-}
-
-function launchedTask(
-	tool: ToolMessage,
-	id: string,
-	live: readonly BackgroundTask[],
-): TurnTask | undefined {
-	const meta = tool.metadata ?? {};
-	const background = tool.background === true;
-	const subagent = isSubagentToolName(tool.name);
-	// Codex's foreground Bash carries a process id; only subagents run as tasks.
-	if (!background && !subagent) return undefined;
-	const num = (key: string) => {
-		const value = meta[key];
-		return typeof value === "number" ? value : undefined;
-	};
-	const listed = live.find((task) => task.id === id);
-	const outcome = launchOutcome(tool);
-	const state: LaunchState =
-		outcome !== undefined
-			? { kind: "finished", outcome }
-			: tool.endedBy !== undefined
-				? { kind: "ended", by: tool.endedBy }
-				: tool.status === "running"
-					? { kind: background ? "running" : "foreground" }
-					: { kind: "finished", outcome: "completed" };
-	// subagentType holds the task type, but task_progress has stored the
-	// agent's type over it (general-purpose, Explore), which the SDK sends only
-	// for local_agent tasks.
-	const stored = meta["subagentType"];
-	const input = ensureCanonical(tool.name, tool.input);
-	// A shell off the lists is still a shell.
-	const type =
-		listed?.type ??
-		(typeof stored === "string" && isTaskType(stored)
-			? stored
-			: subagent || typeof stored === "string"
-				? "local_agent"
-				: input.tool === "Bash"
-					? "local_bash"
-					: undefined);
-	const detail = taskDetail(listed, stored, input);
-	const subject = toolSubject(tool);
-	const currentStep = meta["currentStep"] ?? meta["activeToolName"];
-	const lastTool = meta["lastToolName"];
-	const step =
-		typeof currentStep === "string" && currentStep !== subject
-			? currentStep
-			: typeof lastTool === "string"
-				? lastTool
-				: undefined;
-	const tokens = num("taskTotalTokens") ?? num("totalTokens");
-	const toolCalls = num("taskToolUses") ?? num("toolUses");
-	const childSessionId = subagent ? subagentSessionId(tool) : null;
-	const prompt = input.tool === "Task" ? input.prompt : undefined;
-	// Transcript step uuids read "<message id>/<part id>".
-	const [messageId = tool.uuid, partId] = tool.uuid.split(/\/(.*)/s);
-	return {
-		id,
-		kind: taskKind({ type, kind: listed?.kind }),
-		title: listed?.description ?? subject,
-		...(detail ? { detail } : {}),
-		state,
-		...(isRunning(state) && step ? { step } : {}),
-		timing: {
-			startedAt: num("taskStartedAt"),
-			endTime: num("endTime"),
-			pausedMs: num("pausedMs") ?? 0,
-			pausedAt: num("pausedAt"),
-			durationMs: num("taskDurationMs"),
-		},
-		...(tokens ? { tokens } : {}),
-		...(toolCalls ? { toolCalls } : {}),
-		...(childSessionId ? { childSessionId } : {}),
-		...(prompt ? { prompt } : {}),
-		stepRef: partId === undefined ? { messageId } : { messageId, partId },
-		nested: tasksUnder(live, id),
-	};
-}
-
-/** The list's detail, else the stored agent type, else what the step's input names. */
-function taskDetail(
-	listed: BackgroundTask | undefined,
-	stored: unknown,
-	input: CanonicalToolInput,
-): string | undefined {
-	return (
-		listed?.detail ??
-		(typeof stored === "string" && !isTaskType(stored)
-			? stored
-			: input.tool === "Task"
-				? input.subagentType
-				: input.tool === "Bash"
-					? input.command || undefined
-					: undefined)
-	);
-}
-
-/** How long the task has run, or ran. Undefined when the SDK gave no way to know. */
+/** How long the task has run, or ran. Undefined once it ended with no way to know. */
 export function elapsed(task: TurnTask, now: number): number | undefined {
 	const { startedAt, endTime, pausedMs, pausedAt, durationMs } = task.timing;
-	const time = isRunning(task.state)
-		? startedAt === undefined
-			? undefined
-			: Math.min(now, pausedAt ?? now) - startedAt - pausedMs
-		: (durationMs ??
-			(endTime === undefined || startedAt === undefined
-				? undefined
-				: endTime - startedAt - pausedMs));
+	const time =
+		task.state.kind === "finished"
+			? (durationMs ??
+				(endTime === undefined ? undefined : endTime - startedAt - pausedMs))
+			: Math.min(now, pausedAt ?? now) - startedAt - pausedMs;
 	return time === undefined ? undefined : Math.max(0, time);
 }
 
@@ -235,10 +255,13 @@ export function launchStatus(state: LaunchState): string {
 		case "foreground":
 		case "running":
 			return "running";
+		case "paused":
+			return "paused";
 		case "finished":
-			return state.outcome === "completed" ? "done" : state.outcome;
-		case "ended":
-			return ENDED_BY_LABEL[state.by].toLowerCase();
+			if (state.outcome === "completed") return "done";
+			return state.reason === undefined
+				? state.outcome
+				: `${state.outcome}: ${state.reason}`;
 	}
 }
 
@@ -262,3 +285,16 @@ export function launchUsage(task: TurnTask): string {
 		.filter(Boolean)
 		.join(" · ");
 }
+
+export const hasTasks = (tasks: TurnTasks) =>
+	tasks.groups.length + tasks.finished.length > 0;
+
+/** The launching row of a task in `uncalled`, which `byCall` holds under the same id. */
+export const launchRow = (task: TurnTask): ToolMessage => ({
+	type: "tool",
+	uuid: task.id,
+	id: task.id,
+	name: task.kind.group === "shell" ? "Bash" : "Task",
+	// As a call that launches in the background is; the run says how the task stands.
+	status: "completed",
+});

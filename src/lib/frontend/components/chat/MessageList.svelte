@@ -18,14 +18,17 @@
 		isProcessing,
 		insertInputDraft,
 	} from "../../stores/chat.svelte.js";
-	import { findSession, rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
+	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { discoveryState, getSessionDriver } from "../../stores/discovery.svelte.js";
+	import { localId } from "../../stores/environment-session.svelte.js";
+	import { rootTasks } from "../../stores/root-tasks.svelte.js";
+	import { runsOf } from "../../../root-tasks.js";
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
-	import { turnTasks } from "../../utils/turn-tasks.js";
+	import { hasTasks, turnStart, turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
 	import {approvalKey, permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
@@ -95,8 +98,7 @@
 		primary ? isProcessing() : isLlmActive(getSessionPhase(viewedSessionId ?? ""), chat.loadLifecycle),
 	);
 	let sentinelEl: HTMLElement | undefined = $state();
-	// The root's live tasks name and nest each launch; its state is the step's own.
-	const tasks = $derived(rootBackgroundTasks(viewedSessionId ?? ""));
+	const runs = $derived(runsOf(rootTasks.held, localId(viewedSessionId ?? "")));
 
 	const scrollCtrl = createScrollController(
 		() => chat.loadLifecycle,
@@ -531,6 +533,11 @@
 		(forkSplit && forkSplit.inherited.length > 0 ? [...inheritedTurns, ...currentTurns] : turns)
 			.filter((turn) => !turn.live).at(-1)?.id,
 	);
+	// When each turn's successor started, which closes the time its own tasks opened in.
+	const turnEnds = $derived.by(() => {
+		const shown = forkSplit ? [...inheritedTurns, ...currentTurns] : turns;
+		return new Map(shown.map((turn, index) => [turn.id, turnStart(shown[index + 1]) ?? Number.POSITIVE_INFINITY]));
+	});
 	const latestTurnId = $derived((forkSplit ? currentTurns.at(-1) ?? inheritedTurns.at(-1) : turns.at(-1))?.id);
 	// A Codex follow-up that answers an async question reads as its Answer message.
 	const answeredQuestions = $derived(asyncAnsweredQuestions(forkSplit ? [...inheritedTurns, ...currentTurns] : turns));
@@ -661,7 +668,7 @@
 		{/if}
 		{#if hasActivity}
 			{@const reply = segment.reply[0]}
-			{@const launched = turnTasks(turn, tasks)}
+			{@const launched = turnTasks(turn, runs, turnEnds.get(turn.id) ?? Number.POSITIVE_INFINITY)}
 			{@const panel = createTurnPanel({
 				get viewId() { return view.id; },
 				get sessionId() { return viewedSessionId ?? undefined; },
@@ -672,7 +679,7 @@
 				get newestSettledTurn() { return turn.id === newestEndedTurnId; },
 				get status() { return messageSurfacing.status; },
 				get categorySet() { return messageSurfacing.categorySet; },
-				get hasTasks() { return launched.byId.size > 0; },
+				get hasTasks() { return hasTasks(launched); },
 			})}
 			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} continuations={log.continuations} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}

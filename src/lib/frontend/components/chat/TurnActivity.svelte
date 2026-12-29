@@ -75,7 +75,7 @@
 		turnStats,
 		workingTime,
 	} from "../../utils/turns.js";
-	import type { TurnTasks } from "../../utils/turn-tasks.js";
+	import { hasTasks, launchRow, NO_TASKS, type TurnTasks } from "../../utils/turn-tasks.js";
 	import ActivityRow from "./ActivityRow.svelte";
 	import BrowserVisitRow from "./BrowserVisitRow.svelte";
 	import ActivityStrip from "./ActivityStrip.svelte";
@@ -92,9 +92,9 @@
 	import { turnLog } from "../../utils/turns.js";
 	import AssistantHeader from "./AssistantHeader.svelte";
 
-	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, continuations = [], renderResume, runLabel = { kind: "working" }, tasks = { groups: [], finished: [], byId: new Map() }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
+	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, continuations = [], renderResume, runLabel = { kind: "working" }, tasks = NO_TASKS, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
 		get viewId() { return view.id; },
-		get sessionId() { return sessionId; }, get turn() { return turn; }, get hasTasks() { return tasks.byId.size > 0; },
+		get sessionId() { return sessionId; }, get turn() { return turn; }, get hasTasks() { return hasTasks(tasks); },
 		get jev() { return surfacingActive; }, get processing() { return turn.live; },
 		get latestTurn() { return latestTurn; }, get newestSettledTurn() { return newestSettledTurn; },
 		get status() { return surfacingConfig.status; }, get categorySet() { return surfacingConfig.categorySet; },
@@ -189,9 +189,13 @@
 	const duration = $derived(workingTime(turn, now));
 	const bill = $derived(economics(turn, now));
 	// The Tasks badge counts what the tab lists above Finished: its running tasks.
-	const listedTasks = $derived(tasks.groups.reduce((count, group) => count + group.tasks.length, 0));
+	const listedTasks = $derived(tasks.groups.reduce((count, group) => count + group.running, 0));
 	const phrase = $derived(countsPhrase(stats));
-	const logEntries = $derived(entries ?? segment.activity.map((part, index): TurnLogEntry => ({ kind: "step", uuid: part.uuid, index, part })));
+	const logEntries = $derived([
+		...(entries ?? segment.activity.map((part, index): TurnLogEntry => ({ kind: "step", uuid: part.uuid, index, part }))),
+		// A task no tool call launched, such as a backgrounded main session, still gets its launching row.
+		...tasks.uncalled.map((task, at): TurnLogEntry => ({ kind: "step", uuid: task.id, index: segment.activity.length + at, part: launchRow(task) })),
+	]);
 	const live = $derived(panel.phase !== "settled");
 	// A held close waits with no turn live (2897), so it asks on a settled head too.
 	const stuck = $derived(runLabel.kind === "closing" || (live && runLabel.kind === "stopping") ? runLabel.stuck : undefined);
@@ -710,9 +714,9 @@
 				{#if listedTasks > 0}
 					<!-- Head chips: what still runs, by kind, and what finished. Phones keep the icon and count,
 					     and with Jev's chips beside them wrap to a second line rather than overflow. -->
-					{#each tasks.groups as group (group.kind)}
+					{#each tasks.groups.filter(({ running }) => running > 0) as group (group.kind)}
 						{@const look = TASK_GROUP_LOOKS[group.kind].icon}
-						<Button variant="ghost" size="content" tone="inherit" hoverFill="none" touchTarget class="shrink-0 h-[24px] gap-[5px] rounded-full px-[9px] text-[12px] font-medium bg-chip text-text-secondary" data-testid="turn-task-chip" data-kind={group.kind} onclick={() => jumpToTasks(group.kind)}><span class="flex" style:color={look.hue}><Icon name={look.icon} size={12} /></span><span class="max-md:sr-only">{plural(group.tasks.length, look.label)}</span><span class="md:hidden" aria-hidden="true">{group.tasks.length}</span></Button>
+						<Button variant="ghost" size="content" tone="inherit" hoverFill="none" touchTarget class="shrink-0 h-[24px] gap-[5px] rounded-full px-[9px] text-[12px] font-medium bg-chip text-text-secondary" data-testid="turn-task-chip" data-kind={group.kind} onclick={() => jumpToTasks(group.kind)}><span class="flex" style:color={look.hue}><Icon name={look.icon} size={12} /></span><span class="max-md:sr-only">{plural(group.running, look.label)}</span><span class="md:hidden" aria-hidden="true">{group.running}</span></Button>
 					{/each}
 					{#if tasks.finished.length}<Button variant="ghost" size="content" tone="inherit" hoverFill="none" touchTarget class="shrink-0 h-[24px] rounded-full px-[9px] text-[12px] font-medium bg-chip text-text-secondary" data-testid="turn-task-chip" data-kind="finished" onclick={() => jumpToTasks("finished")}>{tasks.finished.length} done</Button>{/if}
 				{/if}
@@ -775,15 +779,15 @@
 					onfold={foldMessage} onfollow={followLatest} oncommand={surfaceCommand}>
 					{#snippet strip(cited: string | null, card: Snippet | undefined)}
 						{#if (usage || qa || tasksTab) && surfacingActive}
-							<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {phone} {cardSlot} {preview} markers={{ kind: "dots", mode: "tab", dots: surface.messages }} openAsk={surface.openAsk} onpick={pickFromStrip} onstep={stripJump} oninteraction={stripChanged} />
+							<ActivityStrip bind:width={stripWidth} {turn} {segment} {tasks} {final} {now} {phone} {cardSlot} {preview} markers={{ kind: "dots", mode: "tab", dots: surface.messages }} openAsk={surface.openAsk} onpick={pickFromStrip} onstep={stripJump} oninteraction={stripChanged} />
 						{:else if minimised && surfacingActive}
-							<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {phone} {cardSlot} markers={{ kind: "dots", mode: "collapsed", dots: surface.messages }} openAsk={surface.openAsk} {preview} onpick={pick} onstep={stripJump} oninteraction={stripChanged} />
+							<ActivityStrip bind:width={stripWidth} {turn} {segment} {tasks} {final} {now} {phone} {cardSlot} markers={{ kind: "dots", mode: "collapsed", dots: surface.messages }} openAsk={surface.openAsk} {preview} onpick={pick} onstep={stripJump} oninteraction={stripChanged} />
 						{:else if surfacingActive}
-						<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {phone} {cited} {card} {cardSlot} {preview} markers={{ kind: "pins", pins: surface.pins, selected: surface.card?.part.uuid ?? null }} openAsk={surface.openAsk} belowLevel={surface.belowLevel} sliderText={surface.sliderText} oninteraction={stripChanged} onpick={pickFromStrip} onstep={stripJump} oncommand={surfaceCommand} />
+						<ActivityStrip bind:width={stripWidth} {turn} {segment} {tasks} {final} {now} {phone} {cited} {card} {cardSlot} {preview} markers={{ kind: "pins", pins: surface.pins, selected: surface.card?.part.uuid ?? null }} openAsk={surface.openAsk} belowLevel={surface.belowLevel} sliderText={surface.sliderText} oninteraction={stripChanged} onpick={pickFromStrip} onstep={stripJump} oncommand={surfaceCommand} />
 						{:else}
 							<!-- Under the sticky head (full log) this pull-up would escape it and hide the summary row's top. -->
 							<div class="md:mt-[7px] {summaryEnabled && !fullLog ? 'max-md:-mb-[18px]' : ''}">
-								<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} active={citedStep} oninteraction={stripChanged} onstep={stripJump} />
+								<ActivityStrip bind:width={stripWidth} {turn} {segment} {tasks} {final} {now} active={citedStep} oninteraction={stripChanged} onstep={stripJump} />
 							</div>
 						{/if}
 					{/snippet}

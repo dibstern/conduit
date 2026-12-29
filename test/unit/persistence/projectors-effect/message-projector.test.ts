@@ -35,6 +35,7 @@ import {
 	type EffectProjectionHarness,
 	makeEffectProjectionHarness,
 } from "../../../helpers/effect-projection-harness.js";
+import { rootTaskRun } from "../../../helpers/root-task-run.js";
 
 function makeStored<T extends StoredEvent["type"]>(
 	type: T,
@@ -1749,8 +1750,16 @@ describe("MessageProjector", () => {
 					notices: [],
 					live: false,
 				},
-				[],
-			).byId.get(String(metadata["providerTaskId"]));
+				[
+					rootTaskRun("task-1", "run-1", {
+						toolCallId: tool.id,
+						openedAt: Number(metadata["taskStartedAt"]),
+						state: "ended",
+						outcome: "completed",
+					}),
+				],
+				Number.POSITIVE_INFINITY,
+			).byCall.get(tool.id);
 			expect(task).toMatchObject({
 				state: { kind: "finished", outcome: "completed" },
 				tokens: 1000,

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { DEFAULT_CATEGORY_SET } from "../../../contracts/category-set.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../contracts/message-surfacing.js";
+import type { RootTaskRun } from "../../../contracts/root-tasks.js";
 import { Utf8Bytes } from "../../../contracts/tool-wire.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { connectedSocket, failRpc } from "../../stories/sockets.js";
@@ -862,30 +863,48 @@ const runningTasks: Turn = {
 			part.type === "tool" && part.name === "Task"
 				? {
 						...part,
+						id: "story-agent-call",
 						status: "running" as const,
 						background: true as const,
-						metadata: { providerTaskId: "story-agent" },
 					}
 				: part,
 		),
 	})),
 };
 
-const runningTaskList = turnTasks(runningTasks, [
-	{
-		id: "story-agent",
-		type: "local_agent",
-		description: "Review the changes",
-		firstSeenAt: 10_000,
-	},
-	{
-		id: "story-shell",
-		type: "local_bash",
-		description: "Run the checks",
-		parentTaskId: "story-agent",
-		firstSeenAt: 10_000,
-	},
-]);
+/** The run of the turn's one Task call. */
+const agentRun: RootTaskRun = {
+	key: { taskId: "story-agent", runId: "story-run" },
+	toolCallId: "story-agent-call",
+	taskType: "local_agent",
+	kind: "subagent",
+	class: "work",
+	description: "Review the changes",
+	detail: "general",
+	state: "open",
+	checking: false,
+	paused: false,
+	pausedMs: 0,
+	backgrounded: true,
+	ambient: false,
+	openedAt: 10_000,
+};
+const shellRun: RootTaskRun = {
+	...agentRun,
+	key: { taskId: "story-shell", runId: "story-shell-run" },
+	taskType: "local_bash",
+	kind: "shell",
+	description: "Run the checks",
+	detail: "pnpm test:unit --run",
+	toolCallId: "story-shell",
+	openedAt: 10_001,
+};
+
+const runningTaskList = turnTasks(
+	runningTasks,
+	[agentRun, { ...shellRun, parent: agentRun.key }],
+	Number.POSITIVE_INFINITY,
+);
 
 /** The launched agent and its nested shell keep running after their turn ends. */
 export const RunningTasks: Story = {
@@ -967,6 +986,7 @@ export const RunningTasksJevPhone: Story = {
 			groups: (["subagent", "shell", "workflow"] as const).map((kind) => ({
 				kind,
 				tasks: agentTasks,
+				running: agentTasks.length,
 			})),
 			finished: [...agentTasks, ...agentTasks, ...agentTasks],
 		},
@@ -1014,7 +1034,6 @@ const finishedShell: ToolMessage = {
 	input: { tool: "Bash", command: "pnpm test:unit --run" },
 	status: "completed",
 	background: true,
-	metadata: { providerTaskId: "story-shell" },
 };
 
 const finishedTask = {
@@ -1026,6 +1045,7 @@ const finishedTask = {
 				part.type === "tool" && part.name === "Task"
 					? {
 							...part,
+							id: "story-agent-call",
 							status: "completed" as const,
 							background: true as const,
 							metadata: {
@@ -1048,7 +1068,15 @@ export const FinishedTaskOpens: Story = {
 		turn: finishedTask,
 		segment: finishedTask.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
-		tasks: turnTasks(finishedTask, []),
+		tasks: turnTasks(
+			finishedTask,
+			[{ ...agentRun, childSessionId: "story-child" }, shellRun].map((run) => ({
+				...run,
+				state: "ended" as const,
+				outcome: "completed" as const,
+			})),
+			Number.POSITIVE_INFINITY,
+		),
 	},
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);

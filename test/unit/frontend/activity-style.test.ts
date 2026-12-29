@@ -5,14 +5,17 @@
 //  3. A step the server holds open does not breathe; one it ended does, even
 //     in a live turn with no result yet.
 //  4. A settled part loses its kind's colour.
+//  5. A step that launched a Task Run follows its own status when the run says
+//     something else.
 
 import { describe, expect, it } from "vitest";
 import { segmentAppearance } from "../../../src/lib/frontend/components/chat/activity-style.js";
 import type { ToolMessage } from "../../../src/lib/frontend/types.js";
+import type { LaunchState } from "../../../src/lib/frontend/utils/turn-tasks.js";
 
 type ActivityPart = Parameters<typeof segmentAppearance>[0];
 
-const LIVE = { tone: "live", running: true };
+const LIVE = { tone: "live", running: true } as const;
 
 const tool = (fields: Partial<ToolMessage> = {}): ToolMessage => ({
 	type: "tool",
@@ -63,6 +66,30 @@ describe("segmentAppearance", () => {
 			tone: "shell",
 			running: false,
 		});
+	});
+
+	it.each([
+		{ state: { kind: "running" }, expected: LIVE },
+		{ state: { kind: "paused" }, expected: { tone: "shell", running: false } },
+		{
+			state: { kind: "finished", outcome: "failed" },
+			expected: { tone: "fail", running: false },
+		},
+		{
+			state: { kind: "finished", outcome: "interrupted" },
+			expected: { tone: "shell", running: false },
+		},
+	] satisfies {
+		state: LaunchState;
+		expected: ReturnType<typeof segmentAppearance>;
+	}[])("shows its run's $state, whatever its own status (5)", ({
+		state,
+		expected,
+	}) => {
+		for (const status of ["running", "completed", "error"] as const)
+			expect(segmentAppearance(tool({ status }), true, state)).toEqual(
+				expected,
+			);
 	});
 
 	it.each([

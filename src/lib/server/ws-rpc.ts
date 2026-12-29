@@ -33,6 +33,7 @@ import { InputDraftsTag } from "../domain/project-services/Services/input-drafts
 import { subscribeProjectSettings } from "../domain/project-services/Services/project-settings.js";
 import { subscribePtys } from "../domain/project-services/Services/pty-subscription.js";
 import { RecapServiceTag } from "../domain/project-services/Services/recap-service.js";
+import { subscribeRootTasks } from "../domain/project-services/Services/root-tasks-subscription.js";
 import { ConfigTag } from "../domain/project-services/Services/services.js";
 import { subscribeSessionDetail } from "../domain/project-services/Services/session-detail-subscription.js";
 import { subscribeSessionFamily } from "../domain/project-services/Services/session-family-subscription.js";
@@ -209,6 +210,13 @@ const streamHandlers = {
 					: { resumeFromSequence: request.resumeFromSequence }),
 			}),
 		).pipe(Stream.filter((envelope) => envelope._tag !== "projects")),
+	SubscribeRootTasks: (request) =>
+		subscribeRootTasks({
+			sessionId: request.sessionId,
+			...(request.resumeFromSequence === undefined
+				? {}
+				: { resumeFromSequence: request.resumeFromSequence }),
+		}),
 	SubscribeSessionDiff: subscribeSessionDiff,
 	SubscribePtys: () => deliverPtyRows(subscribePtys(), undefined),
 	SubscribeProjectSettings: () => subscribeProjectSettings(),

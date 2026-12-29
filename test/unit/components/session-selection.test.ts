@@ -847,6 +847,7 @@ describe("session selection at the browser RPC wire", () => {
 				"SubscribeSessionDetail",
 				"SubscribeSessionTodos",
 				"SubscribeSessionFamily",
+				"SubscribeRootTasks",
 				"SubscribeInputDraft",
 			])
 				expect(calls(tag)).toHaveLength(0);

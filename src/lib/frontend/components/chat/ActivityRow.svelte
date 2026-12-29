@@ -26,7 +26,8 @@
 	import { getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { openTask } from "../session/background-tasks.svelte.js";
-	import { ENDED_BY_LABEL, elapsed, launchMeta, launchStatus, launchUsage, type TurnTasks } from "../../utils/turn-tasks.js";
+	import { ENDED_BY_LABEL, elapsed, launchMeta, launchStatus, launchUsage, NO_TASKS, type TurnTasks } from "../../utils/turn-tasks.js";
+	import { activeRuns } from "../../../root-tasks.js";
 	import { partStyle, segmentAppearance } from "./activity-style.js";
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import SkillDoc from "./SkillDoc.svelte";
@@ -41,7 +42,7 @@
 
 	let {
 		part,
-		tasks = { groups: [], finished: [], byId: new Map() },
+		tasks = NO_TASKS,
 		duration,
 		messageNumber,
 		messageCategory,
@@ -77,28 +78,25 @@
 	let expanded = $state(false);
 	let diffOpen = $state(false);
 
+	// A step that launched or resumed a background task shows that run, not the
+	// call's own input and result. Foreground tasks stay ordinary steps.
+	const launch = $derived(part.type === "tool" ? tasks.byCall.get(part.id) : undefined);
 	const style = $derived(partStyle(part));
-	const iconTone = $derived(segmentAppearance(part, live).tone);
+	const iconTone = $derived(segmentAppearance(part, live, launch?.state).tone);
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
 	const meta = $derived(duration === undefined ? "" : fmtDuration(duration));
 	const chips = $derived(preview ? previewChips(preview) : []);
-	// A step that launched a background task tracks that task. Foreground tasks
-	// stay ordinary steps.
-	const launch = $derived.by(() => {
-		if (part.type !== "tool" || part.background !== true) return undefined;
-		const taskId = part.metadata?.["providerTaskId"];
-		return typeof taskId === "string" ? tasks.byId.get(taskId) : undefined;
-	});
+	const nestedRunning = $derived(launch ? activeRuns(launch.nested).length : 0);
 	const launchTime = $derived(launch && elapsed(launch, clock.now));
 	const launchTone = $derived(
 		launch?.state.kind === "running"
 			? "text-success"
 			: launch?.state.kind === "finished"
-				? { completed: "text-success", failed: "text-error", stopped: "text-warning" }[launch.state.outcome]
-				: "text-text-dimmer", // ended with no outcome
+				? { completed: "text-success", failed: "text-error", interrupted: "text-warning" }[launch.state.outcome]
+				: "text-text-dimmer", // paused
 	);
 	const childSession = $derived(
-		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
+		launch?.childSessionId ?? (part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null),
 	);
 	// The subagent's child session and its descendants, whose asks hold this step.
 	const childFamily = $derived(childSession ? getDescendantSessionIds(childSession).add(childSession) : undefined);
@@ -135,7 +133,7 @@
 	function openChildSession(description: string) {
 		if (!childSession) return;
 		if (!launch) return selection.open(childSession);
-		openTask({ id: launch.id, sessionId: childSession, description }, launch.stepRef);
+		openTask({ id: launch.taskId, sessionId: childSession, description }, launch.stepRef);
 	}
 
 	/** An html_render row links to its page's card in the same turn. */
@@ -162,13 +160,13 @@
 	{@const stopped = part.status === "stopped"}
 	<!-- Ended with no outcome of its own: what ended it is all there is to say. -->
 	{@const endedLabel = part.endedBy && part.status === "ended" ? ENDED_BY_LABEL[part.endedBy] : undefined}
-	{@const running = part.status === "running"}
+	{@const running = launch ? launch.state.kind === "running" : part.status === "running"}
 	{@const failed = part.status === "error"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}
 	{@const isSkill = part.name === "Skill"}
 	{@const verb = isSkill ? "Skill" : movedToBackground ? "Moved to background" : running && !launch ? "Running" : toolVerb(part, running ? "present" : "past")}
 	{@const command = toolCommand(part)}
-	{@const subject = part.name === "Skill" ? skillName(part) : toolSubject(part)}
+	{@const subject = launch ? launch.title : part.name === "Skill" ? skillName(part) : toolSubject(part)}
 	<!-- A titled preview keeps its width in view: the same page previewed at two widths differs only there. -->
 	{@const widthSuffix = part.name === "html_preview" ? subject.match(/ · \d+ px$/)?.[0] : undefined}
 	{@const tag = toolTags(part)[0]}
@@ -197,7 +195,7 @@
 							launchStatus(launch.state),
 							launch.step,
 							launchTime === undefined ? undefined : fmtDuration(launchTime),
-							launch.nested.length > 0 ? `${plural(launch.nested.length, "nested task")} running` : undefined,
+							nestedRunning > 0 ? `${plural(nestedRunning, "nested task")} running` : undefined,
 						]
 							.filter(Boolean)
 							.join(", ")
@@ -240,8 +238,8 @@
 					{#if launch.step}
 						<span class="launch-step flex-1 min-w-0 truncate text-text-dimmer">· {launch.step}</span>
 					{/if}
-					{#if launch.nested.length > 0}
-						<Badge variant="tag" size="sm" class="launch-nested shrink-0 font-mono">+{plural(launch.nested.length, "task")}</Badge>
+					{#if nestedRunning > 0}
+						<Badge variant="tag" size="sm" class="launch-nested shrink-0 font-mono">+{plural(nestedRunning, "task")}</Badge>
 					{/if}
 					{@const lead = launchMeta(launch, clock.now)}
 					{@const usage = launchUsage(launch)}
@@ -260,18 +258,18 @@
 						{/if}
 					</span>
 				{:else if !running && meta}<time class="activity-time ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{meta}</time>{/if}
-				{#if launch?.state.kind === "finished" || launch?.state.kind === "ended"}
+				{#if launch?.state.kind === "finished"}
 					<!-- Its meta already names the end; the icon only marks it. -->
 					<span class="shrink-0 {launchTone} [&_.lucide]:w-3 [&_.lucide]:h-3" aria-hidden="true">
-						<Icon name={launch.state.kind === "ended" ? "circle-stop" : { completed: "circle-check", failed: "circle-x", stopped: "circle-stop" }[launch.state.outcome]} size={12} />
+						<Icon name={{ completed: "circle-check", failed: "circle-x", interrupted: "circle-stop" }[launch.state.outcome]} size={12} />
 					</span>
 				{:else if running}
 					<span class="running-block shrink-0" role="img" aria-label="Running"></span>
-				{:else if failed}
+				{:else if failed && !launch}
 					<span class="shrink-0 text-error [&_.lucide]:w-3 [&_.lucide]:h-3">
 						<Icon name="circle-alert" size={12} />
 					</span>
-				{:else if stopped || endedLabel}
+				{:else if (stopped || endedLabel) && !launch}
 					<!-- Stopped, or ended before it finished: neutral, as t3code shows an
 					     interrupted tool, not failed (82tn.45). -->
 					<span class="tool-ended shrink-0 inline-flex items-center gap-[4px] text-text-dimmer [&_.lucide]:w-3 [&_.lucide]:h-3"><Icon name="circle-stop" size={12} />{endedLabel ?? "Stopped"}</span>

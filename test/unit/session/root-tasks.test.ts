@@ -14,12 +14,14 @@ import {
 	type HeldRoot,
 	runKey,
 	runsOf,
+	turnRows,
 } from "../../../src/lib/root-tasks.js";
 import {
 	deriveRootMessage,
 	ledgerFacts,
 	type RootFacts,
 } from "../../../src/lib/session/session-activity-view.js";
+import { rootTaskRun as run } from "../../helpers/root-task-run.js";
 import {
 	runTrace,
 	traceArb,
@@ -33,26 +35,6 @@ import {
  */
 
 const root = "root";
-const run = (
-	taskId: string,
-	runId: string,
-	more: Partial<RootTaskRun> = {},
-): RootTaskRun => ({
-	key: { taskId, runId },
-	toolCallId: `call-${runId}`,
-	taskType: "local_agent",
-	kind: "subagent",
-	class: "work",
-	description: `${taskId} ${runId}`,
-	state: "open",
-	checking: false,
-	paused: false,
-	pausedMs: 0,
-	backgrounded: true,
-	ambient: false,
-	openedAt: 1,
-	...more,
-});
 /** A run no tool call launched. */
 const uncalled = ({ toolCallId: _, ...rest }: RootTaskRun): RootTaskRun => rest;
 const ended = (
@@ -85,6 +67,15 @@ const turn = (calls: readonly string[], from = 0, until = 0) => ({
 	until,
 });
 const ids = (runs: readonly RootTaskRun[]) => runs.map(({ key }) => key.runId);
+/** Each row a turn shows, as its run id and those of the runs listed under it. */
+const rows = (
+	root1: HeldRoot,
+	sessionId: string,
+	span: ReturnType<typeof turn>,
+) =>
+	turnRows(runsOf(root1, sessionId), span).map(({ run, nested }) =>
+		[run.key.runId, ...ids(nested)].join(">"),
+	);
 
 describe("[hyx7k.5] a browser applies root messages by the shared module", () => {
 	it("replaces statuses and open runs in whole, and drops an open run the message lacks", () => {
@@ -123,6 +114,15 @@ describe("[hyx7k.5] a browser applies root messages by the shared module", () =>
 		expect(root1.statuses).toEqual({ [root]: "working" });
 		expect(ids(activeRuns(runsOf(root1, root)))).toEqual(["r2"]);
 		expect(ids(runsOf(root1, root))).toEqual(["r1", "r2"]);
+	});
+
+	it("a message for another root replaces what was held", () => {
+		const other = held(
+			message(9, { open: [run("a", "r1")], ended: [ended("b", "r2")] }),
+			message(3, { rootId: "other", open: [run("c", "r3")] }),
+		);
+		expect(other.version).toBe(3);
+		expect(ids(runsOf(other, "other"))).toEqual(["r3"]);
 	});
 
 	it("shows runs in the order they opened, whichever message brought them", () => {
@@ -173,21 +173,30 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 	});
 
 	it("each run belongs to the turn whose tool call launched it", () => {
-		expect(ids(runsOf(all, root, turn(["call-r2"])))).toEqual(["r2"]);
-		expect(ids(runsOf(all, root, turn(["call-r3"])))).toEqual(["r3"]);
+		expect(rows(all, root, turn(["call-r2"]))).toEqual(["r2"]);
+		expect(rows(all, root, turn(["call-r3"]))).toEqual(["r3"]);
 	});
 
-	it("a turn shows what its runs started, though the parent ended and a nested run has no call", () => {
-		expect(ids(runsOf(all, root, turn(["call-r1"])))).toEqual([
-			"r1",
-			"r4",
-			"r5",
-		]);
+	it("an open run lists the open runs beneath it, and one whose parent ended has a row of its own", () => {
+		expect(rows(all, root, turn(["call-r1"]))).toEqual(["r1", "r4>r5"]);
+		const under = { parent: { taskId: "a", runId: "r1" } };
+		const live = held(
+			message(1, {
+				open: [
+					run("a", "r1", { openedAt: 1 }),
+					run("b", "r2", { ...under, openedAt: 2 }),
+					run("c", "r3", { ...under, openedAt: 3, paused: true }),
+					run("d", "r4", { ...under, openedAt: 4, ambient: true }),
+				],
+				ended: [ended("e", "r5", { ...under, openedAt: 5 })],
+			}),
+		);
+		expect(rows(live, root, turn(["call-r1"]))).toEqual(["r1>r2>r3"]);
 	});
 
 	it("a child session shows only the runs nested under its Task Runs", () => {
 		expect(ids(runsOf(all, "agent"))).toEqual(["r4", "r5"]);
-		expect(ids(runsOf(all, "agent", turn(["inside"])))).toEqual(["r4", "r5"]);
+		expect(rows(all, "agent", turn(["inside"]))).toEqual(["r4>r5"]);
 		expect(runsOf(all, "stranger")).toEqual([]);
 	});
 
@@ -201,14 +210,29 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 				],
 			}),
 		);
-		expect(ids(runsOf(loose, root, turn(["call-r1"])))).toEqual(["r1", "r2"]);
-		expect(ids(runsOf(loose, root, turn(["call-r3"])))).toEqual(["r3"]);
+		expect(rows(loose, root, turn(["call-r1"]))).toEqual(["r1", "r2"]);
+		expect(rows(loose, root, turn(["call-r3"]))).toEqual(["r3"]);
 	});
 
 	it("a run with no launching call shows in the turn it opened in, and nowhere else", () => {
-		expect(ids(runsOf(all, root, turn([], 6, 7)))).toEqual(["r6"]);
-		expect(ids(runsOf(all, root, turn([], 6)))).toEqual([]);
-		expect(ids(runsOf(all, root, turn(["call-r3"], 3, 6)))).toEqual(["r3"]);
+		expect(rows(all, root, turn([], 6, 7))).toEqual(["r6"]);
+		expect(rows(all, root, turn([], 6))).toEqual([]);
+		expect(rows(all, root, turn(["call-r3"], 3, 6))).toEqual(["r3"]);
+		// An agent's own run with no call shows in its session's turn.
+		const inside = held(
+			message(1, {
+				open: [
+					run("a", "r1", { ...agent, openedAt: 1 }),
+					uncalled(
+						run("n", "r2", {
+							openedAt: 2,
+							parent: { taskId: "a", runId: "r1" },
+						}),
+					),
+				],
+			}),
+		);
+		expect(rows(inside, "agent", turn([], 2, 3))).toEqual(["r2"]);
 	});
 
 	it("active runs are open, neither paused nor ambient", () => {
@@ -364,6 +388,21 @@ const deliveryArb: fc.Arbitrary<Delivery> = fc.record({
 	stale: fc.option(fc.nat(6), { nil: undefined, freq: 4 }),
 });
 
+/** Whether the main thread launched `run`: the first opened, of runs that name each other as parent (E7). */
+function isTop(
+	ledger: NonNullable<LedgerView["taskRuns"]>,
+	run: (typeof ledger)[number],
+): boolean {
+	const above = new Set([run]);
+	for (const { parent } of above) {
+		const next =
+			parent && ledger.find(({ key }) => runKey(key) === runKey(parent));
+		if (next) above.add(next);
+		if (next === run) return ledger.find((each) => above.has(each)) === run;
+	}
+	return above.size === 1;
+}
+
 /** F1, F11, F13 and F14 on one held root, stated from the ledger's view alone. */
 function checkHeld(
 	browser: HeldRoot,
@@ -396,12 +435,31 @@ function checkHeld(
 	for (const want of ledger)
 		if (want.toolCallId !== undefined)
 			assert(
-				runsOf(browser, root, turn([want.toolCallId])).some(
-					({ key }) => runKey(key) === runKey(want.key),
+				turnRows(shown, turn([want.toolCallId])).some(
+					({ run }) => runKey(run.key) === runKey(want.key),
 				),
 				"F13: a launching call does not find its run",
 			);
 	const open = ledger.filter(({ state }) => state === "open");
+	// F14: the turn that made the root's own calls shows every open run once, nested or not.
+	const own = ledger.flatMap((run) =>
+		run.toolCallId !== undefined && isTop(ledger, run) ? [run.toolCallId] : [],
+	);
+	assert.deepEqual(
+		turnRows(
+			shown,
+			turn(own, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
+		)
+			.flatMap(({ run, nested }) => [run, ...nested])
+			.filter(({ state, ambient }) => state !== "ended" && !ambient)
+			.map(({ key }) => runKey(key))
+			.sort(),
+		open
+			.filter(({ ambient }) => !ambient)
+			.map(({ key }) => runKey(key))
+			.sort(),
+		"F14: a turn misses an open run or shows it twice",
+	);
 	const counted = open.filter(({ paused, ambient }) => !paused && !ambient);
 	assert.equal(
 		activeRuns(shown).length,
@@ -518,7 +576,26 @@ describe.each([
 					});
 				},
 			),
-			{ numRuns: 200 },
+			{
+				numRuns: 200,
+				examples: [
+					// Two starts that each name the other's task, the first one repeated.
+					[
+						[
+							{ t: "start", task: "a", run: "r1", bg: false, parent: "b" },
+							{ t: "start", task: "b", run: "r1", bg: false, parent: "a" },
+							{ t: "repeat", back: 7 },
+						],
+						[
+							{
+								browsers: ["hears", "hears"],
+								learns: undefined,
+								stale: undefined,
+							},
+						],
+					],
+				],
+			},
 		);
 	});
 });

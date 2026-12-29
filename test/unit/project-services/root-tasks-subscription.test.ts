@@ -360,6 +360,40 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 		),
 	);
 
+	it.effect(
+		"a run whose start names no parent has the task whose session launched it, learned late or after its end",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("a"), start("n"), start("e"));
+					yield* commit(end("e"));
+					const browser = yield* open(ROOT);
+					yield* browser.next;
+					// The link first, then the call; and the call first, then the link.
+					yield* commit(childStarts("c1", "a"));
+					yield* browser.next;
+					const call = { tool: "Bash", command: "sleep 15" } as const;
+					yield* commit(toolStarts("n", call, "c1"));
+					expect((yield* browser.next).open).toMatchObject([
+						{ key: key("a") },
+						{ key: key("n"), parent: { taskId: "a" }, detail: "sleep 15" },
+					]);
+					yield* commit(toolStarts("e", call, "c1"));
+					expect((yield* browser.next).ended).toMatchObject([
+						{ key: key("e"), parent: { taskId: "a" } },
+					]);
+					yield* commit(start("b"), start("m"), toolStarts("m", call, "c2"));
+					expect((yield* browser.next).open.at(-1)?.parent).toBeUndefined();
+					yield* commit(childStarts("c2", "b"));
+					expect((yield* browser.next).open.at(-1)).toMatchObject({
+						key: key("m"),
+						parent: { taskId: "b" },
+					});
+				}),
+			),
+	);
+
 	it.effect("a reconnect gets every run, the ones it missed included", () =>
 		inStore(
 			Effect.gen(function* () {

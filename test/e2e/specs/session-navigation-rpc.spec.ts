@@ -227,6 +227,7 @@ test("a cold session link waits for its resolve before scoped reads", async ({
 				"SubscribeSessionTodos",
 				"SubscribeInputDraft",
 				"SubscribeSessionFamily",
+				"SubscribeRootTasks",
 				"GetFileTree",
 				"GetFileList",
 				"GetModels",

@@ -513,6 +513,7 @@ test("warm session resolution refusal shows its server reason and keeps the curr
 						"SubscribeSessionTodos",
 						"SubscribeInputDraft",
 						"SubscribeSessionFamily",
+						"SubscribeRootTasks",
 					].includes(tag),
 			),
 	).toEqual([]);

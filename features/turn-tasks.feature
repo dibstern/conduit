@@ -42,8 +42,8 @@ Scenario: A re-check of the session's tasks leaves its rows running, and Finishe
   And the finished "Map the session store" task reads "done"
   And the finished "Review the router" task reads "done · 18s"
   And the finished "Run the e2e suite" task reads "failed · 4m 12s"
-  And the finished "Profile the build" task reads "stopped · 1m 1s"
-  And the finished "Watch the logs" task reads "no longer listed"
+  And the finished "Profile the build" task reads "interrupted · 1m 1s"
+  And the finished "Watch the logs" task reads "interrupted: off list"
   And the messages region visually matches turn-tasks-checking-finished-desktop at 98 percent
 
 Scenario: Tasks picked during a live turn stays picked after it settles, Finished still open
@@ -156,6 +156,29 @@ Scenario Outline: Head chips count what still runs by kind and what finished, an
   Then Finished is open with 5 tasks
   When the session's live background tasks all finish
   Then the turn has no head chips
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario Outline: A paused task stays listed as paused, uncounted, and a resumed one lists each of its runs
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the live "Run the dev server" task runs "pnpm dev"
+  And the transcript has a turn that launched a task in every state
+  When I open the turn's steps
+  And I select the turn Tasks tab
+  And the server pauses "Fix the flaky test" for the last 12 seconds
+  And the finished "Review the router" agent is resumed by a message
+  Then the Tasks badge reads "2 running"
+  And the Tasks tab groups read "Subagents 1 running · 1 paused | Shells 1 running"
+  And the "Fix the flaky test" task is paused and reads "general-purpose agent · paused" at "30s"
+  And the "Review the router" task is running and reads "general-purpose agent" at "30s"
+  And Finished is collapsed with 5 tasks
+  And the messages region visually matches turn-tasks-paused-<viewport> at 98 percent
 
 Examples:
   | viewport |

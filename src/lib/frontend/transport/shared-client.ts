@@ -95,6 +95,8 @@ function makeSubscriptions(
 		issue: ResumeIssue<A>,
 		options: ResumeOptions<A> = {},
 	) => resumeStream(issue, { ...options, opened });
+	const from = (resumeFromSequence: number | undefined) =>
+		resumeFromSequence === undefined ? {} : { resumeFromSequence };
 	return {
 		/** Cached snapshots, including an automatic recap finishing after the turn. */
 		recaps: (options: {
@@ -116,7 +118,7 @@ function makeSubscriptions(
 			resume(
 				(resumeFromSequence, resumeBase, resumePoint) =>
 					sockets.control("SubscribeShell", {
-						...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+						...from(resumeFromSequence),
 						...(resumeBase === undefined ? {} : { resumeBase }),
 						...(resumePoint === undefined ? {} : { resumePoint }),
 					}),
@@ -134,10 +136,7 @@ function makeSubscriptions(
 		approvals: (options: { readonly onTransportDrop?: () => void } = {}) =>
 			resume(
 				(resumeFromSequence) =>
-					sockets.control(
-						"SubscribeApprovals",
-						resumeFromSequence === undefined ? {} : { resumeFromSequence },
-					),
+					sockets.control("SubscribeApprovals", from(resumeFromSequence)),
 				options,
 			),
 		sessionPromptIndex: (options: { readonly sessionId: string }) =>
@@ -195,7 +194,15 @@ function makeSubscriptions(
 			resume((resumeFromSequence) =>
 				sockets.control("SubscribeSessionTodos", {
 					sessionId: options.sessionId,
-					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+					...from(resumeFromSequence),
+				}),
+			),
+		/** The Task Runs of the runtime root one session runs in. */
+		rootTasks: (options: { readonly sessionId: string }) =>
+			resume((resumeFromSequence) =>
+				sockets.control("SubscribeRootTasks", {
+					sessionId: options.sessionId,
+					...from(resumeFromSequence),
 				}),
 			),
 		/** The family (root and descendants) of one session. Session-row metadata
@@ -204,7 +211,7 @@ function makeSubscriptions(
 			resume((resumeFromSequence) =>
 				sockets.control("SubscribeSessionFamily", {
 					sessionId: options.sessionId,
-					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+					...from(resumeFromSequence),
 				}),
 			),
 		/**

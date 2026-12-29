@@ -38,6 +38,7 @@ import {
 } from "./pending-writes.js";
 import type { ProjectionRunnerError } from "./projection-runner-effect.js";
 import { ProjectionRunnerEffectTag } from "./projection-runner-effect.js";
+import { rootsLearning } from "./root-tasks-store.js";
 import { settleEndedTaskRuns } from "./run-ledger-store.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
@@ -673,8 +674,11 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									version,
 									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+								const learning = yield* rootsLearning(stored).pipe(
+									Effect.provideService(SqlClient.SqlClient, sql),
+								);
 								const overlayMoved = yield* overlaySidebar(
-									overlaidSessions,
+									[...overlaidSessions, ...learning],
 									version,
 									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));

@@ -17,6 +17,7 @@ import {
 } from "../../../src/lib/contracts/limit-recovery.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/message-surfacing.js";
 import type { DraftReview } from "../../../src/lib/contracts/review-comment.js";
+import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
 import { DEFAULT_TERMINAL_KEYS } from "../../../src/lib/contracts/terminal-keys.js";
 import type { TitleGenerationState } from "../../../src/lib/contracts/title-generation.js";
 import type { Avatar } from "../../../src/lib/contracts/user-avatar.js";
@@ -203,6 +204,7 @@ export class RpcMockControl {
 	shellRows: readonly unknown[] | null = null;
 	familyRows: readonly unknown[] | null = null;
 	private familySequence = 0;
+	private rootTasks: RootMessage | null = null;
 	catalog: MockCatalog = {};
 	terminalKeys = DEFAULT_TERMINAL_KEYS;
 	titleGeneration: TitleGenerationState = {
@@ -419,6 +421,25 @@ export class RpcMockControl {
 		this.familySequence++;
 		if (this.streams.has("SubscribeSessionFamily"))
 			this.sendChunk("SubscribeSessionFamily", this.initialFamilyFrames());
+	}
+
+	/** Replace the viewed root's Task Runs on the open SubscribeRootTasks stream. */
+	setRootTasks(message: RootMessage): void {
+		this.rootTasks = message;
+		if (this.streams.has("SubscribeRootTasks"))
+			this.sendChunk("SubscribeRootTasks", this.initialRootTasksFrames());
+	}
+
+	initialRootTasksFrames(): readonly unknown[] {
+		const message = this.rootTasks;
+		return [
+			{
+				_tag: "snapshot",
+				sequence: message?.version ?? 0,
+				rows: message ? [message] : [],
+			},
+			{ _tag: "synchronized" },
+		];
 	}
 
 	initialFamilyFrames(): readonly unknown[] {
@@ -1257,6 +1278,8 @@ function initialStream(
 			return [[]];
 		case "SubscribeSessionFamily":
 			return control.initialFamilyFrames();
+		case "SubscribeRootTasks":
+			return control.initialRootTasksFrames();
 		case "SubscribeProjectSettings":
 			return control.initialProjectSettingsFrames();
 		case "SubscribeInstances":

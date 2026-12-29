@@ -456,7 +456,7 @@ describe("Why busy agrees with the busy indicator", () => {
 			]);
 			expect(busy?.[0]).toMatchObject({ tasks: { length: 4 } });
 
-			// The other three finish and the resumed run pauses: listed, never busy (F11).
+			// The other three finish and the resumed run pauses: neither counted nor busy (F11).
 			yield* commit([
 				...agents.slice(0, 3).map((name, index) =>
 					task(5_000 + index, name, "r01", {
@@ -466,7 +466,7 @@ describe("Why busy agrees with the busy indicator", () => {
 				),
 				task(5_100, "docs", "r02", { tag: "updated", paused: true }),
 			]);
-			expect(header()).toEqual(["docs"]);
+			expect(header()).toEqual([]);
 			expect(yield* reasons()).toBeUndefined();
 		}).pipe(Effect.provide(storeWithActivity())),
 	);

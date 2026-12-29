@@ -422,7 +422,7 @@ function appendToolCallEvents(
 	const said = launches(toolInput);
 	const started = input.cursor.toolStarts.has(partId);
 	input.toolMessageIds.set(partId, input.messageId);
-	if (started && held && !said) return;
+	if (held && !said) return;
 	input.toolInputs.set(partId, toolInput);
 	if (started && said === held) return;
 	input.cursor.toolStarts.add(partId);

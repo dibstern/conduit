@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/providers/provider-runtime-event.js";
+import type { RootTaskRun } from "../../../../src/lib/contracts/root-tasks.js";
 import type { ToolMessage } from "../../../../src/lib/frontend/types.js";
 import { historyToChatMessages } from "../../../../src/lib/frontend/utils/history-logic.js";
 import { createToolMessage } from "../../../../src/lib/frontend/utils/tool-message-factory.js";
@@ -13,10 +14,7 @@ import {
 } from "../../../../src/lib/frontend/utils/turn-tasks.js";
 import { createTestLogger } from "../../../../src/lib/logger.js";
 import { messageRowsToHistory } from "../../../../src/lib/persistence/session-history-adapter.js";
-import {
-	type BackgroundTaskTransition,
-	ClaudeEventTranslator,
-} from "../../../../src/lib/provider/claude/claude-event-translator.js";
+import { ClaudeEventTranslator } from "../../../../src/lib/provider/claude/claude-event-translator.js";
 import { createClaudeMessageOwnership } from "../../../../src/lib/provider/claude/claude-message-ownership.js";
 import {
 	applyClaudeOwnershipDecisionEffect,
@@ -42,6 +40,7 @@ import {
 } from "../../../helpers/mock-sdk.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
 import { assertProviderRuntimeStreamInvariants } from "../../../helpers/provider-runtime-stream-invariants.js";
+import { rootTaskRun } from "../../../helpers/root-task-run.js";
 
 /** Extract event data as a plain object for assertion access. */
 function dataOf(
@@ -69,12 +68,8 @@ function storedTask(
 	});
 }
 
-/** How a live turn's card reads the step's task, with its time at `now`. */
-function launchedTask(
-	part: ToolMessage,
-	liveIds: readonly string[],
-	now: number,
-) {
+/** How a turn's card reads the progress its step holds for the run it launched, at `now`. */
+function launchedTask(part: ToolMessage, run: RootTaskRun, now: number) {
 	const task = turnTasks(
 		{
 			id: "turn",
@@ -83,13 +78,9 @@ function launchedTask(
 			notices: [],
 			live: true,
 		},
-		liveIds.map((id) => ({
-			id,
-			type: "local_agent",
-			description: id,
-			firstSeenAt: 0,
-		})),
-	).byId.get(String(part.metadata?.["providerTaskId"]));
+		[{ ...run, toolCallId: part.id }],
+		Number.POSITIVE_INFINITY,
+	).byCall.get(part.id);
 	return task && { ...task, time: elapsed(task, now) };
 }
 
@@ -2366,7 +2357,11 @@ describe("ClaudeEventTranslator", () => {
 					},
 					metadata,
 				),
-				[],
+				rootTaskRun("nested-task", "run-1", {
+					state: "ended",
+					outcome: "completed",
+					openedAt: Number(metadata["taskStartedAt"]),
+				}),
 				3000,
 			),
 		).toMatchObject({ state: { kind: "finished" }, time: 500 });
@@ -2556,7 +2551,7 @@ describe("ClaudeEventTranslator", () => {
 						input: { tool: "Task", description: "Audit", prompt: "Go" },
 						metadata,
 					}),
-					["progress-task"],
+					rootTaskRun("progress-task", "run-1"),
 					1000,
 				)?.step,
 			).toBe(step);

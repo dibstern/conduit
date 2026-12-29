@@ -24,12 +24,14 @@ const keyed = (runs: readonly RootTaskRun[]) =>
 
 /**
  * Statuses and open runs are replaced in whole, so an open run the message lacks is dropped; ended
- * runs are replaced by key. A message older than the one held changes only its ended runs.
+ * runs are replaced by key. A message older than the one held changes only its ended runs. A
+ * message for another root starts afresh.
  */
 export function applyRootMessage(
-	held: HeldRoot | undefined,
+	current: HeldRoot | undefined,
 	message: RootMessage,
 ): HeldRoot {
+	const held = current?.rootId === message.rootId ? current : undefined;
 	const { rootId, version, statuses } = message;
 	const known = [...(held?.runs ?? [])];
 	const ended = keyed(message.ended);
@@ -69,7 +71,7 @@ const parentOf = <Run extends Nested>(runs: readonly Run[], run: Run) => {
 		.at(-1);
 };
 
-/** Of `runs`, in the order they opened: every one nested beneath `tops`, at any depth, without them. */
+/** Of `runs`: every one nested beneath `tops`, at any depth, without them and parents first. */
 export function runsUnder<Run extends Nested>(
 	runs: readonly Run[],
 	tops: readonly Run[],
@@ -81,7 +83,7 @@ export function runsUnder<Run extends Nested>(
 		for (const [run, parent] of parents)
 			if (parent && within.has(parent)) within.add(run);
 	}
-	return runs.filter((run) => within.has(run) && !tops.includes(run));
+	return [...within].slice(tops.length);
 }
 
 /** One turn: the tool calls it made, and when it ran, for the runs no tool call launched. */
@@ -93,33 +95,67 @@ export interface TurnSpan {
 
 /**
  * The runs to show for a session, in the order they opened: a root's are all of its runs, a child
- * session's are those nested under the Task Runs it is. With a turn, only the runs its tool calls
- * launched and what those started. A resumed task's runs each belong to the call that launched them.
+ * session's are those nested under the Task Runs it is.
  */
 export function runsOf(
 	held: HeldRoot | undefined,
 	sessionId: string,
-	turn?: TurnSpan,
 ): RootTaskRun[] {
 	if (held === undefined) return [];
 	const all = [...held.runs.values()].sort(byOpening);
-	const runs =
-		sessionId === held.rootId
-			? all
-			: runsUnder(
-					all,
-					all.filter((run) => run.childSessionId === sessionId),
-				);
-	if (turn === undefined) return runs;
-	const launched = runs.filter((run) =>
+	if (sessionId === held.rootId) return all;
+	return runsUnder(
+		all,
+		all.filter((run) => run.childSessionId === sessionId),
+	).sort(byOpening);
+}
+
+export interface TurnRow {
+	readonly run: RootTaskRun;
+	/** The open runs beneath this open one, at any depth. */
+	readonly nested: readonly RootTaskRun[];
+}
+
+/** The runs a turn launched: by one of its calls, or by none while it was the latest turn. */
+const launchedIn = (runs: readonly RootTaskRun[], turn: TurnSpan) =>
+	runs.filter((run) =>
 		run.toolCallId === undefined
-			? run.parent === undefined &&
-				run.openedAt >= turn.from &&
-				run.openedAt < turn.until
+			? run.openedAt >= turn.from &&
+				run.openedAt < turn.until &&
+				parentOf(runs, run) === undefined
 			: turn.calls.has(run.toolCallId),
 	);
-	const nested = new Set([...launched, ...runsUnder(runs, launched)]);
-	return runs.filter((run) => nested.has(run));
+
+/**
+ * A turn's rows, from its session's runs in opening order: each run its tool calls launched, so a
+ * resumed task's runs each show in the call that launched them, and each run no call launched that
+ * opened during it. An open run started beneath one of those is listed under it, or has a row of its
+ * own once every run above it ended.
+ */
+export function turnRows(
+	runs: readonly RootTaskRun[],
+	turn: TurnSpan,
+): TurnRow[] {
+	const launched = launchedIn(runs, turn);
+	if (launched.length === 0) return [];
+	const beneath = runsUnder(runs, launched).filter(
+		(run) => run.state !== "ended" && !run.ambient,
+	);
+	const rows = new Map<RootTaskRun, RootTaskRun[]>();
+	const listed = new Set<RootTaskRun>();
+	const add = (run: RootTaskRun) => {
+		const nested =
+			run.state === "ended"
+				? []
+				: runsUnder(runs, [run]).filter((other) => beneath.includes(other));
+		rows.set(run, nested);
+		for (const other of nested) listed.add(other);
+	};
+	for (const run of launched) add(run);
+	for (const run of beneath) if (!listed.has(run)) add(run);
+	return [...rows]
+		.map(([run, nested]) => ({ run, nested }))
+		.sort((a, b) => byOpening(a.run, b.run));
 }
 
 /** The runs a surface counts: open, checking included, and neither paused nor ambient. */

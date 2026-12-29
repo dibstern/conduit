@@ -52,7 +52,7 @@ export interface SessionActivityFacts {
 /** What a run's row shows from the run's own owners, by `runKey` (hyx7k.5). */
 export type RunLinks = ReadonlyMap<
 	string,
-	Pick<TaskRunView, "detail" | "childSessionId">
+	Pick<TaskRunView, "detail" | "childSessionId" | "parent">
 >;
 
 /** Session Activity's input from the Run Ledger: a session's runs, servers and active Run. */
@@ -62,8 +62,8 @@ export const ledgerFacts = (
 ): Omit<SessionActivityFacts, "prompts" | "goal"> => ({
 	...(ledger.active ? { run: ledger.active } : {}),
 	runs: (ledger.taskRuns ?? []).map(({ cwd: _, ...run }) => ({
-		...run,
 		...links.get(runKey(run.key)),
+		...run,
 	})),
 	...(ledger.tasks.tag === "unknown" ? { listUnknown: true as const } : {}),
 	servers: [...(ledger.servers?.values() ?? [])],
@@ -95,11 +95,9 @@ const classOf = (
 		: "work";
 };
 
-/** The open background runs a row lists, and those it shows greyed while checking (8.3). */
+/** The active background runs a row lists, and those it shows greyed while checking (8.3). */
 const openRuns = (facts: SessionActivityFacts) => {
-	const open = facts.runs.filter(
-		(run) => run.state !== "ended" && run.backgrounded,
-	);
+	const open = activeRuns(facts.runs).filter((run) => run.backgrounded);
 	const stale = open.filter((run) => run.checking);
 	return {
 		live: open.filter((run) => !run.checking),
@@ -228,7 +226,7 @@ const workOf = (
 	if (unknown) return undefined;
 	if (
 		awaitsServer(facts) ||
-		activeRuns(live).some((run) => classOf(run, facts.servers) === "work")
+		live.some((run) => classOf(run, facts.servers) === "work")
 	)
 		return "working";
 	return live.length > 0 ? "monitoring" : undefined;

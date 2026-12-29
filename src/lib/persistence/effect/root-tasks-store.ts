@@ -7,6 +7,7 @@ import {
 	type RootFacts,
 	type RunLinks,
 } from "../../session/session-activity-view.js";
+import type { StoredEvent } from "../events.js";
 import { loadLedgerView } from "./run-ledger-store.js";
 
 /**
@@ -40,12 +41,62 @@ const FAMILY = `WITH RECURSIVE family(root_id, id) AS (
 )`;
 
 type Link = RunLinks extends ReadonlyMap<string, infer Value> ? Value : never;
+type VersionedLink = Link & { readonly version: number };
+
+interface RunRow {
+	readonly root_id: string;
+	readonly key: string;
+	readonly version: number;
+	readonly detail: string | null;
+	readonly launched_in: string | null;
+}
+/** A Run of a child session that names the Task Run it is. */
+interface ChildRow {
+	readonly root_id: string;
+	readonly id: string;
+	readonly task_run: string;
+	readonly version: number;
+}
+
+const joinLinks = (
+	runs: readonly RunRow[],
+	newestFirst: readonly ChildRow[],
+) => {
+	const children = newestFirst.map((row) => ({
+		...row,
+		key: JSON.parse(row.task_run) as TaskKey,
+	}));
+	// A resumed task's session names each of its runs, and was its task's from the first.
+	const taskOf = new Map(children.map((child) => [child.id, child]));
+	const sessionOf = new Map(
+		children.map((child) => [`${child.root_id} ${runKey(child.key)}`, child]),
+	);
+	const links = new Map<string, Map<string, VersionedLink>>();
+	for (const { root_id, key: json, version, detail, launched_in } of runs) {
+		const key = runKey(JSON.parse(json) as TaskKey);
+		const launcher = taskOf.get(launched_in ?? "");
+		const child = sessionOf.get(`${root_id} ${key}`);
+		const own = links.get(root_id) ?? new Map<string, VersionedLink>();
+		links.set(root_id, own);
+		own.set(key, {
+			version: Math.max(
+				version,
+				...[launcher, child].map((row) => row?.version ?? 0),
+			),
+			...(detail && { detail }),
+			...(launcher && { parent: { taskId: launcher.key.taskId } }),
+			...(child && { childSessionId: child.id }),
+		});
+	}
+	return links;
+};
 
 /**
  * What each root's Task Runs show from their own owners, by `runKey`: the detail from the launching
- * tool row, the Child Session from the Run that names the Task Run. `version` is when any of them,
- * the run's record included, last changed: something learned late is a change to that run. With
- * `open`, only the runs still open.
+ * tool row, the Child Session from the Run that names the Task Run, and the parent, for a start that
+ * named none, from the task whose session holds that tool row. `version` is when any of them, the
+ * run's record included, last changed: something learned late is a change to that run. With `open`,
+ * only the runs still open.
  */
 export const loadRunLinks = (
 	rootIds: readonly string[],
@@ -53,17 +104,8 @@ export const loadRunLinks = (
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const links = new Map<
-			string,
-			Map<string, Link & { readonly version: number }>
-		>();
 		// A fork's copy of the launching row carries the same call id, so the row's session matters.
-		const runs = yield* sql.unsafe<{
-			root_id: string;
-			key: string;
-			version: number;
-			detail: string | null;
-		}>(
+		const runs = yield* sql.unsafe<RunRow>(
 			`${FAMILY}
 			SELECT record.session_id AS root_id, json_extract(record.value_json, '$.key') AS key,
 				MAX(record.version, COALESCE(part.version, 0)) AS version,
@@ -71,7 +113,8 @@ export const loadRunLinks = (
 					json_extract(part.metadata, '$.workflowName'),
 					json_extract(part.input, '$.command'), json_extract(part.input, '$.raw.command'),
 					json_extract(part.input, '$.subagentType'), json_extract(part.input, '$.raw.subagent_type')
-				)) AS detail
+				)) AS detail,
+				(SELECT session_id FROM messages WHERE id = part.message_id) AS launched_in
 			FROM run_ledger_records record
 			LEFT JOIN message_parts part ON part.type = 'tool'
 				AND part.call_id = json_extract(record.value_json, '$.toolCallId')
@@ -84,39 +127,15 @@ export const loadRunLinks = (
 				${which === "open" ? "AND json_extract(record.value_json, '$.state') = 'Open'" : ""}`,
 			[JSON.stringify(rootIds), JSON.stringify(rootIds)],
 		);
-		for (const { root_id, key, version, detail } of runs) {
-			const own = links.get(root_id) ?? new Map();
-			links.set(root_id, own);
-			own.set(runKey(JSON.parse(key) as TaskKey), {
-				version,
-				...(detail ? { detail } : {}),
-			});
-		}
-		if (links.size === 0) return links;
-		const children = yield* sql.unsafe<{
-			root_id: string;
-			id: string;
-			task_run: string;
-			version: number;
-		}>(
+		if (runs.length === 0) return joinLinks([], []);
+		const children = yield* sql.unsafe<ChildRow>(
 			`${FAMILY}
 			SELECT family.root_id, family.id, run.task_run, run.version
 			FROM family CROSS JOIN provider_runs run ON run.session_id = family.id
-			WHERE run.task_run IS NOT NULL`,
-			[JSON.stringify([...links.keys()])],
+			WHERE run.task_run IS NOT NULL ORDER BY run.version DESC`,
+			[JSON.stringify(rootIds)],
 		);
-		for (const { root_id, id, task_run, version } of children) {
-			const own = links.get(root_id);
-			const key = runKey(JSON.parse(task_run) as TaskKey);
-			const run = own?.get(key);
-			if (run)
-				own?.set(key, {
-					...run,
-					childSessionId: id,
-					version: Math.max(run.version, version),
-				});
-		}
-		return links;
+		return joinLinks(runs, children);
 	});
 
 /** `loadRunLinks` for every root with an open run, for the session rows. */
@@ -130,6 +149,40 @@ export const loadOpenRunLinks = Effect.gen(function* () {
 		"open",
 	);
 });
+
+/**
+ * The roots with an open run that one of these events tells more about: its launching tool row, or
+ * the Run that names it. The session row shows both, so it is sent again.
+ */
+export const rootsLearning = (events: readonly StoredEvent[]) =>
+	Effect.gen(function* () {
+		const sources = events.flatMap(
+			({
+				type,
+				sessionId,
+				data,
+			}): { sessionId: string; taskId?: string; partId?: string }[] => {
+				if (type === "run.started" && data.taskRun)
+					return [{ sessionId, taskId: data.taskRun.taskId }];
+				return type === "tool.started" ||
+					(type === "tool.running" &&
+						(data.input || data.metadata?.["workflowName"]))
+					? [{ sessionId, partId: data.partId }]
+					: [];
+			},
+		);
+		if (sources.length === 0) return [];
+		const sql = yield* SqlClient.SqlClient;
+		const roots = yield* sql<{ session_id: string }>`
+			SELECT DISTINCT record.session_id FROM json_each(${JSON.stringify(sources)}) source
+			JOIN sessions session ON session.id = source.value ->> 'sessionId'
+			LEFT JOIN message_parts part ON part.id = source.value ->> 'partId'
+			JOIN run_ledger_records record ON record.session_id IN (session.id, session.root_id)
+				AND record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') = 'Open'
+			WHERE json_extract(record.value_json, '$.toolCallId') = part.call_id
+				OR json_extract(record.value_json, '$.key.taskId') = source.value ->> 'taskId'`;
+		return roots.map(({ session_id }) => session_id);
+	});
 
 /** A runtime root and its child sessions; empty when the root is gone. */
 const loadFamily = (rootId: string) =>
@@ -171,10 +224,7 @@ const changedSince = (
 	});
 
 /** What a root's Run Ledger holds, each run with the version it last changed at. */
-const loadFacts = (
-	rootId: string,
-	links: ReadonlyMap<string, Link & { readonly version: number }>,
-) =>
+const loadFacts = (rootId: string, links: ReadonlyMap<string, VersionedLink>) =>
 	Effect.map(loadLedgerView(rootId), (ledger) => {
 		if (!ledger) return { runs: [], servers: [] };
 		const facts = ledgerFacts(ledger, links);

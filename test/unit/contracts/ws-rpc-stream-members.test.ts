@@ -66,6 +66,21 @@ describe("subscription RPC contracts", () => {
 		}
 	});
 
+	it("streams one root's Task Runs, scoped by a session argument", () => {
+		const member = Contracts.WsRpcGroup.requests.get("SubscribeRootTasks");
+		expect(member).toBe(Contracts.SubscribeRootTasks);
+		const decodePayload = Schema.decodeUnknownSync(
+			Contracts.SubscribeRootTasks.payloadSchema,
+		);
+		expect(
+			decodePayload({ sessionId: "session-1", resumeFromSequence: 7 }),
+		).toEqual({ sessionId: "session-1", resumeFromSequence: 7 });
+		expect(() => decodePayload({})).toThrow();
+		expect(
+			RpcSchema.isStreamSchema(Contracts.SubscribeRootTasks.successSchema),
+		).toBe(true);
+	});
+
 	it("exposes a session-scoped todo stream through the frontend", () => {
 		const member = Contracts.SubscribeSessionTodos;
 		expect(Contracts.WsRpcGroup.requests.get("SubscribeSessionTodos")).toBe(

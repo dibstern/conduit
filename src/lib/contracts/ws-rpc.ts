@@ -108,6 +108,7 @@ import {
 	ProviderSessionCapabilitiesSchema,
 } from "./provider-instance.js";
 import { DraftReviewSchema } from "./review-comment.js";
+import { RootMessageSchema } from "./root-tasks.js";
 import {
 	SessionWorktreeInspectionSchema,
 	WorkspaceMoveError,
@@ -4327,6 +4328,20 @@ export const SubscribeSessionTodos = Rpc.make("SubscribeSessionTodos", {
 	stream: true,
 });
 
+const RootTasksEnvelopeSchema = EnvelopeSchema(RootMessageSchema);
+export type RootTasksEnvelope = typeof RootTasksEnvelopeSchema.Type;
+
+/** The Task Runs and row statuses of the runtime root `sessionId` runs in. */
+export const SubscribeRootTasks = Rpc.make("SubscribeRootTasks", {
+	payload: {
+		sessionId: NonEmptyString,
+		resumeFromSequence: Schema.optional(Schema.Number),
+	},
+	success: RootTasksEnvelopeSchema,
+	error: WsRpcError,
+	stream: true,
+});
+
 /**
  * One session family: the root a session descends from and every descendant
  * (subagent and fork rows), as versioned rows (conduit-test-ni8.28). A
@@ -4747,6 +4762,7 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribeSessionPromptIndex,
 	SubscribeSessionTodos,
 	SubscribeSessionFamily,
+	SubscribeRootTasks,
 	SubscribeSessionDiff,
 	SubscribePtys,
 	SubscribeApprovals,

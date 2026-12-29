@@ -468,6 +468,26 @@ describe("RPC event audiences", () => {
 				expect(received).toEqual([snapshot, removal, later]);
 			}),
 	);
+	it.effect(
+		"EA18 a root's Task Runs keep coming after the child session they were opened on is deleted",
+		() =>
+			Effect.gen(function* () {
+				const { subscriptionAudiences } = yield* Effect.promise(
+					() => import("../../../src/lib/server/event-delivery.js"),
+				);
+				const audience = yield* subscriptionAudiences
+					.SubscribeRootTasks(
+						{ sessionId: "child" },
+						{ projectId: "project-a" },
+					)
+					.pipe(
+						Effect.provideService(SessionDirectory, {
+							projectOf: () => Effect.succeed(Option.some("project-a")),
+						}),
+					);
+				expect(audience).toEqual({ _tag: "project", projectId: "project-a" });
+			}),
+	);
 	it.effect("EA16 shell upserts cannot bypass row provenance", () =>
 		Effect.gen(function* () {
 			const { deliverEventStream } = yield* Effect.promise(
