@@ -594,7 +594,8 @@ send's coverage (L1, L2, 3.3), cause `process lost` for a retirement and
 and a drop are work-ended facts only, as is the stop's deadline step (L6): later evidence on the send is recorded as a fact and never
 makes it act again, hold the fence or hold a deadline. Neither says whether the agent got the
 transmission (3.6). A `stop_task`'s work is its task (8.4): it ends when the task view holds
-that task neither live nor unknown (8.3).
+that task neither live nor unknown (8.3). A task whose Task Run the ledger holds is live until that
+run ends; one it holds no run for is unknown while either marker says so.
 
 `mayStillAct`:
 
@@ -3137,7 +3138,9 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   while `Unknown`. `stop_task` runs through the SDK's
   `stopTask(taskId)` or Codex `thread/backgroundTerminals/terminate(processId)`. A failed stop is a
   diagnostic, with no retries. A `stop_task` is never probed: its work is its task (3.5), so it
-  may still act only while that task is live or unknown, which the task term already counts. With
+  may still act only while that task is live or unknown, which the task term already counts: until its
+  Task Run ends, or, when the ledger holds none (a stop an earlier build issued), until neither
+  marker is set. With
   transport Issued, Unknown or Sent it stays live that long (the 3.5 table).
 - **Confirm gate (L3).** A destructive step (an ignored interrupt, restart, retirement, end-session, an
   ignored interrupt while paused) with tasks live or unknown waits with a pending confirm. The
@@ -3274,7 +3277,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   task's latest Task Run, or to none until one opens. Codex: one unique match of
   command and cwd among the session's open Task Runs, read through the ledger's view in the write that
   records the server, so only for sessions of projects this daemon serves (conduit-test-hyx7k.12). A server seen before its command's turn ended is recorded again once its run
-  opens, and keeps its link when the run ends. Otherwise, and always for OpenCode, the
+  opens, and again when the same task opens a later run (a resume). It keeps its link when the run
+  ends, and never moves to another task's run. Otherwise, and always for OpenCode, the
   server is session-level and no task changes class. Cursor's SDK kills servers at turn end; it is
   out of scope.
 - **Declared.** `conduit server mark <port> --serving|--awaited` (CLI socket; Codex falls back to

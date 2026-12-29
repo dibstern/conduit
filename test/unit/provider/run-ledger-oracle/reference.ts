@@ -430,9 +430,11 @@ function workEnded(world: World, send: Send, tx: Tx): boolean {
 				)?.resolved ?? true
 			);
 		case "stop_task": {
-			// 3.5, 8.4: a stop_task's work is its task's run.
+			// 3.5, 8.4: a stop_task's work is its task's run; with none held, it lasts while tasks are unknown.
 			const run = runOf(world, effect.key);
-			return run === undefined || !foldTaskRun(run).open;
+			return run === undefined
+				? taskView(world).tag !== "unknown"
+				: !foldTaskRun(run).open;
 		}
 		case "send_native_command": {
 			const command = world.nativeCommands.find(

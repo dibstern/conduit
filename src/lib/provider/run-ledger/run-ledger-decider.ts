@@ -181,6 +181,13 @@ function seal(tx: Tx): void {
 }
 const sealedValue = (tx: Tx): Value => tx.sealed?.value ?? value(tx);
 
+/** 3.5, 8.4: a stop_task acts while its task's run does; with none held, while tasks are unknown. */
+const stopTaskMayAct = (book: Book, key: TaskKey) => {
+	const run = heldRun(book, key);
+	return run === undefined
+		? taskView(book).tag === "unknown"
+		: run.state === "Open";
+};
 /** 3.5 mayStillAct; a probe only reads, so its work has always ended (8.3, D31). */
 function mayStillAct(book: Book, send: Send, tx: Tx): boolean {
 	const effect = send.effect;
@@ -191,11 +198,7 @@ function mayStillAct(book: Book, send: Send, tx: Tx): boolean {
 		interactionOf(book, effect.interactionId)?.resolved !== false
 	)
 		return false;
-	// 3.5, 8.4: a stop_task's work is its task's run, ended with it.
-	if (
-		effect.kind === "stop_task" &&
-		heldRun(book, effect.key)?.state !== "Open"
-	)
+	if (effect.kind === "stop_task" && !stopTaskMayAct(book, effect.key))
 		return false;
 	// 8.5: a native command's work ends at its completion, cancellation or failure. Gap (CONTRACT.md
 	// 2930-2934): Codex sends no receipts, so only coverage or a permanent outcome finishes its send.
@@ -4217,6 +4220,18 @@ const taskRunsView = (book: Book) =>
 	book.taskRuns.length === 0
 		? {}
 		: { taskRuns: book.taskRuns.map((run) => taskRunView(book, run)) };
+
+/** 8.7: a task's latest run, which a server writing to its output file links to. */
+export const latestTaskRun = (
+	state: SessionLedgerState,
+	taskId: string,
+): TaskKey | undefined => {
+	const book = bookOf(state);
+	return latestOf(
+		book,
+		book.taskRuns.filter((run) => run.key.taskId === taskId),
+	)?.key;
+};
 
 export function viewLedger(state: SessionLedgerState): LedgerView {
 	const book = bookOf(state);

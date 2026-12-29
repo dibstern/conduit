@@ -51,6 +51,9 @@
 //     linked, or a linked server is recorded again or loses its link once its run ends.
 // 34. a listener marked by a session of a project this daemon does not serve has that session's
 //     ledger read, so a record there this build cannot decode fails every scan.
+// 36. a run whose late outcome is recorded after a newer run of its task is taken as the latest.
+// 37. a server linked to a run stays on it once its task opens a later run (a resume), is recorded
+//     again on every scan after, or moves to a run of another task.
 import { spawn } from "node:child_process";
 import {
 	cpSync,
@@ -1105,6 +1108,123 @@ describe("PortWatcher over a memory process table", () => {
 							{ taskKey: { taskId: "b1x2", runId: "toolu_1" } },
 						]);
 						expect(events).toBe(2);
+					}),
+				),
+			),
+	);
+
+	/** The server on port 3000 writes to task b1x2's output file. */
+	const showTaskServer = (host: Host) =>
+		host.show({
+			procs: world.map((proc) =>
+				proc.pid === 600 ? { ...proc, stdout: "/w/tasks/b1x2.output" } : proc,
+			),
+			listeners: [[600, 3000]],
+		});
+	const b1x2 = (runId: string) => ({ taskId: "b1x2", runId });
+
+	it.live(
+		"36: a server links to its task's latest run, though an earlier run's outcome was recorded after it",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					yield* sessions(commit);
+					yield* claudeRuns(commit, [b1x2("toolu_2")]);
+					yield* commit([
+						canonicalEvent(
+							"evidence.task_event",
+							"s1",
+							{
+								label: "rn:1",
+								key: b1x2("toolu_1"),
+								event: { tag: "ended", outcome: "completed" },
+							},
+							{ provider: "claude", createdAt: 100 },
+						),
+					]);
+					const runs = (yield* loadLedgerView("s1"))?.taskRuns;
+					showTaskServer(host);
+					yield* eventsUntil(1);
+					return { runs, servers: yield* serversOf("s1") };
+				}),
+			).pipe(
+				Effect.tap(({ runs, servers }) =>
+					Effect.sync(() => {
+						expect(runs).toMatchObject([
+							{ key: b1x2("toolu_2"), state: "open" },
+							{ key: b1x2("toolu_1"), state: "ended" },
+						]);
+						expect(servers).toMatchObject([{ taskKey: b1x2("toolu_2") }]);
+					}),
+				),
+			),
+	);
+
+	it.live(
+		"37: a linked server moves to its task's later run, once, and to no other task's",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					yield* sessions(commit);
+					yield* claudeRuns(commit, [b1x2("toolu_1")]);
+					showTaskServer(host);
+					yield* eventsUntil(1);
+					const first = yield* serversOf("s1");
+					yield* claudeRuns(commit, [
+						b1x2("toolu_2"),
+						{ taskId: "b3", runId: "toolu_3" },
+					]);
+					yield* eventsUntil(2);
+					yield* scans(host, 2);
+					const view = yield* loadLedgerView("s1");
+					return { first, view, events: (yield* serverEvents).length };
+				}),
+			).pipe(
+				Effect.tap(({ first, view, events }) =>
+					Effect.sync(() => {
+						expect(first).toMatchObject([{ taskKey: b1x2("toolu_1") }]);
+						expect([...(view?.servers?.values() ?? [])]).toMatchObject([
+							{ taskKey: b1x2("toolu_2") },
+						]);
+						// The resumed run serves; the other task's is still work.
+						expect(view?.tasks).toMatchObject({
+							tasks: [
+								{ key: b1x2("toolu_2"), class: "serving" },
+								{ key: { taskId: "b3" }, class: "work" },
+							],
+						});
+						expect(events).toBe(2);
+					}),
+				),
+			),
+	);
+
+	it.live(
+		"37: a server linked to one Codex command stays on it when another of the same command and directory opens",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					const commands = codexCommands(commit);
+					yield* commands.open;
+					yield* commands.started("52", "call_a", "pnpm dev", "/work/801");
+					const { procs, listener } = codexServer(801, 4000, "pnpm dev");
+					host.show({ procs, listeners: [listener] });
+					yield* eventsUntil(1);
+					yield* commands.ended("52", "call_a");
+					yield* commands.started("53", "call_b", "pnpm dev", "/work/801");
+					yield* scans(host, 3);
+					return {
+						servers: yield* serversOf("c1"),
+						events: (yield* serverEvents).length,
+					};
+				}),
+			).pipe(
+				Effect.tap(({ servers, events }) =>
+					Effect.sync(() => {
+						expect(servers).toMatchObject([
+							{ taskKey: { taskId: "52", runId: "call_a" } },
+						]);
+						expect(events).toBe(1);
 					}),
 				),
 			),

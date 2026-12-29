@@ -310,7 +310,7 @@
 		"src/lib/domain/persistence/Services/port-watcher.ts": {
 			"lib.domain.persistence.Services.port-watcher.killServer": 23,
 			"lib.domain.persistence.Services.port-watcher.listenerOn": 12,
-			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 98
+			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 95
 		},
 		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
 			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7
@@ -1610,7 +1610,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
 			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
 			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,
-			"lib.provider.run-ledger.run-ledger-decider.mayStillAct": 24,
+			"lib.provider.run-ledger.run-ledger-decider.mayStillAct": 23,
 			"lib.provider.run-ledger.run-ledger-decider.observe": 96,
 			"lib.provider.run-ledger.run-ledger-decider.oweNativeSessionProbe": 12,
 			"lib.provider.run-ledger.run-ledger-decider.reconcile": 21,

@@ -128,6 +128,8 @@
  * - M10 lost work names a run lost off its list, one in the foreground, or one whose real outcome came;
  *       says nothing for a runner whose tasks were Unknown or marked; or says a label twice.
  * - M11 while marked, a person cannot stop a run they can see, or "all" stops only the named ones.
+ * - M12 a stop an earlier build asked for, of a task no run was kept for, is taken as done while the
+ *       runner's tasks are unknown, or never ends; or a held run's end leaves its stop acting.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -1196,6 +1198,66 @@ describe("[hyx7k.14] a list entry the ledger cannot name marks its runner", () =
 		expect(stopped.effects).toMatchObject([
 			{ effect: { kind: "stop_task", key: keyOf("a", "r1") } },
 		]);
+	});
+
+	it.each([
+		{ held: false, unknown: "Unknown" },
+		{ held: false, unknown: "marked" },
+		{ held: true, unknown: "Unknown" },
+	])("M12: a stop of a task (its run held: $held) may act while tasks are $unknown until it is known to be over", ({
+		held,
+		unknown,
+	}) => {
+		let state = decider.initialSessionLedgerState("s1", "claude");
+		let sequence = 0;
+		const step = (command: LedgerCommand) => {
+			const decision = decider.decide(state, command, {
+				now: 100,
+				sequence: ++sequence,
+				newId: () => `id-${sequence}`,
+				policy: { settleMs: 7_000, probeMs: 10, nativeCommandMs: 30 },
+			});
+			assert(decision.tag === "Accepted");
+			state = decision.events.reduce(decider.evolve, state);
+		};
+		const observe = (evidence: Unsolicited) =>
+			step({
+				verb: "observe",
+				observation: {
+					tag: "Unsolicited",
+					label: "r1:1",
+					eventId: `e${sequence}`,
+					...evidence,
+				},
+			});
+		const reattach = (reattached: boolean) =>
+			step({
+				verb: "settle",
+				settlement: { kind: "process_started", label: "r1:1", reattached },
+			});
+		const key = keyOf("a", "r1");
+		reattach(false);
+		observe({ kind: "task_event", key, event: start("a", "r1")[1] });
+		observe({ kind: "tasks_snapshot", tasks: listed([key]) });
+		step({ verb: "control", control: { kind: "stop_tasks", tasks: [key] } });
+		// The records of a build that kept no Task Runs hold the stop alone.
+		if (!held) {
+			const empty = decider.initialSessionLedgerState("s1", "claude");
+			const kept = decider
+				.eventChanges(decider.correctionTo(empty, state))
+				.filter(({ kind }) => kind !== "taskRun");
+			state = decider.evolve(empty, decider.recordsEvent(kept));
+		}
+		const stops = () =>
+			decider
+				.viewLedger(state)
+				.live.filter(({ effect }) => effect.kind === "stop_task").length;
+		if (unknown === "Unknown") reattach(true);
+		else observe({ kind: "tasks_snapshot", tasks: listed([keyOf("a")]) });
+		expect(stops()).toBe(1);
+		if (held) observe({ kind: "task_event", key, event: end("stopped") });
+		else observe({ kind: "tasks_snapshot", tasks: [] });
+		expect(stops()).toBe(0);
 	});
 });
 

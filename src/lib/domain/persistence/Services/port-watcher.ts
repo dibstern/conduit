@@ -25,10 +25,16 @@ import { SqlClient } from "effect/sql";
 import * as Failure from "../../../effect/failure-classification.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
+import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
+import {
+	latestTaskRun,
+	type SessionLedgerState,
+	viewLedger,
+} from "../../../provider/run-ledger/run-ledger-decider.js";
 import type {
 	LedgerView,
+	Server,
 	ServerKey,
 	TaskKey,
 } from "../../../provider/run-ledger/run-ledger-model.js";
@@ -53,15 +59,27 @@ interface Scanned {
 	readonly chain: readonly string[];
 }
 
+interface SessionLedger {
+	readonly state: SessionLedgerState;
+	readonly view: LedgerView;
+}
+const loadSession = (sessionId: string) =>
+	loadLedger(sessionId).pipe(
+		Effect.map(
+			(ledger): SessionLedger | undefined =>
+				ledger && { state: ledger.state, view: viewLedger(ledger.state) },
+		),
+	);
+
 /**
  * 8.7: the one open Task Run in this directory whose command a process of the server's chain runs,
  * bare or under a shell's -c; none when several match. Only Codex runs carry a cwd.
  */
 const runServing = (
-	view: LedgerView | undefined,
+	view: LedgerView,
 	{ cwd, chain }: Pick<Scanned, "cwd" | "chain">,
 ) => {
-	const [only, another] = (view?.taskRuns ?? []).filter(
+	const [only, another] = (view.taskRuns ?? []).filter(
 		(run) =>
 			run.state === "open" &&
 			run.cwd === cwd &&
@@ -72,20 +90,35 @@ const runServing = (
 					command.endsWith(` -lc ${run.description}`),
 			),
 	);
-	return another === undefined ? only : undefined;
+	return another === undefined ? only?.key : undefined;
 };
 
 /** 8.7 Task link: the latest run of the task whose output file the server writes, else runServing's. */
 const taskLink = (
-	view: LedgerView | undefined,
+	ledger: SessionLedger | undefined,
 	server: Pick<Scanned, "taskId" | "cwd" | "chain">,
 ): { readonly taskKey?: TaskKey } => {
-	const run =
+	if (ledger === undefined) return {};
+	const taskKey =
 		server.taskId === undefined
-			? runServing(view, server)
-			: view?.taskRuns?.filter((r) => r.key.taskId === server.taskId).at(-1);
-	return run === undefined ? {} : { taskKey: run.key };
+			? runServing(ledger.view, server)
+			: latestTaskRun(ledger.state, server.taskId);
+	return taskKey === undefined ? {} : { taskKey };
 };
+
+/**
+ * Whether a detected server is recorded again for its link: its command's Task Run opened after it was
+ * seen, an earlier build linked it to its task with no run, or its task opened a later run. It never
+ * moves to another task's run.
+ */
+const relinks = (
+	{ source, taskKey: linked }: Server,
+	{ taskKey: found }: { readonly taskKey?: TaskKey },
+) =>
+	source === "detected" &&
+	found !== undefined &&
+	found.runId !== linked?.runId &&
+	(linked === undefined || found.taskId === linked.taskId);
 
 /** A Claude background task's stdout file (8.7): `.../tasks/<task id>.output`. */
 const TASK_OUTPUT = /\/tasks\/([^/]+)\.output$/;
@@ -517,15 +550,15 @@ export const makePortWatcherLive = (
 								WHERE l.state = 'Open' AND l.session_id != ${caller}
 									AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = l.session_id
 										AND e.type = 'evidence.server_seen')`) {
-								const entry = entryIn(yield* loadLedgerView(id));
+								const entry = entryIn((yield* loadSession(id))?.view);
 								if (
 									entry !== undefined &&
 									keyOf(entry.key) === keyOf(target.server)
 								)
 									return another;
 							}
-							const view = yield* loadLedgerView(caller);
-							const entry = entryIn(view);
+							const ledger = yield* loadSession(caller);
+							const entry = entryIn(ledger?.view);
 							// A repeated mark (a model's retry) is already recorded.
 							if (
 								entry?.source === "declared" &&
@@ -541,7 +574,7 @@ export const makePortWatcherLive = (
 										caller,
 										{
 											...server,
-											...taskLink(view, { ...target, chain: [] }),
+											...taskLink(ledger, { ...target, chain: [] }),
 											source: "declared",
 											role: request.role,
 										},
@@ -572,8 +605,8 @@ export const makePortWatcherLive = (
 							scanned.map((entry) => entry.sessionId),
 							yield* served,
 						)) {
-							const view = yield* loadLedgerView(session.id);
-							const servers = view?.servers;
+							const ledger = yield* loadSession(session.id);
+							const servers = ledger?.view.servers;
 							const mine = scanned.filter(
 								(entry) => entry.sessionId === session.id,
 							);
@@ -594,20 +627,13 @@ export const makePortWatcherLive = (
 							}
 							for (const seen of mine) {
 								const { server, command, cwd } = seen;
-								const link = taskLink(view, seen);
+								const link = taskLink(ledger, seen);
 								const entry = servers?.get(server.port);
 								const since = held.get(server.port)?.since ?? now;
-								// A server seen in its command's turn is recorded before that Task Run opens, so it
-								// is recorded again once the scan finds its run. So is one an earlier build linked to
-								// its task with no run.
-								const unlinked =
-									entry?.source === "detected" &&
-									entry.taskKey?.runId === undefined &&
-									link.taskKey?.runId !== undefined;
 								if (
 									(entry === undefined ||
 										keyOf(entry.key) !== keyOf(server) ||
-										unlinked) &&
+										relinks(entry, link)) &&
 									now - since >= holdMs
 								)
 									events.push(
