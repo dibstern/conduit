@@ -334,7 +334,7 @@ for (const mode of ["seeded", "imported"] as const) {
 		const before = sourceChecksums(project.sourcePath);
 		const result = await run("S8", project);
 		// The fixture's send command also records its run.requested reservation.
-		expect(result).toMatchObject({ outcome: mode, importedEvents: 36 });
+		expect(result).toMatchObject({ outcome: mode, importedEvents: 39 });
 		expect(
 			query(
 				daemonStorePath(configDir),

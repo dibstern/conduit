@@ -2768,7 +2768,8 @@ export const effectMigrationEntries = {
 	}),
 	// hyx7k.5: when a Task Run last changed, so a root's stream sends an ended run once: its own record,
 	// and the child Run that names it. Triggers stamp the record because an older migration writes
-	// records through today's commitLedger, before this column exists.
+	// records through today's commitLedger, before this column exists. A record that comes with a version,
+	// as a store import copies it, keeps it.
 	"0131_task_run_versions": Effect.gen(function* () {
 		yield* runAddColumnMigrationIfMissing(
 			"run_ledger_records",
@@ -2781,7 +2782,7 @@ export const effectMigrationEntries = {
 			"ALTER TABLE provider_runs ADD COLUMN version INTEGER NOT NULL DEFAULT 0",
 		);
 		yield* executeSqlStatements(`
-			CREATE TRIGGER IF NOT EXISTS stamp_new_task_run AFTER INSERT ON run_ledger_records WHEN NEW.kind = 'taskRun'
+			CREATE TRIGGER IF NOT EXISTS stamp_new_task_run AFTER INSERT ON run_ledger_records WHEN NEW.kind = 'taskRun' AND NEW.version = 0
 			BEGIN UPDATE run_ledger_records SET version = (SELECT value FROM read_model_counter WHERE id = 1) WHERE id = NEW.id; END;
 			CREATE TRIGGER IF NOT EXISTS stamp_changed_task_run AFTER UPDATE OF value_json ON run_ledger_records WHEN NEW.kind = 'taskRun' AND NEW.value_json IS NOT OLD.value_json
 			BEGIN UPDATE run_ledger_records SET version = (SELECT value FROM read_model_counter WHERE id = 1) WHERE id = NEW.id; END;

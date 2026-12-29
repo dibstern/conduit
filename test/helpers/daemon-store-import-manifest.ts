@@ -55,6 +55,8 @@ const versionTables = new Set([
 	"message_part_tombstones",
 	"session_sidebar",
 	"session_git_published",
+	"provider_runs",
+	"run_ledger_records",
 ]);
 const eventColumns: Readonly<Record<string, readonly string[]>> = {
 	events: ["sequence"],
@@ -941,6 +943,40 @@ export async function createProjectStoreFixture(
 				cost: 0.03,
 				duration: 20,
 				tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1 },
+			},
+			time,
+		),
+		// A Task Run that ended before the rest: an import keeps when it last changed.
+		canonicalEvent(
+			"evidence.process_started",
+			id,
+			{ runnerId: `${id}_task_runner`, label: "rn:1", reattached: false },
+			time,
+		),
+		canonicalEvent(
+			"evidence.task_event",
+			id,
+			{
+				label: "rn:1",
+				key: { taskId: `${id}_shell`, runId: `${id}_shell_run` },
+				event: {
+					tag: "started",
+					taskType: "local_bash",
+					description: "Run the tests",
+					backgrounded: true,
+					ambient: false,
+					toolCallId: `${id}_call`,
+				},
+			},
+			time,
+		),
+		canonicalEvent(
+			"evidence.task_event",
+			id,
+			{
+				label: "rn:1",
+				key: { taskId: `${id}_shell`, runId: `${id}_shell_run` },
+				event: { tag: "ended", outcome: "completed" },
 			},
 			time,
 		),

@@ -365,16 +365,19 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 	});
 
 	// 8.2 (CONTRACT.md 2779-2781): a task is monitoring if it is ambient or a monitor, otherwise
-	// work, so a shell is work. 8.1 deletes the ambient filter: ambient tasks still count. How it
-	// could fail (lane audit 185-188): 185. the translator drops ambient tasks, so the ledger never
-	// counts them; 186. the snapshot marks every task not ambient, so a watcher reads as work;
-	// 187. the reader classifies by its own list of task types, so a monitor reads as work;
+	// work, so a shell is work. The ledger holds ambient tasks, and the header does not count them
+	// (hyx7k.5). How it could fail (lane audit 185-188): 185. the translator drops ambient tasks, so
+	// the ledger never holds them, or the header counts them; 186. the snapshot marks every task not
+	// ambient, so a watcher reads as work; 187. the reader classifies by its own list of task types, so a monitor reads as work;
 	// 188. ... and a shell reads as monitoring.
 	it("reads ambient and monitor tasks as monitoring and a shell as work", async () => {
 		harness = await ProcessHarness.start({});
 		const browser = await harness.connect();
 		const sessionId = await browser.createSession("Task classes");
-		const rowAfter = async (tasks: readonly Record<string, unknown>[]) => {
+		const rowAfter = async (
+			tasks: readonly Record<string, unknown>[],
+			counted: number,
+		) => {
 			const cursor = browser.frames.length;
 			await browser.send(
 				sessionId,
@@ -385,7 +388,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 					message["type"] === "session_row" &&
 					message["id"] === sessionId &&
 					Array.isArray(message["backgroundTasks"]) &&
-					message["backgroundTasks"].length === tasks.length,
+					message["backgroundTasks"].length === counted,
 				cursor,
 			);
 		};
@@ -402,7 +405,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 				description: "Monitor the build",
 			},
 		];
-		const watching = await rowAfter(watchers);
+		const watching = await rowAfter(watchers, 1);
 		const stored = read(harness, sessionId).snapshots.at(-1);
 		proof["classes"] = {
 			watching: {
@@ -416,26 +419,27 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			expect.objectContaining({ taskType: "monitor", ambient: false }),
 		]);
 		expect(watching["backgroundTasks"]).toEqual([
-			expect.objectContaining({ id: "ambient-watcher", kind: "shell" }),
 			expect.objectContaining({ id: "build-monitor", kind: "monitor" }),
 		]);
 		expect(watching["backgroundWork"]).toBe("monitoring");
 		expect(watching["attention"]).toBe("monitoring");
 
-		const shell = await rowAfter([
-			...watchers,
-			{
-				task_id: "test-shell",
-				task_type: "local_bash",
-				description: "Run the tests",
-			},
-		]);
+		const shell = await rowAfter(
+			[
+				...watchers,
+				{
+					task_id: "test-shell",
+					task_type: "local_bash",
+					description: "Run the tests",
+				},
+			],
+			2,
+		);
 		(proof["classes"] as Record<string, unknown>)["shell"] = {
 			backgroundWork: shell["backgroundWork"],
 			backgroundTasks: shell["backgroundTasks"],
 		};
 		expect(shell["backgroundTasks"]).toEqual([
-			expect.objectContaining({ id: "ambient-watcher", kind: "shell" }),
 			expect.objectContaining({ id: "build-monitor", kind: "monitor" }),
 			expect.objectContaining({ id: "test-shell", kind: "shell" }),
 		]);
