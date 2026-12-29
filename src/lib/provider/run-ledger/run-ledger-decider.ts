@@ -4219,7 +4219,6 @@ export const ledgerNoticed = (state: SessionLedgerState) =>
 		(run) => run.phase === "Launched" && !!run.exec.silence?.notices?.length,
 	);
 
-/** 8.3 (hyx7k.4): an open run is checking while off its list or while that list is Unknown. */
 /** 8.3: whether an open run may be gone: a list omits it, or its runner has not listed yet. */
 const isChecking = (book: Book, run: TaskRun) =>
 	run.state === "Open" &&
