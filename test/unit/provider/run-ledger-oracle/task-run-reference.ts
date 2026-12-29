@@ -73,6 +73,10 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 		toolCallId: own
 			.flatMap((says) => (says.tag === "started" ? [says.toolCallId] : []))
 			.find((id) => id !== undefined),
+		/** hyx7k.12: the directory its first start to name one ran in. */
+		cwd: own
+			.flatMap((says) => (says.tag === "started" ? [says.cwd] : []))
+			.find((cwd) => cwd !== undefined),
 		/** hyx7k.15: what a start first said waits for it. */
 		awaitedBy: own
 			.flatMap((says) => (says.tag === "started" ? [says.awaitedBy] : []))

@@ -310,7 +310,7 @@
 		"src/lib/domain/persistence/Services/port-watcher.ts": {
 			"lib.domain.persistence.Services.port-watcher.killServer": 23,
 			"lib.domain.persistence.Services.port-watcher.listenerOn": 12,
-			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 100
+			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 99
 		},
 		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
 			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7

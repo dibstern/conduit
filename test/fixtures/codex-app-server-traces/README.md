@@ -318,6 +318,12 @@ names. Capture and fixture files use mode 0600.
   (child settled), `20003` (child resumed) and `20006` (child settled again),
   each before the parent's next item, to show the card ending, reopening and
   ending again by the child's own turns. No child agent runs during derivation.
+- `background-terminals.jsonl` is a probe of the real CLI 0.162.1 against the
+  mock Responses API, not a `codex:record-traces` scenario. Two commands outlive
+  their turns, one terminated and one ending by itself, so each `item/completed`
+  arrives after its turn; a third ends inside its turn. Codex lists each with
+  its item and process ids. Paths are sanitized, and the list and terminate
+  calls that only the probe made are dropped.
 - `version-unsupported.jsonl` derives from `basic.jsonl` by changing the
   initialize response's `userAgent` version to `0.150.0`. It ends at that
   response because connecting rejects the version before `initialized` or

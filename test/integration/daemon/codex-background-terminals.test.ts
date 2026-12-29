@@ -7,7 +7,8 @@
 // 3. no re-read at a terminal command's start or finish;
 // 4. no re-read after a stop, so a terminated terminal stays listed;
 // 6. a late command event after the turn ended reopens a Run, ends one, or shows an error;
-// 7. a terminal is dropped at its finish event, not when a later list omits it;
+// 7. a command's finish is dropped, so its run ends lost once a list omits it, or not at all
+//    (hyx7k.12: the finish carries the outcome, and either order of the two ends it once);
 // 8. Stop tasks for Codex takes a second path;
 // 9. a failed terminate is retried, drops the terminal, or shows nothing;
 // 10. terminated: false is read as success;
@@ -20,7 +21,9 @@
 // 24. a new app-server inside the live runner keeps its label, so the old one's terminals are
 //     delisted rather than lost, or the new Run's rows end with the old label (819ve.15);
 // 25. the new app-server's first list fails, so the label rises only at a later list and the new
-//     Run's rows end lost with the old label (819ve.22).
+//     Run's rows end lost with the old label (819ve.22);
+// 26. a daemon that comes back to a live Codex runner whose list has not changed leaves the command
+//     checking, or loses it (hyx7k.12: the runner host confirms, whatever its provider).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -36,6 +39,7 @@ import {
 	rows,
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -47,6 +51,8 @@ const TIMEOUT = 60_000;
 const LIST = "thread/backgroundTerminals/list";
 const TERMINATE = "thread/backgroundTerminals/terminate";
 const PROCESS = "26952";
+/** The Task Run the recorded command becomes: its process id and its item id (hyx7k.12). */
+const KEY = { taskId: PROCESS, runId: "call_fixture" };
 const terminal = {
 	itemId: "call_fixture",
 	processId: PROCESS,
@@ -121,7 +127,7 @@ const terminate = (at: number, threadId: string, terminated: boolean) => [
 /**
  * The command's finish after its turn ended (probe P4: failed, the old turnId). A terminated
  * `/bin/zsh -c` command reports exit 137, as the live E2E saw; a bare process reports -1
- * (lane 3245 Q3). The runner reads neither: a finish only prompts a re-read.
+ * (lane 3245 Q3). Either is a failed run (hyx7k.12).
  */
 const late = (
 	at: number,
@@ -142,6 +148,19 @@ const late = (
 	},
 });
 
+/** The recorded command's item as another terminal's. */
+const commandItem = (
+	item: Record<string, unknown>,
+	{ itemId, processId, command, cwd }: typeof terminal,
+) => ({
+	...item,
+	id: itemId,
+	processId,
+	command: `/bin/zsh -c '${command}'`,
+	cwd,
+	commandActions: [{ type: "unknown", command }],
+});
+
 /** The recorded command's start: Codex re-reads the terminals there (8.2). */
 const commandStarted = (row: TraceRow) =>
 	row.message?.method === "item/started" &&
@@ -151,11 +170,12 @@ const commandStarted = (row: TraceRow) =>
 /**
  * turn-command with its command left running past the turn, as Codex reports one (probe P2): its
  * item starts with a process id and never completes inside the turn. No exit row: the app-server
- * stays up after the turn. `after` follows the turn's completion.
+ * stays up after the turn. Every other terminal in `terminals` started in the same turn. `after`
+ * follows the turn's completion.
  */
 const terminalTrace = (
 	after: (turn: Turn) => TraceRow[] = () => [],
-	terminals: unknown[] = [terminal],
+	terminals: (typeof terminal)[] = [terminal],
 ) => {
 	const trace = fixtureRows("turn-command").filter(
 		(row) =>
@@ -180,17 +200,23 @@ const terminalTrace = (
 	)
 		throw new Error("Missing the recorded command");
 	const item = {
-		...(params["item"] as Record<string, unknown>),
-		command: "/bin/zsh -c 'sleep 300'",
-		processId: PROCESS,
+		...commandItem(params["item"] as Record<string, unknown>, terminal),
 		source: "unifiedExecStartup",
-		commandActions: [{ type: "unknown", command: "sleep 300" }],
 	};
 	started.message = { ...started.message, params: { ...params, item } };
 	trace.splice(
 		index,
 		0,
 		...listed(Number(started["at"]), 901, threadId, terminals),
+		...terminals
+			.filter(({ itemId }) => itemId !== item.id)
+			.map((other) => ({
+				...started,
+				message: {
+					...started.message,
+					params: { ...params, item: commandItem(item, other) },
+				},
+			})),
 	);
 	const at = Number(trace.at(-1)?.["at"]) + 1;
 	return [...trace, ...after({ threadId, turnId, item, at })];
@@ -276,6 +302,26 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					}[]
 				).filter(({ type }) => type === "tool"),
 			),
+			/** Each Task Run fact, as `tag taskId runId outcome` (hyx7k.12). */
+			taskFacts: (
+				db
+					.prepare(
+						"SELECT data FROM events WHERE session_id = ? AND type = 'evidence.task_event' ORDER BY sequence",
+					)
+					.pluck()
+					.all(sessionId) as string[]
+			).map((data) => {
+				const { key, event } = JSON.parse(data);
+				return [event.tag, key.taskId, key.runId, event.outcome]
+					.filter(Boolean)
+					.join(" ");
+			}),
+			confirmations: db
+				.prepare(
+					"SELECT count(*) FROM events WHERE session_id = ? AND type = 'evidence.tasks_confirmed'",
+				)
+				.pluck()
+				.get(sessionId) as number,
 			labels: db
 				.prepare(
 					"SELECT json_extract(data, '$.label') AS label FROM events WHERE session_id = ? AND type = 'evidence.tasks_snapshot' ORDER BY sequence",
@@ -406,9 +452,14 @@ describe("Codex background terminals", () => {
 		writeFileSync(discoveryPath, readFileSync(tracePath, "utf8"));
 		writeFileSync(
 			traceMap,
-			JSON.stringify({ "*": { "codex-discovery": { trace: discoveryPath } } }),
+			JSON.stringify({
+				"*": {
+					"codex-discovery": { trace: discoveryPath },
+					...usageTraceRoute(join(artifacts, "usage-capture.jsonl")),
+				},
+			}),
 		);
-		await fixture.restart({
+		const options = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			serviceEnvironment: {
@@ -419,7 +470,8 @@ describe("Codex background terminals", () => {
 				CONDUIT_TEST_CODEX_TRACE_MAP: traceMap,
 				...environment,
 			},
-		});
+		};
+		await fixture.restart(options);
 		const browser = await fixture.connect();
 		await browser.followSessions();
 		// test-waits-allow polling: the Codex account appears only through the instances list.
@@ -442,7 +494,13 @@ describe("Codex background terminals", () => {
 		});
 		writeTrace(trace);
 		await browser.followSession(sessionId);
-		return { fixture, browser, sessionId };
+		/** The daemon dies and comes back to its live runners. */
+		const restart = async () => {
+			await fixture.kill();
+			await fixture.restart(options);
+			return fixture.connect(sessionId);
+		};
+		return { fixture, browser, sessionId, restart };
 	};
 	const submit = async (browser: ProcessBrowser, sessionId: string) => {
 		const result = await Effect.runPromise(
@@ -491,10 +549,11 @@ describe("Codex background terminals", () => {
 			terminalTrace(),
 		);
 		await submit(browser, sessionId);
+		// The start names the command as its shell ran it; the list then names it as written.
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
+			(tasks) => Array.isArray(tasks) && tasks[0]?.description === "sleep 300",
 		);
 		const ledger = await runEnded(fixture, sessionId);
 		expect(row["backgroundTasks"]).toEqual([
@@ -506,7 +565,7 @@ describe("Codex background terminals", () => {
 			}),
 		]);
 		expect(ledger.snapshots.at(-1)).toEqual([
-			expect.objectContaining({ key: { taskId: PROCESS } }),
+			expect.objectContaining({ key: KEY }),
 		]);
 		expect(ledger.errors).toEqual([]);
 		// Re-read at the command's start and at turn completion (8.2).
@@ -520,7 +579,50 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("stops a listed terminal through Stop tasks, and drops it when the next list omits it", async () => {
+	it("shows a command live again once a returned daemon's runner confirms, though its list has not changed, and ends it at its finish (hyx7k.12)", async () => {
+		let held = 0;
+		const { fixture, browser, sessionId, restart } = await start(
+			"reattach",
+			terminalTrace((turn) => {
+				held = turn.at - 1;
+				return [
+					...listed(turn.at, 903, turn.threadId, []),
+					late(turn.at, turn, "completed", 0),
+				];
+			}),
+		);
+		writeFileSync(gatePath, String(held));
+		await submit(browser, sessionId);
+		const named = (tasks: unknown) =>
+			Array.isArray(tasks) && tasks[0]?.description === "sleep 300";
+		await rowTasks(browser, sessionId, named);
+		await runEnded(fixture, sessionId);
+		const before = read(fixture, sessionId);
+		const again = await restart();
+		// Live, not greyed: a checking run is in `staleTasks` instead.
+		const row = await rowTasks(again, sessionId, named);
+		const reattached = read(fixture, sessionId);
+		expect(reattached.confirmations).toBe(before.confirmations + 1);
+		expect(reattached.snapshots).toEqual(before.snapshots);
+		expect(reattached.taskFacts).toEqual([`started ${PROCESS} call_fixture`]);
+		const cursor = again.frames.length;
+		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
+		await rowTasks(again, sessionId, (tasks) => tasks === undefined, cursor);
+		const ledger = read(fixture, sessionId);
+		expect(ledger.taskFacts).toEqual([
+			`started ${PROCESS} call_fixture`,
+			`ended ${PROCESS} call_fixture completed`,
+		]);
+		expect(ledger.errors).toEqual([]);
+		proofs.push({
+			case: "reattach",
+			row: row["backgroundTasks"],
+			taskFacts: ledger.taskFacts,
+			snapshots: ledger.snapshots,
+		});
+	});
+
+	it("stops a listed terminal through Stop tasks, and ends its run at its late finish", async () => {
 		const { fixture, browser, sessionId } = await start(
 			"stopped",
 			terminalTrace((turn) => [
@@ -551,7 +653,7 @@ describe("Codex background terminals", () => {
 			(tasks) => tasks === undefined,
 			cursor,
 		);
-		// Re-read after the stop and at the late finish; the finish only updates the set (8.2).
+		// Re-read after the stop and at the late finish (8.2).
 		// test-waits-allow polling: the runner's list calls reach only the app-server capture.
 		await vi.waitFor(() =>
 			expect(captured(LIST).length).toBeGreaterThanOrEqual(lists + 2),
@@ -562,6 +664,11 @@ describe("Codex background terminals", () => {
 		]);
 		expect(ledger.outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
 		expect(ledger.snapshots.at(-1)).toEqual([]);
+		// The provider says failed; naming it stopped is hyx7k.7's.
+		expect(ledger.taskFacts).toEqual([
+			`started ${PROCESS} call_fixture`,
+			`ended ${PROCESS} call_fixture failed`,
+		]);
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
 			case: "stopped",
@@ -602,7 +709,7 @@ describe("Codex background terminals", () => {
 		expect(captured(TERMINATE)).toHaveLength(1);
 		expect(ledger.outbox).toEqual([{ status: "failed", taskId: PROCESS }]);
 		expect(ledger.snapshots.at(-1)).toEqual([
-			expect.objectContaining({ key: { taskId: PROCESS } }),
+			expect.objectContaining({ key: KEY }),
 		]);
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
@@ -614,7 +721,7 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("lets late command events after the turn only update the set", async () => {
+	it("ends a command at its late finish, once, and leaves the Run and a command never listed alone", async () => {
 		let held = 0;
 		const { fixture, browser, sessionId } = await start(
 			"late",
@@ -652,6 +759,10 @@ describe("Codex background terminals", () => {
 		const ledger = await runEnded(fixture, sessionId);
 		expect(ledger.ends).toEqual(ended.ends);
 		expect(ledger.runs).toEqual(ended.runs);
+		expect(ledger.taskFacts).toEqual([
+			`started ${PROCESS} call_fixture`,
+			`ended ${PROCESS} call_fixture completed`,
+		]);
 		expect(ledger.snapshots.at(-1)).toEqual([]);
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
@@ -695,18 +806,24 @@ describe("Codex background terminals", () => {
 			expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
 		);
 		// The next turn opens a new app-server, which no longer runs the terminal. Its turn is held
-		// at the resume, so only the connection's own opening can drop the terminal (8.2, 2792).
+		// at the resume, so only the connection's own opening can take the terminal off its list (8.2, 2792).
 		const resumed = resumedTrace(first);
 		writeTrace(resumed.trace);
 		writeFileSync(gatePath, String(resumed.held));
 		const cursor = browser.frames.length;
 		await submit(browser, sessionId);
-		const row = await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => tasks === undefined,
+		// Its row greys while the ledger checks it: the invented empty list is no end (hyx7k.8 replaces
+		// it with the app-server's own).
+		const row = await browser.waitFor(
+			(message) =>
+				message["type"] === "session_row" &&
+				message["id"] === sessionId &&
+				Array.isArray(message["staleTasks"]),
 			cursor,
 		);
+		expect(row["staleTasks"]).toEqual([
+			expect.objectContaining({ id: PROCESS, description: "sleep 300" }),
+		]);
 		const reconnected = read(fixture, sessionId);
 		expect(reconnected.ends).toHaveLength(1);
 		expect(captured("thread/resume")).toHaveLength(1);
@@ -722,7 +839,8 @@ describe("Codex background terminals", () => {
 		await vi.waitFor(() =>
 			expect(failedLists()).toHaveLength(first === "error" ? 1 : 0),
 		);
-		const [old, raised] = reconnected.labels;
+		const old = reconnected.labels[0];
+		const raised = reconnected.labels.at(-1);
 		expect(old).toMatch(/:0$/);
 		expect(raised).toBe(old?.replace(/:0$/, ":1"));
 		const lostRow = {
@@ -749,8 +867,8 @@ describe("Codex background terminals", () => {
 			},
 			{ timeout: TIMEOUT, interval: 100 },
 		);
-		expect(ledger.snapshots).toEqual([
-			[expect.objectContaining({ key: { taskId: PROCESS } })],
+		expect(ledger.snapshots.slice(-2)).toEqual([
+			[expect.objectContaining({ key: KEY })],
 			[],
 		]);
 		expect(ledger.errors).toEqual([]);
@@ -762,7 +880,7 @@ describe("Codex background terminals", () => {
 		]);
 		followUps.push({
 			case: `reconnect; first list ${list}`,
-			rowWhileHeld: row["backgroundTasks"] ?? null,
+			rowWhileHeld: row["staleTasks"],
 			endsWhileHeld: reconnected.ends,
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
@@ -787,7 +905,7 @@ describe("Codex background terminals", () => {
 			processId: "33819",
 			command: "sleep 301",
 		};
-		const trace = terminalTrace();
+		const trace = terminalTrace(undefined, [terminal, second]);
 		const index = trace.findIndex((row) => row.message?.method === LIST);
 		const marker = trace[index];
 		const threadId = marker?.message?.params?.["threadId"];
@@ -816,10 +934,12 @@ describe("Codex background terminals", () => {
 			]),
 		);
 		// One snapshot with both pages: a page alone never replaces the set (8.3, 2816).
-		expect(ledger.snapshots).toEqual([
+		expect(ledger.snapshots.filter((tasks) => tasks.length > 0)).toEqual([
 			[
-				expect.objectContaining({ key: { taskId: PROCESS } }),
-				expect.objectContaining({ key: { taskId: "33819" } }),
+				expect.objectContaining({ key: KEY }),
+				expect.objectContaining({
+					key: { taskId: "33819", runId: "call_second" },
+				}),
 			],
 		]);
 		expect(
@@ -953,35 +1073,36 @@ describe("Codex background terminals", () => {
 						.slice(done)
 						.filter((row) => row.dir === "in" && row.message?.error);
 		};
-		// The turn's first lists name the terminal; the list at turn completion then fails.
+		// The list at the command's start names it in its turn, so no run is listed yet; the list at
+		// turn completion then fails, and the start alone shows the command.
 		writeFileSync(gatePath, String(started));
 		await submit(browser, sessionId);
+		// test-waits-allow polling: the first list reaches only the store's events.
+		await vi.waitFor(
+			() => expect(read(fixture, sessionId).snapshots).toEqual([[]]),
+			{ timeout: TIMEOUT },
+		);
+		writeFileSync(gatePath, String(held));
 		await rowTasks(
 			browser,
 			sessionId,
 			(tasks) => Array.isArray(tasks) && tasks.length === 1,
 		);
-		writeFileSync(gatePath, String(held));
 		const ended = await runEnded(fixture, sessionId);
 		// test-waits-allow polling: the failed list's reply reaches only the app-server capture.
 		await vi.waitFor(() => expect(failed()).toHaveLength(1));
 		// Gap (2817): no outcome is named for a failed list; the set stays as last sent.
 		const kept = read(fixture, sessionId);
-		expect(kept.snapshots).toEqual([
-			[expect.objectContaining({ key: { taskId: PROCESS } })],
-		]);
+		expect(kept.snapshots).toEqual([[]]);
 		expect(ended.ends.map(({ outcome }) => outcome)).toEqual(["completed"]);
 		expect(kept.errors).toEqual([]);
-		// The command's late finish prompts the next list, which drops the terminal.
+		// The command's late finish ends its run, whatever the next list says.
 		const cursor = browser.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		await rowTasks(browser, sessionId, (tasks) => tasks === undefined, cursor);
 		const ledger = await runEnded(fixture, sessionId);
 		expect(ledger.ends).toEqual(ended.ends);
-		expect(ledger.snapshots).toEqual([
-			[expect.objectContaining({ key: { taskId: PROCESS } })],
-			[],
-		]);
+		expect(ledger.snapshots).toEqual([[]]);
 		expect(ledger.errors).toEqual([]);
 		followUps.push({
 			case: "list fails",
@@ -1033,8 +1154,8 @@ describe("Codex background terminals", () => {
 		expect(captured(TERMINATE)).toEqual([]);
 		expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit");
 		// 8.3 (2817): no later list omitted the terminal, so it stays listed.
-		expect(ledger.snapshots).toEqual([
-			[expect.objectContaining({ key: { taskId: PROCESS } })],
+		expect(ledger.snapshots.at(-1)).toEqual([
+			expect.objectContaining({ key: KEY }),
 		]);
 		expect(ledger.errors).toEqual([]);
 		followUps.push({
@@ -1110,6 +1231,11 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 			cwd,
 		});
 		const linked = entry("701", "node linked.cjs; true", work);
+		const others = [
+			entry("702", "node twin.cjs; true", work),
+			entry("703", "node twin.cjs; true", work),
+			entry("704", "node moved.cjs; true", elsewhere),
+		];
 		let threadId = "";
 		let held = 0;
 		const { fixture, browser, sessionId } = await start(
@@ -1118,18 +1244,21 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 				(turn) => {
 					threadId = turn.threadId;
 					held = turn.at - 1;
-					// Later the twins and the moved one exit: only the linked terminal is left.
+					// Later the recorded command, the twins and the moved one exit: only the linked one is left.
 					return [
 						...listed(turn.at, 903, turn.threadId, [linked]),
 						late(turn.at, turn, "completed", 0),
+						...others.map((other) =>
+							late(
+								turn.at,
+								{ ...turn, item: commandItem(turn.item, other) },
+								"completed",
+								0,
+							),
+						),
 					];
 				},
-				[
-					linked,
-					entry("702", "node twin.cjs; true", work),
-					entry("703", "node twin.cjs; true", work),
-					entry("704", "node moved.cjs; true", elsewhere),
-				],
+				[linked, ...others],
 			),
 			{
 				CONDUIT_PORT_WATCH_INTERVAL_MS: "200",
@@ -1205,12 +1334,12 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 				]),
 			);
 			expect(links).toEqual({
-				linked: { taskId: "701" },
+				linked: { taskId: "701", runId: "call_701" },
 				twin: null,
 				moved: null,
 			});
 
-			// The list drops the twins and the moved one: the linked task serves, so the row is calm.
+			// The twins and the moved one end: the linked task serves, so the row is calm.
 			const cursor = browser.frames.length;
 			writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 			const calm = await browser.waitFor(

@@ -805,6 +805,8 @@ export interface LedgerTaskRun {
 	readonly key: TaskKey;
 	readonly parent?: TaskKey;
 	readonly toolCallId?: string;
+	/** The directory a Codex command runs in: the port watcher's task link reads it (8.7). */
+	readonly cwd?: string;
 	readonly taskType: string;
 	readonly kind: string;
 	readonly description: string;
@@ -872,6 +874,8 @@ export interface ProviderPolicy {
 		readonly commandReceipts: boolean;
 		/** 8.3: an unsolicited turn_started is this provider's evidence; Cursor starts none (CONTRACT.md 2808). */
 		readonly wakeTurns: boolean;
+		/** 8.3: a task's run ids sort in the order its runs opened; Codex's are item ids, which do not. */
+		readonly orderedTaskRunIds: boolean;
 	};
 	readonly runEnd: "result" | "query_ended";
 	readonly intake: ProviderIntake;

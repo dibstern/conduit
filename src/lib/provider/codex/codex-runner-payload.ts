@@ -5,6 +5,7 @@ import {
 	Exit,
 	Option,
 	Queue,
+	Result,
 	Schema,
 	Scope,
 	Semaphore,
@@ -12,6 +13,7 @@ import {
 } from "effect";
 import type { PageToolReply } from "../../contracts/page.js";
 import type {
+	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
 	ProviderRuntimeEventType,
 } from "../../contracts/providers/provider-runtime-event.js";
@@ -67,6 +69,12 @@ import {
 	TurnSteerResponseSchema,
 } from "./app-server/protocol.js";
 import { AppServerExited } from "./app-server/transport.js";
+import {
+	listedCommands,
+	outlivedCommands,
+	readCommandFrame,
+	type UnfinishedCommand,
+} from "./codex-background-commands.js";
 import {
 	answerConduitToolCall,
 	codexConduitTools,
@@ -203,11 +211,14 @@ interface CodexSession {
 	goalState?: CodexTurnState["goalState"] | undefined;
 	/** The newest goal Codex has notified, by its updatedAt; a reply older than it is stale. */
 	goalUpdatedAt?: number;
-	/** Background terminals: one re-read at a time, the set last sent, when each was first listed. */
+	/** Background terminals: one re-read at a time, and the set last sent. */
 	readonly terminals: {
 		readonly lock: Semaphore.Semaphore;
 		sent?: string | undefined;
-		seen: ReadonlyMap<string, number>;
+		/** By item id. */
+		readonly commands: Map<string, UnfinishedCommand>;
+		/** Task Run starts and ends to send, in frame order; each leaves once it is acknowledged. */
+		readonly facts: ProviderRuntimeEvent[];
 		/** Rows settled turns left open for their terminals, by item id; they share their turn's state. */
 		readonly rows: Map<
 			string,
@@ -243,6 +254,27 @@ function closeTerminalRow(
 		{ discard: true },
 	);
 }
+
+/** What every task fact of a thread carries beside its type and data. */
+const taskEvidence = (sessionId: string, threadId: string, at: number) => ({
+	eventId: createEventId(),
+	providerId: "codex" as const,
+	sessionId,
+	providerRefs: { providerSessionId: threadId },
+	rawSource: { kind: "codex.app-server.translator" as const },
+	createdAt: at,
+});
+
+/** Sends in order, each leaving once it is acknowledged, so an interrupted send loses none. */
+const sendFacts = Effect.fnUntraced(function* (
+	facts: ProviderRuntimeEvent[],
+	sink: EventSink,
+) {
+	for (let fact = facts[0]; fact; fact = facts[0]) {
+		yield* sink.push(fact);
+		facts.shift();
+	}
+});
 
 /** 8.2: the thread's whole background terminal list from Codex, page by page. */
 const listTerminals = (client: AppServerClient) => (threadId: string) =>
@@ -455,7 +487,8 @@ export class CodexRunnerPayload implements RunnerPayload {
 					opening: yield* Semaphore.make(1),
 					terminals: {
 						lock: yield* Semaphore.make(1),
-						seen: new Map(),
+						commands: new Map(),
+						facts: [],
 						rows: new Map(),
 						finished: new Map(),
 					},
@@ -1883,7 +1916,8 @@ export class CodexRunnerPayload implements RunnerPayload {
 								session.terminals.finished.set(decoded.params.item.id, decoded);
 						}
 						// 8.2 (CONTRACT.md 2791-2793): re-read at turn completion and at a terminal
-						// command's start or finish, a late one included; it only updates the set.
+						// command's start or finish, a late one included. The re-read sends what the
+						// frame itself reports first.
 						if (
 							decoded._tag === "known" &&
 							(decoded.method === "turn/completed" ||
@@ -1891,12 +1925,24 @@ export class CodexRunnerPayload implements RunnerPayload {
 									decoded.method === "item/completed") &&
 									decoded.params.item.type === "commandExecution")) &&
 							decoded.params.threadId === session.threadId
-						)
+						) {
+							const now = Date.now();
+							const { threadId, terminals } = session;
+							terminals.facts.push(
+								...readCommandFrame(terminals.commands, decoded, now).map(
+									(data) => ({
+										...taskEvidence(input.sessionId, threadId, now),
+										type: "evidence.task_event" as const,
+										data,
+									}),
+								),
+							);
 							yield* this.refreshTerminals(
 								input.sessionId,
 								session,
 								listTerminals(client),
 							).pipe(Effect.forkIn(scope));
+						}
 					}),
 				).pipe(
 					Effect.catch((failure) =>
@@ -2100,6 +2146,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 		).pipe(Effect.forkIn(scope), Effect.asVoid);
 		if (!this.deps.queryStarted?.(child)) return refresh;
 		session.terminals.sent = undefined;
+		session.terminals.commands.clear();
 		session.terminals.rows.clear();
 		return this.refreshTerminals(sessionId, session, () =>
 			Effect.succeed([]),
@@ -2107,10 +2154,12 @@ export class CodexRunnerPayload implements RunnerPayload {
 	}
 
 	/**
-	 * 8.2 (CONTRACT.md 2791-2793): the thread's background terminals are its task set. Gap (2791):
-	 * a re-read equal to the set last sent sends nothing; the first always sends, so a reattach has
-	 * a snapshot to replay (8.3, 2812-2815). Gap (2817): a failed list sends nothing, so the set
-	 * stays as last sent until the next re-read. Returns the read terminals, if any were read.
+	 * 8.2 (CONTRACT.md 2791-2793): re-reads the thread's background terminals, sends the Task Run
+	 * facts its frames reported, then the list of its runs (8.3, hyx7k.12): the terminals that
+	 * outlived their turn and have not ended, whatever a list read earlier still names. Gap (2791): a
+	 * list equal to the one last sent sends nothing; the first always sends, so a reattach has a
+	 * snapshot to replay (8.3, 2812-2815). Gap (2817): a failed list sends only the facts. Returns
+	 * the read terminals, if any were read.
 	 */
 	private refreshTerminals<E>(
 		sessionId: string,
@@ -2129,26 +2178,18 @@ export class CodexRunnerPayload implements RunnerPayload {
 					const threadId = session.threadId;
 					const sink = session.active?.sink ?? session.last?.sink;
 					if (!threadId || !sink) return undefined;
-					const terminals = yield* read(threadId);
+					const { commands, facts } = session.terminals;
+					const answer = yield* Effect.result(read(threadId));
 					const now = Date.now();
-					const tasks = terminals.map(({ processId, command, cwd }) => ({
-						key: { taskId: processId },
-						taskType: "local_bash",
-						description: command,
-						ambient: false,
-						firstSeenAt: session.terminals.seen.get(processId) ?? now,
-						// 8.7 (CONTRACT.md 2988): the PortWatcher's task link matches command and cwd.
-						cwd,
-					}));
-					session.terminals.seen = new Map(
-						tasks.map(({ key, firstSeenAt }) => [key.taskId, firstSeenAt]),
+					const listed = listedCommands(
+						commands,
+						Result.getOrElse(answer, () => []),
+						now,
 					);
-					const sent = JSON.stringify(tasks);
-					if (sent === session.terminals.sent) return terminals;
-					// Each set it publishes is the runner table's too (8.3).
-					if (table) {
+					// Every terminal needs the runner, one whose turn still runs too (8.3).
+					if (table && Result.isSuccess(answer)) {
 						table.session(sessionId).list(
-							tasks.map(({ key, taskType, description, firstSeenAt }) => ({
+							listed.map(({ key, taskType, description, firstSeenAt }) => ({
 								id: key.taskId,
 								type: taskType,
 								description,
@@ -2157,14 +2198,14 @@ export class CodexRunnerPayload implements RunnerPayload {
 						);
 						table.markListsKnown();
 					}
+					yield* sendFacts(facts, sink);
+					const terminals = yield* Effect.fromResult(answer);
+					const tasks = outlivedCommands(commands, listed);
+					const sent = JSON.stringify(tasks);
+					if (sent === session.terminals.sent) return terminals;
 					yield* sink.push({
-						eventId: createEventId(),
+						...taskEvidence(sessionId, threadId, now),
 						type: "evidence.tasks_snapshot",
-						providerId: "codex",
-						sessionId,
-						providerRefs: { providerSessionId: threadId },
-						rawSource: { kind: "codex.app-server.translator" },
-						createdAt: now,
 						data: { label: "", tasks },
 					});
 					session.terminals.sent = sent;

@@ -96,6 +96,21 @@
  * - E10 a run whose idle was missed, or that starts after its turn's idle, outlives the next idle.
  * - E11 an idle that ends nothing writes events; one from another runner ends this one's runs.
  * - E12 an idle reported under a query replaced since ends nothing.
+ *
+ * conduit-test-hyx7k.12: Codex background commands are Task Runs too. The task id is the process id
+ * and the run id the command's item id, which carries no order. Written before the code:
+ * - C1  a process id used again under an item id sorting before the earlier one is taken as late: a
+ *       start, list or end of it opens no run, or leaves the earlier run open.
+ * - C2  a frame without a run id, or a parent task, names the run whose id sorts highest instead of
+ *       the task's latest.
+ * - C3  a list opens its runs in item id order, so the wrong one of two overtakes.
+ * - C4  "a resumed task's run waits for its own end" asks the ids which run came first.
+ * - C5  the working directory a start names is missing from the view, or lost to a later start, list
+ *       or restart.
+ * - C6  an end crossing the list that omits its command leaves the run checking, or lost over its
+ *       real outcome, in either order.
+ * - C7  Claude's runs stop being ordered by run id.
+ * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -124,7 +139,8 @@ const realOutcomes = new Set(["completed", "failed", "stopped"]);
 const reasons = new Set(["off list", "process ended", "Run ended"]);
 
 /** The oracle and the decider in lockstep: every step agrees on its decision and view (3.1). */
-function pair(provider: "claude" | "codex" = "claude") {
+type TaskProvider = "claude" | "codex";
+function pair(provider: TaskProvider = "claude") {
 	const expected = driver(referenceImplementation, provider, "reference");
 	const actual = driver(decider, provider, "reference");
 	const publicStep = (decision: Decision<unknown>, view: LedgerView) =>
@@ -170,6 +186,7 @@ function pair(provider: "claude" | "codex" = "claude") {
 		});
 	started("r1:1");
 	return {
+		provider,
 		step,
 		observe,
 		started,
@@ -268,12 +285,14 @@ type TurnOutcome = "completed" | "error" | "interrupted";
 /** A turn the provider starts itself: a wake Run with no input. */
 const wake = (p: Pair, label = "r1:1") =>
 	p.observe(label, { kind: "turn_started" });
-/** A Stop's end reports no result. */
+/** A Claude Stop's end reports no result; Codex reports nothing but one (8.3). */
 const wakeEnds = (
 	p: Pair,
 	outcome: TurnOutcome = "completed",
 	label = "r1:1",
 ) => {
+	if (p.provider === "codex")
+		return p.observe(label, { kind: "result", outcome });
 	if (outcome !== "interrupted") p.observe(label, { kind: "result", outcome });
 	return p.observe(label, { kind: "turn_ended" });
 };
@@ -1210,6 +1229,125 @@ describe("[hyx7k.15] a foreground run ends with what waits for it", () => {
 	});
 });
 
+describe("[hyx7k.12] Codex background commands: item ids carry no order", () => {
+	/** Process 7's first command, and a later one whose item id sorts before it. */
+	const first = keyOf("7", "call_z");
+	const again = keyOf("7", "call_a");
+	const command = (key: TaskKey, more: Parameters<typeof start>[2] = {}) =>
+		start(key.taskId, key.runId, {
+			taskType: "local_bash",
+			description: "pnpm dev",
+			cwd: "/repo",
+			...more,
+		});
+
+	it.each<{ by: string; report: (p: Pair) => void }>([
+		{ by: "a start", report: (p) => task(p, "r1:1", ...command(again)) },
+		{ by: "a list", report: (p) => list(p, "r1:1", [again]) },
+	])("C1: $by of a process id used again opens a new run, and the earlier one ends", ({
+		report,
+	}) => {
+		const p = pair("codex");
+		task(p, "r1:1", ...command(first));
+		report(p);
+		expect(runs(p.view()).get("7/call_a")?.state).toBe("open");
+		expect(runs(p.view()).get("7/call_z")).toMatchObject({
+			outcome: "lost",
+			reason: "off list",
+		});
+	});
+
+	it("C1: a process id used again after its first run ended leaves that outcome alone", () => {
+		const p = pair("codex");
+		task(p, "r1:1", ...command(first));
+		task(p, "r1:1", first, end("failed"));
+		task(p, "r1:1", ...command(again));
+		task(p, "r1:1", again, end("completed"));
+		expect(p.view().taskRuns).toMatchObject([
+			{ key: first, outcome: "failed" },
+			{ key: again, outcome: "completed" },
+		]);
+	});
+
+	it("C1: an end alone records its run, and ends the earlier one still open", () => {
+		const p = pair("codex");
+		task(p, "r1:1", ...command(first));
+		task(p, "r1:1", again, end("completed"));
+		expect(p.view().taskRuns).toMatchObject([
+			{ key: first, outcome: "lost", reason: "off list" },
+			{ key: again, outcome: "completed" },
+		]);
+	});
+
+	it("C2: a frame without a run id names the task's latest run", () => {
+		const p = pair("codex");
+		task(p, "r1:1", ...command(first));
+		task(p, "r1:1", ...command(again));
+		task(p, "r1:1", keyOf("7"), end("completed"));
+		expect(runs(p.view()).get("7/call_a")?.outcome).toBe("completed");
+		expect(runs(p.view()).get("7/call_z")?.outcome).toBe("lost");
+	});
+
+	it("C3: a list naming two new runs of one task opens them as listed", () => {
+		const p = pair("codex");
+		list(p, "r1:1", [first, again]);
+		expect(p.view().taskRuns).toMatchObject([
+			{ key: first, state: "ended" },
+			{ key: again, state: "open" },
+		]);
+	});
+
+	it.each([
+		"claude",
+		"codex",
+	] as const)("C5: a %s run keeps the directory its first start named", (provider) => {
+		const p = pair(provider);
+		task(p, "r1:1", ...command(first));
+		task(p, "r1:1", ...command(first, { cwd: "/elsewhere" }));
+		list(p, "r1:1", [first]);
+		p.restart();
+		expect(runs(p.view()).get("7/call_z")?.cwd).toBe("/repo");
+	});
+
+	it("C5: a run whose start names no directory has none", () => {
+		const p = pair("codex");
+		list(p, "r1:1", [first]);
+		expect(runs(p.view()).get("7/call_z")).not.toHaveProperty("cwd");
+	});
+
+	it.each([
+		{ order: "before", listFirst: false },
+		{ order: "after", listFirst: true },
+	])("C6: an end $order the list that omits its command ends the run once, by its outcome", ({
+		listFirst,
+	}) => {
+		const p = pair("codex");
+		task(p, "r1:1", ...command(first));
+		list(p, "r1:1", [first]);
+		if (listFirst) {
+			list(p, "r1:1", []);
+			expect(runs(p.view()).get("7/call_z")?.checking).toBe(true);
+			p.advance(30_000);
+		}
+		task(p, "r1:1", first, end("completed"));
+		if (!listFirst) list(p, "r1:1", []);
+		p.advance(offList + 1);
+		expect(runs(p.view()).get("7/call_z")).toMatchObject({
+			state: "ended",
+			checking: false,
+			outcome: "completed",
+		});
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it("C7: a Claude start below its task's latest run is still late", () => {
+		const p = pair();
+		task(p, "r1:1", ...command(first));
+		task(p, "r1:1", ...command(again));
+		expect([...runs(p.view()).keys()]).toEqual(["7/call_z"]);
+	});
+});
+
 // ---------------------------------------------------------------------------------------------
 // Generated traces: what the provider says is repeated, missing, late and out of order, with and
 // without run ids. The runner delivers every fact once and in order (8.3), so no trace delivers one
@@ -1224,6 +1362,7 @@ type Frame =
 			readonly task: string;
 			readonly run?: string | undefined;
 			readonly bg: boolean;
+			readonly cwd?: string;
 			readonly parent?: string;
 			readonly awaitedBy?: "main" | "parent" | undefined;
 	  }
@@ -1285,6 +1424,7 @@ const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 				task: taskArb,
 				run: runArb,
 				bg: fc.boolean(),
+				cwd: fc.constantFrom("/one", "/two"),
 				parent: taskArb,
 				awaitedBy: fc.constantFrom("main", "main", "parent", undefined),
 			},
@@ -1436,6 +1576,7 @@ const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 		case "start": {
 			const [key, event] = start(frame.task, frame.run, {
 				backgrounded: frame.bg,
+				...(frame.cwd === undefined ? {} : { cwd: frame.cwd }),
 				...(frame.parent === undefined || frame.parent === frame.task
 					? {}
 					: { parentTaskId: frame.parent }),
@@ -1472,6 +1613,18 @@ const evidenceOf = (frame: Frame, now: number): Unsolicited => {
 	}
 };
 
+/** Whether run `a` of a task came before run `b`: by Claude's run ids, by Codex's open order. */
+const cameBefore = (
+	provider: TaskProvider,
+	held: ReadonlyMap<string, LedgerTaskRun>,
+	a: TaskKey,
+	b: TaskKey,
+) => {
+	if (provider === "claude") return (a.runId ?? "") < (b.runId ?? "");
+	const opened = [...held.keys()];
+	return opened.indexOf(id(a)) < opened.indexOf(id(b));
+};
+
 /** What a start first said waits for each run, by its key. */
 type Waits = ReadonlyMap<string, "main" | "parent">;
 
@@ -1480,9 +1633,11 @@ function checkRunEnds(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	after: ReadonlyMap<string, LedgerTaskRun>,
 	{
+		provider,
 		idle,
 		waits,
 	}: {
+		readonly provider: TaskProvider;
 		readonly idle?: { readonly interrupted: boolean };
 		readonly waits: Waits;
 	},
@@ -1493,7 +1648,7 @@ function checkRunEnds(
 		const resumed = [...after.values()].some(
 			(held) =>
 				held.key.taskId === run.key.taskId &&
-				(held.key.runId ?? "") < (run.key.runId ?? ""),
+				cameBefore(provider, after, held.key, run.key),
 		);
 		const withParent =
 			waiter === "parent" && !resumed && parent?.state === "ended";
@@ -1520,6 +1675,7 @@ function checkStep(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	view: LedgerView,
 	context: {
+		readonly provider: TaskProvider;
 		/** The step was an alarm, and whether the trace held the runner's list Unknown before it. */
 		readonly alarm?: { readonly unknown: boolean };
 		readonly frame?: Frame;
@@ -1547,7 +1703,7 @@ function checkStep(
 				([other, { key: later }]) =>
 					!before.has(other) &&
 					later.taskId === run.key.taskId &&
-					(later.runId ?? "") > (run.key.runId ?? ""),
+					cameBefore(context.provider, after, run.key, later),
 			);
 			if (overtaken) continue;
 			assert(context.alarm, `N9: ${key} ended off list outside an alarm`);
@@ -1564,7 +1720,7 @@ function checkStep(
 			const later = [...before.values()].some(
 				(held) =>
 					held.key.taskId === run.key.taskId &&
-					(held.key.runId ?? "") > (run.key.runId ?? ""),
+					cameBefore(context.provider, after, run.key, held.key),
 			);
 			assert(!later || run.state === "ended", `N2: late ${key} opened`);
 		}
@@ -1589,8 +1745,8 @@ function checkStep(
 	);
 }
 
-function runTrace(actions: readonly Action[]) {
-	const p = pair();
+function runTrace(provider: TaskProvider, actions: readonly Action[]) {
+	const p = pair(provider);
 	let runner = 1;
 	let querySeq = 1;
 	let unknown = false;
@@ -1778,6 +1934,7 @@ function runTrace(actions: readonly Action[]) {
 			if (!waits.has(key)) waits.set(key, frame.awaitedBy);
 		}
 		checkStep(before, p.view(), {
+			provider,
 			waits,
 			...(idled === undefined ? {} : { idle: idled }),
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
@@ -1799,18 +1956,26 @@ function runTrace(actions: readonly Action[]) {
 const factsOf = (view: LedgerView) =>
 	(view.taskRuns ?? []).map(({ checking: _checking, ...facts }) => facts);
 
-describe("[hyx7k.4] Task Runs: generated evidence agrees with the oracle and keeps F2-F9", () => {
+describe.each([
+	"claude",
+	"codex",
+] as const)("[hyx7k.4, hyx7k.12] %s Task Runs: generated evidence agrees with the oracle and keeps F2-F9", (provider) => {
 	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, main Runs, Stops, raises, reattaches, same-label reconnects, restarts and daemon starts", () => {
 		fc.assert(
 			fc.property(traceArb, (actions) => {
-				runTrace(actions);
+				runTrace(provider, actions);
 			}),
 			{ numRuns: 300 },
 		);
 	});
 });
 
-describe("[hyx7k.4] F12: the order the provider reports in changes no run's final outcome", () => {
+describe.each([
+	"claude",
+	"codex",
+] as const)("[hyx7k.4, hyx7k.12] F12: the order %s reports in changes no run's final outcome", (provider) => {
+	/** A task's runs, in the order they open: Codex's item ids sort the other way here. */
+	const openOrder = provider === "claude" ? runIds : [...runIds].reverse();
 	/** A bare frame leaves its run's id out. */
 	type Beat =
 		| { readonly t: "told"; readonly frame: Frame; readonly bare: boolean }
@@ -1823,7 +1988,9 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 	const planArb = fc
 		.tuple(
 			fc.subarray(
-				tasks.flatMap((taskId) => runIds.map((runId) => keyOf(taskId, runId))),
+				tasks.flatMap((taskId) =>
+					openOrder.map((runId) => keyOf(taskId, runId)),
+				),
 				{ minLength: 1 },
 			),
 			fc.func(fc.constantFrom("completed", "failed", "stopped", "open")),
@@ -1899,7 +2066,7 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 	const about = (frame: Frame): readonly TaskKey[] =>
 		frame.t === "list" ? frame.keys : [keyOf(frame.task, frame.run)];
 	/**
-	 * A shuffle that keeps causality: a run id does not exist before its task's earlier runs
+	 * A shuffle that keeps causality, by the plan's order: a run id does not exist before its task's earlier runs
 	 * started, so neither its frames nor a list naming it come first. A bare frame comes while its
 	 * run is its task's latest: at any other time it says something about another run.
 	 */
@@ -1916,6 +2083,8 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 			.sort((a, b) => a.rank - b.rank)
 			.map(({ beat }) => beat);
 		const startedRuns = new Set<string>();
+		const place = (key: TaskKey) =>
+			plan.findIndex(({ key: planned }) => id(planned) === id(key));
 		const ready = (beat: Beat) =>
 			beat.t === "wait" ||
 			about(beat.frame).every(
@@ -1924,14 +2093,17 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 						({ key: other }) =>
 							other.taskId !== key.taskId ||
 							startedRuns.has(id(other)) ||
-							(beat.bare ? id(other) > id(key) : id(other) >= id(key)),
+							(beat.bare
+								? place(other) > place(key)
+								: place(other) >= place(key)),
 					) &&
 					!pending.some(
 						(waiting) =>
 							waiting.t === "told" &&
 							waiting.bare &&
 							about(waiting.frame).some(
-								(bare) => bare.taskId === key.taskId && id(bare) < id(key),
+								(bare) =>
+									bare.taskId === key.taskId && place(bare) < place(key),
 							),
 					),
 			);
@@ -1946,7 +2118,7 @@ describe("[hyx7k.4] F12: the order the provider reports in changes no run's fina
 		return out;
 	};
 	const finalRuns = (beats: readonly Beat[]) => {
-		const p = pair();
+		const p = pair(provider);
 		for (const beat of beats) {
 			if (beat.t === "wait") {
 				p.advance(offList + 1);

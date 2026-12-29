@@ -43,6 +43,12 @@
 // 30. stillRuns reads a process as running once its pid is gone, reused by a later process, or a
 //     zombie; or reads an unreadable process as gone, so a scan error ends an external OpenCode's
 //     open work as lost (conduit-test-819ve.24).
+// 31. a server a Codex background command runs is not linked to that command's open Task Run by
+//     its cwd and command, or the link drops the run id, so a reused process id names both runs
+//     (conduit-test-hyx7k.12).
+// 32. a run that has ended, one of another cwd or command, or either of two that match gets it.
+// 33. a server seen in its command's turn, before the Task Run opens at the turn's end, is never
+//     linked, or a linked server is recorded again or loses its link once its run ends.
 import { spawn } from "node:child_process";
 import {
 	cpSync,
@@ -59,6 +65,7 @@ import { describe, it } from "@effect/vitest";
 import { ConfigProvider, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
 import {
 	makeSessionActivity,
 	SessionActivityTag,
@@ -841,6 +848,162 @@ describe("PortWatcher over a memory process table", () => {
 							s1: [],
 							s2: [4004],
 						});
+					}),
+				),
+			),
+	);
+
+	/** A Codex session "c1" with an app-server, and evidence of its commands. */
+	const codexCommands = (commit: CommitAndSignal) => {
+		const meta = { provider: "codex", createdAt: 100 };
+		const evidence = (
+			taskId: string,
+			runId: string,
+			event: EventPayloadMap["evidence.task_event"]["event"],
+		) =>
+			commit([
+				canonicalEvent(
+					"evidence.task_event",
+					"c1",
+					{ label: "rn:1", key: { taskId, runId }, event },
+					meta,
+				),
+			]);
+		return {
+			open: commit([
+				canonicalEvent(
+					"session.created",
+					"c1",
+					{
+						sessionId: "c1",
+						title: "c1",
+						provider: "codex",
+						providerSessionId: "thread-c",
+					},
+					meta,
+				),
+				canonicalEvent(
+					"evidence.process_started",
+					"c1",
+					{ runnerId: "rn", label: "rn:1", reattached: false },
+					meta,
+				),
+			]),
+			started: (
+				taskId: string,
+				runId: string,
+				description: string,
+				cwd: string,
+			) =>
+				evidence(taskId, runId, {
+					tag: "started",
+					taskType: "local_bash",
+					description,
+					cwd,
+					backgrounded: true,
+					ambient: false,
+				}),
+			ended: (taskId: string, runId: string) =>
+				evidence(taskId, runId, { tag: "ended", outcome: "completed" }),
+		};
+	};
+	/** A Codex shell (pid - 1) running a server (pid) with `command`, listening on `port`. */
+	const codexServer = (pid: number, port: number, command: string) => ({
+		procs: [
+			{
+				pid: pid - 1,
+				ppid: 1,
+				lstart: T.shell,
+				command: `/bin/zsh -lc ${command}`,
+				env: "CODEX_THREAD_ID=thread-c",
+			},
+			{ pid, ppid: pid - 1, lstart: T.server, command: "node child.js" },
+		],
+		listener: [pid, port] as const,
+	});
+
+	it.live(
+		"31, 32: a Codex command's server links to its open Task Run by cwd and command, and to no ended, other or ambiguous run",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					const commands = codexCommands(commit);
+					yield* commands.open;
+					// The process id 52 was used before: its earlier run ended.
+					yield* commands.started("52", "call_z", "pnpm dev", "/work/801");
+					yield* commands.ended("52", "call_z");
+					yield* commands.started("52", "call_a", "pnpm dev", "/work/801");
+					yield* commands.started("53", "call_b", "pnpm api", "/work/811");
+					yield* commands.ended("53", "call_b");
+					yield* commands.started("54", "call_c", "pnpm web", "/elsewhere");
+					yield* commands.started("55", "call_d", "pnpm other", "/work/821");
+					yield* commands.started("56", "call_e", "pnpm twin", "/work/831");
+					yield* commands.started("57", "call_f", "pnpm twin", "/work/831");
+					const servers = [
+						codexServer(801, 4000, "pnpm dev"),
+						codexServer(811, 4001, "pnpm api"),
+						codexServer(821, 4002, "pnpm web"),
+						codexServer(831, 4003, "pnpm twin"),
+					];
+					host.show({
+						procs: servers.flatMap(({ procs }) => procs),
+						listeners: servers.map(({ listener }) => listener),
+					});
+					yield* eventsUntil(4);
+					return yield* serversOf("c1");
+				}),
+			).pipe(
+				Effect.tap((servers) =>
+					Effect.sync(() => {
+						expect(
+							servers
+								.map(({ key, taskKey }) => [key.port, taskKey])
+								.sort(([a], [b]) => Number(a) - Number(b)),
+						).toEqual([
+							[4000, { taskId: "52", runId: "call_a" }],
+							[4001, undefined],
+							[4002, undefined],
+							[4003, undefined],
+						]);
+					}),
+				),
+			),
+	);
+
+	it.live(
+		"33: a server seen before its command's Task Run opens is linked once it does, and keeps that link when the run ends",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					const commands = codexCommands(commit);
+					yield* commands.open;
+					const { procs, listener } = codexServer(801, 4000, "pnpm dev");
+					host.show({ procs, listeners: [listener] });
+					yield* eventsUntil(1);
+					const inTurn = yield* serversOf("c1");
+					yield* commands.started("52", "call_a", "pnpm dev", "/work/801");
+					yield* eventsUntil(2);
+					const linked = yield* serversOf("c1");
+					yield* scans(host, 2);
+					yield* commands.ended("52", "call_a");
+					yield* scans(host, 2);
+					return {
+						inTurn,
+						linked,
+						ended: yield* serversOf("c1"),
+						events: (yield* serverEvents).length,
+					};
+				}),
+			).pipe(
+				Effect.tap(({ inTurn, linked, ended, events }) =>
+					Effect.sync(() => {
+						expect(inTurn).toMatchObject([{ key: { port: 4000 } }]);
+						expect(inTurn[0]?.taskKey).toBeUndefined();
+						expect(linked).toMatchObject([
+							{ taskKey: { taskId: "52", runId: "call_a" } },
+						]);
+						expect(ended).toEqual(linked);
+						expect(events).toBe(2);
 					}),
 				),
 			),

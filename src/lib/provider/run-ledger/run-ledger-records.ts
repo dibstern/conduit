@@ -337,6 +337,7 @@ const TaskRun = Schema.Struct({
 	subagentType: optional(Schema.String),
 	description: mutable(Schema.String),
 	toolCallId: optional(Schema.String),
+	cwd: optional(Schema.String),
 	parent: optional(TaskKey),
 	awaitedBy: optional(Schema.Literals(["main", "parent"])),
 	ambient: mutable(Schema.Boolean),

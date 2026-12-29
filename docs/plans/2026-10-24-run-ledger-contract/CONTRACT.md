@@ -2925,8 +2925,14 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   receipts (3.4, D61), and `activity`, `result`, `query_ended` for a wake execution (8.3). No
   fictitious send is minted.
 - Codex's snapshot is `thread/backgroundTerminals/list`, re-read on turn completion, terminal command
-  start or finish, after a stop, and on reconnect. Late command events only update the snapshot
-  (terminated is failed, exit -1).
+  start or finish, and after a stop. Only a command that outlives its turn is a Task Run: its turn's
+  `turn/completed` arriving before its own `item/completed` starts one, already backgrounded, with the
+  command and its working directory. The task id is the process id, which is also the stop handle, and
+  the run id is the command's item id. Its late `item/completed` ends it: completed at exit 0, else
+  failed, a terminated one (exit -1 or 137) included until conduit-test-hyx7k.7. The runner lists only
+  those commands, though Codex also lists one whose turn still runs. A subagent thread's commands are
+  no Task Runs, because no list covers them.
+  <!-- src: conduit-test-hyx7k.12; codex-cli 0.162.1 probe trace, background-terminals.jsonl -->
 - Native commands are opaque. A zero-turn result correlated by input UUID (`user_message_uuid(s)`)
   completes the command and never starts or ends a Run. Only the waiting variants of
   `NativeCommand` carry a deadline. A late reply moves `Unconfirmed` to `Completed`.
@@ -2934,6 +2940,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   Claude Agent SDK says so of `run_id` on its task messages (sdk.d.ts at 0.3.337): "A resumed task
   keeps its task_id and gets a new one. The run ids of one task sort, by plain string comparison, in
   the order the runs opened; a frame that names a run sorting before the one a reader shows is late."
+  Codex item ids carry no order, so no Codex frame is late by its run id: of one process id's runs, the
+  one the ledger opened last is the latest (conduit-test-hyx7k.12).
 - Server evidence, `ServerKey`, `Server`, `Servers` and `LedgerView.servers` land with 82tn.32.33,
   first in 32.33.1 (12.2); 3.13's model has none of them until then.
 
@@ -2973,13 +2981,13 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   list stands. It names no tasks, and the host keeps no list to send again. From the runner's
   current query it ends `Unknown` and restarts the 60 s of each run still checking; when the tasks
   are already `Known`, or from an earlier query, it changes nothing, so one delivered twice is
-  harmless. It settles the snapshot set of Codex and older builds the same way (until
-  conduit-test-hyx7k.12). It is not runner activity and never delays an idle exit.
+  harmless. It settles the snapshot set of older builds the same way (until
+  conduit-test-hyx7k.14). It is not runner activity and never delays an idle exit.
 - The host's idle check uses the same reducer, and resets to `Unknown` when the query is replaced.
   Host idle is `Open{commands} | Draining{tokens} | Exiting`; sets keyed by command or token replace
   the turns counter, and the host's task and idle caches are invalidated on query replacement.
 - Snapshots replace the set, and so does a `process_started` settlement; an effect's outcome (an
-  `end_session` success) never does. For a label whose snapshots carry run ids (Claude), per-task
+  `end_session` success) never does. For a label whose snapshots carry run ids (Claude, Codex), per-task
   evidence (`evidence.task_event`) has authority over **Task Runs**, keyed `{taskId, runId}`: a
   `started` with a run id opens one (with none it opens nothing), `updated` changes only
   one the ledger holds, open or ended, and `ended` ends it with the provider's outcome, which is
@@ -2991,7 +2999,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   daemon is away. Every other time stays the provider's. A paused run has no off-list alarm, because
   Claude delists a task when it pauses; it waits for its resume, its outcome or its query's end. Task
   evidence skips the message ownership hold. Entries with no run id
-  (Codex, older runner builds) stay on the per-label snapshot set, so each label's tasks live in
+  (older runner builds) stay on the per-label snapshot set, so each label's tasks live in
   exactly one place; for them per-task events only name lost work, show outcomes and identify the
   waking task, and a task is gone only when a later snapshot omits it.
 - **A task has one live run.** A resume keeps the task id under a new run id, so it opens a new Task
@@ -3239,7 +3247,9 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   nothing. After a restart the first successful scan does the same comparison. Until that scan and
   one hold have passed, a session's servers are unknown, not absent: auto-settle waits.
 - **Task link.** Claude: the server's stdout is `tasks/<task_id>.output`. Codex: one unique match of
-  command and cwd in `thread/backgroundTerminals/list`. Otherwise, and always for OpenCode, the
+  command and cwd among the session's open Task Runs, read through the ledger's view
+  (conduit-test-hyx7k.12). A server seen before its command's turn ended is recorded again once its run
+  opens, and keeps its link when the run ends. Otherwise, and always for OpenCode, the
   server is session-level and no task changes class. Cursor's SDK kills servers at turn end; it is
   out of scope.
 - **Declared.** `conduit server mark <port> --serving|--awaited` (CLI socket; Codex falls back to

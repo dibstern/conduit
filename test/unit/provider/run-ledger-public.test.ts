@@ -244,6 +244,7 @@ describe("Run Ledger public model", () => {
 				runnerHost: true,
 				commandReceipts: false,
 				wakeTurns: false,
+				orderedTaskRunIds: false,
 			},
 			runEnd: "result",
 			intake: { terminal: () => undefined },

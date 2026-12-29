@@ -22,13 +22,13 @@ import {
 	type Scope,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import type { EventPayloadMap } from "../../../contracts/stored-event.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 import type {
+	LedgerView,
 	ServerKey,
 	TaskKey,
 } from "../../../provider/run-ledger/run-ledger-model.js";
@@ -49,6 +49,29 @@ interface Scanned {
 	readonly cwd: string;
 	readonly taskKey?: TaskKey;
 }
+
+/**
+ * 8.7: the one open Task Run in this directory whose command a process of the server's chain runs,
+ * bare or under a shell's -c; none when several match.
+ */
+const runServing = (
+	view: LedgerView | undefined,
+	cwd: string,
+	commands: readonly string[],
+) => {
+	const [only, another] = (view?.taskRuns ?? []).filter(
+		(run) =>
+			run.state === "open" &&
+			run.cwd === cwd &&
+			commands.some(
+				(command) =>
+					command === run.description ||
+					command.endsWith(` -c ${run.description}`) ||
+					command.endsWith(` -lc ${run.description}`),
+			),
+	);
+	return another === undefined ? only : undefined;
+};
 
 /** A Claude background task's stdout file (8.7): `.../tasks/<task id>.output`. */
 const TASK_OUTPUT = /\/tasks\/([^/]+)\.output$/;
@@ -386,46 +409,25 @@ export const makePortWatcherLive = (
 							...(taskId === undefined ? {} : { taskKey: { taskId } }),
 						};
 					};
-					// 8.7 Task link (CONTRACT.md 2988-2989): a server no task output file links goes to the
-					// one terminal its session's latest snapshot lists with the server's cwd and a command
-					// its process chain runs, bare or under a shell's -c. None or several leave it
-					// session-level. Only Codex terminals carry a cwd.
+					// 8.7 Task link: a server no task output file links goes to its session's Task Run that
+					// serves it, or stays session-level. Only Codex runs carry a cwd.
 					const linked = (scanned: Scanned) =>
 						scanned.taskKey !== undefined
 							? Effect.succeed(scanned)
-							: sql<{ data: string }>`SELECT data FROM events
-								WHERE session_id = ${scanned.sessionId} AND type = 'evidence.tasks_snapshot'
-								ORDER BY sequence DESC LIMIT 1`.pipe(
+							: loadLedgerView(scanned.sessionId).pipe(
 									Effect.mapError(
 										(cause) =>
 											new PortScanError({ reason: "task link lookup", cause }),
 									),
-									Effect.map(([row]) => {
-										const commands = chainOf(scanned.server.pid).map(
-											(pid) => details.get(pid)?.command ?? "",
+									Effect.map((view) => {
+										const run = runServing(
+											view,
+											scanned.cwd,
+											chainOf(scanned.server.pid).map(
+												(pid) => details.get(pid)?.command ?? "",
+											),
 										);
-										const matches = (
-											row
-												? (
-														JSON.parse(
-															row.data,
-														) as EventPayloadMap["evidence.tasks_snapshot"]
-													).tasks
-												: []
-										).filter(
-											({ cwd, description }) =>
-												cwd === scanned.cwd &&
-												commands.some(
-													(command) =>
-														command === description ||
-														command.endsWith(` -c ${description}`) ||
-														command.endsWith(` -lc ${description}`),
-												),
-										);
-										const [only] = matches;
-										return matches.length === 1 && only
-											? { ...scanned, taskKey: only.key }
-											: scanned;
+										return run ? { ...scanned, taskKey: run.key } : scanned;
 									}),
 								);
 					return {
@@ -586,8 +588,16 @@ export const makePortWatcherLive = (
 							for (const { server, command, cwd, taskKey } of mine) {
 								const entry = servers?.get(server.port);
 								const since = held.get(server.port)?.since ?? now;
+								// A server seen in its command's turn is recorded before that Task Run opens, so it
+								// is recorded again once the scan finds its run.
+								const unlinked =
+									entry?.source === "detected" &&
+									entry.taskKey === undefined &&
+									taskKey !== undefined;
 								if (
-									(entry === undefined || keyOf(entry.key) !== keyOf(server)) &&
+									(entry === undefined ||
+										keyOf(entry.key) !== keyOf(server) ||
+										unlinked) &&
 									now - since >= holdMs
 								)
 									events.push(

@@ -349,7 +349,7 @@ export function endSessionStep(
 // ---------------------------------------------------------------------------------------------
 // Task Runs (8.3, conduit-test-hyx7k.4): each provider task run, by task id and run id, owned by
 // the runner that started it. A runner's tasks live in one place: entries with a run id are Task
-// Runs, entries without one (Codex, older CLIs) stay in its snapshot set until .12/.14.
+// Runs, entries without one (older CLIs) stay in its snapshot set until .14.
 
 /**
  * 8.3: an off-list run's grace before it ends lost, from when the daemon received what started it:
@@ -362,20 +362,32 @@ const offListCheck = (book: Book, receivedAt: number) => ({
 });
 const heldRun = (book: Book, key: TaskKey) =>
 	book.taskRuns.find((run) => sameKey(run.key, key));
-/** The latest of some runs: run ids sort, by plain string compare, in the order runs opened. */
-const latestOf = (runs: readonly TaskRun[]) =>
+/**
+ * Whether one run of a task opened before another. Claude's run ids sort, by plain string compare,
+ * in that order. Codex's carry none (hyx7k.12), so it is the order the ledger opened them in, and a
+ * run it does not hold yet is after all it does.
+ */
+const openedBefore = (book: Book, a: TaskKey, b: TaskKey) => {
+	if (nativePolicies[book.provider].capabilities.orderedTaskRunIds)
+		return (a.runId ?? "") < (b.runId ?? "");
+	const first = book.taskRuns.find(
+		({ key }) => sameKey(key, a) || sameKey(key, b),
+	);
+	return first !== undefined && sameKey(first.key, a) && !sameKey(a, b);
+};
+const latestOf = (book: Book, runs: readonly TaskRun[]) =>
 	runs.reduce<TaskRun | undefined>(
 		(latest, run) =>
-			latest === undefined || (run.key.runId ?? "") > (latest.key.runId ?? "")
+			latest === undefined || openedBefore(book, latest.key, run.key)
 				? run
 				: latest,
 		undefined,
 	);
-const latestRun = (book: Book, taskId: string) =>
-	latestOf(book.taskRuns.filter((run) => run.key.taskId === taskId));
-/** A frame naming a run before the latest one the ledger holds for its task is late. */
+/** A frame naming a run before one the ledger holds for its task is late. */
 const late = (book: Book, key: TaskKey) =>
-	(latestRun(book, key.taskId)?.key.runId ?? "") > (key.runId ?? "");
+	book.taskRuns.some(
+		(run) => run.key.taskId === key.taskId && openedBefore(book, key, run.key),
+	);
 /** 8.4: a runner's open background runs, as the tasks its list shows. */
 const backgroundRuns = (book: Book, runnerId: string | null): Task[] =>
 	book.taskRuns
@@ -413,6 +425,7 @@ const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
 	key.runId !== undefined
 		? heldRun(book, key)
 		: latestOf(
+				book,
 				book.taskRuns.filter(
 					(run) => run.runnerId === runnerId && run.key.taskId === key.taskId,
 				),
@@ -443,7 +456,7 @@ function addRun(
 			overtakes &&
 			earlier.state === "Open" &&
 			earlier.key.taskId === key.taskId &&
-			(earlier.key.runId ?? "") < (key.runId ?? "")
+			openedBefore(book, earlier.key, key)
 		)
 			loseRun(earlier, "off list", now);
 	book.taskRuns.push(run);
@@ -494,8 +507,7 @@ function endedParent(book: Book, run: TaskRun): TaskRun | undefined {
 	const parent = run.parent && heldRun(book, run.parent);
 	const resumed = book.taskRuns.some(
 		({ key }) =>
-			key.taskId === run.key.taskId &&
-			(key.runId ?? "") < (run.key.runId ?? ""),
+			key.taskId === run.key.taskId && openedBefore(book, key, run.key),
 	);
 	return resumed || parent?.state !== "Ended" ? undefined : parent;
 }
@@ -2410,7 +2422,13 @@ function restartChecks(book: Book, runnerId: string, receivedAt: number): void {
 }
 
 /** Run ids first, in open order, so a list's own runs open before its bare task ids resolve. */
-const listOrder = (entry: ListedTask) => entry.key.runId ?? "\uffff";
+const listOrder = (
+	book: Book,
+	{ key: a }: ListedTask,
+	{ key: b }: ListedTask,
+) =>
+	Number(a.runId === undefined) - Number(b.runId === undefined) ||
+	Number(openedBefore(book, b, a)) - Number(openedBefore(book, a, b));
 
 /**
  * 8.3 (hyx7k.4): a runner's latest list. A run it names takes its facts and stops checking; a
@@ -2426,11 +2444,7 @@ function listRuns(
 ): ListedTask[] {
 	const named = new Set<TaskRun>();
 	const plain: ListedTask[] = [];
-	const entries = [...listed].sort(
-		(a, b) =>
-			Number(listOrder(a) > listOrder(b)) - Number(listOrder(a) < listOrder(b)),
-	);
-	for (const entry of entries) {
+	for (const entry of [...listed].sort((a, b) => listOrder(book, a, b))) {
 		const run = listedRun(book, now, runnerId, entry.key);
 		if (run === undefined) {
 			if (entry.key.runId === undefined) plain.push(entry);
@@ -2461,6 +2475,7 @@ function listedRun(
 ): TaskRun | undefined {
 	if (key.runId === undefined)
 		return latestOf(
+			book,
 			runnerRuns(book, runnerId).filter((run) => run.key.taskId === key.taskId),
 		);
 	const held = heldRun(book, key);
@@ -2567,6 +2582,7 @@ function startRun(
 	mergeDisplay(run, event);
 	run.backgrounded ||= event.backgrounded;
 	run.toolCallId ??= event.toolCallId;
+	run.cwd ??= event.cwd;
 	run.awaitedBy ??= event.awaitedBy;
 	// F14: a nested run's parent is its parent task's latest run when its start came.
 	if (event.parentTaskId !== undefined)
@@ -4204,12 +4220,17 @@ export const ledgerNoticed = (state: SessionLedgerState) =>
 	);
 
 /** 8.3 (hyx7k.4): an open run is checking while off its list or while that list is Unknown. */
+/** 8.3: whether an open run may be gone: a list omits it, or its runner has not listed yet. */
+const isChecking = (book: Book, run: TaskRun) =>
+	run.state === "Open" &&
+	(run.checking !== undefined || !listKnown(book, run.runnerId));
+
 function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
-	const open = run.state === "Open";
 	return {
 		key: run.key,
 		...(run.parent === undefined ? {} : { parent: run.parent }),
 		...(run.toolCallId === undefined ? {} : { toolCallId: run.toolCallId }),
+		...(run.cwd === undefined ? {} : { cwd: run.cwd }),
 		taskType: run.taskType,
 		kind: ledgerTask({
 			key: run.key,
@@ -4218,9 +4239,8 @@ function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 			ambient: run.ambient,
 		}).kind,
 		description: run.description,
-		state: open ? "open" : "ended",
-		checking:
-			open && (run.checking !== undefined || !listKnown(book, run.runnerId)),
+		state: run.state === "Open" ? "open" : "ended",
+		checking: isChecking(book, run),
 		paused: run.pausedAt !== undefined,
 		pausedMs: run.pausedMs ?? 0,
 		...(run.pausedAt === undefined ? {} : { pausedAt: run.pausedAt }),

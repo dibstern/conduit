@@ -578,8 +578,9 @@ function live<S extends Schema.Top>(payload: S) {
 }
 
 /**
- * One Task Run's provider evidence (CONTRACT 8.3, hyx7k.4): a Claude task_started, task_updated or
- * task_notification frame, as facts; the Run Ledger decides what each does to the run.
+ * One Task Run's provider evidence (CONTRACT 8.3, hyx7k.4, hyx7k.12): a Claude task_started,
+ * task_updated or task_notification frame, or a Codex command outliving its turn or ending after it,
+ * as facts; the Run Ledger decides what each does to the run.
  */
 export const TaskRunEventSchema = Schema.Union([
 	Schema.Struct({
@@ -591,6 +592,8 @@ export const TaskRunEventSchema = Schema.Union([
 		ambient: Schema.Boolean,
 		/** The tool call that launched the run; a resumed run's is the SendMessage that resumed it. */
 		toolCallId: Schema.optionalKey(Schema.String),
+		/** The directory a Codex command runs in, for the port watcher's task link (8.7). */
+		cwd: Schema.optionalKey(Schema.String),
 		/** A nested run's parent task; the ledger reads it as that task's latest run. */
 		parentTaskId: Schema.optionalKey(Schema.String),
 		/**
@@ -1549,8 +1552,6 @@ export const CanonicalEvents = {
 					),
 					parentTaskId: Schema.optional(Schema.String),
 					ancestorTaskIds: Schema.optional(Schema.Array(Schema.String)),
-					/** A Codex terminal's cwd, for the PortWatcher's task link (8.7), never shown. */
-					cwd: Schema.optional(Schema.String),
 				}),
 			),
 		}),

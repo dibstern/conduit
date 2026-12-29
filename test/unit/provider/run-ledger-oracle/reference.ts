@@ -502,19 +502,23 @@ const asTask = (task: {
 	class: task.ambient || task.taskType === "monitor" ? "monitoring" : "work",
 });
 
-// hyx7k.4 (8.3): Task Runs. Run ids sort, as plain strings, in the order a task's runs opened.
+// hyx7k.4 (8.3): Task Runs. Claude's run ids sort, as plain strings, in the order a task's runs
+// opened. hyx7k.12: Codex's are item ids, which say nothing of order: a run opened when it was held.
 const OFF_LIST_MS = 60_000;
 const runOf = (world: World, key: TaskKey) =>
 	world.taskRuns.find((run) => sameKey(run.key, key));
-/** Every run of a task, from the highest run id down. */
-const runsOf = (world: World, taskId: string) =>
-	world.taskRuns
-		.filter((run) => run.key.taskId === taskId)
-		.sort((a, b) => ((a.key.runId ?? "") < (b.key.runId ?? "") ? 1 : -1));
-/** A run id at or below one the ledger holds for its task opens nothing. */
+/** Every run of a task, from the latest back. */
+const runsOf = (world: World, taskId: string) => {
+	const runs = world.taskRuns.filter((run) => run.key.taskId === taskId);
+	return world.provider === "codex"
+		? runs.reverse()
+		: runs.sort((a, b) => ((a.key.runId ?? "") < (b.key.runId ?? "") ? 1 : -1));
+};
+/** A Claude run id at or below one the ledger holds for its task opens nothing. */
 const opensLate = (world: World, key: TaskKey) =>
+	world.provider !== "codex" &&
 	(runsOf(world, key.taskId)[0]?.key.runId ?? "") >= (key.runId ?? "");
-/** The run a frame of this runner names: its run id's, or with none its highest run of the task. */
+/** The run a frame of this runner names: its run id's, or with none its latest run of the task. */
 const namedRun = (world: World, runnerId: string, key: TaskKey) =>
 	key.runId === undefined
 		? runsOf(world, key.taskId).find((run) => run.runnerId === runnerId)
@@ -572,11 +576,7 @@ function endWithParents(world: World, now: number) {
 			const { parent } = foldTaskRun(run);
 			const from = parent && runOf(world, parent);
 			// The parent a resumed task's run names is its first, which may not be what resumed it.
-			const resumed = world.taskRuns.some(
-				({ key }) =>
-					key.taskId === run.key.taskId &&
-					(key.runId ?? "") < (run.key.runId ?? ""),
-			);
+			const resumed = runsOf(world, run.key.taskId).at(-1) !== run;
 			if (waiterOf(run) !== "parent" || from === undefined || resumed)
 				return [];
 			const { open, outcome } = foldTaskRun(from);
@@ -1496,9 +1496,9 @@ function openRun(
 }
 
 /**
- * hyx7k.4 (8.3): a list replaces its runner's last. Run ids go first, in open order. An id names
- * its runner's held run, or opens a new one above its task's highest; a bare entry names its task's
- * highest open run, or else stays in the snapshot set. Open background runs the list omits start a
+ * hyx7k.4 (8.3): a list replaces its runner's last. Run ids go first, in open order (Codex's as
+ * listed). An id names its runner's held run, or opens a new one unless late; a bare entry names its
+ * task's latest open run, or else stays in the snapshot set. Open background runs the list omits start a
  * 60 s check, or start it again on the first list after an Unknown (N10); a paused one has none.
  * Returns the snapshot set.
  */
@@ -1515,10 +1515,12 @@ function listedRuns(
 		named.add(run);
 		delete run.checking;
 	};
-	const byId = listed
-		.filter(({ key }) => key.runId !== undefined)
-		.sort((a, b) => ((a.key.runId ?? "") < (b.key.runId ?? "") ? -1 : 1));
-	for (const entry of byId) {
+	const withIds = listed.filter(({ key }) => key.runId !== undefined);
+	if (world.provider !== "codex")
+		withIds.sort((a, b) =>
+			(a.key.runId ?? "") < (b.key.runId ?? "") ? -1 : 1,
+		);
+	for (const entry of withIds) {
 		let run = runOf(world, entry.key);
 		if (run === undefined && !opensLate(world, entry.key)) {
 			run = openRun(world, step, runnerId, entry.key);
@@ -1676,7 +1678,7 @@ function giveEvidence(
 		(run === undefined || run.runnerId === runnerId);
 	if (!own && event.tag !== "ended") return;
 	if (run === undefined) {
-		// Only a frame naming a run by its id opens one, and a start only above its task's highest.
+		// Only a frame naming a run by its id opens one, and a start only when it is not late.
 		if (key.runId === undefined || event.tag === "updated") return;
 		if (event.tag === "started" && opensLate(world, key)) return;
 		run = openRun(world, step, runnerId, key, own);
@@ -3925,6 +3927,7 @@ export function viewLedger(state: ReferenceState): LedgerView {
 							...(run.toolCallId === undefined
 								? {}
 								: { toolCallId: run.toolCallId }),
+							...(run.cwd === undefined ? {} : { cwd: run.cwd }),
 							taskType: run.taskType,
 							kind: asTask({
 								key: item.key,
