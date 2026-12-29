@@ -26,7 +26,7 @@
 	let { turn, segment, tasks = NO_TASKS, final, now, width = $bindable(0), active = null, markers, cardSlot, card, openAsk, belowLevel, cited, preview, sliderText, oninteraction, onpick, onstep, oncommand, phone = false }: {
 		turn: Turn;
 		segment: Segment;
-		/** The turn's tasks: a step that launched one shows its run's state. */
+		/** The turn's tasks: a step that launched one shows its run's description and state. */
 		tasks?: TurnTasks;
 		final: boolean;
 		now: number;
@@ -58,16 +58,20 @@
 			left: positions[index]?.left ?? 0,
 			width: positions[index]?.width ?? 0,
 			label: title(part, index),
-			...segmentAppearance(part, final && turn.live && index === segment.activity.length - 1, part.type === "tool" ? tasks.byCall.get(part.id)?.state : undefined),
+			...segmentAppearance(part, final && turn.live && index === segment.activity.length - 1, launchOf(part)?.state),
 		}];
 	}));
 
 	const seams = $derived(segment.activity.flatMap((part, index) => part.type === "system" ? [{ id: part.uuid, left: positions[index]?.left ?? 0, width: positions[index]?.width ?? 0 }] : []));
 	const handBacks = $derived(segment.activity.flatMap((part, index) => part.type === "tool" && isHandBack(part) ? [{ id: part.uuid, x: (positions[index]?.left ?? 0) + (positions[index]?.width ?? 0) / 2, label: part.name === "ExitPlanMode" ? "Plan approval" : "Question" }] : []));
 
+	const launchOf = (part: ActivityPart) => part.type === "tool" ? tasks.byCall.get(part.id) : undefined;
+
 	function title(part: ActivityPart, i: number): string {
 		const duration = part.type === "system" ? undefined : durations?.[i];
-		return duration === undefined ? partLabel(part) : `${partLabel(part)} · ${fmtDuration(duration)}`;
+		const launch = launchOf(part);
+		const label = launch && part.type === "tool" ? `${toolVerb(part)} ${launch.title}` : partLabel(part);
+		return duration === undefined ? label : `${label} · ${fmtDuration(duration)}`;
 	}
 
 </script>
@@ -82,7 +86,7 @@
 		<div class="flex items-center gap-[7px] text-[12px]">
 			<Icon name={style.icon} size={14} class={appearance.tone === "fail" ? "text-seg-fail" : appearance.running ? "text-accent" : style.text} />
 			<span class="shrink-0">{appearance.running ? "Running" : part.type === "tool" ? toolVerb(part) : part.type === "thinking" ? "Thought" : partLabel(part)}</span>
-			{#if part.type === "tool"}<code class="min-w-0 truncate font-mono text-text-secondary">{toolSubject(part)}</code>{/if}
+			{#if part.type === "tool"}<code class="min-w-0 truncate font-mono text-text-secondary">{launchOf(part)?.title ?? toolSubject(part)}</code>{/if}
 			{#if duration !== undefined}<span class="shrink-0 font-mono text-text-muted">{fmtDuration(duration)}{appearance.running ? " so far" : ""}</span>{/if}
 			{#if appearance.tone === "fail"}<span class="text-seg-fail">failed</span>{/if}
 			<span class="ml-auto shrink-0 font-mono text-text-muted">{surfaceTime((part.createdAt ?? 0) - (turn.user?.createdAt ?? segment.activity[0]?.createdAt ?? 0))}</span>

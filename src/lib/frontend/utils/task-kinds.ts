@@ -1,6 +1,4 @@
-/** The groups a turn lists its tasks under, in order. */
-export const TASK_GROUPS = ["subagent", "shell", "workflow", "other"] as const;
-export type TaskGroup = (typeof TASK_GROUPS)[number];
+import { type TaskGroup, taskGroup } from "../../root-tasks.js";
 
 export interface TaskKind {
 	readonly icon: string;
@@ -10,36 +8,31 @@ export interface TaskKind {
 	readonly group: TaskGroup;
 }
 
-const KINDS: Readonly<Record<string, TaskKind>> = {
+const KINDS: Readonly<Record<string, Omit<TaskKind, "group">>> = {
 	local_bash: {
 		icon: "terminal",
 		label: "shell",
 		hue: "var(--color-cat-replan)",
-		group: "shell",
 	},
 	local_agent: {
 		icon: "bot",
 		label: "subagent",
 		hue: "var(--color-cat-scope)",
-		group: "subagent",
 	},
 	remote_agent: {
 		icon: "bot",
 		label: "remote agent",
 		hue: "var(--color-cat-scope)",
-		group: "subagent",
 	},
 	in_process_teammate: {
 		icon: "bot",
 		label: "teammate",
 		hue: "var(--color-cat-scope)",
-		group: "subagent",
 	},
 	local_workflow: {
 		icon: "workflow",
 		label: "workflow",
 		hue: "var(--color-cat-decision)",
-		group: "workflow",
 	},
 	// 8.2 (CONTRACT.md 2778-2781): only `monitor` is a monitoring kind; monitor_mcp and
 	// monitor_ws are work, so they show under their raw names (the contract is silent on them).
@@ -47,13 +40,11 @@ const KINDS: Readonly<Record<string, TaskKind>> = {
 		icon: "radar",
 		label: "monitor",
 		hue: "var(--color-status-green)",
-		group: "other",
 	},
 	dream: {
 		icon: "moon",
 		label: "dream",
 		hue: "var(--color-cat-scope)",
-		group: "other",
 	},
 };
 
@@ -62,15 +53,14 @@ export function taskKind(task: {
 	readonly type?: string | undefined;
 	readonly kind?: string | undefined;
 }): TaskKind {
-	return (
-		(task.type === undefined ? undefined : KINDS[task.type]) ?? {
-			icon: "zap",
-			// 8.2 (CONTRACT.md 2778-2779): a kind conduit does not know is its raw task_type.
-			label: task.kind ?? task.type ?? "task",
-			hue: "var(--color-text-dimmer)",
-			group: "other",
-		}
-	);
+	return {
+		// 8.2 (CONTRACT.md 2778-2779): a kind conduit does not know is its raw task_type.
+		icon: "zap",
+		label: task.kind ?? task.type ?? "task",
+		hue: "var(--color-text-dimmer)",
+		...KINDS[task.type ?? ""],
+		group: taskGroup(task.type),
+	};
 }
 
 /** How each group heads its list in the Tasks tab, and counts in a Head chip. */

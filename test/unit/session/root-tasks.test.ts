@@ -15,6 +15,7 @@ import {
 	runKey,
 	runsOf,
 	turnRows,
+	turnTaskRows,
 } from "../../../src/lib/root-tasks.js";
 import {
 	deriveRootMessage,
@@ -194,6 +195,19 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 		expect(rows(live, root, turn(["call-r1"]))).toEqual(["r1>r2>r3"]);
 	});
 
+	it("a run opened in one millisecond with its parent is listed under it alone, whichever id sorts first", () => {
+		const tied = held(
+			message(1, {
+				ended: [ended("a", "r1")],
+				open: [
+					run("b", "r3", { parent: { taskId: "a", runId: "r1" } }),
+					run("c", "r2", { parent: { taskId: "b", runId: "r3" } }),
+				],
+			}),
+		);
+		expect(rows(tied, root, turn(["call-r1"]))).toEqual(["r1", "r3>r2"]);
+	});
+
 	it("a child session shows only the runs nested under its Task Runs", () => {
 		expect(ids(runsOf(all, "agent"))).toEqual(["r4", "r5"]);
 		expect(rows(all, "agent", turn(["inside"]))).toEqual(["r4>r5"]);
@@ -247,6 +261,122 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 			}),
 		);
 		expect(ids(activeRuns(runsOf(root1, root)))).toEqual(["r4"]);
+	});
+});
+
+describe("[hyx7k.5] the task rows of a turn", () => {
+	const shell = { taskType: "local_bash", kind: "shell" };
+	const waited = { backgrounded: false };
+	const every = { calls: new Set<string>(), from: 0, until: 100 };
+	const tasks = (...runs: RootTaskRun[]) => {
+		const lists = turnTaskRows(runs, {
+			...every,
+			calls: new Set(runs.flatMap(({ toolCallId }) => toolCallId ?? [])),
+		});
+		return {
+			open: ids(lists.open.map(({ run }) => run)),
+			finished: ids(lists.finished.map(({ run }) => run)),
+			launches: ids(lists.launches.map(({ run }) => run)),
+			uncalled: ids(lists.uncalled.map(({ run }) => run)),
+			nested: lists.launches.flatMap(({ nested }) => ids(nested)),
+			states: lists.launches.map(({ state }) => state),
+		};
+	};
+
+	it("an agent is a task in the foreground too, and a shell its agent waits on is not", () => {
+		expect(
+			tasks(
+				run("a", "r1", waited),
+				run("b", "r2", { ...shell, ...waited }),
+				run("c", "r3", shell),
+				ended("d", "r4", waited),
+			),
+		).toMatchObject({
+			open: ["r1", "r3"],
+			finished: ["r4"],
+			launches: ["r1", "r3", "r4"],
+		});
+	});
+
+	it("an ambient run shows on the call that launched it and in no list", () => {
+		expect(tasks(run("a", "r1", { ambient: true }))).toMatchObject({
+			open: [],
+			launches: ["r1"],
+		});
+	});
+
+	it("only a backgrounded run no call launched needs a row of its own", () => {
+		expect(
+			tasks(
+				uncalled(run("main", "r1")),
+				uncalled(run("a", "r2", waited)),
+				uncalled(run("b", "r3", { ambient: true })),
+				run("c", "r4"),
+			).uncalled,
+		).toEqual(["r1"]);
+	});
+
+	it("a shell a nested agent waits on is not listed under the agent above", () => {
+		const parent = { parent: { taskId: "a", runId: "r1" } };
+		expect(
+			tasks(
+				run("a", "r1"),
+				uncalled(run("b", "r2", { ...parent, ...shell, ...waited })),
+				uncalled(run("c", "r3", { ...parent, ...waited })),
+			).nested,
+		).toEqual(["r3"]);
+	});
+
+	it.each([
+		["an ambient run", { ambient: true }],
+		["a shell its agent waits on", { ...shell, ...waited }],
+	] as const)("a task beneath %s, which no list shows, has a row of its own", (_, above) => {
+		const under = (taskId: string, runId: string) => ({
+			parent: { taskId, runId },
+		});
+		const lists = turnTaskRows(
+			[
+				run("a", "r1", above),
+				uncalled(run("b", "r2", under("a", "r1"))),
+				uncalled(run("c", "r3", under("b", "r2"))),
+			],
+			{ ...every, calls: new Set(["call-r1"]) },
+		);
+		expect(
+			lists.open.map(({ run, nested }) => [ids([run]), ids(nested)]),
+		).toEqual([[["r2"], ["r3"]]]);
+	});
+
+	it.each([
+		[{}, { kind: "running" }],
+		[waited, { kind: "running" }],
+		[{ checking: true }, { kind: "running" }],
+		[{ paused: true }, { kind: "paused" }],
+		[
+			{ state: "ended", outcome: "completed" },
+			{ kind: "finished", outcome: "completed" },
+		],
+		[
+			{ state: "ended", outcome: "failed", ...waited },
+			{ kind: "finished", outcome: "failed" },
+		],
+		[
+			{ state: "ended", outcome: "stopped", paused: true },
+			{ kind: "finished", outcome: "interrupted" },
+		],
+		[
+			{ state: "ended", outcome: "lost", reason: "off list" },
+			{ kind: "finished", outcome: "interrupted", reason: "off list" },
+		],
+		[
+			{ state: "ended", outcome: "lost" },
+			{ kind: "finished", outcome: "interrupted", reason: "lost" },
+		],
+	] satisfies [
+		Partial<RootTaskRun>,
+		object,
+	][])("a run that is %o shows %o", (more, state) => {
+		expect(tasks(run("a", "r1", more)).states).toEqual([state]);
 	});
 });
 
@@ -488,6 +618,38 @@ function checkHeld(
 			.map(({ key }) => runKey(key))
 			.sort(),
 		"F14: a turn misses an open run or shows it twice",
+	);
+	// F13: that turn's tasks are its agents and backgrounded runs, open or finished as the ledger has them.
+	const tasks = turnTaskRows(
+		shown,
+		turn(own, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
+	);
+	const isTask = (run: (typeof ledger)[number]) =>
+		!run.ambient && (run.backgrounded || run.kind === "subagent");
+	assert.deepEqual(
+		tasks.open
+			.flatMap(({ run, nested }) => [run, ...nested])
+			.map(({ key }) => runKey(key))
+			.sort(),
+		open
+			.filter(isTask)
+			.map(({ key }) => runKey(key))
+			.sort(),
+		"F13: the open tasks listed are not the ledger's",
+	);
+	assert.deepEqual(
+		tasks.finished.flatMap(({ run }) =>
+			run.toolCallId === undefined ? [] : [runKey(run.key)],
+		),
+		runsOf(browser, root).flatMap(({ key }) => {
+			const run = ledger.find((each) => runKey(each.key) === runKey(key));
+			return run?.state === "ended" &&
+				isTask(run) &&
+				own.includes(run.toolCallId ?? "")
+				? [runKey(key)]
+				: [];
+		}),
+		"F13: the finished tasks listed are not the ledger's",
 	);
 	const counted = open.filter(({ paused, ambient }) => !paused && !ambient);
 	assert.equal(

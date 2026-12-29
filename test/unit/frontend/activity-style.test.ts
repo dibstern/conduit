@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { segmentAppearance } from "../../../src/lib/frontend/components/chat/activity-style.js";
 import type { ToolMessage } from "../../../src/lib/frontend/types.js";
-import type { LaunchState } from "../../../src/lib/frontend/utils/turn-tasks.js";
+import type { LaunchState } from "../../../src/lib/root-tasks.js";
 
 type ActivityPart = Parameters<typeof segmentAppearance>[0];
 

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
 import type { ToolMessage } from "../../../src/lib/frontend/types.js";
+import { partialFake } from "../../helpers/partial-fake.js";
 import { rootTaskRun } from "../../helpers/root-task-run.js";
 
 const openTask = vi.hoisted(() => vi.fn());
@@ -16,6 +17,7 @@ vi.mock("../../../src/lib/frontend/stores/selection.svelte.js", () => ({
 
 import ActivityRow from "../../../src/lib/frontend/components/chat/ActivityRow.svelte";
 import ToolGenericCard from "../../../src/lib/frontend/components/chat/ToolGenericCard.svelte";
+import { permissionsState } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { turnTasks } from "../../../src/lib/frontend/utils/turn-tasks.js";
 
 const agent: ToolMessage = {
@@ -59,7 +61,10 @@ const rowProps = (part: ToolMessage, ...runs: RootTaskRun[]) => ({
 const props = rowProps(agent, agentRun);
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	permissionsState.pendingPermissions = [];
+});
 
 describe("ActivityRow task actions", () => {
 	it.each([
@@ -199,6 +204,78 @@ describe("ActivityRow task actions", () => {
 		const label = row?.querySelector("button")?.getAttribute("aria-label");
 		expect(label).toContain(`Review the router, ${says}`);
 		expect(container.querySelector(".subagent-link")).not.toBeNull();
+	});
+
+	it.each([
+		[{ state: "open" }, "running", "running"],
+		[{ state: "open", paused: true }, "paused", "paused"],
+		[{ outcome: "completed" }, "completed", "done"],
+		[{ outcome: "failed" }, "failed", "failed"],
+		[
+			{ outcome: "lost", reason: "process ended" },
+			"interrupted",
+			"interrupted: process ended",
+		],
+	] satisfies [
+		Partial<RootTaskRun>,
+		string,
+		string,
+	][])("a foreground agent's row shows its run's description and state, not the call's: %o reads %s", (state, launch, says) => {
+		const { container } = render(ActivityRow, {
+			props: rowProps(agent, {
+				...agentRun,
+				...state,
+				description: "Review the router, again",
+				backgrounded: false,
+			}),
+		});
+		const row = container.querySelector(".tool-item");
+		expect(row?.getAttribute("data-launch-state")).toBe(launch);
+		expect(row?.querySelector(".tool-desc")?.textContent).toContain(
+			"Review the router, again",
+		);
+		expect(row?.querySelector("button")?.getAttribute("aria-label")).toContain(
+			`Review the router, again, ${says}`,
+		);
+	});
+
+	it("a foreground agent held on a permission ask still reads waiting", () => {
+		permissionsState.pendingPermissions = [
+			partialFake<(typeof permissionsState.pendingPermissions)[number]>({
+				sessionId: "child",
+				toolUseId: "inside",
+			}),
+		];
+		const { container } = render(ActivityRow, {
+			props: rowProps(
+				{ ...agent, status: "running", createdAt: 1 },
+				{ ...agentRun, state: "open", backgrounded: false },
+			),
+		});
+		expect(container.querySelector(".tool-waiting")).not.toBeNull();
+	});
+
+	it("a foreground shell stays an ordinary step", () => {
+		const { container } = render(ActivityRow, {
+			props: rowProps(
+				{
+					...agent,
+					name: "Bash",
+					input: { tool: "Bash", command: "pnpm dev" },
+					metadata: {},
+				},
+				rootTaskRun("shell", "run-1", {
+					toolCallId: agent.id,
+					taskType: "local_bash",
+					kind: "shell",
+					description: "Start the server",
+					backgrounded: false,
+				}),
+			),
+		});
+		const row = container.querySelector(".tool-item");
+		expect(row?.hasAttribute("data-launch-state")).toBe(false);
+		expect(row?.querySelector(".tool-desc")?.textContent).toContain("pnpm dev");
 	});
 
 	it("retains expansion and separate child navigation for foreground agents", async () => {

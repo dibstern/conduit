@@ -47,7 +47,8 @@
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
 	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
-	import { TASK_GROUP_LOOKS, type TaskGroup, taskKind } from "../../utils/task-kinds.js";
+	import { TASK_GROUP_LOOKS, taskKind } from "../../utils/task-kinds.js";
+	import type { TaskGroup } from "../../../root-tasks.js";
 	import type { ModelExecution, ToolMessage, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";

@@ -1425,5 +1425,9 @@
 		"renamedTo": "tool.status",
 		"reason": "conduit-test-69dvo: a tool's failure is its status (error), no longer a separate outcome field, so the class condition reads the status."
 	},
-	"src/lib/frontend/components/session/CheckoutDetails.svelte :: mt-[4px]": "conduit-test-c1sda.3 deletes the missing-worktree notice whose folder lines used this spacing: a closed worktree now continues in the main folder and the transcript shows a Worktree Closure divider instead."
+	"src/lib/frontend/components/session/CheckoutDetails.svelte :: mt-[4px]": "conduit-test-c1sda.3 deletes the missing-worktree notice whose folder lines used this spacing: a closed worktree now continues in the main folder and the transcript shows a Worktree Closure divider instead.",
+	"src/lib/frontend/components/chat/ActivityRow.svelte :: launch": {
+		"renamedTo": "step",
+		"reason": "conduit-test-hyx7k.5: a running foreground agent names its step below the row, so the subject gives way only to the step the row itself shows."
+	}
 }

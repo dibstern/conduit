@@ -1,7 +1,7 @@
 /**
- * The only Task Run logic a browser runs (hyx7k.5): how a root message replaces what is held, and
- * which of a root's runs a session or one of its turns shows. The Run Ledger owns every run's state;
- * what is held here is a keyed copy of what it said.
+ * The only Task Run logic a browser runs (hyx7k.5): how a root message replaces what is held, which
+ * of a root's runs a session or one of its turns shows, and what state each shows. The Run Ledger
+ * owns every run's state; what is held here is a keyed copy of what it said.
  */
 import type {
 	RootMessage,
@@ -138,11 +138,12 @@ export interface TurnRow {
  * A turn's rows, from its session's runs in opening order: each run its tool calls launched, so a
  * resumed task's runs each show in the call that launched them, and each run no call launched that
  * opened during it. An open run started beneath one of those is listed under it, or has a row of its
- * own once every run above it ended.
+ * own once every run above it ended or is one that `heads` says lists nothing.
  */
 export function turnRows(
 	runs: readonly RootTaskRun[],
 	turn: TurnSpan,
+	heads: (run: RootTaskRun) => boolean = () => true,
 ): TurnRow[] {
 	const tree = runTree(runs);
 	// By one of its calls, or by none while it was the latest turn.
@@ -158,15 +159,101 @@ export function turnRows(
 	const rows = new Map<RootTaskRun, RootTaskRun[]>();
 	const listed = new Set<RootTaskRun>();
 	const add = (run: RootTaskRun) => {
-		const nested = run.state === "ended" ? [] : beneath([run]);
+		const nested = run.state !== "ended" && heads(run) ? beneath([run]) : [];
 		rows.set(run, nested);
 		for (const other of nested) listed.add(other);
 	};
 	for (const run of launched) add(run);
+	const called = new Set(rows.keys());
 	for (const run of beneath(launched)) if (!listed.has(run)) add(run);
 	return [...rows]
 		.map(([run, nested]) => ({ run, nested }))
+		.filter(({ run }) => called.has(run) || !listed.has(run))
 		.sort((a, b) => byOpening(a.run, b.run));
+}
+
+/** The groups a turn lists its tasks under, in order. */
+export const TASK_GROUPS = ["subagent", "shell", "workflow", "other"] as const;
+export type TaskGroup = (typeof TASK_GROUPS)[number];
+
+const GROUP_OF: Readonly<Record<string, TaskGroup>> = {
+	local_bash: "shell",
+	local_agent: "subagent",
+	remote_agent: "subagent",
+	in_process_teammate: "subagent",
+	local_workflow: "workflow",
+};
+
+/** A task of an SDK task_type conduit does not know is Other. */
+export const taskGroup = (taskType: string | undefined): TaskGroup =>
+	GROUP_OF[taskType ?? ""] ?? "other";
+
+/** A stopped run and a lost one were both cut short; a lost one says why. */
+export type LaunchOutcome = "completed" | "failed" | "interrupted";
+
+export type LaunchState =
+	| { readonly kind: "running" }
+	| { readonly kind: "paused" }
+	| {
+			readonly kind: "finished";
+			readonly outcome: LaunchOutcome;
+			readonly reason?: string;
+	  };
+
+function launchState(run: RootTaskRun): LaunchState {
+	if (run.state !== "ended") return { kind: run.paused ? "paused" : "running" };
+	const kind = "finished";
+	switch (run.outcome) {
+		case "failed":
+			return { kind, outcome: "failed" };
+		case "stopped":
+			return { kind, outcome: "interrupted" };
+		case "lost":
+			return { kind, outcome: "interrupted", reason: run.reason ?? "lost" };
+		default:
+			return { kind, outcome: "completed" };
+	}
+}
+
+/** A shell its agent waits on is an ordinary step; an agent is a task either way. */
+const isTask = (run: RootTaskRun): boolean =>
+	run.backgrounded || taskGroup(run.taskType) === "subagent";
+
+export interface TaskRow extends TurnRow {
+	readonly state: LaunchState;
+}
+
+/** A turn's tasks. The lists share their rows, so a row is one object wherever it shows. */
+export interface TaskRows {
+	readonly open: readonly TaskRow[];
+	readonly finished: readonly TaskRow[];
+	/** Every task by the call that launched it. An ambient one shows there alone. */
+	readonly launches: readonly TaskRow[];
+	/** Those of `open` and `finished` that need a launching row of their own: no call has one. */
+	readonly uncalled: readonly TaskRow[];
+}
+
+export function turnTaskRows(
+	runs: readonly RootTaskRun[],
+	turn: TurnSpan,
+): TaskRows {
+	const isListed = (run: RootTaskRun) => isTask(run) && !run.ambient;
+	const launches = turnRows(runs, turn, isListed)
+		.filter(({ run }) => isTask(run))
+		.map(({ run, nested }) => ({
+			run,
+			nested: nested.filter(isTask),
+			state: launchState(run),
+		}));
+	const listed = launches.filter(({ run }) => isListed(run));
+	return {
+		open: listed.filter(({ run }) => run.state !== "ended"),
+		finished: listed.filter(({ run }) => run.state === "ended"),
+		launches,
+		uncalled: listed.filter(
+			({ run }) => run.backgrounded && run.toolCallId === undefined,
+		),
+	};
 }
 
 /** The runs a surface counts: open, checking included, and neither paused nor ambient. */

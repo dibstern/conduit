@@ -78,9 +78,11 @@
 	let expanded = $state(false);
 	let diffOpen = $state(false);
 
-	// A step that launched or resumed a background task shows that run, not the
-	// call's own input and result. Foreground tasks stay ordinary steps.
+	// A step that launched or resumed a task shows that run's description and
+	// state, not the call's own. A shell the agent waits on is no task.
 	const launch = $derived(part.type === "tool" ? tasks.byCall.get(part.id) : undefined);
+	// A background task's row opens the task; every other row expands to its call.
+	const expands = $derived(!launch?.backgrounded);
 	const style = $derived(partStyle(part));
 	const iconTone = $derived(segmentAppearance(part, live, launch?.state).tone);
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
@@ -109,7 +111,8 @@
 	// does a subagent whose child session, or any of its descendants, is held.
 	// (A question is a hand-back row, drawn by ToolItem, not here.)
 	const runningClock = $derived.by(() => {
-		if (part.type !== "tool" || part.status !== "running" || launch || part.createdAt === undefined) return undefined;
+		if (part.type !== "tool" || !expands || part.createdAt === undefined) return undefined;
+		if (launch ? launch.state.kind !== "running" : part.status !== "running") return undefined;
 		const now = clock.now;
 		const quietSince = isSubagentToolName(part.name)
 			? part.latestStep && part.progressAt
@@ -121,7 +124,7 @@
 		const seconds = (since: number) => (now - since < 1000 ? "0s" : fmtDuration(now - since));
 		const step = part.latestStep;
 		return {
-			elapsed: seconds(part.createdAt),
+			elapsed: seconds(launch?.timing.startedAt ?? part.createdAt),
 			waiting: permissionsState.pendingPermissions.some(
 				(ask) => ask.toolUseId === part.id || childFamily?.has(ask.sessionId) === true,
 			),
@@ -132,7 +135,7 @@
 
 	function openChildSession(description: string) {
 		if (!childSession) return;
-		if (!launch) return selection.open(childSession);
+		if (!launch?.backgrounded) return selection.open(childSession);
 		openTask({ id: launch.taskId, sessionId: childSession, description }, launch.stepRef);
 	}
 
@@ -164,11 +167,13 @@
 	{@const failed = part.status === "error"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}
 	{@const isSkill = part.name === "Skill"}
-	{@const verb = isSkill ? "Skill" : movedToBackground ? "Moved to background" : running && !launch ? "Running" : toolVerb(part, running ? "present" : "past")}
+	{@const verb = isSkill ? "Skill" : movedToBackground ? "Moved to background" : running && expands ? "Running" : toolVerb(part, running ? "present" : "past")}
 	{@const command = toolCommand(part)}
 	{@const subject = launch ? launch.title : part.name === "Skill" ? skillName(part) : toolSubject(part)}
 	<!-- A titled preview keeps its width in view: the same page previewed at two widths differs only there. -->
 	{@const widthSuffix = part.name === "html_preview" ? subject.match(/ · \d+ px$/)?.[0] : undefined}
+	<!-- A row that names its subagent's newest step below does not name it twice. -->
+	{@const step = runningClock?.step ? undefined : launch?.step}
 	{@const tag = toolTags(part)[0]}
 	{@const pageId = toolPageId(part)}
 	{@const hasLiveOutput = typeof part.metadata?.['output'] === "string"}
@@ -187,13 +192,13 @@
 			<Button
 				variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="activity" disabledStyle="undimmed"
 				class={launch ? "@container" : ""}
-				disabled={!!launch && !childSession}
-				aria-expanded={launch || pageId ? undefined : expanded}
+				disabled={!expands && !childSession}
+				aria-expanded={!expands || pageId ? undefined : expanded}
 				ariaLabel={launch
 					? [
 							`${verb} ${subject}`,
 							launchStatus(launch.state),
-							launch.step,
+							step,
 							launchTime === undefined ? undefined : fmtDuration(launchTime),
 							nestedRunning > 0 ? `${plural(nestedRunning, "nested task")} running` : undefined,
 						]
@@ -202,7 +207,7 @@
 					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${chips.map(({ text }) => `, ${text}`).join("")}${stopped ? ", stopped" : endedLabel ? `, ${endedLabel.toLowerCase()}` : ""}`}
 				onclick={(event) => {
 					if (hasRowSelection(event)) return;
-					if (launch) return openChildSession(subject);
+					if (!expands) return openChildSession(subject);
 					if (pageId) return showPage(event.currentTarget, pageId);
 					expanded = !expanded;
 				}}
@@ -224,7 +229,7 @@
 						<span class="truncate">{subject}</span><Icon name="arrow-down" size={12} />
 					</span>
 				{:else}
-					<span class="tool-desc {launch?.step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} {widthSuffix ? 'flex' : 'truncate'} font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
+					<span class="tool-desc {step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} {widthSuffix ? 'flex' : 'truncate'} font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
 						{#if widthSuffix}<span class="truncate">{subject.slice(0, -widthSuffix.length)}</span><span class="shrink-0 whitespace-pre">{widthSuffix}</span>{:else}{subject}{/if}
 					</span>
 				{/if}
@@ -235,17 +240,14 @@
 				{#if launch}
 					<!-- One line per task: what it is doing now, how long, and what it
 					     used. The outcome's colour carries failed vs stopped too. -->
-					{#if launch.step}
-						<span class="launch-step flex-1 min-w-0 truncate text-text-dimmer">· {launch.step}</span>
+					{#if step}
+						<span class="launch-step flex-1 min-w-0 truncate text-text-dimmer">· {step}</span>
 					{/if}
 					{#if nestedRunning > 0}
 						<Badge variant="tag" size="sm" class="launch-nested shrink-0 font-mono">+{plural(nestedRunning, "task")}</Badge>
 					{/if}
-					{@const lead = launchMeta(launch, clock.now)}
-					{@const usage = launchUsage(launch)}
-					<!-- Status and time stay whole; a narrow row drops the usage. -->
-					<span class="launch-meta ml-auto shrink-0 whitespace-nowrap font-mono text-mono-time"><span class="{launchTone} {launchTone === 'text-text-dimmer' ? 'activity-time' : ''}">{lead}</span>{#if usage}<span class="text-text-dimmer @max-[480px]:hidden">{lead ? " · " : ""}{usage}</span>{/if}</span>
-				{:else if runningClock}
+				{/if}
+				{#if runningClock}
 					<!-- The time and quiet time never wrap: the subject truncates first. -->
 					<span class="ml-auto flex shrink-0 items-center gap-[6px] whitespace-nowrap font-mono text-mono-time text-text-dimmer">
 						<time class="activity-time">{runningClock.elapsed}</time>
@@ -257,6 +259,11 @@
 							<span>·</span><span class="tool-quiet">quiet {runningClock.quietMinutes}m</span>
 						{/if}
 					</span>
+				{:else if launch}
+					{@const lead = launchMeta(launch, clock.now, expands ? duration : undefined)}
+					{@const usage = launchUsage(launch)}
+					<!-- Status and time stay whole; a narrow row drops the usage. -->
+					<span class="launch-meta ml-auto shrink-0 whitespace-nowrap font-mono text-mono-time"><span class="{launchTone} {launchTone === 'text-text-dimmer' ? 'activity-time' : ''}">{lead}</span>{#if usage}<span class="text-text-dimmer @max-[480px]:hidden">{lead ? " · " : ""}{usage}</span>{/if}</span>
 				{:else if !running && meta}<time class="activity-time ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{meta}</time>{/if}
 				{#if launch?.state.kind === "finished"}
 					<!-- Its meta already names the end; the icon only marks it. -->
@@ -300,11 +307,11 @@
 				<span class="truncate">{runningClock.step.label}</span> <span class="shrink-0">·</span> <span class="shrink-0 font-mono text-mono-time text-text-dimmer">{runningClock.step.age} ago</span>
 			</div>
 		{/if}
-		{#if !launch && expanded && isSkill}
+		{#if expands && expanded && isSkill}
 			<div class="ml-[22px] mr-[4px] my-[4px]"><SkillDoc name={subject} /></div>
-		{:else if !launch && expanded && preview && project !== undefined}
+		{:else if expands && expanded && preview && project !== undefined}
 			<PreviewToolDetail {preview} {project} />
-		{:else if !launch && expanded && (part.result || command || hasLiveOutput || cursorDetail)}
+		{:else if expands && expanded && (part.result || command || hasLiveOutput || cursorDetail)}
 			<ToolFullDetail message={part} showExitCode={ensureCanonical(part.name, part.input).tool !== "Bash"} class="ml-[22px] mr-[4px] mb-[4px]">
 				{#snippet children(tool)}
 					{@const fullCommand = toolCommand(tool)}
@@ -318,7 +325,7 @@
 				{/snippet}
 			</ToolFullDetail>
 		{/if}
-		{#if !launch && expanded && sessionId}
+		{#if expands && expanded && sessionId}
 			{#if ensureCanonical(part.name, part.input).tool === "Bash"}
 				{#if onturndiff}
 					<div class="ml-[22px] mr-[4px] mb-[4px]"><TextButton data-testid="tool-turn-diff" class="text-[11.5px]" onclick={onturndiff}>Turn diff</TextButton></div>

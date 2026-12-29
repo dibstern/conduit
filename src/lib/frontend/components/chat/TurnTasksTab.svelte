@@ -70,7 +70,7 @@
 	{@const status = launchStatus(task.state)}
 	{@const time = elapsed(task, clock.now)}
 	{@const stopping = stoppingTasks.has(task.taskId)}
-	{@const stoppable = canStop && (paused || task.state.kind === "running")}
+	{@const stoppable = canStop && (paused || (task.state.kind === "running" && task.backgrounded))}
 	{@const stopLabel = stopping ? `Stopping ${task.title}, ${kindText(task)}` : `Stop ${task.title}, ${kindText(task)}, ${status}`}
 	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} tabindex="-1" use:landTurnTarget={{ pending, target: { kind: "task", id: task.id }, ack: onland, scroll: onreveal }} class="focus:bg-selection focus:outline-none {isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {ended ? 'text-text-secondary' : ''}">
 		<div class="grid items-center gap-[10px] px-[10px] {isOpen ? 'grid-cols-[16px_minmax(0,1fr)] bg-[color-mix(in_srgb,var(--hue)_9%,transparent)]' : ended ? 'grid-cols-[16px_minmax(0,1fr)_22px]' : 'grid-cols-[16px_minmax(0,1fr)_auto]'}">

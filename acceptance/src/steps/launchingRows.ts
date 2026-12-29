@@ -575,16 +575,6 @@ export const launchingRowsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert a foreground task stays an ordinary step",
-		match: /^the "(.+)" step is an ordinary foreground step$/,
-		run: async ({ world, match }) => {
-			const row = rowOf(world.page, match[1] ?? "");
-			await expect(row).toBeVisible();
-			await expect(row).not.toHaveAttribute("data-launch-state");
-			await expect(row.locator(".launch-meta")).toHaveCount(0);
-		},
-	},
-	{
 		name: "assert a launching row's state and meta",
 		match:
 			/^the "(.+)" launching row is (running|paused|completed|failed|interrupted) and reads "(.+)"$/,

@@ -407,7 +407,7 @@ test.describe("Claude launching rows", () => {
 			},
 		});
 
-		test("a foreground agent moved to the background becomes a launching row", async ({
+		test("a foreground agent keeps its launching row when it moves to the background", async ({
 			page,
 			harness,
 		}, testInfo) => {
@@ -425,19 +425,20 @@ test.describe("Claude launching rows", () => {
 				await replayer.held();
 				// The live turn starts collapsed; its steps render once it is open.
 				await chat.expandTurnActivity();
-				// (b) a foreground agent is an ordinary step.
+				// (b) a foreground agent's row shows its run already.
 				await expect(
 					page.locator(`.tool-item[data-tool-id="${AGENT_F}"]`),
 				).toHaveCount(1, {
 					timeout: 30_000,
 				});
 				const foreground = await recordWhen(steps, page, "foreground", {
-					[AGENT_F]: { state: null, meta: "" },
+					[AGENT_F]: { state: "running", meta: "" },
 				});
-				// An ordinary step is labelled by its verb and subject alone: no
-				// launch status, time or nested count. A running row's verb is
-				// "Running" (conduit-test-xdyjq.6).
-				expect.soft(foreground[AGENT_F]?.label).toBe("Running agent F");
+				// Its label names the run and its state, and the running clock beside
+				// it stands in for the time and usage a background row reads.
+				expect
+					.soft(foreground[AGENT_F]?.label)
+					.toMatch(/^Running agent F, running(,|$)/);
 
 				replayer.release();
 				await replayer.held();

@@ -12,7 +12,7 @@ Scenario Outline: A turn's launching rows show each task's state, time and usage
   When I select the turn Usage tab
   Then the Tasks badge reads "2 running"
   When I select the turn Log tab
-  And the "Map the session store" step is an ordinary foreground step
+  And the "Map the session store" launching row is completed and reads "done · 500ms"
   And the "Run the dev server" launching row is running and reads "1m 35s"
   And the "Fix the flaky test" launching row is running and reads "42s · 12k tokens · 3 tools"
   And the "Fix the flaky test" launching row is doing "Running pnpm test" with +1 task

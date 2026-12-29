@@ -1,13 +1,13 @@
 // Icon and colour per activity part. Drives both the strip segments and the
 // rows in the expanded log, so a colour always means the same kind of work.
 
+import type { LaunchState } from "../../../root-tasks.js";
 import type { ToolMessage } from "../../types.js";
 import { isSubagentToolName } from "../../utils/subagent-tools.js";
 import {
 	getToolCategory,
 	type ToolCategory,
 } from "../../utils/tool-category.js";
-import type { LaunchState } from "../../utils/turn-tasks.js";
 import type { ActivityPart } from "../../utils/turns.js";
 
 export interface PartStyle {
