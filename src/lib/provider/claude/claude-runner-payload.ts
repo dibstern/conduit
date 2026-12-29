@@ -53,6 +53,7 @@ import {
 	ClaudeResumeRefused,
 	ClaudeRuntimeError,
 	type EventSinkError,
+	EventSinkIngestionError,
 	isClaudeResumeFailure,
 	isClaudeResumeRefused,
 } from "../event-sink-errors.js";
@@ -1011,6 +1012,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				: {}),
 			onBackgroundTask: (transition) =>
 				this.recordBackgroundTaskEffect(transition),
+			readStoredCall: (ctx, partId) =>
+				this.readSubagentTranscriptEffect(ctx, ctx.sessionId, partId).pipe(
+					Effect.mapError((cause) => new EventSinkIngestionError({ cause })),
+				),
 		});
 		return FiberMap.run(
 			this.streamFibers,
@@ -1226,6 +1231,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	private readSubagentTranscriptEffect(
 		ctx: ClaudeSessionContext,
 		childSessionId: string,
+		partId?: string,
 	) {
 		const sinkId = this.sinks.sinkId(ctx.eventSink);
 		return Effect.gen({ self: this }, function* () {
@@ -1238,6 +1244,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				type: "read-subagent-transcript" as const,
 				sinkId,
 				childSessionId,
+				...(partId === undefined ? {} : { partId }),
 			};
 			let reply = yield* this.emit(output);
 			// A reconnect can replay a read older than the last acknowledged output.

@@ -1,5 +1,6 @@
 import { Clock, Context, Data, type Deferred, Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
+import { CanonicalToolInputSchema } from "../../contracts/stored-event.js";
 import {
 	appendUnprojected,
 	flushPendingWrites,
@@ -104,6 +105,7 @@ const Reply = Schema.fromJsonString(
 							type: Schema.String,
 							text: Schema.NullOr(Schema.String),
 							status: Schema.NullOr(Schema.String),
+							input: Schema.optionalKey(CanonicalToolInputSchema),
 						}),
 					),
 				}),

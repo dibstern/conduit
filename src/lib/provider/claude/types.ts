@@ -16,6 +16,7 @@
 import type { Effect, Fiber, Semaphore } from "effect";
 import type { ClaudeSDKCommandLifecycleMessage } from "../../contracts/providers/claude-agent-sdk.js";
 import type { ProviderRuntimeEventPayloadMap } from "../../contracts/providers/provider-runtime-event.js";
+import type { CanonicalToolInput } from "../../contracts/stored-event.js";
 import type { NativeThread } from "../../persistence/effect/provider-state-effect.js";
 import type { SessionPermissionMode } from "../../shared-types.js";
 import type { ClaudeAdapterError } from "../event-sink-errors.js";
@@ -56,6 +57,8 @@ export interface ClaudeSubagentTranscriptSnapshot {
 		readonly type: string;
 		readonly text: string | null;
 		readonly status: string | null;
+		/** The input a tool's row holds. */
+		readonly input?: CanonicalToolInput;
 	}[];
 }
 

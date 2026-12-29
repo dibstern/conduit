@@ -179,34 +179,28 @@ export function launches(
 	return typeof said === "string" && said.trim() ? said : undefined;
 }
 
-/** What has been read of a thread's tool calls. */
-export interface ToolReadings {
-	readonly toolStarts: Set<string>;
-	readonly toolInputs: Map<string, CanonicalToolInput>;
-	/** Each thing a call has said it launches: a child transcript is read from its start every time. */
-	readonly toolLaunches: Set<string> | undefined;
-}
+/** The input each call of a thread holds, as its row does. A call read before has one. */
+export type ToolInputs = Map<string, CanonicalToolInput>;
 
 /**
  * What reading a call's input does to its row: starts it, replaces its input, or nothing. A later
  * reading that says the call launches something else replaces the input, which a Task Run's detail
- * is read from; one that says nothing does not.
+ * is read from; one that says nothing does not. Only the held input is compared, so a cursor
+ * restored from the stored rows reads on as the one it replaces would have.
  */
 export function readToolInput(
-	read: ToolReadings,
+	inputs: ToolInputs,
 	partId: string,
 	toolInput: CanonicalToolInput,
 ): "tool.started" | "tool.running" | undefined {
+	const held = inputs.get(partId);
 	const said = launches(toolInput);
-	const started = read.toolStarts.has(partId);
-	const held = read.toolInputs.get(partId);
-	const launch = `${partId}\0${said}`;
-	const known = said ? read.toolLaunches?.has(launch) : launches(held);
-	if (started && known) return undefined;
-	if (said) read.toolLaunches?.add(launch);
-	read.toolInputs.set(partId, toolInput);
-	read.toolStarts.add(partId);
-	if (!started) return "tool.started";
-	// Started with no input held: an earlier process stored it, and its row already shows one.
-	return said && held ? "tool.running" : undefined;
+	if (held && (!said || said === launches(held))) return undefined;
+	inputs.set(partId, toolInput);
+	return held ? "tool.running" : "tool.started";
 }
+
+/** The input a stored tool row holds. A row without a readable one was still started. */
+export const storedToolInput = (part: {
+	readonly input?: CanonicalToolInput;
+}): CanonicalToolInput => part.input ?? { tool: "Unknown", name: "", raw: {} };

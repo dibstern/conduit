@@ -1225,7 +1225,7 @@
 		},
 		"src/lib/provider/claude/claude-subagent-materializer.ts": {
 			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 18,
-			"lib.provider.claude.claude-subagent-materializer.stageSessionMessagesToEvents": 11
+			"lib.provider.claude.claude-subagent-materializer.stageSessionMessagesToEvents": 10
 		},
 		"src/lib/provider/claude/claude-usage-limit.ts": {
 			"lib.provider.claude.claude-usage-limit.interceptClaudeUsageLimit": 51

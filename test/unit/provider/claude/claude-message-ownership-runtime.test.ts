@@ -641,6 +641,7 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 						type: "tool",
 						text: null,
 						status: "completed",
+						input: { tool: "Bash" as const, command: "ls" },
 					},
 					{
 						id: "t2",
@@ -709,11 +710,11 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		await apply(ctx, transcriptRoute, { readTranscript });
 		await apply(ctx, transcriptRoute, { readTranscript });
 		expect(readTranscript).toHaveBeenCalledOnce();
+		const noInput = { tool: "Unknown", name: "", raw: {} };
 		expect(ctx.subagentTranscripts?.get("child")).toEqual({
 			messageRoles: new Map([["m1", "assistant"]]),
 			textOffsets: new Map([["m1:0", 5]]),
 			thinkingOffsets: new Map([["m1:1", 0]]),
-			toolStarts: new Set(["t1", "t2", "t3", "t4"]),
 			toolCompletions: new Set(["t1", "t2", "t4"]),
 			toolMessageIds: new Map([
 				["t1", "m1"],
@@ -721,8 +722,12 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 				["t3", "m1"],
 				["t4", "m1"],
 			]),
-			toolInputs: new Map(),
-			toolLaunches: new Set(),
+			toolInputs: new Map<string, object>([
+				["t1", { tool: "Bash", command: "ls" }],
+				["t2", noInput],
+				["t3", noInput],
+				["t4", noInput],
+			]),
 		});
 	});
 

@@ -37,6 +37,7 @@ import {
 	sessionMessageText,
 	stageSessionMessagesToEvents,
 } from "./claude-subagent-materializer.js";
+import { storedToolInput } from "./normalize-tool-input.js";
 import type {
 	ClaudeSessionContext,
 	ClaudeSubagentLivePoller,
@@ -76,9 +77,9 @@ function subagentTranscript(
 			messageRoles: new Map(),
 			textOffsets: new Map(),
 			thinkingOffsets: new Map(),
-			toolStarts: new Set(),
 			toolCompletions: new Set(),
 			toolMessageIds: new Map(),
+			toolInputs: new Map(),
 		};
 		const read =
 			yield* resolveReadClaudeSubagentTranscriptEffect(readTranscript);
@@ -108,7 +109,7 @@ function seedToolPart(
 	cursor: ClaudeSubagentTranscriptCursor,
 	part: TranscriptPart,
 ): void {
-	cursor.toolStarts.add(part.id);
+	cursor.toolInputs.set(part.id, storedToolInput(part));
 	// A tool's status is its outcome, which only its completion brings.
 	if (part.status != null) cursor.toolCompletions.add(part.id);
 	cursor.toolMessageIds?.set(part.id, part.messageId);

@@ -56,11 +56,13 @@ import {
 	launches,
 	normalizeToolInput,
 	readToolInput,
-	type ToolReadings,
+	storedToolInput,
+	type ToolInputs,
 } from "./normalize-tool-input.js";
 import { fromSdkPermissionMode } from "./permission-mode-map.js";
 import type {
 	ClaudeSessionContext,
+	ClaudeSubagentTranscriptSnapshot,
 	SDKAssistantMessage,
 	SDKMessage,
 	SDKPartialAssistantMessage,
@@ -862,6 +864,11 @@ export interface ClaudeEventTranslatorDeps {
 	readonly onBackgroundTask?: (
 		input: BackgroundTaskTransition,
 	) => void | Effect.Effect<void>;
+	/** A call's stored row, for a call this translator has not read. */
+	readonly readStoredCall?: (
+		ctx: ClaudeSessionContext,
+		partId: string,
+	) => Effect.Effect<ClaudeSubagentTranscriptSnapshot, EventSinkError>;
 	readonly logger?: Logger;
 }
 
@@ -879,12 +886,8 @@ export class ClaudeEventTranslator {
 	private readonly lastOutputAt = new WeakMap<ClaudeSessionContext, number>();
 	private bufferedWrites: Effect.Effect<void, EventSinkError>[] | undefined;
 	private announcedMessageIds = new Set<string>();
-	/** What this turn's main thread calls have said they launch, by the rule a child transcript uses. */
-	private readonly toolReadings: ToolReadings = {
-		toolStarts: new Set(),
-		toolInputs: new Map(),
-		toolLaunches: new Set(),
-	};
+	/** The inputs this turn's main thread calls hold, by the rule a child transcript uses. */
+	private readonly toolInputs: ToolInputs = new Map();
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
 	// reads re-count the whole prompt per tool round), so it wildly overstates
@@ -995,7 +998,7 @@ export class ClaudeEventTranslator {
 		this.currentAssistantMessageId = "";
 		this.ledger.endTurn();
 		this.announcedMessageIds.clear();
-		for (const read of Object.values(this.toolReadings)) read?.clear();
+		this.toolInputs.clear();
 		this.lastMainRequestUsage = undefined;
 	}
 
@@ -1611,10 +1614,16 @@ export class ClaudeEventTranslator {
 			partialInputJson: "",
 			pendingStart: false,
 		});
-		return this.pushToolInput(ctx, messageId, parentToolUseId, {
-			name: "Bash",
-			input: { command },
-		});
+		return this.restoreToolInput(ctx, parentToolUseId).pipe(
+			Effect.andThen((read) =>
+				read
+					? Effect.void
+					: this.pushToolInput(ctx, messageId, parentToolUseId, {
+							name: "Bash",
+							input: { command },
+						}),
+			),
+		);
 	}
 
 	/** A task's terminal report ends its tool with the task's outcome (ADR-0017). */
@@ -1820,18 +1829,32 @@ export class ClaudeEventTranslator {
 		);
 	}
 
-	/** Start a call's row, or replace its input once a snapshot says what the call launches. */
+	/** Whether a call has a row. One this translator has not read takes its input from that row. */
+	private restoreToolInput(
+		ctx: ClaudeSessionContext,
+		partId: string,
+	): Effect.Effect<boolean, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			if (this.toolInputs.has(partId)) return true;
+			const stored = yield* this.deps.readStoredCall?.(ctx, partId) ??
+				Effect.succeed(undefined);
+			const part = stored?.parts.find(({ id }) => id === partId);
+			if (part) this.toolInputs.set(partId, storedToolInput(part));
+			return part !== undefined;
+		});
+	}
+
+	/** Start a call's row, or replace its input once a later reading says what the call launches. */
 	private pushToolInput(
 		ctx: ClaudeSessionContext,
 		messageId: string,
 		partId: string,
 		call: { readonly name: string; readonly input: unknown },
-		type: "tool.started" | "tool.running" = "tool.started",
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.suspend(() => {
 			const input = normalizeToolInput(call.name, call.input);
-			const read = readToolInput(this.toolReadings, partId, input);
-			if (type === "tool.running" && read !== type) return Effect.void;
+			const type = readToolInput(this.toolInputs, partId, input);
+			if (!type) return Effect.void;
 			return this.push(
 				ctx,
 				makeProviderRuntimeEvent(
@@ -1860,21 +1883,24 @@ export class ClaudeEventTranslator {
 			this.rememberToolOwner(ctx, block.id, messageId);
 			const name = conduitOrSdkToolName(block.name);
 			const tool = this.findInFlightTool(block.id, ctx);
+			if (
+				!isRecord(block.input) ||
+				!launches(normalizeToolInput(name, block.input))
+			)
+				return Effect.void;
 			if (tool?.pendingStart) {
-				if (
-					isRecord(block.input) &&
-					launches(normalizeToolInput(name, block.input))
-				)
-					tool.bufferedInput = block.input;
+				tool.bufferedInput = block.input;
 				return Effect.void;
 			}
-			if (!this.toolReadings.toolStarts.has(block.id)) return Effect.void;
-			return this.pushToolInput(
-				ctx,
-				messageId,
-				block.id,
-				{ name, input: block.input },
-				"tool.running",
+			return this.restoreToolInput(ctx, block.id).pipe(
+				Effect.andThen((read) =>
+					read
+						? this.pushToolInput(ctx, messageId, block.id, {
+								name,
+								input: block.input,
+							})
+						: Effect.void,
+				),
 			);
 		});
 	}

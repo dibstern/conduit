@@ -5,7 +5,6 @@ import type {
 	ProviderRuntimeEventPayloadMap,
 	ProviderRuntimeEventType,
 } from "../../contracts/providers/provider-runtime-event.js";
-import type { CanonicalToolInput } from "../../contracts/stored-event.js";
 import type { CanonicalEvent, MessageRole } from "../../persistence/events.js";
 import { isRecord } from "../../utils.js";
 import {
@@ -16,7 +15,12 @@ import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
 import type { ClaudeConfigDir } from "./claude-sdk-env.js";
 import { runSdkInWorker } from "./claude-session-fork.js";
 import { claudeToolFileChanges } from "./claude-tool-file-changes.js";
-import { normalizeToolInput, readToolInput } from "./normalize-tool-input.js";
+import {
+	launches,
+	normalizeToolInput,
+	readToolInput,
+	type ToolInputs,
+} from "./normalize-tool-input.js";
 
 const PROVIDER = "claude" as const;
 
@@ -43,12 +47,9 @@ export interface ClaudeSubagentTranscriptCursor {
 	readonly messageRoles: Map<string, "user" | "assistant">;
 	readonly textOffsets: Map<string, number>;
 	readonly thinkingOffsets?: Map<string, number>;
-	readonly toolStarts: Set<string>;
 	readonly toolCompletions: Set<string>;
 	readonly toolMessageIds?: Map<string, string>;
-	readonly toolInputs?: Map<string, CanonicalToolInput>;
-	/** Each thing a call has said it launches: a transcript is read from its start every time. */
-	readonly toolLaunches?: Set<string>;
+	readonly toolInputs: ToolInputs;
 }
 
 export interface ClaudeSubagentTranscriptStage {
@@ -60,11 +61,9 @@ type MutableClaudeSubagentTranscriptCursor = {
 	messageRoles: Map<string, "user" | "assistant">;
 	textOffsets: Map<string, number>;
 	thinkingOffsets?: Map<string, number>;
-	toolStarts: Set<string>;
 	toolCompletions: Set<string>;
 	toolMessageIds?: Map<string, string>;
-	toolInputs?: Map<string, CanonicalToolInput>;
-	toolLaunches?: Set<string>;
+	toolInputs: ToolInputs;
 };
 
 export const defaultClaudeSubagentSdk: ClaudeSubagentSdk = {
@@ -104,11 +103,9 @@ export function cloneClaudeSubagentTranscriptCursor(
 		messageRoles: new Map(cursor.messageRoles),
 		textOffsets: new Map(cursor.textOffsets),
 		thinkingOffsets: new Map(cursor.thinkingOffsets ?? []),
-		toolStarts: new Set(cursor.toolStarts),
 		toolCompletions: new Set(cursor.toolCompletions),
 		toolMessageIds: new Map(cursor.toolMessageIds ?? []),
-		toolInputs: new Map(cursor.toolInputs ?? []),
-		toolLaunches: new Set(cursor.toolLaunches ?? []),
+		toolInputs: new Map(cursor.toolInputs),
 	};
 }
 
@@ -124,19 +121,9 @@ export function commitClaudeSubagentTranscriptCursor(
 	replaceMap(target.messageRoles, source.messageRoles);
 	replaceMap(target.textOffsets, source.textOffsets);
 	replaceMap(getThinkingOffsets(target), getThinkingOffsets(source));
-	replaceSet(target.toolStarts, source.toolStarts);
 	replaceSet(target.toolCompletions, source.toolCompletions);
 	replaceMap(getToolMessageIds(target), getToolMessageIds(source));
-	replaceMap(
-		((target as MutableClaudeSubagentTranscriptCursor).toolInputs ??=
-			new Map()),
-		source.toolInputs ?? new Map(),
-	);
-	replaceSet(
-		((target as MutableClaudeSubagentTranscriptCursor).toolLaunches ??=
-			new Set()),
-		source.toolLaunches ?? new Set(),
-	);
+	replaceMap(target.toolInputs, source.toolInputs);
 }
 
 export function diffSessionMessagesToEvents(input: {
@@ -201,7 +188,6 @@ export function stageSessionMessagesToEvents(input: {
 	const events: ProviderRuntimeEvent[] = [];
 	const cursor = cloneClaudeSubagentTranscriptCursor(input.cursor);
 	const toolMessageIds = getToolMessageIds(cursor);
-	const toolInputs = cursor.toolInputs ?? new Map<string, CanonicalToolInput>();
 	const baseCreatedAt = Date.now();
 	let eventIndex = 0;
 	const eventOptions = () => ({
@@ -214,10 +200,8 @@ export function stageSessionMessagesToEvents(input: {
 		const role: MessageRole = message.type;
 		const messageId = message.uuid;
 		const content = readContent(message.message);
-		if (
-			shouldCreateTranscriptMessage(role, content) &&
-			!cursor.messageRoles.has(messageId)
-		) {
+		const readBefore = cursor.messageRoles.has(messageId);
+		if (shouldCreateTranscriptMessage(role, content) && !readBefore) {
 			// An answer belongs to the child's latest prompt, which owns its turn.
 			const parentID = [...cursor.messageRoles]
 				.filter(([, created]) => created === "user")
@@ -246,8 +230,8 @@ export function stageSessionMessagesToEvents(input: {
 				block,
 				index,
 				cursor,
+				readBefore,
 				toolMessageIds,
-				toolInputs,
 				eventOptions,
 				isBackgroundLaunch: input.isBackgroundLaunch,
 			});
@@ -313,8 +297,9 @@ function appendContentBlockEvents(input: {
 	readonly block: unknown;
 	readonly index: number;
 	readonly cursor: ClaudeSubagentTranscriptCursor;
+	/** A transcript is read from its start every time, so a message can come again. */
+	readonly readBefore: boolean;
 	readonly toolMessageIds: Map<string, string>;
-	readonly toolInputs: Map<string, CanonicalToolInput>;
 	readonly eventOptions: () => { provider: typeof PROVIDER; createdAt: number };
 	readonly isBackgroundLaunch: ((toolUseId: string) => boolean) | undefined;
 }): void {
@@ -410,13 +395,13 @@ function appendToolCallEvents(
 			: `${input.messageId}-${input.index}`;
 	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
 	const toolInput = normalizeToolInput(name, block["input"]);
-	input.toolMessageIds.set(partId, input.messageId);
-	const { toolStarts, toolLaunches } = input.cursor;
-	const type = readToolInput(
-		{ toolStarts, toolLaunches, toolInputs: input.toolInputs },
-		partId,
-		toolInput,
-	);
+	const { toolInputs } = input.cursor;
+	// The row stays with the message that started it.
+	if (!toolInputs.has(partId))
+		input.toolMessageIds.set(partId, input.messageId);
+	// What a message read before said is no later than what the row shows.
+	if (input.readBefore && launches(toolInputs.get(partId))) return;
+	const type = readToolInput(toolInputs, partId, toolInput);
 	if (!type) return;
 	input.events.push(
 		providerRuntimeEvent(
@@ -450,7 +435,7 @@ function toolResultEvent(
 			{ messageId, partId, result },
 			input.eventOptions(),
 		);
-	const toolInput = input.toolInputs.get(partId);
+	const toolInput = input.cursor.toolInputs.get(partId);
 	const fileChanges =
 		toolInput && !failed ? claudeToolFileChanges(toolInput) : [];
 	return providerRuntimeEvent(

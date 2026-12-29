@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { Context, Data, Effect, Result, Schema } from "effect";
+import { Context, Data, Effect, Option, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import type { AttachmentRef } from "../../contracts/attachment-ref.js";
@@ -20,6 +20,7 @@ import {
 import { isRecord } from "../../utils.js";
 import {
 	type CanonicalEvent,
+	CanonicalToolInputSchema,
 	canonicalEvent,
 	EventId,
 	RunnerWriteOrigin,
@@ -124,8 +125,10 @@ export interface ClaudeEventPersistEffect {
 		readonly modelId?: string;
 	}) => Effect.Effect<void, ClaudeEventPersistFailure | PickRejection>;
 
+	/** A thread's stored messages and parts, or the one part named. */
 	readonly readClaudeSubagentTranscript: (
 		childSessionId: string,
+		partId?: string,
 	) => Effect.Effect<
 		ClaudeSubagentTranscriptSnapshot,
 		ClaudeEventPersistFailure
@@ -141,6 +144,10 @@ export class UnboundClaudeEventPersistEffectTag extends Context.Service<
 	UnboundClaudeEventPersistEffectTag,
 	ClaudeEventPersistEffect
 >()("UnboundClaudeEventPersistEffect") {}
+
+const decodeToolInput = Schema.decodeUnknownOption(
+	Schema.fromJsonString(CanonicalToolInputSchema),
+);
 
 /**
  * Terminal events that may act on an existing read-model session without a
@@ -515,25 +522,49 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 				: new ClaudeEventPersistEffectError({ operation, cause });
 
 	const readClaudeSubagentTranscript: ClaudeEventPersistEffect["readClaudeSubagentTranscript"] =
-		(childSessionId) =>
-			sql
+		(childSessionId, partId) => {
+			const namedMessage =
+				partId === undefined
+					? sql``
+					: sql`AND id = (SELECT message_id FROM message_parts WHERE id = ${partId})`;
+			const namedPart =
+				partId === undefined ? sql`` : sql`AND p.id = ${partId}`;
+			return sql
 				.withTransaction(
 					Effect.gen(function* () {
 						const messages = yield* sql<
 							ClaudeSubagentTranscriptSnapshot["messages"][number]
 						>`
 				SELECT id, role FROM messages
-				WHERE session_id = ${childSessionId} AND role IN ('user', 'assistant')`;
+				WHERE session_id = ${childSessionId} AND role IN ('user', 'assistant')
+				${namedMessage}`;
 						const parts = yield* sql<
-							ClaudeSubagentTranscriptSnapshot["parts"][number]
+							Omit<
+								ClaudeSubagentTranscriptSnapshot["parts"][number],
+								"input"
+							> & { readonly input: string | null }
 						>`
-				SELECT p.id, p.message_id AS messageId, p.type, p.text, p.status
+				SELECT p.id, p.message_id AS messageId, p.type, p.text, p.status, p.input
 				FROM message_parts p JOIN messages m ON m.id = p.message_id
-				WHERE m.session_id = ${childSessionId}`;
+				WHERE m.session_id = ${childSessionId}
+				${namedPart}`;
 						return { messages, parts };
 					}),
 				)
-				.pipe(Effect.mapError(mapPersistError("readClaudeSubagentTranscript")));
+				.pipe(
+					Effect.map(({ messages, parts }) => ({
+						messages,
+						parts: parts.map(({ input, ...part }) => ({
+							...part,
+							...Option.match(decodeToolInput(input), {
+								onNone: () => ({}),
+								onSome: (input) => ({ input }),
+							}),
+						})),
+					})),
+					Effect.mapError(mapPersistError("readClaudeSubagentTranscript")),
+				);
+		};
 
 	const persistEvent = (
 		event: CanonicalEvent,

@@ -75,7 +75,7 @@ function newCursor(): ClaudeSubagentTranscriptCursor {
 	return {
 		messageRoles: new Map(),
 		textOffsets: new Map(),
-		toolStarts: new Set(),
+		toolInputs: new Map(),
 		toolCompletions: new Set(),
 	};
 }
@@ -529,19 +529,25 @@ describe("Claude subagent transcripts and session establishment", () => {
 		name,
 		input,
 	}) => {
-		let cursor = newCursor();
-		const seen = (observed: unknown) => {
+		const cursor = newCursor();
+		const messages: SessionMessage[] = [];
+		const read = (read: readonly SessionMessage[]) => {
 			const stage = stageSessionMessagesToEvents({
 				childSessionId: "child-session",
-				messages: [
-					contentMessage("assistant", "sub-assistant-1", [
-						{ type: "tool_use", id: "toolu-1", name, input: observed },
-					]),
-				],
+				messages: read,
 				cursor,
 			});
 			commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
 			return stage.events.filter(({ type }) => type.startsWith("tool."));
+		};
+		/** A read of the transcript from its start, one message longer. */
+		const seen = (observed: unknown) => {
+			messages.push(
+				contentMessage("assistant", `sub-assistant-${messages.length}`, [
+					{ type: "tool_use", id: "toolu-1", name, input: observed },
+				]),
+			);
+			return read(messages);
 		};
 		expect(seen(input("first")).map(({ type }) => type)).toEqual([
 			"tool.started",
@@ -556,17 +562,11 @@ describe("Claude subagent transcripts and session establishment", () => {
 		expect(JSON.stringify(replaced?.data)).toContain("second");
 		for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
 			expect(seen(sparse)).toEqual([]);
-		// Each read starts from the first message again, so an input already read is not a later one.
-		expect(seen(input("first"))).toEqual([]);
-		expect(JSON.stringify(cursor.toolInputs?.get("toolu-1"))).toContain(
+		// A read can end before the last message seen, whose input is the later one.
+		expect(read(messages.slice(0, 1))).toEqual([]);
+		expect(JSON.stringify(cursor.toolInputs.get("toolu-1"))).toContain(
 			"second",
 		);
-		// A new process knows only that the tool started; its row already shows the input.
-		cursor = { ...newCursor(), toolStarts: new Set(["toolu-1"]) };
-		expect(seen(input("first"))).toEqual([]);
-		expect(seen(input("second")).map(({ type }) => type)).toEqual([
-			"tool.running",
-		]);
 	});
 
 	it("does not create empty user messages for tool_result-only snapshots", () => {
