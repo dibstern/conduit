@@ -3,6 +3,7 @@
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import type { ExternalServe } from "../lib/contracts/environment.js";
 import {
 	DEFAULT_CONFIG_DIR,
 	DEFAULT_OC_PORT,
@@ -53,6 +54,9 @@ export interface ParsedArgs {
 	mcpArgs?: string[];
 	noHttps: boolean;
 	tailscaleServe?: boolean;
+	/** Raw flag values; externalServeOption checks them. */
+	externalServe?: string;
+	serveStatus?: string;
 	skipPerms: boolean;
 	/** Claude Code config dir (CLAUDE_CONFIG_DIR) for Claude SDK subprocesses; persisted in daemon.json. */
 	claudeConfigDir?: string;
@@ -67,6 +71,10 @@ const LOG_LEVELS: readonly LogLevel[] = [
 	"verbose",
 	"debug",
 ];
+
+/** The word after a flag, unless that word is itself a flag. */
+const textValue = (word: string | undefined) =>
+	word?.startsWith("--") ? undefined : word;
 
 export function parseArgs(argv: string[]): ParsedArgs {
 	const result: ParsedArgs = {
@@ -115,8 +123,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--pin": {
 				result.command = "pin";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.pin = val;
 					i++;
 				}
@@ -125,8 +133,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--add": {
 				result.command = "add";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.addPath = val;
 					i++;
 				}
@@ -143,8 +151,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--title": {
 				result.command = "title";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.title = val;
 					i++;
 				}
@@ -167,8 +175,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--host":
 			case "-H": {
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.host = val;
 					i++;
 				}
@@ -176,8 +184,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			}
 
 			case "--claude-config-dir": {
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.claudeConfigDir = val;
 					i++;
 				}
@@ -205,6 +213,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--no-tailscale-serve":
 				result.tailscaleServe = false;
+				break;
+
+			case "--external-serve":
+				result.externalServe = argv[++i] ?? "";
+				break;
+
+			case "--serve-status":
+				result.serveStatus = argv[++i] ?? "";
 				break;
 
 			case "--dangerously-skip-permissions":
@@ -417,8 +433,28 @@ Options:
   --tailscale-serve     Serve HTTPS on your tailnet through Tailscale Serve;
                         persisted in daemon.json for future starts
   --no-tailscale-serve  Turn Tailscale Serve off and remove Conduit's handler
+  --external-serve <https origin> --serve-status <file>
+                        A system service owns Tailscale Serve and writes its
+                        status to <file>. Conduit verifies it and never runs
+                        the Tailscale CLI. Needs a PIN. Persisted in daemon.json
   -h, --help            Show this help
 `;
+
+/** Throws on a half-given or invalid pair, so a typo never starts Conduit in another mode. */
+export async function externalServeOption(
+	args: ParsedArgs,
+): Promise<{ externalServe?: ExternalServe }> {
+	if (args.externalServe === undefined && args.serveStatus === undefined)
+		return {};
+	const { ExternalServe } = await import("../lib/contracts/environment.js");
+	const { Schema } = await import("effect");
+	const value = { origin: args.externalServe, statusFile: args.serveStatus };
+	if (args.tailscaleServe !== undefined || !Schema.is(ExternalServe)(value))
+		throw new Error(
+			"External Serve needs --external-serve https://<machine>.<tailnet>.ts.net[:port] and --serve-status </absolute/path>, without --tailscale-serve or --no-tailscale-serve.",
+		);
+	return { externalServe: value };
+}
 
 export function formatUptime(seconds: number): string {
 	if (seconds < 60) return `${Math.floor(seconds)}s`;

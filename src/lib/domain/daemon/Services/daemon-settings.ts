@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Context, Data, type Effect, Stream } from "effect";
 import type { CursorUsageBinding } from "../../../contracts/account.js";
+import type { ExternalServe } from "../../../contracts/environment.js";
 import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
 import { DEFAULT_USAGE_LIMITS } from "../../../contracts/limit-recovery.js";
 import type { SnapshotBudget } from "../../../contracts/session-diff.js";
@@ -30,6 +31,8 @@ export interface DaemonSettings {
 	readonly tailscaleServeEnabled?: boolean;
 	readonly tailscaleServeCleanupPending?: boolean;
 	readonly tailscaleServe?: DaemonStatus["tailscaleServe"];
+	/** Set only at startup. While set, Conduit never runs the Tailscale CLI. */
+	readonly externalServe?: ExternalServe;
 	readonly keepAwake: boolean;
 	readonly avatar?: AvatarChoice;
 	readonly autoSettleAfterDays?: number | null;
@@ -64,6 +67,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	debug?: boolean;
 	tailscaleServeEnabled?: boolean;
 	tailscaleServeCleanupPending?: boolean;
+	externalServe?: ExternalServe;
 	keepAwake?: boolean;
 	avatar?: AvatarChoice;
 	autoSettleAfterDays?: number | null;
@@ -105,7 +109,14 @@ export const makeDaemonConfigFromOptions = (options: {
 		hostExplicit: false,
 		...given,
 		pinHash: options.pinHash ?? null,
-		tlsEnabled: !options.tailscaleServeEnabled && options.tlsEnabled === true,
+		...(options.externalServe && {
+			tailscaleServeEnabled: false,
+			tailscaleServeCleanupPending: false,
+		}),
+		tlsEnabled:
+			!options.tailscaleServeEnabled &&
+			!options.externalServe &&
+			options.tlsEnabled === true,
 		debug: options.debug === true,
 		shuttingDown: false,
 	};
@@ -176,6 +187,7 @@ export const daemonSettingsSection = (settings: DaemonSettings) =>
 		tailscaleServe: settings.tailscaleServeEnabled ?? false,
 		tailscaleServeCleanupPending:
 			settings.tailscaleServeCleanupPending || undefined,
+		externalServe: settings.externalServe,
 		keepAwake: settings.keepAwake,
 		avatar: settings.avatar,
 		autoSettleAfterDays:

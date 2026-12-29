@@ -23,6 +23,7 @@ import {
 } from "../account-directory.js";
 import { CursorUsageBindingSchema } from "../contracts/account.js";
 import { AccountColorSlotSchema } from "../contracts/account-color.js";
+import { ExternalServe } from "../contracts/environment.js";
 import {
 	AccountUnroutable,
 	UsageLimitsSettingSchema,
@@ -200,6 +201,7 @@ const DaemonConfigFields = {
 	tls: Schema.Boolean,
 	tailscaleServe: Schema.optionalKey(Schema.Boolean),
 	tailscaleServeCleanupPending: Schema.optionalKey(Schema.Boolean),
+	externalServe: Schema.optionalKey(ExternalServe),
 	debug: Schema.Boolean,
 	keepAwake: Schema.Boolean,
 	avatar: Schema.optionalKey(AvatarChoiceSchema),

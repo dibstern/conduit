@@ -4,20 +4,12 @@ import {
 	EnvironmentDescriptor,
 	EnvironmentTicket,
 	PairedDevice,
+	serveOrigin,
 } from "../../contracts/environment.js";
 import { WS_PROTOCOL_VERSION } from "../../shared-types.js";
 
 export const scopedKey = (environmentId: string, localId: string) =>
 	JSON.stringify([environmentId, localId]);
-export function serveOrigin(value: string) {
-	if (!URL.canParse(value)) return false;
-	const url = new URL(value);
-	return (
-		value === url.origin &&
-		url.protocol === "https:" &&
-		url.hostname.endsWith(".ts.net")
-	);
-}
 const Target = Schema.Struct({
 	environmentId: Schema.String.check(Schema.isUUID()),
 	origin: Schema.String.check(Schema.makeFilter(serveOrigin)),

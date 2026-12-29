@@ -2,14 +2,15 @@
 	import DevicePermissions from "./DevicePermissions.svelte";
 	import MachineProjects from "../project/MachineProjects.svelte";
 	import { onMount } from "svelte";
-	import type {
-		EnvironmentAction,
-		EnvironmentManagement,
-		EnvironmentRights,
+	import {
+		type EnvironmentAction,
+		type EnvironmentManagement,
+		type EnvironmentRights,
+		serveOrigin,
 	} from "../../../contracts/environment.js";
 	import { useSettings } from "../../stores/settings-target.svelte.js";
 	import { machines, proposeInvitation, pairing } from "../../transport/environments.svelte.js";
-	import { invitationLink, serveOrigin } from "../../transport/pairing.js";
+	import { invitationLink } from "../../transport/pairing.js";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";

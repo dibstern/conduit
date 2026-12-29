@@ -443,7 +443,7 @@ export const ServeLive = TailscaleServeLive.pipe(
 				yield* recordBindings(bindings);
 				const access = yield* Effect.serviceOption(EnvironmentAccessTag);
 				if (access._tag === "Some")
-					access.value.bound(verifiedPort(bindings.main));
+					yield* access.value.bound(verifiedPort(bindings.main));
 			}),
 		),
 	),

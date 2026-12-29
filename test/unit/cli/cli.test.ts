@@ -27,6 +27,7 @@ import { foregroundArguments } from "../../../src/bin/cli-service.js";
 import {
 	DEFAULT_OC_PORT,
 	DEFAULT_PORT,
+	externalServeOption,
 	HELP_TEXT,
 } from "../../../src/bin/cli-utils.js";
 import {
@@ -52,6 +53,30 @@ describe("Tailscale Serve CLI", () => {
 		).toBe(true);
 		expect(HELP_TEXT).toContain("--tailscale-serve");
 		expect(HELP_TEXT).toContain("--no-tailscale-serve");
+	});
+
+	// Ways the pair can go wrong: only one flag, no value, an origin that isn't ts.net, a
+	// relative path, or a self-managed flag alongside. Each must stop the start, not fall
+	// back to another mode.
+	it("reads an external Serve source and refuses a partial or conflicting one", async () => {
+		const origin = "https://worker.example.ts.net";
+		const read = (...argv: string[]) => externalServeOption(parseArgs(argv));
+		expect(await read()).toEqual({});
+		const both = ["--external-serve", origin, "--serve-status", "/run/s.json"];
+		expect(await read(...both)).toEqual({
+			externalServe: { origin, statusFile: "/run/s.json" },
+		});
+		for (const argv of [
+			["--external-serve", origin],
+			["--serve-status", "/run/s.json"],
+			["--external-serve"],
+			["--external-serve", origin, "--serve-status", "s.json"],
+			["--external-serve", `${origin}/x`, "--serve-status", "/s"],
+			["--external-serve", "https://example.com", "--serve-status", "/s"],
+			[...both, "--tailscale-serve"],
+			[...both, "--no-tailscale-serve"],
+		])
+			await expect(read(...argv)).rejects.toThrow("External Serve needs");
 	});
 
 	it.each([
@@ -1423,6 +1448,8 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--no-https",
 		"--tailscale-serve",
 		"--no-tailscale-serve",
+		"--external-serve",
+		"--serve-status",
 		"--dangerously-skip-permissions",
 		"--managed",
 		"--url",

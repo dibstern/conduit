@@ -6,7 +6,7 @@
 		server: { refreshServerStatus, serverStatus },
 	} = target;
 	import EnvironmentSettings from "./EnvironmentSettings.svelte";
-	import { serveOrigin } from "../../transport/pairing.js";
+	import { serveOrigin } from "../../../contracts/environment.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
@@ -18,6 +18,20 @@
 		if (!available) return "Not available on this computer";
 		const serve = status.tailscaleServe;
 		return serve && "url" in serve ? serve.url : "";
+	});
+	const external = $derived.by(() => {
+		if (!status?.externalServe) return;
+		const serve = status.tailscaleServe;
+		return serve && "url" in serve
+			? { description: serve.url, tone: "neutral" as const }
+			: { description: `Remote access is off. ${serve?.error ?? "Checking the mapping…"}`, tone: "error" as const };
+	});
+	const managed = $derived(status?.externalServe !== undefined);
+	// The system service changes Serve on its own, and the server sends no event for it.
+	$effect(() => {
+		if (!managed) return;
+		const timer = setInterval(() => void refreshServerStatus(), 5000);
+		return () => clearInterval(timer);
 	});
 	let saving = $state(false);
 	let error = $state<string | null>(null);
@@ -45,6 +59,20 @@
 </script>
 
 <SettingsGroup id="server-access" title="Access" testId="server-access-settings">
+	{#if external}
+	<SettingsRow
+		label="Tailscale Serve"
+		icon="globe"
+		testId="external-serve"
+		description={external.description}
+		descriptionMono={external.tone === "neutral"}
+		descriptionTone={external.tone}
+	>
+		{#snippet detail()}
+			<span class="mt-px block text-[12px] leading-[1.4] text-text-dimmer">Managed by a system service. Conduit reads its status and never changes Serve.</span>
+		{/snippet}
+	</SettingsRow>
+	{:else}
 	<SettingsRow
 		label="Tailscale Serve"
 		icon="globe"
@@ -55,6 +83,7 @@
 		descriptionMono={available && Boolean(caption)}
 		onchange={() => void toggleTailscaleServe()}
 	/>
+	{/if}
 	{#if error}<p data-testid="server-tailscale-error" role="alert" class="px-3 py-2 text-[12px] text-error">{error}</p>{/if}
 </SettingsGroup>
 {#if target.machine ? target.machine.rights?.manageAccess : typeof location !== "undefined" && serveOrigin(location.origin)}

@@ -74,6 +74,11 @@ const sortedStatusProjects = (
 ): DaemonStatus["projects"] =>
 	projects.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
 
+const serveStatus = ({ tailscaleServe, externalServe }: DaemonSettings) => ({
+	...(tailscaleServe && { tailscaleServe }),
+	...(externalServe && { externalServe }),
+});
+
 export const DaemonHandleLive: Layer.Layer<
 	DaemonHandleTag,
 	never,
@@ -245,9 +250,7 @@ export const DaemonHandleLive: Layer.Layer<
 					clientCount: lifecycleContext.clientCount,
 					pinEnabled: config.pinHash !== null,
 					tlsEnabled: config.tlsEnabled,
-					...(config.tailscaleServe !== undefined && {
-						tailscaleServe: config.tailscaleServe,
-					}),
+					...serveStatus(config),
 					keepAwake: config.keepAwake,
 					keepAwakeCommand: keepAwakeCommand(config),
 					projects: sortedStatusProjects(projects),

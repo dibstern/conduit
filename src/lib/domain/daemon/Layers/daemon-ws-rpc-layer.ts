@@ -779,7 +779,9 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					Effect.gen(function* () {
 						const { ok: _ok, ...status } = yield* handle.getStatus();
 						const config = yield* (yield* DaemonSettings).get;
-						const tailscaleServeAvailable = yield* isTailscaleServeAvailable;
+						const tailscaleServeAvailable = config.externalServe
+							? false
+							: yield* isTailscaleServeAvailable;
 						return {
 							...status,
 							tailscaleServeEnabled: config.tailscaleServeEnabled ?? false,

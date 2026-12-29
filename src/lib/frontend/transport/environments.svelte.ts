@@ -5,6 +5,7 @@ import {
 	devicePermissions,
 	type EnvironmentRights,
 	instanceReaders,
+	serveOrigin,
 } from "../../contracts/environment.js";
 import type {
 	DraftListItem,
@@ -25,7 +26,6 @@ import {
 	parseInvitation,
 	redeem,
 	requestTicket,
-	serveOrigin,
 } from "./pairing.js";
 import { getRuntime, runTransportEffect } from "./runtime.js";
 import type { ShellEnvelope } from "./session-subscription.svelte.js";

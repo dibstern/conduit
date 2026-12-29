@@ -20,7 +20,11 @@ import {
 import { SUPERVISED_RESTART_EXIT_CODE } from "../lib/keeper/protocol.js";
 import { getVersion } from "../lib/version.js";
 import type { CommandContext } from "./cli-command-handlers.js";
-import { DEFAULT_CONFIG_DIR, type ParsedArgs } from "./cli-utils.js";
+import {
+	DEFAULT_CONFIG_DIR,
+	externalServeOption,
+	type ParsedArgs,
+} from "./cli-utils.js";
 
 const LABEL = "dev.conduit.server";
 
@@ -43,7 +47,7 @@ export interface ServiceOptions {
 	port: number;
 	host?: string;
 	configOverrides?: Partial<
-		Pick<DaemonConfig, "port" | "tls" | "tailscaleServe">
+		Pick<DaemonConfig, "port" | "tls" | "tailscaleServe" | "externalServe">
 	>;
 	environment?: Record<string, string>;
 }
@@ -394,6 +398,19 @@ export async function supervisedServicePid(
 	return state.pid;
 }
 
+/** Choosing either self-managed Serve setting leaves external mode. */
+function applyOverrides(
+	saved: DaemonConfig,
+	overrides: ServiceOptions["configOverrides"],
+): DaemonConfig {
+	const config = { ...saved, ...overrides };
+	if (overrides?.tailscaleServe === undefined) return config;
+	delete config.externalServe;
+	if (!overrides.tailscaleServe && saved.tailscaleServe)
+		config.tailscaleServeCleanupPending = true;
+	return config;
+}
+
 export async function runServiceCommand(
 	action: "install" | "uninstall" | "status",
 	options: ServiceOptions,
@@ -467,8 +484,8 @@ export async function runServiceCommand(
 	if (loaded._tag === "Failure" && loaded.failure._tag !== "NotFound")
 		throw loaded.failure;
 	const persisted = loaded._tag === "Success" ? loaded.success : null;
-	const config: DaemonConfig = {
-		...(persisted ?? {
+	const config = applyOverrides(
+		persisted ?? {
 			...defaultDaemonConfig(),
 			port: options.port,
 			pinHash: null,
@@ -476,15 +493,9 @@ export async function runServiceCommand(
 			debug: false,
 			keepAwake: false,
 			projects: [],
-		}),
-		...options.configOverrides,
-	};
-	if (
-		options.configOverrides?.tailscaleServe === false &&
-		persisted?.tailscaleServe === true
-	) {
-		config.tailscaleServeCleanupPending = true;
-	}
+		},
+		options.configOverrides,
+	);
 	if (!(await runner.isPortAvailable(config.port, options.host ?? "0.0.0.0"))) {
 		throw new Error(
 			`Port ${config.port} is already in use. Stop the existing server before installing the service.`,
@@ -685,6 +696,7 @@ export async function handleService(
 					...(ctx.args.tailscaleServe !== undefined
 						? { tailscaleServe: ctx.args.tailscaleServe }
 						: {}),
+					...(await externalServeOption(ctx.args)),
 				},
 				...(ctx.args.host ? { host: ctx.args.host } : {}),
 				environment: {

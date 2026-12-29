@@ -16,6 +16,7 @@ import {
 	type EnvironmentManagement,
 	type EnvironmentRights,
 	instanceReaders,
+	serveOrigin,
 	TicketRequest,
 } from "../contracts/environment.js";
 import type { WsRpcGroup } from "../contracts/ws-rpc.js";
@@ -303,13 +304,8 @@ const visible = ({ grantId, origin, rights, version, expiresAt }: Device) => ({
 	version,
 	expiresAt,
 });
-const isServeOrigin = (value: string) =>
-	URL.canParse(value) &&
-	value === new URL(value).origin &&
-	value.startsWith("https://") &&
-	new URL(value).hostname.endsWith(".ts.net");
 function tailnet(origin: string) {
-	if (!isServeOrigin(origin)) return;
+	if (!serveOrigin(origin)) return;
 	const parts = new URL(origin).hostname.split(".");
 	return parts.length === 4 ? parts.slice(1).join(".") : undefined;
 }
@@ -435,7 +431,7 @@ export class EnvironmentAccess {
 			if (!network) return;
 			audience = { tailnet: network };
 		} else {
-			if (!isServeOrigin(action.origin)) return;
+			if (!serveOrigin(action.origin)) return;
 			audience = { origin: action.origin };
 		}
 		const invitation = secret();

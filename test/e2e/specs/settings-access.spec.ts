@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 
@@ -167,4 +167,91 @@ test("Access toggles Tailscale Serve, keeps it across a restart, and shows read-
 		body: screenshot,
 		contentType: "image/png",
 	});
+});
+
+test("Access shows who manages Serve, its verified origin, and why remote access closed", async ({
+	page,
+	harness,
+	serviceEnvironment,
+}, testInfo) => {
+	const origin = "https://worker.example.ts.net";
+	const statusFile = testInfo.outputPath("serve-status.json");
+	const { port } = await harness.requestRpc({ _tag: "GetStatus" });
+	const publish = (mapped: boolean) =>
+		writeFileSync(
+			statusFile,
+			JSON.stringify({
+				observedAt: new Date().toISOString(),
+				status: {
+					BackendState: "Running",
+					Self: { DNSName: "worker.example.ts.net." },
+					CertDomains: ["worker.example.ts.net"],
+				},
+				serve: mapped
+					? {
+							Foreground: {
+								session: {
+									TCP: { "443": { HTTPS: true } },
+									Web: {
+										"worker.example.ts.net:443": {
+											Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } },
+										},
+									},
+								},
+							},
+						}
+					: {},
+			}),
+		);
+	await harness.requestRpc({ _tag: "SetPin", pin: "4321" });
+	await harness.shutdown();
+	const config = resolve(harness.configDir, "daemon.json");
+	writeFileSync(
+		config,
+		JSON.stringify({
+			...JSON.parse(readFileSync(config, "utf8")),
+			externalServe: { origin, statusFile },
+		}),
+	);
+	publish(true);
+	const bridge = setInterval(() => publish(true), 5000);
+	try {
+		await harness.restart({
+			keepPort: true,
+			startupTimeoutMs: 60_000,
+			serviceEnvironment,
+			skipBrowserProbe: true,
+		});
+		await page.request.post(`${harness.baseUrl}/auth`, {
+			data: { pin: "4321" },
+		});
+		await new AppPage(page).mountWithoutProjects(harness);
+		await openServerSettings(page);
+		const row = page.getByTestId("external-serve");
+		await expect(row).toContainText(origin);
+		await expect(row).toContainText("Managed by a system service");
+		await expect(
+			page
+				.getByTestId("server-access-settings")
+				.getByRole("switch", { name: "Toggle Tailscale Serve" }),
+		).toHaveCount(0);
+		await testInfo.attach("external-serve", {
+			body: await page.screenshot({ animations: "disabled" }),
+			contentType: "image/png",
+		});
+	} finally {
+		clearInterval(bridge);
+	}
+	publish(false);
+	await expect
+		.poll(
+			async () =>
+				(await harness.requestRpc({ _tag: "GetStatus" })).tailscaleServe,
+		)
+		.toHaveProperty("error");
+	await closeSettings(page);
+	await openServerSettings(page);
+	await expect(page.getByTestId("external-serve")).toContainText(
+		"Remote access is off. Tailscale Serve has no mapping",
+	);
 });

@@ -355,6 +355,14 @@ unused invitations. Redeemed grants are independent. Paired Admins cannot
 edit their own grant or reset the host identity. The ordinary same-origin
 browser and CLI retain their existing authentication paths.
 
+With `externalServe` set, a system service owns Tailscale Serve and Conduit
+never runs the Tailscale CLI. `external-serve.ts` verifies the root-written
+status file. `EnvironmentAccess.reachable` guards every HTTP request and
+WebSocket upgrade with a live check, so it never trusts the status shown in
+Settings. A request counts as local only when it comes from loopback, names a
+loopback host and carries no forwarding headers. A sweep every two seconds
+closes remote sockets once the check fails.
+
 `GET /api/projects` remains only as a liveness probe, used by
 `test/integration/flows/daemon-lifecycle.integration.ts`,
 `test/unit/effect/http-router-layer.test.ts`, and the router/server tests under

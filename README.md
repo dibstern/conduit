@@ -170,6 +170,57 @@ access on B, sign in there, choose **Refresh devices** and **Revoke device**.
 You can also change a device's access there. Reconnecting a revoked device
 requires another invitation.
 
+#### When a system service owns Tailscale Serve
+
+Use this when Conduit runs under an account that must not control Tailscale.
+Conduit reads one status file and never runs the Tailscale CLI, so its
+account needs no access to the Tailscale socket.
+
+1. If Conduit managed Serve on this machine before, start it once with
+   `--no-tailscale-serve` to remove its handler.
+2. As root, map the origin to Conduit's port and nothing else:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:2633
+   ```
+
+   A foreground `tailscale serve` held by a system service works too.
+3. As root, run a bridge that rewrites the status file at least every 60
+   seconds. Renaming it into place means Conduit never reads half a file:
+
+   ```bash
+   #!/bin/sh
+   set -eu
+   umask 022
+   dir=/var/run/conduit-serve
+   mkdir -p "$dir"
+   while :; do
+     status=$(tailscale status --json --peers=false)
+     serve=$(tailscale serve status --json)
+     printf '{"observedAt":"%s","status":%s,"serve":%s}' \
+       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" "$serve" >"$dir/next"
+     mv "$dir/next" "$dir/status.json"
+     sleep 5
+   done
+   ```
+
+4. Set a PIN, then start Conduit:
+
+   ```bash
+   conduit serve --external-serve https://worker.example.ts.net \
+     --serve-status /var/run/conduit-serve/status.json
+   ```
+
+   Both values are saved. `--tailscale-serve` or `--no-tailscale-serve`
+   returns to the mode where Conduit manages Serve.
+
+Conduit checks the node name, certificate, port, root handler and exact
+target on each remote request. It refuses Funnel, extra paths, and a port
+with more than one mapping. If a check fails or the PIN is removed, remote
+requests are refused and remote connections close within a few seconds, while
+`http://localhost:2633` keeps working. **Settings → Server** shows the origin
+or the reason. Dev servers get no tailnet address in this mode.
+
 ### On your LAN, without Tailscale
 
 Install [mkcert](https://github.com/FiloSottile/mkcert):
@@ -251,6 +302,10 @@ Options:
   --tailscale-serve     Serve HTTPS on your tailnet through Tailscale Serve;
                         persisted in daemon.json for future starts
   --no-tailscale-serve  Turn Tailscale Serve off and remove Conduit's handler
+  --external-serve <https origin> --serve-status <file>
+                        A system service owns Tailscale Serve and writes its
+                        status to <file>. Conduit verifies it and never runs
+                        the Tailscale CLI. Needs a PIN. Persisted in daemon.json
   -h, --help            Show this help
 ```
 

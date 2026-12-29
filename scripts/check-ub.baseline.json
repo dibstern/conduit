@@ -18,13 +18,13 @@
 			"bin.cli-service.createServiceRunner": 16,
 			"bin.cli-service.generateServiceUnit": 14,
 			"bin.cli-service.handleService": 17,
-			"bin.cli-service.runServiceCommand": 47,
+			"bin.cli-service.runServiceCommand": 43,
 			"bin.cli-service.serviceManagerState": 16,
 			"bin.cli-service.serviceUnitState": 13,
 			"bin.cli-service.supervisedServicePid": 7
 		},
 		"src/bin/cli-utils.ts": {
-			"bin.cli-utils.parseArgs": 77
+			"bin.cli-utils.parseArgs": 76
 		},
 		"src/bin/pty-host.ts": {
 			"bin.pty-host.main": 6
@@ -127,7 +127,7 @@
 			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
-			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 52,
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 45,
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 29
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
@@ -155,7 +155,7 @@
 			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
 		},
 		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
-			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 47
+			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 46
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29

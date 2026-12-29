@@ -643,6 +643,15 @@ export const effectRouterWithOriginCheck = Layer.merge(
 		(httpApp) =>
 			Effect.gen(function* () {
 				const req = yield* HttpServerRequest.HttpServerRequest;
+				const access = yield* Effect.serviceOption(EnvironmentAccessTag);
+				if (
+					Option.isSome(access) &&
+					!(yield* access.value.reachable(
+						req.headers,
+						Option.getOrUndefined(req.remoteAddress),
+					))
+				)
+					return rejected;
 				if (req.url.startsWith("/environment/"))
 					return yield* pairedRequest(req);
 				if (isOwnOrigin(req.headers)) return yield* httpApp;

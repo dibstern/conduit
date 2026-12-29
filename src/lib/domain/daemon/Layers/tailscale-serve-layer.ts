@@ -93,14 +93,14 @@ export const TailscaleCliLive = Layer.effect(
 	})),
 );
 
-const TailscaleStatusSchema = Schema.Struct({
+export const TailscaleStatusSchema = Schema.Struct({
 	BackendState: Schema.String,
 	Self: Schema.optional(
 		Schema.NullOr(Schema.Struct({ DNSName: Schema.optional(Schema.String) })),
 	),
 	CertDomains: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
-const ServeStatusSchema = Schema.Struct({
+export const ServeStatusSchema = Schema.Struct({
 	TCP: Schema.optional(
 		Schema.NullOr(
 			Schema.Record(
@@ -276,6 +276,12 @@ export const tailscaleServePrepare = Effect.gen(function* () {
 		fields: ["tailscaleServeEnabled"],
 		run: (next) =>
 			Effect.gen(function* () {
+				if (next.externalServe)
+					return yield* new SettingsRejected({
+						fields: ["tailscaleServeEnabled"],
+						message:
+							"A system service manages Tailscale Serve. Restart conduit with --tailscale-serve to manage it here.",
+					});
 				const enabled = next.tailscaleServeEnabled === true;
 				const result = yield* Effect.result(
 					reconcile(next.port, enabled, next.tlsEnabled).pipe(

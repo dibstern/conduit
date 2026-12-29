@@ -426,6 +426,21 @@ export const WebSocketRoutingLive: Layer.Layer<
 				upgrade(req, socket, head, grant);
 			});
 
+		const requireReachable = (req: http.IncomingMessage, socket: net.Socket) =>
+			Effect.gen(function* () {
+				if (environments._tag === "None") return;
+				const reachable = yield* environments.value.reachable(
+					req.headers,
+					req.socket.remoteAddress,
+					socket,
+				);
+				if (!reachable)
+					return yield* new WebSocketUpgradeError({
+						reason: "foreign_origin",
+						url: pathOf(req.url),
+					});
+			});
+
 		const routeUpgrade = (
 			req: http.IncomingMessage,
 			socket: net.Socket,
@@ -440,6 +455,7 @@ export const WebSocketRoutingLive: Layer.Layer<
 					});
 				}
 
+				yield* requireReachable(req, socket);
 				if (needsPairedAccess(req))
 					return yield* pairedUpgrade(upgrade, req, socket, head);
 				if (!(yield* authenticateUpgrade(auth, req))) {

@@ -35,7 +35,11 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
-import { EnvironmentAction, EnvironmentManagement } from "./environment.js";
+import {
+	EnvironmentAction,
+	EnvironmentManagement,
+	ExternalServe,
+} from "./environment.js";
 import {
 	McpTokenAccessSchema,
 	McpTokenCeilingSchema,
@@ -1030,6 +1034,7 @@ export const GetStatusResponseSchema = Schema.Struct({
 			Schema.Struct({ error: Schema.String }),
 		]),
 	),
+	externalServe: Schema.optional(ExternalServe),
 	keepAwake: Schema.Boolean,
 	keepAwakeCommand: Schema.NullOr(Schema.String),
 	/** Bytes Folder Timeline's session stores hold on disk: turn diff snapshots. */

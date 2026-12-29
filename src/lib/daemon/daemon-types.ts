@@ -2,6 +2,7 @@
 // and layer modules can import types without pulling in the full Daemon class
 // and its heavy transitive dependencies.
 
+import type { ExternalServe } from "../contracts/environment.js";
 import type { LogFormat, LogLevel } from "../logger.js";
 import type { ConnectionHealth } from "../types.js";
 
@@ -16,6 +17,8 @@ export interface DaemonOptions {
 	/** First-run TLS preference when no config exists. Stored settings take precedence. */
 	defaultTlsEnabled?: boolean;
 	tailscaleServe?: boolean;
+	/** Replaces tailscaleServe: another service owns Serve and Conduit only verifies it. */
+	externalServe?: ExternalServe;
 	keepAwake?: boolean;
 	/** User-provided keep-awake command (overrides auto-detection). */
 	keepAwakeCommand?: string;
@@ -59,6 +62,7 @@ export interface DaemonStatus {
 	pinEnabled: boolean;
 	tlsEnabled: boolean;
 	tailscaleServe?: { url: string } | { error: string };
+	externalServe?: ExternalServe;
 	keepAwake: boolean;
 	keepAwakeCommand: string | null;
 	projects: Array<{

@@ -93,6 +93,11 @@ const upstreamHeaders = (port: number, headers: IncomingHttpHeaders) => {
 	};
 };
 
+const loopbackUrl = (server: Server) => {
+	const address = server.address();
+	return `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+};
+
 export const makePreviewGateLive = (configDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
@@ -286,6 +291,8 @@ export const makePreviewGateLive = (configDir: string) =>
 			/** Bring Serve and the gates to Servers; Tailscale is read only when something changes. */
 			const reconcile = Effect.gen(function* () {
 				const config = yield* settings.get;
+				// Another service owns Serve, so even handlers left from self-managed mode stay.
+				if (config.externalServe) return;
 				const now = yield* Clock.currentTimeMillis;
 				const enabled = config.tailscaleServeEnabled === true;
 				const listed = new Set(activity.background.ports().keys());
@@ -336,8 +343,7 @@ export const makePreviewGateLive = (configDir: string) =>
 						port,
 						`https://${roots.dnsName}:${config.port}`,
 					);
-					const address = server.address();
-					const proxy = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+					const proxy = loopbackUrl(server);
 					gates.set(port, { server, proxy });
 					save();
 					yield* cli
