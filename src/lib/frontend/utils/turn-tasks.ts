@@ -16,7 +16,13 @@ import type { ToolEndedBy } from "../../shared-types.js";
 import type { ToolMessage } from "../types.js";
 import { type TaskKind, taskKind } from "./task-kinds.js";
 import { ensureCanonical } from "./tool-summarizers/ensure-canonical.js";
-import { fmtDuration, fmtTokens, plural, type Turn } from "./turns.js";
+import {
+	firstStamp,
+	fmtDuration,
+	fmtTokens,
+	plural,
+	type Turn,
+} from "./turns.js";
 
 /** What ended a tool that has no outcome of its own. */
 export const ENDED_BY_LABEL: Readonly<Record<ToolEndedBy, string>> = {
@@ -83,7 +89,7 @@ export const NO_TASKS: TurnTasks = {
 };
 
 export const turnStart = (turn: Turn | undefined): number | undefined =>
-	turn?.user?.createdAt ?? turn?.segments[0]?.activity[0]?.createdAt;
+	turn?.user?.createdAt ?? (turn?.segments[0] && firstStamp(turn.segments[0]));
 
 /** The tasks of one turn, from its session's `runs`; `until` is when the next turn starts. */
 export function turnTasks(

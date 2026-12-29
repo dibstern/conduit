@@ -123,3 +123,29 @@ Scenario: A main session sent to the background has a launching row though no ca
   And the main session is sent to the background
   Then the "Tidy the changelog" launching row is running and reads "15s"
   And the Tasks badge reads "3 running"
+
+Scenario Outline: A turn that only replied shows its panel once its main session goes to the background
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the transcript has a turn that only replied
+  When the main session is sent to the background
+  And I open the turn's steps
+  Then the "Tidy the changelog" launching row is running and reads "15s"
+  And the Tasks badge reads "1 running"
+  And the messages region visually matches launching-rows-reply-only-<viewport> at 98 percent
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario: A live turn that has said nothing yet has one head once its main session goes to the background
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And a session already exists on the Claude harness
+  And the transcript has a live turn that has said nothing yet
+  When the main session is sent to the background
+  And I open the turn's steps
+  Then the "Tidy the changelog" launching row is running and reads "15s"
+  And the panel's head replaces the turn's opening line

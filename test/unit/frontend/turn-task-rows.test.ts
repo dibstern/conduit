@@ -121,3 +121,38 @@ describe("a run's row reads its progress from its launching tool call", () => {
 		expect(launchMeta(row(progress, done), T)).toBe("done");
 	});
 });
+
+it("a turn with no prompt that only replied starts at its reply", () => {
+	const uncalled = (taskId: string, openedAt: number): RootTaskRun => {
+		const { toolCallId: _, ...run } = rootTaskRun(taskId, "run", { openedAt });
+		return run;
+	};
+	const tasks = turnTasks(
+		{
+			id: "turn",
+			segments: [
+				{
+					activity: [],
+					reply: [
+						{
+							type: "assistant",
+							uuid: "message/reply",
+							rawText: "Tidying",
+							html: "",
+							finalized: true,
+							createdAt: T,
+						},
+					],
+				},
+			],
+			preface: [],
+			notices: [],
+			live: false,
+		},
+		[uncalled("earlier", T - 1), uncalled("main", T + 1)],
+		Number.POSITIVE_INFINITY,
+	);
+	expect(tasks.uncalled.map(({ id }) => id)).toEqual([
+		expect.stringContaining("main"),
+	]);
+});

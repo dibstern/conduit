@@ -900,7 +900,8 @@ export function latestStamp(segment: Segment): number | undefined {
 	return end;
 }
 
-function firstStamp(segment: Segment): number | undefined {
+/** When the segment's first stamped part arrived. */
+export function firstStamp(segment: Segment): number | undefined {
 	for (const part of [...segment.activity, ...segment.reply]) {
 		if (part.createdAt !== undefined) return part.createdAt;
 	}

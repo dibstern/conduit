@@ -631,7 +631,9 @@
 	{#snippet turnItem(turn: Turn)}
 		{@const log = turnLog(turn, resumeDividers)}
 		{@const segment = log.segment}
-		{@const hasActivity = log.entries.length > 0}
+		{@const launched = turnTasks(turn, runs, turnEnds.get(turn.id) ?? Number.POSITIVE_INFINITY)}
+		<!-- A task no call launched, such as a backgrounded main session, is work of a turn that only replied. -->
+		{@const hasActivity = log.entries.length > 0 || hasTasks(launched)}
 		<!-- The reply follows the last Continuation's row, or its Answer message when it did no work. -->
 		{@const lastContinuation = log.continuations.at(-1)}
 		{@const replyFollowsWork = lastContinuation ? lastContinuation.entries.length > 0 : hasActivity}
@@ -663,12 +665,12 @@
 		{#each turn.preface as part (part.uuid)}
 			<TurnOpening {part} />
 		{/each}
-		{#if turn.opening}
+		<!-- The panel's head says "Working" too; only a compaction still needs its own line. -->
+		{#if turn.opening && (!hasActivity || turn.opening === "compacting")}
 			<TurnOpening opening={turn.opening} {providerId} />
 		{/if}
 		{#if hasActivity}
 			{@const reply = segment.reply[0]}
-			{@const launched = turnTasks(turn, runs, turnEnds.get(turn.id) ?? Number.POSITIVE_INFINITY)}
 			{@const panel = createTurnPanel({
 				get viewId() { return view.id; },
 				get sessionId() { return viewedSessionId ?? undefined; },

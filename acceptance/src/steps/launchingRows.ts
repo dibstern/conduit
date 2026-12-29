@@ -125,6 +125,8 @@ export const rowOf = (page: Page, description: string) =>
 /** What a page's server says of its launch turn: the tool calls, and their runs in the root message. */
 interface LaunchTurn {
 	readonly sessionId: string;
+	/** What its calls launch: nothing in a turn that only replies. */
+	readonly launches: readonly (typeof LAUNCHES)[number][];
 	live: boolean;
 	checking: boolean;
 	version: number;
@@ -179,8 +181,8 @@ const NESTED = openRun("task-nested", {
 
 /** What the Run Ledger holds for the launch turn: one run per launch, and `more`. */
 const launchRuns = (page: Page): RootTaskRun[] => {
-	const { ends, paused, checking, more } = launchTurnOf(page);
-	const runs = LAUNCHES.map(
+	const { launches, ends, paused, checking, more } = launchTurnOf(page);
+	const runs = launches.map(
 		({ description, tool, background, taskId, openedAt }, index) => {
 			const end = ends.get(description);
 			return openRun(taskId, {
@@ -241,7 +243,7 @@ export const recheckLaunches = (page: Page): void =>
 export const finishRunningLaunches = (page: Page): void =>
 	changeLaunches(page, (turn) => {
 		turn.paused.clear();
-		for (const { description } of LAUNCHES)
+		for (const { description } of turn.launches)
 			if (!turn.ends.has(description))
 				turn.ends.set(description, { outcome: "completed" });
 		for (const [id, run] of turn.more)
@@ -262,7 +264,7 @@ const breathing = (page: Page) =>
 /** The turn that launched one task per row state; a live one has no reply end yet. */
 const publishLaunchTurn = (page: Page) => {
 	publishLaunchRuns(page);
-	const { sessionId, live, ends, more } = launchTurnOf(page);
+	const { sessionId, launches, live, ends, more } = launchTurnOf(page);
 	const resumed = more.get("task-review");
 	requireDaemonControl(page).sendMessage({
 		type: "mock_transcript_snapshot",
@@ -290,7 +292,7 @@ const publishLaunchTurn = (page: Page) => {
 						? { created: created + 1 }
 						: { created: created + 1, completed: created + 60_000 },
 					parts: [
-						...LAUNCHES.map(
+						...launches.map(
 							({ description, tool, background, metadata }, index) => {
 								const end = ends.get(description);
 								return {
@@ -349,11 +351,18 @@ const publishLaunchTurn = (page: Page) => {
 									},
 								]
 							: []),
-						{
-							id: "part-launch-reply",
-							type: "text",
-							text: "The dev server and the flaky-test agent are running in the background.",
-						},
+						...(live && launches.length === 0
+							? []
+							: [
+									{
+										id: "part-launch-reply",
+										type: "text",
+										text:
+											launches.length > 0
+												? "The dev server and the flaky-test agent are running in the background."
+												: "I'll tidy the changelog.",
+									},
+								]),
 					],
 				},
 			],
@@ -531,6 +540,7 @@ export const launchingRowsHandlers: StepHandler[] = [
 			const live = match[1] !== undefined;
 			launchTurns.set(world.page, {
 				sessionId: sessionIdOf(world.page),
+				launches: LAUNCHES,
 				live,
 				checking: false,
 				version: 0,
@@ -548,6 +558,45 @@ export const launchingRowsHandlers: StepHandler[] = [
 			await expect(
 				world.page.locator("#messages .turn-activity-toggle").first(),
 			).toBeVisible();
+		},
+	},
+	{
+		name: "seed a turn that only replied",
+		match:
+			/^the transcript has a (turn that only replied|live turn that has said nothing yet)$/,
+		run: async ({ world, match }) => {
+			const live = match[1] !== "turn that only replied";
+			launchTurns.set(world.page, {
+				sessionId: sessionIdOf(world.page),
+				launches: [],
+				live,
+				checking: false,
+				version: 0,
+				ends: new Map(),
+				paused: new Set(),
+				more: new Map(),
+			});
+			publishLaunchTurn(world.page);
+			if (live)
+				setSessionRowStatus(world.page, sessionIdOf(world.page), "busy");
+			await expect(
+				live
+					? world.page.getByTestId("turn-opening")
+					: world.page.getByText("I'll tidy the changelog."),
+			).toBeVisible();
+			await expect(
+				world.page.locator("#messages .turn-activity-toggle"),
+			).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the turn has one working header",
+		match: /^the panel's head replaces the turn's opening line$/,
+		run: async ({ world }) => {
+			await expect(
+				world.page.locator("#messages .turn-activity-toggle"),
+			).toHaveCount(1);
+			await expect(world.page.getByTestId("turn-opening")).toHaveCount(0);
 		},
 	},
 	{
