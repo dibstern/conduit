@@ -113,7 +113,7 @@ describe("Session Rows read paths", () => {
 	}
 
 	it.effect(
-		"a row's task takes its command and Child Session from their owners; learning one after it started sends the row (hyx7k.5)",
+		"a row's task takes its command and Child Session from their owners; learning or losing one after it started sends the row (hyx7k.5)",
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
@@ -240,6 +240,17 @@ describe("Session Rows read paths", () => {
 					),
 				]);
 				expect(yield* sent).toMatchObject([{ id: "a", detail: "Audit" }]);
+				yield* commit([
+					canonicalEvent(
+						"message.part.removed",
+						sessionId,
+						{ messageId: "m", partId: "p" },
+						claude(),
+					),
+				]);
+				const lost = yield* sent;
+				expect(lost).toMatchObject([{ id: "a", childSessionId: "child" }]);
+				expect(lost?.[0]).not.toHaveProperty("detail");
 			}).pipe(
 				Effect.provide(
 					Layer.mergeAll(

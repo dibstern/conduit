@@ -9,7 +9,10 @@ import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js
 import type { Envelope } from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
 import { subscribeRootTasks } from "../../../src/lib/domain/project-services/Services/root-tasks-subscription.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import {
+	SessionEventBusLive,
+	SessionEventBusTag,
+} from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import {
@@ -35,7 +38,11 @@ import { makeMockConfig } from "../../helpers/mock-factories.js";
 // 7. text streaming in the root, or a run in another root, sends a message;
 // 8. a deleted child keeps its status, or a deleted root's runs stay;
 // 9. a side thread's or a fork's runs join their source's, or a fork's copied tool row names them;
-// 10. a store that held runs before versions were kept sends none of them.
+// 10. a store that held runs before versions were kept sends none of them;
+// 11. a launching row or a Child Session goes, by a removal, a rewind or a deletion, and a browser
+//     keeps the detail, link or parent it gave; or a session deleted elsewhere sends the history;
+// 12. nested work discovered after its parent task resumed shows under the task's later run;
+// 13. a read overtakes the change that asked for it, and what it already sent is sent again.
 
 const ROOT = "root";
 const LABEL = "rn:1";
@@ -139,6 +146,7 @@ const toolStarts = (
 		},
 		at(),
 	);
+const bash = (command: string) => ({ tool: "Bash", command }) as const;
 const deleted = (sessionId: string) =>
 	canonicalEvent("session.deleted", sessionId, { sessionId }, at());
 
@@ -453,6 +461,222 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 				});
 				yield* commit(deleted(ROOT));
 				expect(yield* browser.take).toMatchObject({ _tag: "remove", id: ROOT });
+			}),
+		),
+	);
+
+	it.effect.each([
+		{
+			by: "its part's removal",
+			event: () =>
+				["b", "e"].map((id) =>
+					canonicalEvent(
+						"message.part.removed",
+						ROOT,
+						{ messageId: `m-${ROOT}-b`, partId: `p-${ROOT}-${id}` },
+						at(),
+					),
+				),
+		},
+		{
+			by: "its message's removal",
+			event: () => [
+				canonicalEvent(
+					"message.removed",
+					ROOT,
+					{ messageId: `m-${ROOT}-b` },
+					at(),
+				),
+			],
+		},
+		{
+			by: "a rewind",
+			event: () => [
+				canonicalEvent(
+					"session.rewind_committed",
+					ROOT,
+					{ messageId: `m-${ROOT}-b` },
+					at(),
+				),
+			],
+		},
+	])(
+		"a launching row lost to $by takes its run's detail with it, open or ended",
+		({ event }) =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("b"), toolStarts("b", bash("pnpm test")));
+					yield* commit(
+						start("e"),
+						canonicalEvent(
+							"tool.started",
+							ROOT,
+							{
+								messageId: `m-${ROOT}-b`,
+								partId: `p-${ROOT}-e`,
+								toolName: "Bash",
+								callId: "call-e",
+								input: bash("pnpm lint"),
+							},
+							at(),
+						),
+						end("e"),
+					);
+					const browser = yield* open(ROOT);
+					const details = () =>
+						runsOf(browser.held(), ROOT).map((run) => run.detail);
+					yield* browser.next;
+					expect(details()).toEqual(["pnpm test", "pnpm lint"]);
+					yield* commit(...event());
+					yield* browser.next;
+					expect(details()).toEqual([undefined, undefined]);
+				}),
+			),
+	);
+
+	it.effect(
+		"an ended run loses the link and parent a deleted child session gave",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("a"), start("n"));
+					yield* commit(
+						childStarts("c1", "a"),
+						toolStarts("n", bash("sleep 15"), "c1"),
+					);
+					yield* commit(end("n"), end("a"));
+					const browser = yield* open(ROOT);
+					yield* browser.next;
+					const held = (taskId: string) =>
+						runsOf(browser.held(), ROOT).find(
+							(run) => run.key.taskId === taskId,
+						);
+					expect(held("a")?.childSessionId).toBe("c1");
+					expect(held("n")).toMatchObject({
+						parent: { taskId: "a" },
+						detail: "sleep 15",
+					});
+					yield* commit(deleted("c1"));
+					yield* browser.next;
+					expect(held("a")).toMatchObject({ state: "ended" });
+					expect(held("a")?.childSessionId).toBeUndefined();
+					expect(held("n")?.parent).toBeUndefined();
+					expect(held("n")?.detail).toBeUndefined();
+				}),
+			),
+	);
+
+	it.effect(
+		"a removal sends the history once, and another root's deletion not at all",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(created("other"), created("o1", { parentId: "other" }));
+					const old = Array.from({ length: 200 }, (_, n) => `old${n}`);
+					yield* commit(...old.map((id) => start(id)));
+					yield* commit(...old.map((id) => end(id)), start("a"), start("b"));
+					const browser = yield* open(ROOT);
+					yield* browser.next;
+					yield* commit(deleted("c2"));
+					expect((yield* browser.next).ended).toHaveLength(200);
+					yield* commit(deleted("o1"));
+					yield* commit(end("a"));
+					let sent: string[] = [];
+					while (!sent.includes("a"))
+						sent = [...sent, ...tasks((yield* browser.next).ended)];
+					expect(sent).toEqual(["a"]);
+				}),
+			),
+	);
+
+	it.effect(
+		"nested work found after its parent task resumed belongs to the run that launched it",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					const resumed = { taskId: "a", runId: "s-a" };
+					// A prompt opens the child's Run, and the reply under it makes the call.
+					const says = (name: string, by: Key) => {
+						const more = at({ runId: `run-${name}` });
+						const message = (
+							data: Omit<EventPayloadMap["message.created"], "sessionId">,
+						) =>
+							canonicalEvent(
+								"message.created",
+								"c1",
+								{ ...data, sessionId: "c1" },
+								more,
+							);
+						return [
+							message({ messageId: `u-${name}`, role: "user" }),
+							canonicalEvent(
+								"run.started",
+								"c1",
+								{
+									inputId: `u-${name}`,
+									requestedRunId: `run-${name}`,
+									taskRun: by,
+								},
+								more,
+							),
+							message({
+								messageId: `m-c1-${name}`,
+								role: "assistant",
+								parentID: `u-${name}`,
+							}),
+							toolStarts(name, bash("sleep 15"), "c1"),
+						];
+					};
+					yield* seed;
+					yield* commit(start("a"), ...says("n", key("a")), end("a"));
+					yield* commit(
+						task(resumed, {
+							tag: "started",
+							taskType: "local_agent",
+							description: "Run a",
+							backgrounded: true,
+							ambient: false,
+							toolCallId: "call-resume",
+						}),
+						...says("m", resumed),
+						start("n"),
+						start("m"),
+					);
+					const browser = yield* open(ROOT);
+					const { open: runs } = yield* browser.next;
+					expect(
+						Object.fromEntries(runs.map((run) => [run.key.taskId, run.parent])),
+					).toMatchObject({ n: key("a"), m: resumed });
+				}),
+			),
+	);
+
+	it.effect("an end a read finds ahead of its change is sent once", () =>
+		inStore(
+			Effect.gen(function* () {
+				yield* seed;
+				yield* commit(start("a"), start("b"), start("c"));
+				const bus = yield* SessionEventBusTag;
+				const ahead = [end("b")];
+				// The browser has the change that ended `a` in hand, unread, when `b` ends too.
+				const browser = yield* open(ROOT).pipe(
+					Effect.provideService(SessionEventBusTag, {
+						...bus,
+						subscribeAdvances: () =>
+							Effect.map(
+								bus.subscribeAdvances(),
+								Stream.tap(() => commit(...ahead.splice(0)).pipe(Effect.orDie)),
+							),
+					}),
+				);
+				yield* browser.next;
+				yield* commit(end("a"));
+				expect(tasks((yield* browser.next).ended)).toEqual(["a", "b"]);
+				yield* commit(end("c"));
+				expect(tasks((yield* browser.next).ended)).toEqual(["c"]);
 			}),
 		),
 	);

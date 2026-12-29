@@ -108,6 +108,12 @@ export interface SubscriptionSource<T, E = never> {
 	/** Read-sharing identity when the diagnostic name covers multiple scopes. */
 	readonly shareKey?: string;
 	/**
+	 * Whether a ranged `read` answers through its `version` even when the range
+	 * ended sooner, as one whose row is a whole view must. The next window then
+	 * opens after that version, so what was read ahead is not sent twice.
+	 */
+	readonly readsAhead?: boolean;
+	/**
 	 * The rows this subscription serves that moved inside `range`, each with the
 	 * version it moved at, and the read-model version the answer is current
 	 * through. Omit `range` for a base read; a source may bound that base and
@@ -477,6 +483,10 @@ export const stream = <T, E = never>(options: {
 						// version: the client should drop before it adds, so a delete
 						// and a re-create that land together settle on the survivor.
 						const cursor = yield* Ref.get(seen);
+						// An earlier read ran ahead of this advance and answered it.
+						const readsAhead = options.source.readsAhead === true;
+						if (readsAhead && through <= cursor)
+							return deltaEnvelopes<T>([], removed);
 						const window = yield* readWindow(
 							cursor,
 							through,
@@ -484,7 +494,7 @@ export const stream = <T, E = never>(options: {
 						);
 						if (overflow && cursor < (window.removedSince ?? cursor))
 							return yield* replace;
-						yield* Ref.set(seen, through);
+						yield* Ref.set(seen, readsAhead ? window.version : through);
 						return deltaEnvelopes(window.rows, [
 							...removed,
 							...(window.removed ?? []),

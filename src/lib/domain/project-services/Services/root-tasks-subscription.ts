@@ -1,9 +1,10 @@
 // Root Tasks Subscription (hyx7k.5)
 // The SubscriptionSource behind a browser's Task Runs: one row, the runtime root of the session it
 // was opened on. Each window carries every open run, the ended runs that changed inside it and every
-// session row's status. What was sent is the stream's own watermark and nothing else: an ended run
-// belongs to the window its version falls in, and a base has no lower bound, so opening, reconnecting
-// and an overflow all send every run. It reads the store alone, so a restart changes nothing here.
+// session row's status, all as of the version it was read at, where the next window opens. What was
+// sent is the stream's own watermark and nothing else: an ended run belongs to the window its version
+// falls in, and a base has no lower bound, so opening, reconnecting and an overflow all send every
+// run. It reads the store alone, so a restart changes nothing here.
 
 import { Effect, Stream } from "effect";
 import type { SqlClient } from "effect/sql";
@@ -40,6 +41,7 @@ export const subscribeRootTasks = (options: {
 					// A launching tool row, and so a run's detail, moves with its message.
 					collections: ["sessions", "messages"],
 					shareReads: true,
+					readsAhead: true,
 					read: (range) =>
 						loadRootFacts(rootId, range?.after).pipe(
 							Effect.map(({ version, root }) => ({
