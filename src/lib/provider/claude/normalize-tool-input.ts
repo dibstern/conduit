@@ -163,3 +163,50 @@ function optTimeoutMs(
 	if (typeof value === "number") return { timeoutMs: value };
 	return {};
 }
+
+/** What a call launches: its command or its agent's type. */
+export function launches(
+	input: CanonicalToolInput | undefined,
+): string | undefined {
+	const said =
+		input?.tool === "Bash"
+			? input.command
+			: input?.tool === "Task"
+				? input.subagentType
+				: input?.tool === "Unknown"
+					? input.raw["command"]
+					: undefined;
+	return typeof said === "string" && said.trim() ? said : undefined;
+}
+
+/** What has been read of a thread's tool calls. */
+export interface ToolReadings {
+	readonly toolStarts: Set<string>;
+	readonly toolInputs: Map<string, CanonicalToolInput>;
+	/** Each thing a call has said it launches: a child transcript is read from its start every time. */
+	readonly toolLaunches: Set<string> | undefined;
+}
+
+/**
+ * What reading a call's input does to its row: starts it, replaces its input, or nothing. A later
+ * reading that says the call launches something else replaces the input, which a Task Run's detail
+ * is read from; one that says nothing does not.
+ */
+export function readToolInput(
+	read: ToolReadings,
+	partId: string,
+	toolInput: CanonicalToolInput,
+): "tool.started" | "tool.running" | undefined {
+	const said = launches(toolInput);
+	const started = read.toolStarts.has(partId);
+	const held = read.toolInputs.get(partId);
+	const launch = `${partId}\0${said}`;
+	const known = said ? read.toolLaunches?.has(launch) : launches(held);
+	if (started && known) return undefined;
+	if (said) read.toolLaunches?.add(launch);
+	read.toolInputs.set(partId, toolInput);
+	read.toolStarts.add(partId);
+	if (!started) return "tool.started";
+	// Started with no input held: an earlier process stored it, and its row already shows one.
+	return said && held ? "tool.running" : undefined;
+}

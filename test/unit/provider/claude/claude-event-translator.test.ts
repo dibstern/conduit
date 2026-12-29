@@ -248,6 +248,190 @@ describe("ClaudeEventTranslator", () => {
 		});
 	});
 
+	// hyx7k.5: a task's detail is read from its launching tool row, so the main thread's row takes the
+	// call that says what it launches however late it comes, as a child transcript's does.
+	describe("what a main-thread call launches", () => {
+		const shapes = [
+			{ name: "Bash", input: (command: unknown) => ({ command }) },
+			{ name: "Monitor", input: (command: unknown) => ({ command }) },
+			{
+				name: "Agent",
+				input: (subagent_type: unknown) => ({
+					description: "Look",
+					prompt: "Look",
+					subagent_type,
+				}),
+			},
+		];
+		const block = (name: string, input: unknown) => ({
+			type: "tool_use",
+			id: "toolu-1",
+			name,
+			input,
+		});
+		const streamed = async (name: string, json: string) => {
+			await runTranslate(
+				translator,
+				ctx,
+				makeStreamEvent({
+					type: "message_start",
+					message: { id: "msg-1", type: "message", role: "assistant" },
+				}),
+			);
+			await runTranslate(
+				translator,
+				ctx,
+				makeStreamEvent({
+					type: "content_block_start",
+					index: 0,
+					content_block: block(name, {}),
+				}),
+			);
+			await runTranslate(
+				translator,
+				ctx,
+				makeStreamEvent({
+					type: "content_block_delta",
+					index: 0,
+					delta: { type: "input_json_delta", partial_json: json },
+				}),
+			);
+		};
+		const stopped = () =>
+			runTranslate(
+				translator,
+				ctx,
+				makeStreamEvent({ type: "content_block_stop", index: 0 }),
+			);
+		const snapshot = (name: string, input: unknown) =>
+			runTranslate(
+				translator,
+				ctx,
+				partialFake<SDKMessage>({
+					type: "assistant",
+					message: {
+						id: "msg-1",
+						type: "message",
+						role: "assistant",
+						content: [block(name, input)],
+						model: "claude-sonnet-4",
+					},
+					parent_tool_use_id: null,
+					uuid: "00000000-0000-0000-0000-000000000003",
+					session_id: "test-session",
+				} as never),
+			);
+		const backgroundShell = partialFake<SDKMessage>({
+			type: "system",
+			subtype: "task_started",
+			task_id: "task-1",
+			tool_use_id: "toolu-1",
+			description: "Run the dev server",
+			task_type: "local_bash",
+			subagent_type: "local_bash",
+			uuid: "00000000-0000-0000-0000-000000000004",
+			session_id: "test-session",
+		} as never);
+		const inputs = () =>
+			sink.events.flatMap((event) => {
+				const data = dataOf(event);
+				return data["input"] === undefined
+					? []
+					: [[event.type, JSON.stringify(data["input"])] as const];
+			});
+
+		it.each(
+			shapes,
+		)("a later $name call that says it replaces the row's input; a sparse one does not", async ({
+			name,
+			input,
+		}) => {
+			await streamed(name, "{");
+			await stopped();
+			expect(inputs().map(([type]) => type)).toEqual(["tool.started"]);
+			await snapshot(name, input("first"));
+			await snapshot(name, input("first"));
+			await snapshot(name, input("second"));
+			for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
+				await snapshot(name, sparse);
+			expect(inputs()).toEqual([
+				["tool.started", expect.any(String)],
+				["tool.running", expect.stringContaining("first")],
+				["tool.running", expect.stringContaining("second")],
+			]);
+			expect(dataOf(sink.events.at(-1))).toMatchObject({
+				messageId: "msg-1",
+				partId: "toolu-1",
+				callId: "toolu-1",
+			});
+		});
+
+		it.each(
+			shapes,
+		)("a $name call that says it before its row starts is the row's first input", async ({
+			name,
+			input,
+		}) => {
+			await streamed(name, "{");
+			await snapshot(name, input("first"));
+			await stopped();
+			await snapshot(name, input("first"));
+			expect(inputs()).toEqual([
+				["tool.started", expect.stringContaining("first")],
+			]);
+		});
+
+		it("a background command replaces the description its row started from", async () => {
+			ctx = makeCtx({ tasks: taskTable() });
+			await snapshot("Bash", {});
+			await runTranslate(translator, ctx, backgroundShell);
+			expect(inputs()).toEqual([
+				["tool.started", expect.stringContaining("Run the dev server")],
+			]);
+			await snapshot("Bash", {
+				command: "pnpm dev",
+				description: "Run the dev server",
+			});
+			expect(inputs().at(-1)).toEqual([
+				"tool.running",
+				expect.stringContaining("pnpm dev"),
+			]);
+		});
+
+		it("a task's description never replaces the command its call named", async () => {
+			ctx = makeCtx({ tasks: taskTable() });
+			await streamed("Bash", '{"command":"pnpm dev"}');
+			await stopped();
+			await runTranslate(
+				translator,
+				ctx,
+				partialFake<SDKMessage>({
+					type: "user",
+					message: {
+						role: "user",
+						content: [
+							{ type: "tool_result", tool_use_id: "toolu-1", content: "ok" },
+						],
+					},
+					parent_tool_use_id: null,
+					session_id: "test-session",
+				} as never),
+			);
+			await runTranslate(translator, ctx, backgroundShell);
+			expect(inputs().filter(([type]) => type === "tool.running")).toEqual([]);
+		});
+
+		it("a call that launches nothing keeps the input its row started with", async () => {
+			await streamed("Read", '{"file_path":"/a.ts","offset":10}');
+			await stopped();
+			await snapshot("Read", { file_path: "/a.ts" });
+			await snapshot("Read", {});
+			expect(inputs()).toEqual([
+				["tool.started", expect.stringContaining('"offset":10')],
+			]);
+		});
+	});
+
 	// 1. system (subtype init)
 
 	it("emits matching model evidence before idle without changing the requested model", async () => {

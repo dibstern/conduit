@@ -16,7 +16,7 @@ import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
 import type { ClaudeConfigDir } from "./claude-sdk-env.js";
 import { runSdkInWorker } from "./claude-session-fork.js";
 import { claudeToolFileChanges } from "./claude-tool-file-changes.js";
-import { normalizeToolInput } from "./normalize-tool-input.js";
+import { normalizeToolInput, readToolInput } from "./normalize-tool-input.js";
 
 const PROVIDER = "claude" as const;
 
@@ -400,42 +400,6 @@ function appendContentBlockEvents(input: {
 	}
 }
 
-/** What a call launches: its command or its agent's type. */
-function launches(input: CanonicalToolInput | undefined): string | undefined {
-	const said =
-		input?.tool === "Bash"
-			? input.command
-			: input?.tool === "Task"
-				? input.subagentType
-				: input?.tool === "Unknown"
-					? input.raw["command"]
-					: undefined;
-	return typeof said === "string" && said.trim() ? said : undefined;
-}
-
-/**
- * What reading a call's input does to its row: starts it, replaces its input, or nothing. A later
- * snapshot that says the call launches something else replaces the input, which a Task Run's detail
- * is read from; one that says nothing does not.
- */
-function readToolInput(
-	input: Parameters<typeof appendContentBlockEvents>[0],
-	partId: string,
-	toolInput: CanonicalToolInput,
-): "tool.started" | "tool.running" | undefined {
-	const said = launches(toolInput);
-	const started = input.cursor.toolStarts.has(partId);
-	const held = input.toolInputs.get(partId);
-	const launch = `${partId}\0${said}`;
-	const known = said ? input.cursor.toolLaunches?.has(launch) : launches(held);
-	if (started && known) return undefined;
-	if (said) input.cursor.toolLaunches?.add(launch);
-	input.toolInputs.set(partId, toolInput);
-	if (!started) return "tool.started";
-	// Started with no input held: an earlier process stored it, and its row already shows one.
-	return said && held ? "tool.running" : undefined;
-}
-
 function appendToolCallEvents(
 	input: Parameters<typeof appendContentBlockEvents>[0],
 	block: Record<string, unknown>,
@@ -447,9 +411,13 @@ function appendToolCallEvents(
 	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
 	const toolInput = normalizeToolInput(name, block["input"]);
 	input.toolMessageIds.set(partId, input.messageId);
-	const type = readToolInput(input, partId, toolInput);
+	const { toolStarts, toolLaunches } = input.cursor;
+	const type = readToolInput(
+		{ toolStarts, toolLaunches, toolInputs: input.toolInputs },
+		partId,
+		toolInput,
+	);
 	if (!type) return;
-	input.cursor.toolStarts.add(partId);
 	input.events.push(
 		providerRuntimeEvent(
 			type,
