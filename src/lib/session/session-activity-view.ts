@@ -14,7 +14,7 @@ import type {
 	LedgerView,
 	TaskKey,
 } from "../provider/run-ledger/run-ledger-model.js";
-import { activeRuns, runKey, runsUnder } from "../root-tasks.js";
+import { activeRuns, runKey, runTree } from "../root-tasks.js";
 import {
 	type BackgroundTask,
 	type BackgroundWork,
@@ -182,16 +182,15 @@ export interface SessionTasks {
 	readonly wakeRun?: { readonly task?: string };
 }
 
+type RunTree = ReturnType<typeof runTree<TaskRunView>>;
+
 /** The tasks a run was started under, nearest first; a loop ends. */
-const ancestorsOf = (
-	runs: readonly TaskRunView[],
-	{ parent }: TaskRunView,
-): string[] => {
+const ancestorsOf = (tree: RunTree, run: TaskRunView): string[] => {
 	const chain: string[] = [];
-	let id = parent?.taskId;
-	while (id !== undefined && !chain.includes(id)) {
-		chain.push(id);
-		id = runs.filter(({ key }) => key.taskId === id).at(-1)?.parent?.taskId;
+	let at: TaskRunView | undefined = run;
+	while (at?.parent && !chain.includes(at.parent.taskId)) {
+		chain.push(at.parent.taskId);
+		at = tree.parentOf(at);
 	}
 	return chain;
 };
@@ -213,9 +212,9 @@ const rowTask = (
 	...(ancestorTaskIds.length > 1 ? { ancestorTaskIds } : {}),
 });
 
-const listed = (runs: readonly TaskRunView[], facts: SessionActivityFacts) =>
+const listed = (runs: readonly TaskRunView[], tree: RunTree) =>
 	runs
-		.map((run) => rowTask(run, ancestorsOf(facts.runs, run)))
+		.map((run) => rowTask(run, ancestorsOf(tree, run)))
 		.sort((a, b) => a.firstSeenAt - b.firstSeenAt);
 
 /** A serving server alone is no task; its calm shows through the activity view. */
@@ -261,11 +260,12 @@ export const deriveSessionTasks = (
 	const wakeRun = wakeRunOf(facts);
 	// Live runs always carry work, so no work and no checking means none are listed.
 	if (!work && !open.unknown && !wakeRun) return undefined;
+	const tree = runTree(facts.runs);
 	return {
 		...(work ? { work } : {}),
-		tasks: listed(open.live, facts),
+		tasks: listed(open.live, tree),
 		...(open.unknown ? { checking: true as const } : {}),
-		...(open.stale.length > 0 ? { stale: listed(open.stale, facts) } : {}),
+		...(open.stale.length > 0 ? { stale: listed(open.stale, tree) } : {}),
 		...(wakeRun ? { wakeRun } : {}),
 	};
 };
@@ -305,15 +305,16 @@ const statusOf = (
  * whatever its turn says, and the runs nested under it are its background.
  */
 const childFacts = (
-	{ runs, servers }: RootFacts,
+	{ servers }: RootFacts,
+	tree: RunTree,
 	{ id, running }: RootFacts["children"][number],
 ) => {
-	const agent = runs.filter((run) => run.childSessionId === id);
+	const agent = tree.of(id);
 	// Ambient keeps a run out of its root's count, not out of the session it is.
 	const paused = agent
 		.filter((run) => run.state !== "ended" && run.paused)
 		.map((run) => ({ ...run, ambient: false }));
-	const nested = runsUnder(runs, agent);
+	const nested = tree.under(agent);
 	return {
 		...(paused.length === 0 && (running || activeRuns(agent).length > 0)
 			? { run: { origin: "input" as const } }
@@ -335,6 +336,7 @@ export const deriveRootMessage = (
 		const { version: _, ...rest } = run;
 		return { ...rest, class: classOf(run, root.servers) };
 	};
+	const tree = runTree<TaskRunView>(root.runs);
 	return {
 		rootId: root.rootId,
 		version: root.version,
@@ -348,7 +350,7 @@ export const deriveRootMessage = (
 		statuses: Object.fromEntries([
 			[root.rootId, statusOf(root)],
 			...root.children.map(
-				(child) => [child.id, statusOf(childFacts(root, child))] as const,
+				(child) => [child.id, statusOf(childFacts(root, tree, child))] as const,
 			),
 		]),
 	};

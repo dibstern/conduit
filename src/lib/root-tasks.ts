@@ -49,41 +49,61 @@ export function applyRootMessage(
 	};
 }
 
-type Nested = Pick<RootTaskRun, "key" | "parent" | "openedAt">;
+type Nested = Pick<
+	RootTaskRun,
+	"key" | "parent" | "openedAt" | "childSessionId"
+>;
 
 /** Run ids sort in the order Claude's runs opened, which settles two opened in one millisecond. */
 const byOpening = (a: Nested, b: Nested) =>
 	a.openedAt - b.openedAt ||
 	((a.key.runId ?? "") < (b.key.runId ?? "") ? -1 : 1);
 
-/** The run a nested one names as its parent; one named by task alone is that task's latest by then. */
-const parentOf = <Run extends Nested>(runs: readonly Run[], run: Run) => {
-	const { parent } = run;
-	if (parent === undefined) return undefined;
-	return runs
-		.filter(
-			(other) =>
-				other.key.taskId === parent.taskId &&
-				(parent.runId === undefined
-					? byOpening(other, run) < 0
-					: other.key.runId === parent.runId),
-		)
-		.at(-1);
+const grouped = <Item>(
+	items: readonly Item[],
+	keyOf: (item: Item) => unknown,
+): ReadonlyMap<unknown, readonly Item[]> => {
+	const groups = new Map<unknown, Item[]>();
+	for (const item of items) {
+		const key = keyOf(item);
+		const group = groups.get(key);
+		if (group) group.push(item);
+		else groups.set(key, [item]);
+	}
+	return groups;
 };
 
-/** Of `runs`: every one nested beneath `tops`, at any depth, without them and parents first. */
-export function runsUnder<Run extends Nested>(
-	runs: readonly Run[],
-	tops: readonly Run[],
-): Run[] {
-	const parents = new Map(runs.map((run) => [run, parentOf(runs, run)]));
-	const within = new Set(tops);
-	for (let size = 0; size !== within.size; ) {
-		size = within.size;
-		for (const [run, parent] of parents)
-			if (parent && within.has(parent)) within.add(run);
-	}
-	return [...within].slice(tops.length);
+/** Which run each of `runs` was started under, worked out once for every question asked of them. */
+export function runTree<Run extends Nested>(runs: readonly Run[]) {
+	const tasks = grouped(runs, ({ key }) => key.taskId);
+	/** The run a nested one names as its parent; one named by task alone is that task's latest by then. */
+	const parentOf = (run: Run): Run | undefined => {
+		const { parent } = run;
+		if (parent === undefined) return undefined;
+		return tasks
+			.get(parent.taskId)
+			?.filter((other) =>
+				parent.runId === undefined
+					? byOpening(other, run) < 0
+					: other.key.runId === parent.runId,
+			)
+			.at(-1);
+	};
+	const children = grouped(runs, parentOf);
+	const sessions = grouped(runs, ({ childSessionId }) => childSessionId);
+	return {
+		parentOf,
+		/** The Task Runs a child session is. */
+		of: (childSessionId: string): readonly Run[] =>
+			sessions.get(childSessionId) ?? [],
+		/** Every run nested beneath `tops`, at any depth, without them, in the order they opened. */
+		under(tops: readonly Run[]): Run[] {
+			const within = new Set(tops);
+			for (const run of within)
+				for (const child of children.get(run) ?? []) within.add(child);
+			return [...within].slice(tops.length).sort(byOpening);
+		},
+	};
 }
 
 /** One turn: the tool calls it made, and when it ran, for the runs no tool call launched. */
@@ -104,10 +124,8 @@ export function runsOf(
 	if (held === undefined) return [];
 	const all = [...held.runs.values()].sort(byOpening);
 	if (sessionId === held.rootId) return all;
-	return runsUnder(
-		all,
-		all.filter((run) => run.childSessionId === sessionId),
-	).sort(byOpening);
+	const tree = runTree(all);
+	return tree.under(tree.of(sessionId));
 }
 
 export interface TurnRow {
@@ -115,16 +133,6 @@ export interface TurnRow {
 	/** The open runs beneath this open one, at any depth. */
 	readonly nested: readonly RootTaskRun[];
 }
-
-/** The runs a turn launched: by one of its calls, or by none while it was the latest turn. */
-const launchedIn = (runs: readonly RootTaskRun[], turn: TurnSpan) =>
-	runs.filter((run) =>
-		run.toolCallId === undefined
-			? run.openedAt >= turn.from &&
-				run.openedAt < turn.until &&
-				parentOf(runs, run) === undefined
-			: turn.calls.has(run.toolCallId),
-	);
 
 /**
  * A turn's rows, from its session's runs in opening order: each run its tool calls launched, so a
@@ -136,23 +144,26 @@ export function turnRows(
 	runs: readonly RootTaskRun[],
 	turn: TurnSpan,
 ): TurnRow[] {
-	const launched = launchedIn(runs, turn);
-	if (launched.length === 0) return [];
-	const beneath = runsUnder(runs, launched).filter(
-		(run) => run.state !== "ended" && !run.ambient,
+	const tree = runTree(runs);
+	// By one of its calls, or by none while it was the latest turn.
+	const launched = runs.filter((run) =>
+		run.toolCallId === undefined
+			? run.openedAt >= turn.from &&
+				run.openedAt < turn.until &&
+				tree.parentOf(run) === undefined
+			: turn.calls.has(run.toolCallId),
 	);
+	const beneath = (tops: readonly RootTaskRun[]) =>
+		tree.under(tops).filter((run) => run.state !== "ended" && !run.ambient);
 	const rows = new Map<RootTaskRun, RootTaskRun[]>();
 	const listed = new Set<RootTaskRun>();
 	const add = (run: RootTaskRun) => {
-		const nested =
-			run.state === "ended"
-				? []
-				: runsUnder(runs, [run]).filter((other) => beneath.includes(other));
+		const nested = run.state === "ended" ? [] : beneath([run]);
 		rows.set(run, nested);
 		for (const other of nested) listed.add(other);
 	};
 	for (const run of launched) add(run);
-	for (const run of beneath) if (!listed.has(run)) add(run);
+	for (const run of beneath(launched)) if (!listed.has(run)) add(run);
 	return [...rows]
 		.map(([run, nested]) => ({ run, nested }))
 		.sort((a, b) => byOpening(a.run, b.run));

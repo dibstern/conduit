@@ -361,6 +361,35 @@ describe("[hyx7k.5] the status of every session row in a root", () => {
 		expect(sent.ended.map(({ key }) => key.taskId)).toEqual(["just"]);
 		expect(deriveRootMessage(next).ended).toHaveLength(201);
 	});
+
+	it("a message reads each of 1,000 nested runs a few times, not once per child session", () => {
+		let reads = 0;
+		const runs = Array.from({ length: 1000 }, (_, i) => {
+			const { key, ...rest } = ledgerRun(`t${i}`, {
+				childSessionId: `c${i}`,
+				...(i === 0
+					? {}
+					: {
+							parent: { taskId: `t${Math.floor((i - 1) / 10)}`, runId: "r1" },
+						}),
+			});
+			return {
+				...rest,
+				get key() {
+					reads += 1;
+					return key;
+				},
+			};
+		});
+		const { statuses } = deriveRootMessage(
+			facts({
+				runs,
+				children: runs.map((_, i) => ({ id: `c${i}`, running: true })),
+			}),
+		);
+		expect(Object.keys(statuses)).toHaveLength(1001);
+		expect(reads).toBeLessThan(20 * runs.length);
+	});
 });
 
 // ---------------------------------------------------------------------------------------------

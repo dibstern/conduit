@@ -398,6 +398,34 @@ describe("what a session runs", () => {
 		]);
 	});
 
+	it("a row's ancestors are those of the run that launched it, not of its task's later run", () => {
+		const tasks = deriveSessionTasks(
+			facts({
+				runs: [
+					run("helper", {
+						key: { taskId: "helper", runId: "r1" },
+						parent: { taskId: "first" },
+						state: "ended",
+						outcome: "completed",
+					}),
+					run("check", {
+						openedAt: 200,
+						parent: { taskId: "helper", runId: "r1" },
+					}),
+					run("helper", {
+						key: { taskId: "helper", runId: "r2" },
+						parent: { taskId: "second" },
+						openedAt: 300,
+					}),
+				],
+			}),
+		);
+		expect(tasks?.tasks[0]).toMatchObject({
+			id: "check",
+			ancestorTaskIds: ["helper", "first"],
+		});
+	});
+
 	it("shows checking runs greyed, never as the session's tasks", () => {
 		expect(
 			deriveSessionTasks(
