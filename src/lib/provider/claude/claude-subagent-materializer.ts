@@ -376,37 +376,7 @@ function appendContentBlockEvents(input: {
 	}
 
 	if (isToolCall(type)) {
-		const partId =
-			typeof input.block["id"] === "string"
-				? input.block["id"]
-				: `${input.messageId}-${input.index}`;
-		const toolName =
-			typeof input.block["name"] === "string" ? input.block["name"] : "unknown";
-		const normalizedInput = normalizeToolInput(toolName, input.block["input"]);
-		input.toolMessageIds.set(partId, input.messageId);
-		input.toolInputs.set(partId, normalizedInput);
-		if (input.cursor.toolStarts.has(partId)) return;
-		input.cursor.toolStarts.add(partId);
-		input.events.push(
-			providerRuntimeEvent(
-				"tool.started",
-				input.sessionId,
-				{
-					messageId: input.messageId,
-					partId,
-					toolName:
-						normalizedInput &&
-						typeof normalizedInput === "object" &&
-						"tool" in normalizedInput &&
-						normalizedInput.tool === "Task"
-							? "Task"
-							: toolName,
-					callId: partId,
-					input: normalizedInput,
-				},
-				input.eventOptions(),
-			),
-		);
+		appendToolCallEvents(input, input.block);
 		return;
 	}
 
@@ -419,6 +389,57 @@ function appendContentBlockEvents(input: {
 		input.cursor.toolCompletions.add(partId);
 		input.events.push(toolResultEvent(input, input.block, partId));
 	}
+}
+
+/** What a call launches: its command or its agent's type. */
+function launches(input: CanonicalToolInput | undefined): string | undefined {
+	const said =
+		input?.tool === "Bash"
+			? input.command
+			: input?.tool === "Task"
+				? input.subagentType
+				: input?.tool === "Unknown"
+					? input.raw["command"]
+					: undefined;
+	return typeof said === "string" && said.trim() ? said : undefined;
+}
+
+/**
+ * A tool call starts its tool. A later snapshot of it that says it launches something else replaces
+ * the input on its row, which a Task Run's detail is read from; one that says nothing does not.
+ */
+function appendToolCallEvents(
+	input: Parameters<typeof appendContentBlockEvents>[0],
+	block: Record<string, unknown>,
+): void {
+	const partId =
+		typeof block["id"] === "string"
+			? block["id"]
+			: `${input.messageId}-${input.index}`;
+	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
+	const toolInput = normalizeToolInput(name, block["input"]);
+	const held = launches(input.toolInputs.get(partId));
+	const said = launches(toolInput);
+	const started = input.cursor.toolStarts.has(partId);
+	input.toolMessageIds.set(partId, input.messageId);
+	if (started && held && !said) return;
+	input.toolInputs.set(partId, toolInput);
+	if (started && said === held) return;
+	input.cursor.toolStarts.add(partId);
+	input.events.push(
+		providerRuntimeEvent(
+			started ? "tool.running" : "tool.started",
+			input.sessionId,
+			{
+				messageId: input.messageId,
+				partId,
+				toolName: toolInput.tool === "Task" ? "Task" : name,
+				callId: partId,
+				input: toolInput,
+			},
+			input.eventOptions(),
+		),
+	);
 }
 
 /** A tool_result ends its tool, unless it is the launch receipt of a task that runs on. */

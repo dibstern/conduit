@@ -513,6 +513,54 @@ describe("Claude subagent transcripts and session establishment", () => {
 		expect(repeatedStage.events).toEqual([]);
 	});
 
+	// hyx7k.5: a task's detail is read from its launching tool row.
+	it.each([
+		{ name: "Bash", input: (command: unknown) => ({ command }) },
+		{ name: "Monitor", input: (command: unknown) => ({ command }) },
+		{
+			name: "Agent",
+			input: (subagent_type: unknown) => ({
+				description: "Look",
+				prompt: "Look",
+				subagent_type,
+			}),
+		},
+	])("a later $name call that says what it launches replaces its row's input; a sparse one does not", ({
+		name,
+		input,
+	}) => {
+		const cursor = newCursor();
+		const seen = (observed: unknown) => {
+			const stage = stageSessionMessagesToEvents({
+				childSessionId: "child-session",
+				messages: [
+					contentMessage("assistant", "sub-assistant-1", [
+						{ type: "tool_use", id: "toolu-1", name, input: observed },
+					]),
+				],
+				cursor,
+			});
+			commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
+			return stage.events.filter(({ type }) => type.startsWith("tool."));
+		};
+		expect(seen(input("first")).map(({ type }) => type)).toEqual([
+			"tool.started",
+		]);
+		expect(seen(input("first"))).toEqual([]);
+		const [replaced, ...more] = seen(input("second"));
+		expect(more).toEqual([]);
+		expect(replaced).toMatchObject({
+			type: "tool.running",
+			data: { partId: "toolu-1", callId: "toolu-1" },
+		});
+		expect(JSON.stringify(replaced?.data)).toContain("second");
+		for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
+			expect(seen(sparse)).toEqual([]);
+		expect(JSON.stringify(cursor.toolInputs?.get("toolu-1"))).toContain(
+			"second",
+		);
+	});
+
 	it("does not create empty user messages for tool_result-only snapshots", () => {
 		const cursor = newCursor();
 		const messages = [
