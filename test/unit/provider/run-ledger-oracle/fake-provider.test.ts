@@ -900,9 +900,9 @@ describe("fake provider round 3 contract decisions", () => {
 			},
 		};
 		fake.observe(next, emptyView());
-		expect(fake.groundTruth().tasks).toEqual([task]);
+		expect(fake.groundTruth().tasks).toBe("unnamed");
 		fake.observe(snapshot(fake.label, []), emptyView());
-		expect(fake.groundTruth().tasks).toEqual([task]);
+		expect(fake.groundTruth().tasks).toBe("unnamed");
 	});
 
 	it.each([
@@ -1070,7 +1070,7 @@ describe("fake provider round 3 contract decisions", () => {
 		const fake = new FakeProvider("claude");
 		started(fake, "old:1");
 		fake.issued([held("start")]);
-		started(fake, "old:2");
+		reattached(fake, "old:2");
 		started(fake, "current:1");
 		const before = { ...emptyView(), anythingMayAct: true };
 		const destroy: IssuedEffect = {
@@ -1082,7 +1082,7 @@ describe("fake provider round 3 contract decisions", () => {
 			fake.assertStep(
 				{ verb: "settle", settlement: { kind: "alarm_fired" } },
 				before,
-				{ ...before, lostWork: [{ tag: "known", label: "old:2", tasks: [] }] },
+				{ ...before, lostWork: [{ tag: "unknown", label: "old:2" }] },
 				[destroy],
 				[],
 			),
@@ -1336,7 +1336,7 @@ describe("fake provider round 4 contract", () => {
 			[],
 			[],
 		);
-		started(fake, "wake-host:2");
+		reattached(fake, "wake-host:2");
 		started(fake, "other-host:1");
 		expect(() =>
 			fake.assertStep(
@@ -1344,7 +1344,7 @@ describe("fake provider round 4 contract", () => {
 				wakeView,
 				{
 					...wakeView,
-					lostWork: [{ tag: "known", label: "wake-host:2", tasks: [] }],
+					lostWork: [{ tag: "unknown", label: "wake-host:2" }],
 				},
 				[
 					{
@@ -1753,7 +1753,7 @@ describe("fake provider round 9 redesign", () => {
 				[],
 				[],
 			),
-		).toThrow(/already decided label host-0:1 \(L5\)/);
+		).toThrow(/lost work recorded twice for one label \(L5\)/);
 	});
 
 	it("splits an older host's label with no querySeq as the whole runnerId (L1)", () => {
@@ -2054,7 +2054,7 @@ describe("fake provider round 9 contract decisions", () => {
 		);
 		// A fresh start would empty the list; an older label's start keeps it.
 		started(fake, "host-0:2");
-		expect(fake.groundTruth().tasks).toEqual([task]);
+		expect(fake.groundTruth().tasks).toBe("unnamed");
 		// hyx7k.4 D: a daemon restart reattaching at the latest label waits for a list or a confirmation.
 		reattached(fake, "host-0:2");
 		expect(fake.groundTruth().tasks).toBe("unknown");

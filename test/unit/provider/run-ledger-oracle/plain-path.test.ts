@@ -47,9 +47,9 @@ import {
 	wake,
 } from "./scenarios.js";
 
-/** 8.2: a shell, a subagent under a native run_id, and an ambient monitor (kind and class from task_type). */
+/** 8.2: a shell, a subagent and an ambient monitor (kind and class from task_type). */
 const shell = {
-	key: { taskId: "t1" },
+	key: { taskId: "t1", runId: "run-c" },
 	taskType: "local_bash",
 	description: "build",
 	ambient: false,
@@ -66,12 +66,8 @@ const monitor = {
 	description: "watch",
 	ambient: true,
 };
-/**
- * hyx7k.4: the same tasks from an older CLI, with no run id, so they stay in the snapshot set and
- * follow its order and staleness rules; a run with an id is a Task Run (task-runs.test.ts).
- */
-const agent = { ...subagent, key: { taskId: "t2" } };
-const watch = { ...monitor, key: { taskId: "t3" } };
+/** hyx7k.14: the shell in an older CLI's list, with no run id: the ledger marks the runner. */
+const plainShell = { ...shell, key: { taskId: "t1" } };
 
 /** What the oracle and the real decider must agree on at every step (3.1). */
 const publicStep = (decision: Decision<unknown>, view: LedgerView) =>
@@ -362,6 +358,7 @@ describe("[32.2.5] plain Run path differential", () => {
 						fc.constantFrom<Unsolicited>(
 							{ kind: "tasks_snapshot", tasks: [] },
 							{ kind: "tasks_snapshot", tasks: [shell] },
+							{ kind: "tasks_snapshot", tasks: [plainShell] },
 							{ kind: "tasks_snapshot", tasks: [monitor, subagent] },
 							{
 								kind: "task_event",
@@ -2991,16 +2988,16 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		);
 	});
 
-	it("task kind and class come from task_type and ambient, in snapshot arrival order (8.2)", () => {
+	it("task kind and class come from task_type and ambient, in the order their runs opened (8.2)", () => {
 		agreed("claude", (d) => {
 			expect(d.view().tasks).toEqual({ tag: "none" });
-			snapshot(d, [agent, watch, shell]);
+			snapshot(d, [subagent, monitor, shell]);
 			expect(d.view().tasks).toEqual({
 				tag: "live",
 				label: "r1:1",
 				tasks: [
-					viewed(agent, "subagent", "work"),
-					viewed(watch, "monitor", "monitoring"),
+					viewed(monitor, "monitor", "monitoring"),
+					viewed(subagent, "subagent", "work"),
 					viewed(shell, "shell", "work"),
 				],
 			});
@@ -3010,20 +3007,20 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 	it("a task with a live linked server reads serving unless the server is declared awaited, and falls back when it goes (8.2, 8.7)", () => {
 		// Decider only: the oracle does not model servers (reference.ts server cases noop).
 		const d = new Driver("claude", "decider");
-		const server = (port: number, taskId: string) => ({
+		const server = (port: number, { key }: Pick<typeof shell, "key">) => ({
 			server: { pid: port, startedAt: 1, port },
 			command: "node server.js",
 			cwd: "/w",
-			taskKey: { taskId },
+			taskKey: key,
 		});
 		const seen = (
 			port: number,
-			taskId: string,
+			task: Pick<typeof shell, "key">,
 			extra: { source: "detected" | "declared"; role?: "serving" | "awaited" },
 		) =>
 			d.step({
 				verb: "settle",
-				settlement: { kind: "server_seen", ...server(port, taskId), ...extra },
+				settlement: { kind: "server_seen", ...server(port, task), ...extra },
 			});
 		const classes = () => {
 			const tasks = d.view().tasks;
@@ -3031,30 +3028,34 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 				? tasks.tasks.map((task) => [task.key.taskId, task.class])
 				: tasks.tag;
 		};
-		snapshot(d, [agent, watch, shell]);
-		seen(3000, "t1", { source: "detected" });
-		seen(3001, "t3", { source: "detected" });
-		seen(3002, "t9", { source: "detected" });
+		snapshot(d, [subagent, monitor, shell]);
+		seen(3000, shell, { source: "detected" });
+		seen(3001, monitor, { source: "detected" });
+		seen(
+			3002,
+			{ key: { taskId: "t9", runId: "run-z" } },
+			{ source: "detected" },
+		);
 		expect(classes()).toEqual([
-			["t2", "work"],
 			["t3", "monitoring"],
+			["t2", "work"],
 			["t1", "serving"],
 		]);
-		seen(3000, "t1", { source: "declared", role: "awaited" });
+		seen(3000, shell, { source: "declared", role: "awaited" });
 		expect(classes()).toEqual([
-			["t2", "work"],
 			["t3", "monitoring"],
+			["t2", "work"],
 			["t1", "work"],
 		]);
-		seen(3000, "t1", { source: "declared", role: "serving" });
+		seen(3000, shell, { source: "declared", role: "serving" });
 		expect(classes()).toContainEqual(["t1", "serving"]);
 		d.step({
 			verb: "settle",
-			settlement: { kind: "server_gone", server: server(3000, "t1").server },
+			settlement: { kind: "server_gone", server: server(3000, shell).server },
 		});
 		expect(classes()).toEqual([
-			["t2", "work"],
 			["t3", "monitoring"],
+			["t2", "work"],
 			["t1", "work"],
 		]);
 	});
@@ -3086,59 +3087,12 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		});
 	});
 
-	it("tasks: unknown keeps the runner's last known list as stale through a raise and a reattach, until its next snapshot (decision 4A; CONTRACT.md 1389 names no such field)", () => {
-		agreed("claude", (d) => {
-			snapshot(d, [shell, watch]);
-			const stale = [
-				viewed(shell, "shell", "work"),
-				viewed(watch, "monitor", "monitoring"),
-			];
-			// 8.4, L5: r1:2 raises the runner; its tasks are unknown, the last list kept in sight.
-			unsolicited(d, { kind: "activity" }, "r1:2");
-			expect(d.view().tasks).toEqual({ tag: "unknown", label: "r1:2", stale });
-			// 8.3: a reattach (a daemon restart) is unknown too, and still shows the same list.
-			started(d, "r1:3", true);
-			expect(d.view().tasks).toEqual({ tag: "unknown", label: "r1:3", stale });
-			snapshot(d, [], "r1:3");
-			expect(d.view().tasks).toEqual({ tag: "none" });
-		});
-	});
-
-	// conduit-test-819ve.4. Failure ways D1-D8 in the bead's notes: a task leaves on an Unknown,
-	// across labels, against stale or a pre-Unknown list, by its run id, or twice.
-	it("delisted: a task leaves only from one Known list to the next of its label; after an Unknown the next Known is a fresh baseline", () => {
-		const delisted = (decision: { readonly tag: string }) =>
-			"delisted" in decision ? decision.delisted : "rejected";
-		// hyx7k.4: a Task Run the list drops is checked, then ended lost (task-runs.test.ts).
-		agreed("claude", (d) => {
-			expect(delisted(snapshot(d, [shell, agent]))).toEqual([]);
-			expect(delisted(snapshot(d, [shell, agent]))).toEqual([]);
-			// One dropped leaves once.
-			expect(delisted(snapshot(d, [shell]))).toEqual(["t2"]);
-			expect(delisted(snapshot(d, [shell]))).toEqual([]);
-			// A new label raises the runner: Unknown, so neither the raise nor its first Known drops anything.
-			expect(delisted(unsolicited(d, { kind: "activity" }, "r1:2"))).toEqual(
-				[],
-			);
-			expect(delisted(snapshot(d, [watch], "r1:2"))).toEqual([]);
-			// The retired label's late empty list drops nothing.
-			expect(delisted(snapshot(d, [], "r1:1"))).toEqual([]);
-			expect(delisted(snapshot(d, [], "r1:2"))).toEqual(["t3"]);
-			expect(delisted(snapshot(d, [shell], "r1:2"))).toEqual([]);
-			// A reattach is Unknown with the list kept as stale; its first Known is a fresh baseline.
-			expect(delisted(started(d, "r1:3", true))).toEqual([]);
-			expect(delisted(snapshot(d, [], "r1:3"))).toEqual([]);
-			expect(delisted(snapshot(d, [agent], "r1:3"))).toEqual([]);
-			expect(delisted(snapshot(d, [], "r1:3"))).toEqual(["t2"]);
-		});
-	});
-
 	it.each<Unsolicited>([
 		{ kind: "turn_started" },
-		{ kind: "tasks_snapshot", tasks: [shell] },
+		{ kind: "tasks_snapshot", tasks: [plainShell] },
 		{
 			kind: "task_event",
-			key: shell.key,
+			key: plainShell.key,
 			event: { tag: "ended", outcome: "completed" },
 		},
 		{ kind: "activity" },
@@ -3165,11 +3119,11 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 
 	// hyx7k.16: only a serving runner's own task facts apply whatever their query (task-runs.test.ts).
 	it.each<Unsolicited>([
-		{ kind: "tasks_snapshot", tasks: [shell, agent] },
+		{ kind: "tasks_snapshot", tasks: [plainShell, subagent] },
 		{ kind: "tasks_confirmed" },
 		{
 			kind: "task_event",
-			key: shell.key,
+			key: plainShell.key,
 			event: {
 				tag: "started",
 				taskType: "local_bash",
@@ -3180,7 +3134,7 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		},
 		{
 			kind: "task_event",
-			key: shell.key,
+			key: plainShell.key,
 			event: { tag: "ended", outcome: "completed" },
 		},
 	])("LI7: a retired runner's $kind changes neither authority nor liveness (8.3)", (evidence) => {
@@ -3199,14 +3153,14 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		});
 	});
 
-	it('stop_tasks: "all" stops the live tasks and a named key its own; a task is gone only when a later snapshot omits it (8.4, LI8)', () => {
+	it('stop_tasks: "all" stops the live tasks and a named key its own; a task is gone once its run ends (8.4, LI8)', () => {
 		agreed("claude", (d) => {
 			snapshot(d, [shell, subagent]);
 			const all = stopTasks(d, "all");
 			assert(all.tag === "Accepted");
 			expect(all.issued.map(({ effect }) => effect)).toEqual([
-				{ kind: "stop_task", key: shell.key },
 				{ kind: "stop_task", key: subagent.key },
+				{ kind: "stop_task", key: shell.key },
 			]);
 			expect(d.view().anythingMayAct).toBe(true);
 			unsolicited(d, {
@@ -3214,8 +3168,6 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 				key: shell.key,
 				event: { tag: "ended", outcome: "stopped" },
 			});
-			expect(d.view().tasks).toMatchObject({ tasks: [shell, subagent] });
-			snapshot(d, [subagent]);
 			expect(d.view().tasks).toMatchObject({ tasks: [subagent] });
 		});
 		agreed("claude", (d) => {
@@ -3673,7 +3625,7 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 			});
 		});
 
-		it("end-session: end_session issues only at the confirm, addressed then, and session_ended records lost work once", () => {
+		it("end-session: end_session issues only at the confirm, addressed then, and process_lost records lost work once", () => {
 			agreed("claude", (d) => {
 				snapshot(d, [shell]);
 				end(d);
@@ -3684,7 +3636,8 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 					{ effect: { kind: "end_session", runId: null, label: "r1:1" } },
 				]);
 				settle(d, { kind: "session_ended", cause: "native_session_vanished" });
-				settle(d, { kind: "session_ended", cause: "native_session_vanished" });
+				lose(d, "r1");
+				lose(d, "r1");
 				expect(d.view().lostWork).toEqual([lostShell]);
 			});
 			agreed("claude", (d) => {
@@ -3748,8 +3701,8 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 				started(d, "r2:1", true);
 				lose(d, "r2");
 				expect(d.view().lostWork).toEqual([
-					lostShell,
 					{ label: "r2:1", tag: "unknown" },
+					lostShell,
 				]);
 			});
 		});
@@ -3810,33 +3763,31 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 			);
 		const confirmed = gated((d) => confirm(d));
 		expect(confirmed).toHaveLength(1);
-		expect(gated((d) => snapshot(d, []))).toEqual(confirmed);
-		// A clearing process_started: a newer label of the gated runner ends the gated label's scope
-		// (L5, D44). The same end_session issues, addressed to the runner's latest label (L2, 3.3).
-		expect(gated((d) => started(d, "r1:2"))).toEqual([
-			{
-				...confirmed[0],
-				effect: { kind: "end_session", runId: null, label: "r1:2" },
-			},
-		]);
+		expect(
+			gated((d) =>
+				unsolicited(d, {
+					kind: "task_event",
+					key: shell.key,
+					event: { tag: "ended", outcome: "completed" },
+				}),
+			),
+		).toEqual(confirmed);
 	});
 
-	it("lost work is decided once per label, and a later scope end of a decided label records nothing (L5)", () => {
+	it("lost work of a runner whose tasks are unknown is decided once per label (L5)", () => {
 		agreed("claude", (d) => {
 			snapshot(d, [shell]);
-			// A newer querySeq ends r1:1's scope; its tasks are unknown until its first snapshot (D44).
+			// A newer querySeq: the runner's tasks are unknown until its first snapshot (D44).
 			unsolicited(d, { kind: "activity" }, "r1:2");
-			expect(d.view().lostWork).toEqual([lostShell]);
+			expect(d.view().lostWork).toEqual([]);
 			lose(d, "r1");
 			settle(d, { kind: "session_ended", cause: "native_session_vanished" });
-			expect(d.view().lostWork).toEqual([
-				lostShell,
-				{ label: "r1:2", tag: "unknown" },
-			]);
+			const lost = [{ label: "r1:2", tag: "unknown" }];
+			expect(d.view().lostWork).toEqual(lost);
 			started(d, "r2:1");
 			settle(d, { kind: "session_ended", cause: "native_session_vanished" });
 			lose(d, "r2");
-			expect(d.view().lostWork).toHaveLength(2);
+			expect(d.view().lostWork).toEqual(lost);
 		});
 	});
 

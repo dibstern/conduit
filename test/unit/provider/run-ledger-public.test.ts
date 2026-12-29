@@ -144,13 +144,13 @@ describe("Run Ledger public model", () => {
 				},
 			}) as const;
 		const shell = {
-			key: { taskId: "shell-1" },
+			key: { taskId: "shell-1", runId: "run-1" },
 			taskType: "local_bash",
 			description: "sleep 40",
 			ambient: false,
 		};
 		const agent = {
-			key: { taskId: "agent-1" },
+			key: { taskId: "agent-1", runId: "run-1" },
 			taskType: "local_agent",
 			subagentType: "general-purpose",
 			description: "Explore",
@@ -182,12 +182,14 @@ describe("Run Ledger public model", () => {
 		expect(events(listed("host:7", [shell, agent]))).toEqual([]);
 		for (const tasks of [
 			[shell],
-			[shell, agent, { ...shell, key: { taskId: "shell-2" } }],
+			[shell, agent, { ...shell, key: { taskId: "shell-2", runId: "run-1" } }],
 			[shell, { ...agent, description: "Explore again" }],
 			[shell, { ...agent, subagentType: "Plan" }],
 			[shell, { ...agent, ambient: true }],
 			[{ ...shell, taskType: "monitor" }, agent],
 			[{ ...shell, key: { taskId: "shell-1", runId: "run-2" } }, agent],
+			// An entry it cannot name marks the runner.
+			[shell, agent, { ...shell, key: { taskId: "shell-2" } }],
 		])
 			expect(events(listed("host:7", tasks))).toHaveLength(1);
 		// A newer query's first list is news though it repeats the last one.

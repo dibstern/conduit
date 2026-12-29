@@ -391,6 +391,18 @@ function stream(
 	} as unknown as SDKMessage;
 }
 
+/** Names each task's run, as every current CLI does. No scenario resumes a
+ *  task, so one run each is enough. `run_id: undefined` keeps an older CLI's
+ *  bare entry. */
+function withTaskRuns(frame: SDKMessage): SDKMessage {
+	if (frame.type !== "system") return frame;
+	const nameRun = <T extends object>(task: T): T =>
+		"task_id" in task ? { run_id: `run-${task.task_id}`, ...task } : task;
+	return nameRun(
+		"tasks" in frame ? { ...frame, tasks: frame.tasks.map(nameRun) } : frame,
+	);
+}
+
 export const taskStopFixture = [
 	{
 		task_id: "task-stop-shell",
@@ -1018,7 +1030,7 @@ function query(params: {
 			plugins: [],
 		} as unknown as SDKMessage;
 	};
-	const messages = (async function* (): AsyncGenerator<SDKMessage> {
+	const frames = (async function* (): AsyncGenerator<SDKMessage> {
 		await initialization;
 		if (zeroTurn) {
 			yield systemInit();
@@ -1952,6 +1964,10 @@ function query(params: {
 						is_backgrounded: true,
 						...(task.task_type === "local_agent"
 							? { subagent_type: "general-purpose", spawn_depth: 1 }
+							: {}),
+						// The CLI names the agent that launched a nested task.
+						...(task.parentToolUseId
+							? { parent_task_id: "task-stop-agent" }
 							: {}),
 					};
 				}
@@ -2959,6 +2975,19 @@ function query(params: {
 					while (!existsSync(change) && !closed)
 						await new Promise<void>((done) => setTimeout(done, 20));
 					if (closed || readFileSync(change, "utf8") === "end") return;
+					if (readFileSync(change, "utf8") === "finish") {
+						yield {
+							type: "system",
+							subtype: "task_notification",
+							session_id: sessionId,
+							uuid: randomUUID(),
+							task_id: "restart-background-task",
+							status: "completed",
+							output_file: join(dirname(proof), "restart-background.output"),
+							summary: "Background restart proof completed",
+						} as unknown as SDKMessage;
+						return;
+					}
 					yield {
 						type: "system",
 						subtype: "background_tasks_changed",
@@ -2989,6 +3018,16 @@ function query(params: {
 					session_id: sessionId,
 					uuid: randomUUID(),
 					tasks: [],
+				} as unknown as SDKMessage;
+				yield {
+					type: "system",
+					subtype: "task_notification",
+					session_id: sessionId,
+					uuid: randomUUID(),
+					task_id: "upgrade-background-task",
+					status: "completed",
+					output_file: join(dirname(proof), "upgrade-background.output"),
+					summary: "Background task complete",
 				} as unknown as SDKMessage;
 				mark({
 					kind: "background-work",
@@ -3194,6 +3233,9 @@ function query(params: {
 				}
 			}
 		}
+	})();
+	const messages = (async function* (): AsyncGenerator<SDKMessage> {
+		for await (const frame of frames) yield withTaskRuns(frame);
 	})();
 	// The adapter consumes the iterable and these control methods; the full SDK
 	// interface also contains unrelated account/MCP methods that this fake never uses.

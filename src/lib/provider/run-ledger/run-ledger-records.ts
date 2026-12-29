@@ -10,13 +10,11 @@ import {
 	Evidence,
 	InterruptBy,
 	Label,
-	LostWork,
 	type ProviderKind,
 	RunEffect,
 	RunOutcome,
 	SendToken,
 	Server,
-	Task,
 	TaskKey,
 	TaskRunOutcome,
 	TaskRunReason,
@@ -295,33 +293,31 @@ const NativeCommandRec = Schema.Struct({
 });
 export type NativeCommandRec = typeof NativeCommandRec.Type;
 
-/** 8.4, D44: a runner's latest snapshot and its label; a raised label's tasks are unknown. */
-const TaskState = Schema.Union([
-	Schema.Struct({
-		tag: Schema.Literal("Unknown"),
-		label: Label,
-		stale: Schema.optionalKey(list(Task)),
-	}),
-	Schema.Struct({
-		tag: Schema.Literal("Known"),
-		label: Label,
-		tasks: list(Task),
-	}),
-]);
-export type TaskState = typeof TaskState.Type;
-
-/** L1: a runner retired before it started has no label. */
+/**
+ * L1: a runner retired before it started has no label. `tasks` is Unknown until its latest label
+ * lists or confirms them (8.4, D44). `unnamed` marks that its current list has an entry the ledger
+ * cannot name, which is not ambient (hyx7k.14).
+ */
 const Runner = Schema.Union([
 	Schema.Struct({
 		retired: Schema.Literal(false),
 		latest: mutable(Label),
-		tasks: mutable(TaskState),
+		tasks: mutable(Schema.Literals(["Unknown", "Known"])),
+		unnamed: optional(Schema.Literal(true)),
 	}),
 	Schema.Struct({
 		retired: Schema.Literal(true),
 		latest: Schema.NullOr(Label),
 	}),
 ]);
+export type LiveRunner = Extract<
+	typeof Runner.Type,
+	{ readonly retired: false }
+>;
+const LostMarker = Schema.Struct({
+	label: Label,
+	tag: Schema.Literal("unknown"),
+});
 
 /**
  * 8.3 (hyx7k.4): one provider Task Run, keyed by task id and the provider's run id, owned by the
@@ -396,7 +392,10 @@ const SessionRecord = Schema.Struct({
 			commandId: Schema.optional(Schema.String),
 		}),
 	),
-	/** 8.4, D45: raised by every non-older snapshot, process_started and raised label. */
+	/**
+	 * 8.4, D45: raised by every change to what a confirm answers for: the runner's background runs,
+	 * their pauses, its Unknown and its mark (hyx7k.14).
+	 */
 	snapshotEntry: mutable(Schema.Number),
 	/**
 	 * 8.4 (2876-2877, 2893-2897): the Run whose retire a confirm released, which no snapshot asks
@@ -425,7 +424,8 @@ export const recordSchemas = {
 	interaction: Interaction,
 	wake: Wake,
 	nativeCommand: NativeCommandRec,
-	lostWork: LostWork,
+	/** L5: a label that may have lost work the ledger never named. */
+	lostWork: LostMarker,
 	lostDecided: Member,
 	server: Server,
 	taskRun: TaskRun,
@@ -447,7 +447,7 @@ export type Book = typeof SessionRecord.Type & {
 	readonly wakes: Wake[];
 	readonly nativeCommands: NativeCommandRec[];
 	/** L5: lost work in record order, and each label decided once. */
-	readonly lostWork: LostWork[];
+	readonly lostWork: (typeof LostMarker.Type)[];
 	readonly lostDecided: Set<Label>;
 	/** 8.7: by port; only server_gone removes one (8.2). */
 	readonly servers: Map<number, Server>;

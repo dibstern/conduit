@@ -1125,6 +1125,50 @@ const offHeadLost = `
 		GROUP BY tree.id
 	)`;
 
+/** 0130: a stored runner with its copy of the task list, or already without one. */
+type StoredRunner = {
+	readonly latest: string | null;
+	readonly tasks?:
+		| string
+		| {
+				readonly tag: "Known" | "Unknown";
+				readonly label: string;
+				readonly tasks?: readonly StoredTask[];
+				readonly stale?: readonly StoredTask[];
+		  };
+};
+type StoredTask = {
+	readonly key: { readonly runId?: string };
+	readonly ambient: boolean;
+};
+type StoredTaskSetChange =
+	| {
+			readonly kind: "runner";
+			readonly key: string;
+			readonly value: StoredRunner;
+	  }
+	| {
+			readonly kind: "lostWork";
+			readonly key: string;
+			readonly value: { readonly tag: "known" | "unknown" };
+	  }
+	| { readonly kind: "other" };
+
+/** A list of an older label says nothing of the latest one's tasks. */
+const withoutTaskList = (runner: StoredRunner) => {
+	const { tasks: list } = runner;
+	if (typeof list !== "object") return runner;
+	const current = list.label === runner.latest;
+	const unnamed = (list.tasks ?? list.stale ?? []).some(
+		({ key, ambient }) => key.runId === undefined && !ambient,
+	);
+	return {
+		...runner,
+		tasks: current ? list.tag : "Unknown",
+		...(current && unnamed ? { unnamed: true } : {}),
+	};
+};
+
 export const effectMigrationEntries = {
 	"0001_create_event_store_tables": runBaselineEventStoreMigration,
 	"0002_add_message_part_metadata": runMessagePartMetadataMigration,
@@ -2675,6 +2719,51 @@ export const effectMigrationEntries = {
 		yield* executeSqlStatements(`
 			CREATE INDEX IF NOT EXISTS idx_provider_runs_open_task_run ON provider_runs (session_id)
 			WHERE task_run IS NOT NULL AND status IN ('pending', 'running');
+		`);
+	}),
+	// hyx7k.14: a runner's record says whether its tasks are known and marks a list entry the ledger
+	// cannot name; it keeps no copy of the list. Lost work the ledger can name is a view over its Task
+	// Runs, so only the unknown markers stay, renumbered: a list's records have no gaps.
+	"0130_run_ledger_drop_task_set": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		for (const { session_id } of yield* sql<{ session_id: string }>`
+			SELECT DISTINCT session_id FROM run_ledger_records
+			WHERE kind IN ('runner', 'lostWork')`) {
+			let markers = 0;
+			for (const row of yield* sql<{ entry_seq: number; changes_json: string }>`
+				SELECT entry_seq, changes_json FROM run_ledger_entries
+				WHERE session_id = ${session_id} AND EXISTS (
+					SELECT 1 FROM json_each(changes_json)
+					WHERE json_extract(value, '$.kind') IN ('runner', 'lostWork')
+				) ORDER BY entry_seq`) {
+				const changes = (
+					JSON.parse(row.changes_json) as StoredTaskSetChange[]
+				).flatMap((change): readonly StoredTaskSetChange[] => {
+					if (change.kind === "runner")
+						return [{ ...change, value: withoutTaskList(change.value) }];
+					if (change.kind !== "lostWork") return [change];
+					return change.value.tag === "known"
+						? []
+						: [{ ...change, key: String(markers++) }];
+				});
+				yield* sql`UPDATE run_ledger_entries SET changes_json = ${JSON.stringify(changes)}
+					WHERE session_id = ${session_id} AND entry_seq = ${row.entry_seq}`;
+			}
+			for (const row of yield* sql<{ id: number; value_json: string }>`
+				SELECT id, value_json FROM run_ledger_records
+				WHERE session_id = ${session_id} AND kind = 'runner'`)
+				yield* sql`UPDATE run_ledger_records
+					SET value_json = ${JSON.stringify(withoutTaskList(JSON.parse(row.value_json) as StoredRunner))}
+					WHERE id = ${row.id}`;
+		}
+		yield* executeSqlStatements(`
+			DELETE FROM run_ledger_records
+			WHERE kind = 'lostWork' AND json_extract(value_json, '$.tag') = 'known';
+			UPDATE run_ledger_records SET key = (
+				SELECT COUNT(*) FROM run_ledger_records earlier
+				WHERE earlier.session_id = run_ledger_records.session_id
+					AND earlier.kind = 'lostWork' AND earlier.id < run_ledger_records.id
+			) WHERE kind = 'lostWork';
 		`);
 	}),
 } satisfies Record<

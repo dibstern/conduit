@@ -76,7 +76,9 @@ describe("lost background work", () => {
 				message["type"] === "session_row" &&
 				message["id"] === sessionId &&
 				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === taskStopFixture.length,
+				message["backgroundTasks"].length === taskStopFixture.length &&
+				// A start names its task before the list tells the rest of it.
+				(message["backgroundTasks"] as Shown[]).every((task) => task.detail),
 		)) as Row;
 		const tasks = live["backgroundTasks"] as Shown[];
 		await killRunner(harness);
@@ -105,7 +107,9 @@ describe("lost background work", () => {
 				message["type"] === "session_row" &&
 				message["id"] === sessionId &&
 				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === taskStopFixture.length,
+				message["backgroundTasks"].length === taskStopFixture.length &&
+				// A start names its task before the list tells the rest of it.
+				(message["backgroundTasks"] as Shown[]).every((task) => task.detail),
 		)) as Row;
 		const tasks = live["backgroundTasks"] as Shown[];
 		await harness.kill();

@@ -69,6 +69,11 @@ type TaskDescription = Extract<
 	Evidence,
 	{ kind: "tasks_snapshot" }
 >["tasks"][number];
+/**
+ * hyx7k.14 (8.3): whether the runner's current list has an entry the ledger cannot name. Maybe, when
+ * such an entry's task has a run the ledger may hold open: it then names that run.
+ */
+type CurrentList = "named" | "unnamed" | "maybe unnamed";
 export type ReleaseReason = Extract<
 	Evidence,
 	{ kind: "run_released" }
@@ -85,7 +90,7 @@ export interface ProviderGroundTruth {
 	readonly runningTurn: boolean;
 	readonly acceptedUnended: readonly SendToken[];
 	readonly unfinished: readonly SendToken[];
-	readonly tasks: "unknown" | readonly TaskDescription[];
+	readonly tasks: "unknown" | CurrentList;
 	readonly goal: "cleared" | "active" | "paused" | "budgetLimited";
 	readonly queuedCommands: readonly string[];
 }
@@ -368,16 +373,20 @@ export class FakeProvider {
 			state: "queued" | "started" | "completed";
 		}
 	>();
-	private taskState: "unknown" | readonly TaskDescription[] = [];
-	/** The latest list, kept while the tasks are unknown: a confirmation says it stands (8.3). */
-	private listedTasks: readonly TaskDescription[] = [];
+	private tasksUnknown = false;
+	/** Kept while the tasks are unknown: a confirmation says it stands (8.3). */
+	private currentList: CurrentList = "named";
 	private taskVersion = 0;
+	/** What `taskVersion` last rose for; a list that is only maybe unnamed raises nothing. */
+	private versioned: ProviderGroundTruth["tasks"] = "named";
 	/**
 	 * hyx7k.4 (8.3): `runner/task/run` keys of Task Runs the ledger may hold open. A superset (a
 	 * start, listing or update adds one; only its own ended frame drops it), so LI5 requires lost
-	 * work from the snapshot set's plain tasks and forbids it only for a runner with no such run.
+	 * work from an unknown or unnamed list and forbids it only for a runner with no such run.
 	 */
 	private readonly runsMaybeOpen = new Set<string>();
+	/** The runners that ever reported a run, which their process's loss may have ended. */
+	private readonly runnersWithRuns = new Set<string>();
 	private serial = 0;
 	private hostLabel = "host-0:1";
 	private readonly labels: string[] = [this.hostLabel];
@@ -1248,8 +1257,23 @@ export class FakeProvider {
 		if (runner === runnerOf(this.label)) {
 			this.alive = false;
 			this.turning = false;
-			this.taskState = [];
+			this.tasksUnknown = false;
+			this.currentList = "named";
 		}
+	}
+	/** 8.4: the tasks a confirm answers for are new when what the provider knows of them is. */
+	private tasksChanged(): void {
+		const { tasks } = this.groundTruth();
+		if (tasks === "maybe unnamed" || tasks === this.versioned) return;
+		this.versioned = tasks;
+		this.taskVersion++;
+	}
+	/** A new process or query: its tasks are always new to a confirm. */
+	private newQuery(unknown: boolean): void {
+		this.tasksUnknown = unknown && this.supportsTasks();
+		this.currentList = "named";
+		this.versioned = this.groundTruth().tasks;
+		this.taskVersion++;
 	}
 	/** The started runner not yet lost, killed or not; H1 allows at most one. */
 	private serving(): string | undefined {
@@ -1454,7 +1478,7 @@ export class FakeProvider {
 			unfinished: [...this.sends.values()]
 				.filter((send) => send.unfinished)
 				.map(({ send }) => send.token),
-			tasks: this.taskState,
+			tasks: this.tasksUnknown ? "unknown" : this.currentList,
 			goal: this.goalState,
 			queuedCommands: [...this.commands.entries()]
 				.filter(([, command]) => command.state === "queued")
@@ -1797,11 +1821,10 @@ export class FakeProvider {
 					settlement.reattached &&
 					settlement.label === this.label &&
 					!this.dead(runner) &&
-					this.supportsTasks() &&
-					this.taskState !== "unknown"
+					this.supportsTasks()
 				) {
-					this.taskState = "unknown";
-					this.taskVersion++;
+					this.tasksUnknown = true;
+					this.tasksChanged();
 				}
 				// Retired is final and runnerIds are never reused (L1, H2): a later start changes nothing.
 				// A start at or below the runner's latest querySeq is an older label (L1).
@@ -1837,10 +1860,7 @@ export class FakeProvider {
 				this.unbound.clear();
 				this.turning = false;
 				this.turnFinished = false;
-				this.taskState =
-					settlement.reattached && this.supportsTasks() ? "unknown" : [];
-				this.listedTasks = [];
-				this.taskVersion++;
+				this.newQuery(settlement.reattached);
 				// H3: the feeder transmits a pending send only while it is still live.
 				const live = (effect: IssuedEffect) =>
 					before.live.some((item) =>
@@ -1887,7 +1907,8 @@ export class FakeProvider {
 					this.retireHold(commandId);
 				// The native session ends, not the process: only the watcher reports a death (3.11, D16).
 				this.turning = false;
-				this.taskState = [];
+				this.tasksUnknown = false;
+				this.currentList = "named";
 				for (const send of this.sends.values()) {
 					send.covered = true;
 					send.unfinished = false;
@@ -2025,11 +2046,15 @@ export class FakeProvider {
 				`${runnerOf(observation.label)}/${key.taskId}/${key.runId}`;
 			if (observation.kind === "tasks_snapshot")
 				for (const { key } of observation.tasks)
-					if (key.runId !== undefined) this.runsMaybeOpen.add(runKey(key));
+					if (key.runId !== undefined) {
+						this.runsMaybeOpen.add(runKey(key));
+						this.runnersWithRuns.add(runnerOf(observation.label));
+					}
 			if (
 				observation.kind === "task_event" &&
 				observation.key.runId !== undefined
 			) {
+				this.runnersWithRuns.add(runnerOf(observation.label));
 				if (observation.event.tag === "ended")
 					this.runsMaybeOpen.delete(runKey(observation.key));
 				else this.runsMaybeOpen.add(runKey(observation.key));
@@ -2044,21 +2069,11 @@ export class FakeProvider {
 				// The host drops its task cache: the newer query's tasks are unknown until its first
 				// snapshot (8.4, D44). The old query's turn ends with it; its sends keep their own facts.
 				this.hostLabel = observation.label;
-				this.taskState = this.supportsTasks() ? "unknown" : [];
-				this.taskVersion++;
+				this.newQuery(true);
 				this.turning = false;
 				this.turnFinished = false;
 			}
 			const own = observation.label === this.label;
-			// 8.3: an earlier query's list is the last known one until the newest query's tasks are known.
-			if (
-				observation.kind === "tasks_snapshot" &&
-				this.earlierTaskFact(observation) &&
-				this.taskState === "unknown"
-			) {
-				this.listedTasks = observation.tasks;
-				this.taskVersion++;
-			}
 			// Every wake execution label keeps its own Run-end evidence (D28), and a native command its
 			// receipts (8.5).
 			if (
@@ -2073,14 +2088,24 @@ export class FakeProvider {
 			)
 				return;
 			if (observation.kind === "tasks_snapshot" && this.supportsTasks()) {
-				this.taskState = this.listedTasks = observation.tasks;
-				this.taskVersion++;
-			} else if (
-				observation.kind === "tasks_confirmed" &&
-				this.taskState === "unknown"
-			) {
-				this.taskState = this.listedTasks;
-				this.taskVersion++;
+				const plain = observation.tasks.filter(
+					({ key, ambient }) => key.runId === undefined && !ambient,
+				);
+				const mayName = ({ key }: TaskDescription) =>
+					[...this.runsMaybeOpen].some((run) =>
+						run.startsWith(`${runnerOf(observation.label)}/${key.taskId}/`),
+					);
+				this.tasksUnknown = false;
+				this.currentList =
+					plain.length === 0
+						? "named"
+						: plain.every(mayName)
+							? "maybe unnamed"
+							: "unnamed";
+				this.tasksChanged();
+			} else if (observation.kind === "tasks_confirmed") {
+				this.tasksUnknown = false;
+				this.tasksChanged();
 			} else if (observation.kind === "turn_started") {
 				// Every unsolicited turn is outstanding work of its own, a new wake Run's or one joined to
 				// any active Run; a repeat re-arms it (8.3, D28, D47).
@@ -3030,11 +3055,7 @@ export class FakeProvider {
 				label: this.label,
 				version: this.taskVersion,
 			};
-		if (
-			destructive &&
-			(background === "unknown" ||
-				background.some(({ key }) => key.runId === undefined))
-		) {
+		if (destructive && (background === "unknown" || background === "unnamed")) {
 			assert.equal(
 				this.confirmedSnapshot?.label,
 				this.label,
@@ -3116,43 +3137,49 @@ export class FakeProvider {
 				? [{ label: oldLabel, tasks: truth.tasks }]
 				: []),
 		];
-		const recorded = after.lostWork
-			.slice(before.lostWork.length)
-			.map(({ label }) => label);
+		const labels = after.lostWork.map(({ label }) => label);
 		assert.equal(
-			new Set(recorded).size,
-			recorded.length,
-			"LI5: lost work recorded twice for one label in one decision (L5)",
+			new Set(labels).size,
+			labels.length,
+			"LI5: lost work recorded twice for one label (L5)",
 		);
-		for (const label of recorded)
+		const markers = ({ lostWork }: LedgerView) =>
+			lostWork.flatMap(({ tag, label }) => (tag === "unknown" ? [label] : []));
+		const marked = markers(after).filter(
+			(label) => !markers(before).includes(label),
+		);
+		for (const label of marked)
 			assert(
 				!this.decidedLabels.has(label),
 				`LI5: lost work recorded again for already decided label ${label} (L5)`,
 			);
-		const decidedHere = new Set<string>();
-		for (const { label, tasks } of scopeEnds) {
-			if (this.decidedLabels.has(label) || decidedHere.has(label)) continue;
-			decidedHere.add(label);
-			if (
-				tasks === "unknown" ||
-				tasks.some(({ key }) => key.runId === undefined)
-			)
+		// hyx7k.14: named lost work is the background runs that ended with their process.
+		for (const { tag, label } of after.lostWork)
+			if (tag === "known") {
 				assert(
-					recorded.includes(label),
+					this.lostRunners.has(runnerOf(label)),
+					`LI5: lost work named for ${label}, whose process lives (L5)`,
+				);
+				assert(
+					this.runnersWithRuns.has(runnerOf(label)),
+					`LI5: lost work named for ${label}, which never had a task (L5, 8.3)`,
+				);
+			}
+		for (const { label, tasks } of scopeEnds) {
+			if (this.decidedLabels.has(label)) continue;
+			this.decidedLabels.add(label);
+			if (tasks === "unknown" || tasks === "unnamed")
+				assert(
+					marked.includes(label),
 					`LI5: scope end did not record lost work for ${label} (L5)`,
 				);
-			else if (
-				![...this.runsMaybeOpen].some((key) =>
-					key.startsWith(`${runnerOf(label)}/`),
-				)
-			)
+			else if (tasks === "named")
 				assert(
-					!recorded.includes(label),
-					`LI5: lost work recorded for ${label}, Known to have no live task (L5, 8.3)`,
+					!marked.includes(label),
+					`LI5: lost work unknown for ${label}, whose tasks were known (L5, 8.3)`,
 				);
 		}
-		for (const label of [...recorded, ...scopeEnds.map(({ label }) => label)])
-			this.decidedLabels.add(label);
+		for (const label of marked) this.decidedLabels.add(label);
 		if (
 			after.pendingConfirm &&
 			!this.confirmVersions.has(after.pendingConfirm.snapshotEntry)
@@ -3305,24 +3332,15 @@ export class FakeProvider {
 				false,
 				"LI8: running native turn hidden by anythingMayAct",
 			);
-			// A probe only reads, so it never may act (8.3, D31); a stop_task's work is its task, ended
-			// once the task view holds it neither live nor unknown (3.4, 3.5).
-			const { tasks } = current;
+			// A probe only reads, so it never may act (8.3, D31); a stop_task's work is its task's run,
+			// which the ledger may have ended on its own frame or off-list alarm (3.4, 3.5).
 			assert.deepEqual(
 				current.unfinished.filter((token) => {
 					const effect = this.sends.get(token)?.send.effect;
 					return (
 						!this.forcedSends.has(token) &&
 						effect?.kind !== "probe" &&
-						!(
-							effect?.kind === "stop_task" &&
-							tasks !== "unknown" &&
-							!tasks.some(
-								({ key }) =>
-									key.taskId === effect.key.taskId &&
-									key.runId === effect.key.runId,
-							)
-						)
+						effect?.kind !== "stop_task"
 					);
 				}),
 				[],
@@ -3333,12 +3351,9 @@ export class FakeProvider {
 				"unknown",
 				"LI8: unknown native tasks hidden by anythingMayAct",
 			);
-			// hyx7k.4: a listed Task Run may have ended on its own frame or off-list alarm since.
-			assert.equal(
-				(current.tasks === "unknown" ? [] : current.tasks).filter(
-					({ key }) => key.runId === undefined,
-				).length,
-				0,
+			assert.notEqual(
+				current.tasks,
+				"unnamed",
 				"LI8: live native tasks hidden by anythingMayAct",
 			);
 		}

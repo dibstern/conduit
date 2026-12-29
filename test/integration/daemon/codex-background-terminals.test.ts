@@ -252,20 +252,13 @@ const resumedTrace = (first: unknown[] | "error") => {
 	return { trace, held };
 };
 
-/**
- * The first notice in the session's timeline starting with `prefix`, once one is there: a failed
- * stop (8.4, 2866) or a label's lost work (L5, 2907-2913).
- */
-const firstNotice = (
-	browser: ProcessBrowser,
-	sessionId: string,
-	prefix: "Could not stop" | "Background work ended",
-) =>
+/** The first failed stop's notice in the session's timeline (8.4, 2866), once one is there. */
+const failedStopNotice = (browser: ProcessBrowser, sessionId: string) =>
 	// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 	vi.waitFor(async () => {
 		const [notice] = (await browser.history(sessionId)).flatMap((message) =>
 			(message.parts ?? []).flatMap((part) =>
-				part.type === "notice" && part.text?.startsWith(prefix)
+				part.type === "notice" && part.text?.startsWith("Could not stop")
 					? [part.text]
 					: [],
 			),
@@ -699,7 +692,7 @@ describe("Codex background terminals", () => {
 			),
 		).toEqual({ ok: true });
 		const failure = {
-			message: await firstNotice(browser, sessionId, "Could not stop"),
+			message: await failedStopNotice(browser, sessionId),
 		};
 		expect(failure.message).toMatch(/could not stop .*still running/i);
 		// No retry on its own: one terminate, still one after the reactor has had time to act.
@@ -829,8 +822,9 @@ describe("Codex background terminals", () => {
 		expect(captured("thread/resume")).toHaveLength(1);
 		// 819ve.15: the new app-server is a new query of the same live runner, so its first set
 		// carries a raised label. That ends the old label's scope before the held turn runs: the
-		// terminal's row ends lost, with no outcome, and its loss is a notice. 819ve.22: the set is
-		// sent whether or not the new app-server's first list succeeds.
+		// terminal's row ends lost, with no outcome. Its Task Run is only checking, so there is no
+		// lost-work notice yet: hyx7k.8 ends it with the old app-server. 819ve.22: the set is sent
+		// whether or not the new app-server's first list succeeds.
 		const failedLists = () =>
 			rows<TraceRow>(capturePath).flatMap((row) =>
 				row.dir === "in" && row.message?.error ? [row.message.error] : [],
@@ -849,11 +843,6 @@ describe("Codex background terminals", () => {
 			endedBy: "lost",
 		};
 		expect(reconnected.commands).toEqual([lostRow]);
-		const lostNotice = await firstNotice(
-			browser,
-			sessionId,
-			"Background work ended",
-		);
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		// test-waits-allow polling: the second Run's end reaches only the store's ledger.
 		const ledger = await vi.waitFor(
@@ -893,7 +882,6 @@ describe("Codex background terminals", () => {
 			snapshots: ledger.snapshots,
 			rowsWhileHeld: reconnected.commands,
 			rows: ledger.commands,
-			lostNotice,
 			ends: ledger.ends,
 		});
 	});
@@ -1142,7 +1130,7 @@ describe("Codex background terminals", () => {
 			),
 		).toEqual({ ok: true });
 		const failure = {
-			message: await firstNotice(browser, sessionId, "Could not stop"),
+			message: await failedStopNotice(browser, sessionId),
 		};
 		const elapsed = Date.now() - asked;
 		expect(failure.message).toMatch(/could not stop .*still running/i);

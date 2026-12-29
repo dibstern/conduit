@@ -280,7 +280,7 @@
 			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
 		},
 		"src/lib/domain/daemon/Services/session-activity.ts": {
-			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 65
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 55
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
 			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
@@ -310,7 +310,7 @@
 		"src/lib/domain/persistence/Services/port-watcher.ts": {
 			"lib.domain.persistence.Services.port-watcher.killServer": 23,
 			"lib.domain.persistence.Services.port-watcher.listenerOn": 12,
-			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 99
+			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 98
 		},
 		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
 			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7
@@ -925,8 +925,7 @@
 		},
 		"src/lib/handlers/background-tasks.ts": {
 			"lib.handlers.background-tasks.confirmEscalation": 5,
-			"lib.handlers.background-tasks.dismissEscalation": 3,
-			"lib.handlers.background-tasks.stopTasks": 9
+			"lib.handlers.background-tasks.dismissEscalation": 3
 		},
 		"src/lib/handlers/claude-settings.ts": {
 			"lib.handlers.claude-settings.resolveClaudeSettingsForInstance": 13
@@ -1611,7 +1610,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
 			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
 			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,
-			"lib.provider.run-ledger.run-ledger-decider.mayStillAct": 25,
+			"lib.provider.run-ledger.run-ledger-decider.mayStillAct": 24,
 			"lib.provider.run-ledger.run-ledger-decider.observe": 96,
 			"lib.provider.run-ledger.run-ledger-decider.oweNativeSessionProbe": 12,
 			"lib.provider.run-ledger.run-ledger-decider.reconcile": 21,
@@ -1620,7 +1619,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.sessionEnd": 19,
 			"lib.provider.run-ledger.run-ledger-decider.settle": 53,
 			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
-			"lib.provider.run-ledger.run-ledger-decider.taskView": 13,
+			"lib.provider.run-ledger.run-ledger-decider.taskView": 11,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
 			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 76,
 			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 34,

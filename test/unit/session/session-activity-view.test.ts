@@ -1,6 +1,5 @@
 // Session Activity (hyx7k.1): the one module that derives what a session row shows, from the Run
-// Ledger's Task Run view, the linked servers, the active Run and the open prompts. Written against
-// that input shape so the tests outlive the snapshot set's temporary mapping.
+// Ledger's Task Run view, the linked servers, the active Run and the open prompts.
 // Failure modes: a work run reads calm, or a monitor, ambient or serving run reads working; an
 // awaited server reads calm; an ended run still counts; a checking or stopping work run reads calm
 // (F11), or a checking run shows live or joins the header count; a paused or ambient run counts; an

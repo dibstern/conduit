@@ -1,6 +1,7 @@
 import type { SessionActivity } from "../../src/lib/domain/daemon/Services/session-activity.js";
 import { canonicalEvent } from "../../src/lib/persistence/events.js";
 import type { BackgroundTaskTransition } from "../../src/lib/provider/claude/claude-event-translator.js";
+import { ledgerTask } from "../../src/lib/provider/run-ledger/run-ledger-model.js";
 import {
 	type ActivityOf,
 	deriveSessionActivity,
@@ -8,7 +9,7 @@ import {
 
 /**
  * Publishes what the Run Ledger's arm would after folding this Claude transition: a snapshot's
- * tasks as the live view (kind and class as the decider names them, 8.2), an end as none.
+ * tasks as open background Task Runs, each in its own run, and an end as none.
  */
 export const publishLedgerTasks = (
 	background: SessionActivity["background"],
@@ -17,11 +18,12 @@ export const publishLedgerTasks = (
 ): boolean => {
 	const tasks = transition.kind === "snapshot" ? transition.tasks : [];
 	const snapshot = tasks.map(({ id, type, ...display }) => ({
-		key: { taskId: id },
+		key: { taskId: id, runId: `${id}-run` },
 		taskType: type,
 		ambient: false,
 		...display,
 	}));
+	const listed = snapshot.map(ledgerTask);
 	return background.publish(
 		transition.sessionId,
 		tasks.length === 0
@@ -29,21 +31,22 @@ export const publishLedgerTasks = (
 			: {
 					tag: "live",
 					label: `${transition.sessionId}-runner:1`,
-					tasks: snapshot.map(({ key, taskType, description, ambient }) => ({
-						key,
-						taskType,
-						description,
-						ambient,
-						kind:
-							{
-								local_bash: "shell",
-								local_agent: "subagent",
-								local_workflow: "workflow",
-							}[taskType] ?? taskType,
-						class: taskType === "monitor" ? "monitoring" : "work",
-					})),
+					tasks: listed,
 				},
 		{ tasks: snapshot, at },
+		{
+			taskRuns: listed.map(
+				({ class: _class, subagentType: _subagentType, ...run }, index) => ({
+					...run,
+					state: "open",
+					checking: false,
+					paused: false,
+					pausedMs: 0,
+					backgrounded: true,
+					openedAt: snapshot[index]?.firstSeenAt ?? at,
+				}),
+			),
+		},
 	);
 };
 

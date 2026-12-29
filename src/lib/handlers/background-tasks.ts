@@ -49,9 +49,9 @@ export const stopTasks = (
 				const view = viewLedger(ledger.state).tasks;
 				const keys = stopTaskKeys(
 					view,
-					tasks === "all" || view.tag !== "live"
+					tasks === "all"
 						? "all"
-						: view.tasks
+						: (view.tasks ?? [])
 								.map((task) => task.key)
 								.filter((key) => tasks.includes(key.taskId)),
 				);

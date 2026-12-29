@@ -26,11 +26,34 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
-import type { LedgerTaskRun } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
+import {
+	type LedgerTaskRun,
+	ledgerTask,
+	type TaskKey,
+} from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { EventDelivery } from "../../../src/lib/server/event-audiences.js";
 import { publishLedgerTasks } from "../../helpers/ledger-tasks.js";
 
 describe("Session Activity", () => {
+	const run = (
+		taskId: string,
+		runId: string,
+		more: Partial<LedgerTaskRun> = {},
+	): LedgerTaskRun => ({
+		key: { taskId, runId },
+		taskType: "local_agent",
+		kind: "subagent",
+		description: `${taskId} ${runId}`,
+		state: "open",
+		checking: false,
+		paused: false,
+		pausedMs: 0,
+		backgrounded: true,
+		ambient: false,
+		openedAt: 1,
+		...more,
+	});
+
 	it.effect(
 		"refreshes search for sessions-only, sidebar and dropped advances",
 		() =>
@@ -249,12 +272,12 @@ describe("Session Activity", () => {
 					source: "declared",
 					role: "serving",
 				} as const;
-				const none = { tag: "none" } as const;
 				const hand = (
-					tasks: Parameters<typeof activity.background.publish>[1],
+					taskRuns: readonly LedgerTaskRun[],
 					...servers: (typeof server | Record<string, unknown>)[]
 				) =>
-					activity.background.publish("s", tasks, undefined, {
+					activity.background.publish("s", { tag: "none" }, undefined, {
+						taskRuns,
 						servers: new Map(
 							servers.map((entry) => [3000, { ...server, ...entry }]),
 						),
@@ -266,33 +289,25 @@ describe("Session Activity", () => {
 						questions: 0,
 					}).label,
 				});
-				hand(none, server);
+				hand([], server);
 				expect(read()).toEqual({ background: undefined, label: "background" });
-				hand(none, { role: "awaited" });
+				hand([], { role: "awaited" });
 				expect(read()).toEqual({
 					background: { work: "working", tasks: [] },
 					label: "working",
 				});
-				const serving = {
-					tag: "live",
-					label: "s-runner:1",
-					tasks: [
-						{
-							key: { taskId: "w1" },
-							taskType: "local_workflow",
-							description: "Dev server",
-							ambient: false,
-							kind: "workflow",
-							class: "serving",
-						},
-					],
-				} as const;
-				hand(serving, { taskKey: { taskId: "w1" } });
+				const serving = [
+					run("w1", "r1", { taskType: "local_workflow", kind: "workflow" }),
+				];
+				hand(serving, { taskKey: { taskId: "w1", runId: "r1" } });
 				expect(read()).toMatchObject({
 					background: { work: "monitoring" },
 					label: "background",
 				});
-				hand(serving, { taskKey: { taskId: "w1" }, role: "awaited" });
+				hand(serving, {
+					taskKey: { taskId: "w1", runId: "r1" },
+					role: "awaited",
+				});
 				expect(read()).toMatchObject({
 					background: { work: "working" },
 					label: "working",
@@ -307,71 +322,15 @@ describe("Session Activity", () => {
 					{ port: 3000, taskId: "w1", gateUrl: "https://box.ts.net:3000" },
 				]);
 				expect(moved).toEqual(["s"]);
-				hand(none);
+				hand([]);
 				expect(read()).toEqual({ background: undefined, label: "idle" });
 				expect(activity.background.ports().size).toBe(0);
 			}),
 	);
 
-	it.effect(
-		"names a wake Run by its task's last description while the task stays listed without one",
-		() =>
-			Effect.gen(function* () {
-				const activity = yield* makeSessionActivity;
-				const listed = (description: string) =>
-					({
-						tag: "live",
-						label: "s-runner:1",
-						tasks: [
-							{
-								key: { taskId: "t1" },
-								taskType: "local_agent",
-								description,
-								ambient: false,
-								kind: "subagent",
-								class: "work",
-							},
-						],
-					}) as const;
-				const wake = {
-					active: {
-						runId: "wake",
-						inputs: [],
-						origin: "wake",
-						wakeTask: { taskId: "t1" },
-						tag: "Running",
-					},
-				} as const;
-				activity.background.publish("s", listed("Build"), undefined, wake);
-				activity.background.publish("s", listed(""), undefined, wake);
-				expect(activity.background.backgroundOf("s")?.wakeRun).toEqual({
-					task: "Build",
-				});
-			}),
-	);
-
 	// hyx7k.4 review round 2, written before the code: a wake naming a task's later run shows an
 	// earlier run's description; an open foreground Task Run never reaches Session Activity, so
-	// the session reads idle while it works (F11); a foreground run joins the background counts;
-	// a run the list and the ledger both name shows twice.
-	const run = (
-		taskId: string,
-		runId: string,
-		more: Partial<LedgerTaskRun> = {},
-	): LedgerTaskRun => ({
-		key: { taskId, runId },
-		taskType: "local_agent",
-		kind: "subagent",
-		description: `${taskId} ${runId}`,
-		state: "open",
-		checking: false,
-		paused: false,
-		pausedMs: 0,
-		backgrounded: true,
-		ambient: false,
-		openedAt: 1,
-		...more,
-	});
+	// the session reads idle while it works (F11); a foreground run joins the background counts.
 	const noPrompts = { approvals: 0, questions: 0 };
 
 	it.effect("names a wake by the run it names, not its task's first run", () =>
@@ -467,6 +426,87 @@ describe("Session Activity", () => {
 				expect(background.backgroundOf("s")).toBeUndefined();
 			}),
 	);
+
+	// conduit-test-hyx7k.14, written before the code. The ledger's Task Runs are the only tasks a row
+	// shows. Failure modes: a list entry no Task Run holds shows as a task, listed or, once gone,
+	// remembered as ended; a runner with such an entry reads idle or hides the runs the ledger
+	// names; its confirm lists tasks, though more may run than those.
+	describe("a list entry the ledger cannot name", () => {
+		const listed = (key: TaskKey) => ({
+			key,
+			taskType: "local_agent",
+			description: "Old build's agent",
+			ambient: false,
+		});
+		const marked = { tag: "unknown", label: "s-runner:1" } as const;
+
+		it.effect("shows as unknown background work, never as a task", () =>
+			Effect.gen(function* () {
+				const { background } = yield* makeSessionActivity;
+				const bare = { tasks: [listed({ taskId: "old" })], at: 1 };
+				background.publish("s", marked, bare, {});
+				expect(background.backgroundOf("s")).toEqual({
+					tasks: [],
+					checking: true,
+				});
+				expect(background.activityOf("s", noPrompts)).toMatchObject({
+					background: "unknown",
+					label: "background",
+				});
+				expect(background.hasLiveWork("s")).toBe(true);
+				background.publish(
+					"s",
+					{ tag: "none" },
+					{ tasks: [], at: 2 },
+					{
+						active: {
+							runId: "wake",
+							inputs: [],
+							origin: "wake",
+							wakeTask: { taskId: "old" },
+							tag: "Running",
+						},
+					},
+				);
+				expect(background.backgroundOf("s")).toEqual({
+					tasks: [],
+					wakeRun: {},
+				});
+			}),
+		);
+
+		it.effect(
+			"leaves the runs the ledger names on the row, unconfirmable",
+			() =>
+				Effect.gen(function* () {
+					const { background } = yield* makeSessionActivity;
+					const named = run("a", "r1");
+					background.publish(
+						"s",
+						{ ...marked, tasks: [ledgerTask(listed(named.key))] },
+						{ tasks: [listed(named.key), listed({ taskId: "old" })], at: 1 },
+						{
+							taskRuns: [named],
+							pendingConfirm: {
+								step: "end_session",
+								labels: [marked.label],
+								snapshotEntry: 7,
+								tasks: marked,
+							},
+						},
+					);
+					expect(background.backgroundOf("s")).toMatchObject({
+						tasks: [{ id: "a", description: "a r1" }],
+						checking: true,
+						stopConfirm: { snapshotEntry: 7, step: "end_session" },
+					});
+					expect(background.backgroundOf("s")?.stopConfirm).not.toHaveProperty(
+						"tasks",
+					);
+					expect(background.activityOf("s", noPrompts).label).toBe("working");
+				}),
+		);
+	});
 
 	it.effect(
 		"keeps separate daemon instances isolated without a project store",

@@ -566,7 +566,7 @@ it("a server a Claude background task started is linked to that task, which read
 	]);
 	expect(evidence[0]?.data).toMatchObject({
 		server: { pid, port },
-		taskKey: { taskId },
+		taskKey: { taskId, runId: `run-${taskId}` },
 	});
 });
 

@@ -510,6 +510,11 @@ run's description, which the provider can change after launch. Its progress
 lives on the tool row that launched it, and that row shows the run's
 description, state and outcome rather than the tool's own input and result.
 
+A provider can list a task the Run Ledger cannot name: one from an older runner
+build or CLI, or one its process never registered. It is no Task Run and shows
+as none. While a runner's current list has such an entry, its session reads as
+background work of unknown state, and Conduit does not retire the runner.
+
 An Open run can be paused by the provider: no off-list alarm runs while it is
 paused, and it does not keep the session busy. An ambient run is a watcher the provider
 keeps alongside the session; it is tracked, but never counts toward busy, the

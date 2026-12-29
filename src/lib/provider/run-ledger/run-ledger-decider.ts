@@ -15,6 +15,7 @@ import type {
 	LedgerCommand,
 	LedgerTaskRun,
 	LedgerView,
+	LostWork,
 	NativeCommandView,
 	ProviderDecisionRules,
 	ProviderKind,
@@ -42,13 +43,13 @@ import {
 	type Exec,
 	type FoldItem,
 	type Interaction,
+	type LiveRunner,
 	type NativeCommandRec,
 	type Probe,
 	type Run,
 	type Send,
 	type StopItem,
 	type TaskRun,
-	type TaskState,
 	type Tx,
 	type Value,
 } from "./run-ledger-records.js";
@@ -61,37 +62,6 @@ export type LedgerEvent = { readonly [eventBrand]: true };
 // ---------------------------------------------------------------------------------------------
 // Book (3.3): evidence and conduit's decisions, each once. Only `record` writes it, on a draft
 // copy, so every public function stays pure.
-
-/**
- * Unknown tasks keep the runner's last known list, shown greyed while checking and read by no
- * decision. CONTRACT.md 1389 types Unknown as its label only; this is the nearest reading of the
- * user's decision to keep the last list in sight.
- */
-const lastKnown = (tasks: TaskState | undefined): Task[] =>
-	tasks?.tag === "Known" ? tasks.tasks : (tasks?.stale ?? []);
-/**
- * conduit-test-819ve.4: the ids a Known snapshot of `label` drops from the prior Known list of the
- * same label. The first Known after an Unknown is a fresh baseline, so stale is never read.
- */
-const delisted = (
-	prior: TaskState,
-	label: Label,
-	listed: readonly Pick<Task, "key">[],
-): string[] => {
-	if (prior.tag !== "Known" || prior.label !== label) return [];
-	const still = new Set(listed.map(({ key }) => key.taskId));
-	return [
-		...new Set(
-			prior.tasks.map(({ key }) => key.taskId).filter((id) => !still.has(id)),
-		),
-	];
-};
-function unknownTasks(label: Label, prior: TaskState | undefined): TaskState {
-	const stale = lastKnown(prior);
-	return stale.length > 0
-		? { tag: "Unknown", label, stale }
-		: { tag: "Unknown", label };
-}
 
 type StartEffect = Extract<RunEffect, { kind: "start" }>;
 type SteerEffect = Extract<RunEffect, { kind: "steer" }>;
@@ -134,7 +104,7 @@ type Fact = Extract<Entry, { kind: "fact" }>;
 interface Step {
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
-	/** The provider task ids a Known snapshot dropped from its label's last Known list. */
+	/** The provider task ids whose last open run an off-list alarm ended (8.3). */
 	readonly delisted: string[];
 	/** D64: the silences this decision noticed. */
 	readonly silences: Silence[];
@@ -221,16 +191,12 @@ function mayStillAct(book: Book, send: Send, tx: Tx): boolean {
 		interactionOf(book, effect.interactionId)?.resolved !== false
 	)
 		return false;
-	// 3.5, 8.4: a stop_task's work is its task, ended once the task is neither live nor unknown.
-	if (effect.kind === "stop_task") {
-		const tasks = taskView(book);
-		if (
-			tasks.tag === "none" ||
-			(tasks.tag === "live" &&
-				!tasks.tasks.some((task) => sameKey(task.key, effect.key)))
-		)
-			return false;
-	}
+	// 3.5, 8.4: a stop_task's work is its task's run, ended with it.
+	if (
+		effect.kind === "stop_task" &&
+		heldRun(book, effect.key)?.state !== "Open"
+	)
+		return false;
 	// 8.5: a native command's work ends at its completion, cancellation or failure. Gap (CONTRACT.md
 	// 2930-2934): Codex sends no receipts, so only coverage or a permanent outcome finishes its send.
 	if (effect.kind === "send_native_command") {
@@ -298,19 +264,22 @@ const sameKey = (a: TaskKey, b: TaskKey) =>
 	a.taskId === b.taskId && a.runId === b.runId;
 /**
  * 8.4 (2862-2864): the keys a Stop tasks issues, or why it issues none. "all" means the live
- * tasks; unknown or none issues nothing. The browser handler refuses by this same reading.
+ * tasks, so it needs them all named: unknown or none issues nothing. While the ledger names only
+ * some (hyx7k.14), a person can still stop one of those. The browser handler refuses by this same
+ * reading.
  */
 export function stopTaskKeys(
 	tasks: TasksView,
 	named: "all" | readonly TaskKey[],
 ): readonly TaskKey[] | "unknown" | "none" | "not_live" {
-	if (tasks.tag !== "live") return tasks.tag;
+	if (tasks.tag === "none") return "none";
+	const open = tasks.tasks?.map((task) => task.key);
+	if (open === undefined || (tasks.tag === "unknown" && named === "all"))
+		return "unknown";
 	const keys =
 		named === "all"
-			? tasks.tasks.map((task) => task.key)
-			: named.filter((key) =>
-					tasks.tasks.some((task) => sameKey(task.key, key)),
-				);
+			? open
+			: named.filter((key) => open.some((other) => sameKey(other, key)));
 	return keys.length > 0 ? keys : "not_live";
 }
 /**
@@ -348,8 +317,8 @@ export function endSessionStep(
 }
 // ---------------------------------------------------------------------------------------------
 // Task Runs (8.3, conduit-test-hyx7k.4): each provider task run, by task id and run id, owned by
-// the runner that started it. A runner's tasks live in one place: entries with a run id are Task
-// Runs, entries without one (older CLIs) stay in its snapshot set until .14.
+// the runner that started it. Of a runner's list the ledger keeps the runs it carries, that one came
+// (`tasks`), and whether it has an entry the ledger cannot name (`unnamed`, hyx7k.14).
 
 /**
  * 8.3: an off-list run's grace before it ends lost, from when the daemon received what started it:
@@ -388,32 +357,35 @@ const late = (book: Book, key: TaskKey) =>
 	book.taskRuns.some(
 		(run) => run.key.taskId === key.taskId && openedBefore(book, key, run.key),
 	);
-/** 8.4: a runner's open background runs, as the tasks its list shows. */
-const backgroundRuns = (book: Book, runnerId: string | null): Task[] =>
-	book.taskRuns
-		.filter(
-			(run) =>
-				run.runnerId === runnerId && run.state === "Open" && run.backgrounded,
-		)
-		.map((run) =>
-			ledgerTask({
-				key: run.key,
-				taskType: run.taskType,
-				...(run.subagentType === undefined
-					? {}
-					: { subagentType: run.subagentType }),
-				description: run.description,
-				ambient: run.ambient,
-			}),
-		);
-/** F9: a runner's list is Known at its latest label, so its runs' off-list alarms may run. */
+/** A run as the task the view, the confirm gate and lost work show. */
+const runTask = (run: TaskRun): Task =>
+	ledgerTask({
+		key: run.key,
+		taskType: run.taskType,
+		...(run.subagentType === undefined
+			? {}
+			: { subagentType: run.subagentType }),
+		description: run.description,
+		ambient: run.ambient,
+	});
+/** 8.4: a runner's background runs that have not ended, paused ones included. */
+const backgroundRuns = (book: Book, runnerId: string | null) =>
+	book.taskRuns.filter(
+		(run) =>
+			run.runnerId === runnerId && run.state === "Open" && run.backgrounded,
+	);
+/** 8.4 (hyx7k.14): what a confirm answers for of those runs. A change is a new snapshot to confirm. */
+const confirmable = (book: Book, runnerId: string) =>
+	JSON.stringify(
+		backgroundRuns(book, runnerId).map((run) => [
+			runTask(run),
+			run.pausedAt !== undefined,
+		]),
+	);
+/** F9: a runner's tasks are Known, so its runs' off-list alarms may run. */
 const listKnown = (book: Book, runnerId: string) => {
 	const runner = book.runners.get(runnerId);
-	return (
-		runner?.retired === false &&
-		runner.tasks.tag === "Known" &&
-		runner.tasks.label === runner.latest
-	);
+	return runner?.retired === false && runner.tasks === "Known";
 };
 /** A runner's open runs. */
 const runnerRuns = (book: Book, runnerId: string) =>
@@ -524,25 +496,21 @@ function endOrphans(book: Book, now: number): void {
 	}
 }
 
-/** 8.4: the current runner's tasks; a pending address has none. */
+/**
+ * 8.4: the current runner's background runs that have not ended; a pending address has none. They
+ * are unknown until it lists or confirms them, and while its list has an entry the ledger cannot
+ * name, whose own runs still show (hyx7k.14).
+ */
 function taskView(book: Book): TasksView {
-	const runner =
-		book.current === null ? undefined : book.runners.get(book.current);
+	const runner = currentRunner(book);
 	if (
 		runner === undefined ||
 		runner.retired ||
 		!nativePolicies[book.provider].capabilities.backgroundTasks
 	)
 		return { tag: "none" };
-	const runs = backgroundRuns(book, book.current);
-	if (runner.tasks.tag === "Unknown" || runner.tasks.label !== runner.latest) {
-		const stale = [...lastKnown(runner.tasks), ...runs];
-		return stale.length > 0
-			? { tag: "unknown", label: runner.latest, stale }
-			: { tag: "unknown", label: runner.latest };
-	}
-	const listed = [...runner.tasks.tasks, ...runs];
-	if (listed.length === 0) return { tag: "none" };
+	if (runner.tasks === "Unknown")
+		return { tag: "unknown", label: runner.latest };
 	// 8.2 (CONTRACT.md 2780-2782): a work task with a live linked server and no declared awaited
 	// covering it is serving; derived here so it falls back the moment server_gone lands.
 	const linked = [...book.servers.values()];
@@ -552,35 +520,52 @@ function taskView(book: Book): TasksView {
 		);
 		return own.length > 0 && own.every((server) => server.role !== "awaited");
 	};
-	return {
-		tag: "live",
-		label: runner.latest,
-		tasks: listed.map((task) =>
-			task.class === "work" && serving(task)
-				? { ...task, class: "serving" }
-				: task,
-		),
-	};
+	const tasks = backgroundRuns(book, book.current).map((run): Task => {
+		const task = runTask(run);
+		return task.class === "work" && serving(task)
+			? { ...task, class: "serving" }
+			: task;
+	});
+	if (runner.unnamed) return { tag: "unknown", label: runner.latest, tasks };
+	return tasks.length === 0
+		? { tag: "none" }
+		: { tag: "live", label: runner.latest, tasks };
 }
 /**
- * L5: a label's lost work is decided once, when its scope first ends: its live tasks, unknown
- * tasks for a provider that reports them, and none for a label known to be empty.
+ * L5: whether a label may have lost work the ledger cannot name is decided once, when its scope
+ * first ends: its tasks were unknown, or its list had an entry nobody can name (hyx7k.14).
  */
-function decideLostWork(book: Book, label: Label): void {
+function decideLostWork(book: Book, runner: LiveRunner): void {
+	const label = runner.latest;
 	if (book.lostDecided.has(label)) return;
 	book.lostDecided.add(label);
-	const { runnerId } = splitLabel(label);
-	const runner = book.runners.get(runnerId);
-	const tasks = runner?.retired === false ? runner.tasks : undefined;
-	if (tasks === undefined || tasks.tag === "Unknown" || tasks.label !== label) {
-		if (nativePolicies[book.provider].capabilities.backgroundTasks)
-			book.lostWork.push({ label, tag: "unknown" });
-		return;
-	}
-	const known = [...tasks.tasks, ...backgroundRuns(book, runnerId)];
-	if (known.length > 0)
-		book.lostWork.push({ label, tag: "known", tasks: known });
+	if (
+		(runner.tasks === "Unknown" || runner.unnamed) &&
+		nativePolicies[book.provider].capabilities.backgroundTasks
+	)
+		book.lostWork.push({ label, tag: "unknown" });
 }
+/**
+ * L5 (hyx7k.14): the marked labels, then each runner's background runs that ended lost with its
+ * process, at its last label. A marked label names no run: it may have lost more than it can name.
+ */
+const lostWork = (book: Book): LostWork[] => [
+	...book.lostWork,
+	...[...book.runners].flatMap(([runnerId, { latest: label }]) => {
+		const tasks = book.taskRuns.filter(
+			(run) =>
+				run.runnerId === runnerId &&
+				run.backgrounded &&
+				run.outcome === "lost" &&
+				run.reason === "process ended",
+		);
+		return label === null ||
+			tasks.length === 0 ||
+			book.lostWork.some((lost) => lost.label === label)
+			? []
+			: [{ label, tag: "known" as const, tasks: tasks.map(runTask) }];
+	}),
+];
 /** A label's Runs: each with a transmission on it, or woken on it (8.3). */
 const labelRuns = (book: Book, label: Label) =>
 	book.runs.filter(
@@ -591,6 +576,8 @@ const labelRuns = (book: Book, label: Label) =>
 					send.runId === run.runId && send.txs.some((tx) => tx.label === label),
 			),
 	);
+const currentRunner = (book: Book) =>
+	book.current === null ? undefined : book.runners.get(book.current);
 const currentLabel = (book: Book): Label | null =>
 	book.current === null
 		? null
@@ -2353,46 +2340,46 @@ type TaskList = Extract<Evidence, { readonly kind: "tasks_snapshot" }>;
 type ListedTask = TaskList["tasks"][number];
 
 /**
- * 8.3: a snapshot replaces its label's set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
- * serving is derived from linked servers at view time (taskView). conduit-test-hyx7k.2 (F5): the
- * list its label already holds changes nothing the task view reads (D45), so it writes nothing.
- * hyx7k.16: an earlier query's list was undelivered when its query was replaced. It applies to its
- * runs and leaves the tasks Unknown; once the latest query settled them, it is out of date.
+ * 8.3: a runner's list says which of its runs are live and that its tasks are Known. An entry it
+ * cannot name marks it until a list has none (hyx7k.14). conduit-test-hyx7k.2 (F5): a list that
+ * changes neither writes nothing. hyx7k.16: an earlier query's list was undelivered when its query
+ * was replaced. It applies to its runs only: the latest query's own list settles the tasks, and once
+ * it has, the earlier one is out of date.
  */
 function replaceTasks(
 	book: Book,
 	fact: Fact,
-	step: Step,
-	runner: { tasks: TaskState },
+	runner: LiveRunner,
 	label: Label,
 	older: boolean,
 	{ tasks: listed, receivedAt = fact.now }: TaskList,
 	unchanged: (diagnostic: string) => Outcome,
 ): Outcome {
-	const prior = runner.tasks;
-	if (older && prior.tag === "Known")
+	if (older && runner.tasks === "Known")
 		return unchanged("an earlier query's list, its successor's known (8.3)");
-	const fresh = !older && (prior.tag !== "Known" || prior.label !== label);
-	const before = JSON.stringify([book.taskRuns, prior]);
-	const { runnerId } = splitLabel(label);
-	const tasks = listRuns(
+	const before = JSON.stringify([book.taskRuns, runner]);
+	const unnamed = listRuns(
 		book,
 		{ now: fact.now, receivedAt },
-		runnerId,
+		splitLabel(label).runnerId,
 		listed,
-		fresh,
-	).map(ledgerTask);
-	step.delisted.push(...delisted(prior, label, listed));
-	const known: TaskState = { tag: "Known", label, tasks };
-	runner.tasks = older ? unknownTasks(prior.label, known) : known;
-	if (JSON.stringify([book.taskRuns, runner.tasks]) === before)
+		!older && runner.tasks === "Unknown",
+	);
+	if (!older) {
+		runner.tasks = "Known";
+		runner.unnamed = unnamed || undefined;
+	}
+	if (JSON.stringify([book.taskRuns, runner]) === before)
 		return unchanged("task list unchanged (F5)");
 	book.snapshotEntry++;
 	openRetireGate(book);
 	return changed;
 }
 
-/** hyx7k.16: all the runner had to report has landed, so an Unknown list's last known set stands. */
+/**
+ * hyx7k.16: all the runner had to report has landed, so its last list stands, an entry in it the
+ * ledger cannot name included.
+ */
 function confirmTasks(
 	book: Book,
 	fact: Fact,
@@ -2405,9 +2392,9 @@ function confirmTasks(
 ): Outcome {
 	const { runnerId } = splitLabel(label);
 	const runner = book.runners.get(runnerId);
-	if (runner?.retired !== false || older || listKnown(book, runnerId))
+	if (runner?.retired !== false || older || runner.tasks === "Known")
 		return unchanged("a confirmation settles only an Unknown list (8.3)");
-	runner.tasks = { tag: "Known", label, tasks: lastKnown(runner.tasks) };
+	runner.tasks = "Known";
 	restartChecks(book, runnerId, receivedAt);
 	book.snapshotEntry++;
 	openRetireGate(book);
@@ -2432,8 +2419,8 @@ const listOrder = (
 
 /**
  * 8.3 (hyx7k.4): a runner's latest list. A run it names takes its facts and stops checking; a
- * background run it omits starts, unless paused. Returns the entries that stay in the snapshot
- * set: bare task ids of no open run.
+ * background run it omits starts, unless paused. Returns whether it has an entry the ledger cannot
+ * name: a bare task id of no open run, unless ambient (hyx7k.14).
  */
 function listRuns(
 	book: Book,
@@ -2441,13 +2428,13 @@ function listRuns(
 	runnerId: string,
 	listed: readonly ListedTask[],
 	fresh: boolean,
-): ListedTask[] {
+): boolean {
 	const named = new Set<TaskRun>();
-	const plain: ListedTask[] = [];
+	let unnamed = false;
 	for (const entry of [...listed].sort((a, b) => listOrder(book, a, b))) {
 		const run = listedRun(book, now, runnerId, entry.key);
 		if (run === undefined) {
-			if (entry.key.runId === undefined) plain.push(entry);
+			unnamed ||= entry.key.runId === undefined && !entry.ambient;
 			continue;
 		}
 		// A bare id naming a run this list already named adds nothing to it.
@@ -2460,7 +2447,7 @@ function listRuns(
 	for (const run of runnerRuns(book, runnerId))
 		if (!named.has(run) && run.backgrounded && run.pausedAt === undefined)
 			run.checking ??= offListCheck(book, receivedAt);
-	return plain;
+	return unnamed;
 }
 
 /**
@@ -2520,10 +2507,9 @@ function taskEvent(
 	unchanged: (diagnostic?: string) => Outcome,
 ): Outcome {
 	const before = JSON.stringify(book.taskRuns);
-	const shown = JSON.stringify(backgroundRuns(book, runnerId));
+	const shown = confirmable(book, runnerId);
 	applyTaskFact(book, fact, runnerId, retired, reported);
-	// 8.4: a run joining, leaving or renaming its runner's list is a new snapshot to confirm.
-	if (JSON.stringify(backgroundRuns(book, runnerId)) !== shown) {
+	if (confirmable(book, runnerId) !== shown) {
 		book.snapshotEntry++;
 		openRetireGate(book);
 	}
@@ -2565,7 +2551,7 @@ function applyTaskFact(
 
 /**
  * A start tells the run it names what it knows, and opens a new one unless it is late or names no
- * run id. A bare entry the runner's list holds for the task hands the new run its facts (A).
+ * run id.
  */
 function startRun(
 	book: Book,
@@ -2578,7 +2564,6 @@ function startRun(
 	if (key.runId === undefined || (held === undefined && late(book, key)))
 		return;
 	const run = held ?? addRun(book, now, runnerId, key);
-	if (held === undefined) handOff(book, run);
 	mergeDisplay(run, event);
 	run.backgrounded ||= event.backgrounded;
 	run.toolCallId ??= event.toolCallId;
@@ -2589,23 +2574,6 @@ function startRun(
 		run.parent ??= namedRun(book, runnerId, {
 			taskId: event.parentTaskId,
 		})?.key;
-}
-
-/** Moves a task's bare entry from its runner's list, Known or stale, to its run (its list's facts). */
-function handOff(book: Book, run: TaskRun): void {
-	const runner = book.runners.get(run.runnerId);
-	if (runner === undefined || runner.retired) return;
-	const tasks = lastKnown(runner.tasks);
-	const entry = tasks.find(({ key }) => key.taskId === run.key.taskId);
-	if (entry === undefined) return;
-	mergeListed(run, entry);
-	const rest: TaskState = {
-		tag: "Known",
-		label: runner.tasks.label,
-		tasks: tasks.filter((task) => task !== entry),
-	};
-	runner.tasks =
-		runner.tasks.tag === "Known" ? rest : unknownTasks(rest.label, rest);
 }
 
 /** Only an open run pauses. Its pause clock runs until the provider reports its own total. */
@@ -2702,11 +2670,10 @@ function unsolicited(
 	// scope; its tasks are unknown until it lists or confirms them.
 	let raised = false;
 	if (!runner.retired && querySeq > splitLabel(runner.latest).querySeq) {
-		decideLostWork(book, runner.latest);
+		decideLostWork(book, runner);
 		runner.latest = label;
-		runner.tasks = capabilities.backgroundTasks
-			? unknownTasks(label, runner.tasks)
-			: { tag: "Known", label, tasks: [] };
+		runner.tasks = capabilities.backgroundTasks ? "Unknown" : "Known";
+		runner.unnamed = undefined;
 		book.snapshotEntry++;
 		openRetireGate(book);
 		raised = true;
@@ -2722,7 +2689,6 @@ function unsolicited(
 			return replaceTasks(
 				book,
 				fact,
-				step,
 				runner,
 				label,
 				older,
@@ -3217,27 +3183,22 @@ function reconnect(
 		Extract<LedgerCommand, { verb: "settle" }>["settlement"],
 		{ kind: "process_started" }
 	>,
-	runner: { tasks: TaskState; latest: Label },
+	runner: LiveRunner,
 ): Outcome {
 	if (
 		!settlement.reattached ||
 		settlement.label !== runner.latest ||
 		!nativePolicies[book.provider].capabilities.backgroundTasks ||
-		runner.tasks.tag !== "Known" ||
-		runner.tasks.label !== runner.latest
+		runner.tasks !== "Known"
 	)
 		return noop("an older label's process_started changes nothing (L1)");
-	awaitList(book, runner, settlement.label);
+	awaitList(book, runner);
 	return changed;
 }
 
 /** F9: a runner's list is Unknown until it lists or confirms, and its off-list alarms wait. */
-function awaitList(
-	book: Book,
-	runner: { tasks: TaskState },
-	label: Label,
-): void {
-	runner.tasks = unknownTasks(label, runner.tasks);
+function awaitList(book: Book, runner: LiveRunner): void {
+	runner.tasks = "Unknown";
 	book.snapshotEntry++;
 	openRetireGate(book);
 }
@@ -3251,7 +3212,7 @@ function daemonStarted(book: Book): Outcome {
 	if (waiting.size === 0) return noop("no off-list alarm waits (8.3)");
 	for (const runnerId of waiting) {
 		const runner = book.runners.get(runnerId);
-		if (runner?.retired === false) awaitList(book, runner, runner.latest);
+		if (runner?.retired === false) awaitList(book, runner);
 	}
 	return changed;
 }
@@ -3259,8 +3220,8 @@ function daemonStarted(book: Book): Outcome {
 /** L1: a runner retires (its process_lost, or another runner's process_started). */
 function retire(book: Book, runnerId: string, now: number): void {
 	const runner = book.runners.get(runnerId);
-	// L1 item 3, L5: retiring records its latest label's lost work.
-	if (runner?.retired === false) decideLostWork(book, runner.latest);
+	// L1 item 3, L5: retiring decides its latest label's lost work.
+	if (runner?.retired === false) decideLostWork(book, runner);
 	// 8.3 (hyx7k.4): its open runs end lost, process ended; a real outcome may still replace that.
 	runnerRuns(book, runnerId).forEach((run) => {
 		loseRun(run, "process ended", now);
@@ -3434,7 +3395,7 @@ function settle(
 				return reconnect(book, settlement, prior);
 			// L5, D44: the runner's previous label becomes older, so its scope ends.
 			if (prior !== undefined && prior.latest !== settlement.label)
-				decideLostWork(book, prior.latest);
+				decideLostWork(book, prior);
 			// L1 totality (CONTRACT.md 346-349): another runner's process_started is the process_lost
 			// of every other runner, started or only named by a run.dispatched.
 			for (const other of new Set([
@@ -3457,8 +3418,8 @@ function settle(
 				tasks:
 					settlement.reattached &&
 					nativePolicies[book.provider].capabilities.backgroundTasks
-						? unknownTasks(settlement.label, prior?.tasks)
-						: { tag: "Known", label: settlement.label, tasks: [] },
+						? "Unknown"
+						: "Known",
 			});
 			book.current = runnerId;
 			book.snapshotEntry++;
@@ -3492,9 +3453,9 @@ function settle(
 			// L5, 8.4 (CONTRACT.md 2884-2885): session_ended ends the latest label's scope.
 			// 3.4: the native session ends at this fact and covers every send issued before it.
 			const moved = sessionEnd(book, book.seq);
-			const label = currentLabel(book);
+			const runner = currentRunner(book);
 			const decided = book.lostDecided.size;
-			if (label !== null) decideLostWork(book, label);
+			if (runner?.retired === false) decideLostWork(book, runner);
 			return moved || book.lostDecided.size !== decided
 				? changed
 				: noop("the native session already ended");
@@ -4301,7 +4262,7 @@ export function viewLedger(state: SessionLedgerState): LedgerView {
 						tasks,
 					},
 				}),
-		lostWork: book.lostWork,
+		lostWork: lostWork(book),
 		// 8.5: a projection of its send; Failed with the covering cause when covered.
 		nativeCommands: book.nativeCommands.map((command): NativeCommandView => {
 			const { commandId, state } = command;

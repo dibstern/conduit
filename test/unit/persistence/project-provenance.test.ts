@@ -180,6 +180,7 @@ describe("Bound project provenance", () => {
 			"0127_sessions_new_worktree",
 			"0128_run_ledger_session_delete",
 			"0129_provider_run_task_run",
+			"0130_run_ledger_drop_task_set",
 		]);
 	});
 

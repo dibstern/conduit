@@ -703,12 +703,10 @@ export type ActiveRunView = {
 /** By port, per session; survives labels, queries and restarts (8.2). */
 export type Servers = ReadonlyMap<number, Server>;
 /** kind from taskType; class per 8.2. */
-export const Task = Schema.Struct({
-	...SnapshotTask.fields,
-	kind: Schema.String,
-	class: Schema.Literals(["monitoring", "serving", "work"]),
-});
-export type Task = typeof Task.Type;
+export type Task = typeof SnapshotTask.Type & {
+	readonly kind: string;
+	readonly class: "monitoring" | "serving" | "work";
+};
 /**
  * 8.2 (CONTRACT.md 2778-2781): a snapshot task's kind and class, read alike by the decider and the
  * runner host's idle check (8.3, 2812). Serving is derived from linked servers at view time.
@@ -725,26 +723,13 @@ export const ledgerTask = (
 		}[task.taskType] ?? task.taskType,
 	class: task.ambient || task.taskType === "monitor" ? "monitoring" : "work",
 });
-/** Per runner: its latest snapshot and that snapshot's label. */
-export type Tasks =
-	// CONTRACT.md 1389 gives Unknown its label only; `stale` keeps the last known list in sight.
-	| {
-			readonly tag: "Unknown";
-			readonly label: Label;
-			readonly stale?: ReadonlyMap<TaskKey, Task>;
-	  }
-	| {
-			readonly tag: "Known";
-			readonly label: Label;
-			readonly tasks: ReadonlyMap<TaskKey, Task>;
-	  };
 export type TasksView =
-	| { readonly tag: "none" }
+	| { readonly tag: "none"; readonly tasks?: undefined }
 	| {
 			readonly tag: "unknown";
 			readonly label: Label;
-			/** The last known list, shown greyed while checking; no decision reads it. */
-			readonly stale?: readonly Task[];
+			/** Its open background runs, when only a list entry the ledger cannot name makes it unknown. */
+			readonly tasks?: readonly Task[];
 	  }
 	| {
 			readonly tag: "live";
@@ -760,15 +745,14 @@ export interface PendingConfirm {
 	readonly snapshotEntry: number;
 	readonly tasks: Exclude<TasksView, { readonly tag: "none" }>;
 }
-export const LostWork = Schema.Union([
-	Schema.Struct({
-		label: Label,
-		tag: Schema.Literal("known"),
-		tasks: Schema.Array(Task),
-	}),
-	Schema.Struct({ label: Label, tag: Schema.Literal("unknown") }),
-]);
-export type LostWork = typeof LostWork.Type;
+/** 8.4, L5: background work that ended lost with its process, or a label that may have lost some. */
+export type LostWork =
+	| {
+			readonly label: Label;
+			readonly tag: "known";
+			readonly tasks: readonly Task[];
+	  }
+	| { readonly label: Label; readonly tag: "unknown" };
 /** Only the waiting variants carry a deadline (8.5). */
 export type NativeCommand = { readonly commandId: string } & (
 	| {

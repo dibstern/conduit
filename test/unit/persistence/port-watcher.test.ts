@@ -390,6 +390,40 @@ const sessions = (commit: CommitAndSignal) =>
 		),
 	);
 
+/** Session "s1"'s Claude runner opens these runs of its tasks, in order. */
+const claudeRuns = (
+	commit: CommitAndSignal,
+	keys: readonly { readonly taskId: string; readonly runId: string }[],
+) => {
+	const meta = { provider: "claude", createdAt: 100 };
+	return commit([
+		canonicalEvent(
+			"evidence.process_started",
+			"s1",
+			{ runnerId: "rn", label: "rn:1", reattached: false },
+			meta,
+		),
+		...keys.map((key) =>
+			canonicalEvent(
+				"evidence.task_event",
+				"s1",
+				{
+					label: "rn:1",
+					key,
+					event: {
+						tag: "started",
+						taskType: "local_bash",
+						description: "node server.js",
+						backgrounded: true,
+						ambient: false,
+					},
+				},
+				meta,
+			),
+		),
+	]);
+};
+
 const seen600 = {
 	session: "s1",
 	type: "server_seen",
@@ -705,11 +739,16 @@ describe("PortWatcher over a memory process table", () => {
 	);
 
 	it.live(
-		"13: a server writing to a Claude task's output file is linked to that task; any other stdout is session-level",
+		"13: a server writing to a Claude task's output file is linked to that task's latest run; one with no run, or any other stdout, is session-level",
 		() =>
 			watch((host, commit) =>
 				Effect.gen(function* () {
 					yield* sessions(commit);
+					yield* claudeRuns(commit, [
+						{ taskId: "b1x2", runId: "toolu_1" },
+						{ taskId: "b1x2", runId: "toolu_2" },
+						{ taskId: "b3", runId: "toolu_3" },
+					]);
 					const tasks = "/private/tmp/claude-501/-w/s1/tasks";
 					const shellChild = (pid: number, command: string): Proc => ({
 						pid,
@@ -727,15 +766,20 @@ describe("PortWatcher over a memory process table", () => {
 							{ ...shellChild(601, "a"), stdout: "/dev/ttys003" },
 							{ ...shellChild(602, "b"), stdout: "/w/log.output" },
 							shellChild(603, "c"),
+							{
+								...shellChild(604, "d"),
+								stdout: `${tasks}/unopened.output`,
+							},
 						],
 						listeners: [
 							[600, 3000],
 							[601, 3001],
 							[602, 3002],
 							[603, 3003],
+							[604, 3004],
 						],
 					});
-					yield* eventsUntil(4);
+					yield* eventsUntil(5);
 					return yield* serversOf("s1");
 				}),
 			).pipe(
@@ -746,10 +790,11 @@ describe("PortWatcher over a memory process table", () => {
 								.map(({ key, taskKey }) => [key.port, taskKey])
 								.sort(([a], [b]) => Number(a) - Number(b)),
 						).toEqual([
-							[3000, { taskId: "b1x2" }],
+							[3000, { taskId: "b1x2", runId: "toolu_2" }],
 							[3001, undefined],
 							[3002, undefined],
 							[3003, undefined],
+							[3004, undefined],
 						]);
 					}),
 				),
@@ -1015,6 +1060,57 @@ describe("PortWatcher over a memory process table", () => {
 	);
 
 	it.live(
+		"35: a server an earlier build linked to its task alone is linked to that task's run",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					yield* sessions(commit);
+					yield* claudeRuns(commit, [{ taskId: "b1x2", runId: "toolu_1" }]);
+					host.show({
+						procs: world.map((proc) =>
+							proc.pid === 600
+								? { ...proc, stdout: "/w/tasks/b1x2.output" }
+								: proc,
+						),
+						listeners: [[600, 3000]],
+					});
+					// Scanned before it is recorded, so no scan under way reads it as gone.
+					yield* scans(host, 0);
+					const { server, command, cwd } = seen600;
+					yield* commit([
+						canonicalEvent(
+							"evidence.server_seen",
+							"s1",
+							{
+								server,
+								command,
+								cwd,
+								taskKey: { taskId: "b1x2" },
+								source: "detected",
+							},
+							{ provider: "claude", createdAt: 100 },
+						),
+					]);
+					yield* eventsUntil(2);
+					yield* scans(host, 2);
+					return {
+						servers: yield* serversOf("s1"),
+						events: (yield* serverEvents).length,
+					};
+				}),
+			).pipe(
+				Effect.tap(({ servers, events }) =>
+					Effect.sync(() => {
+						expect(servers).toMatchObject([
+							{ taskKey: { taskId: "b1x2", runId: "toolu_1" } },
+						]);
+						expect(events).toBe(2);
+					}),
+				),
+			),
+	);
+
+	it.live(
 		"34: an unserved session's unreadable ledger does not keep a served session's server from going",
 		() =>
 			watch((host, commit) =>
@@ -1247,6 +1343,9 @@ describe("PortWatcher over a /proc tree recorded on Linux", () => {
 						(commit) =>
 							Effect.gen(function* () {
 								yield* sessions(commit);
+								yield* claudeRuns(commit, [
+									{ taskId: "brec1", runId: "toolu_1" },
+								]);
 								yield* eventsUntil(1);
 								yield* Effect.sleep(HOLD_MS * 3);
 								return {
@@ -1276,7 +1375,7 @@ describe("PortWatcher over a /proc tree recorded on Linux", () => {
 						expect(Math.abs(startedAt - meta.startedMs)).toBeLessThan(2000);
 						expect(
 							servers.map(({ key, taskKey }) => [key.port, taskKey]),
-						).toEqual([[meta.port, { taskId: "brec1" }]]);
+						).toEqual([[meta.port, { taskId: "brec1", runId: "toolu_1" }]]);
 						const results = join(import.meta.dirname, "../../../test-results");
 						mkdirSync(results, { recursive: true });
 						writeFileSync(

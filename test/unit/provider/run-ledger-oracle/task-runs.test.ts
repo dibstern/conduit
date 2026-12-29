@@ -31,7 +31,7 @@
  * - N5  a paused run's off-list alarm fires.
  * - N6  a list naming a checking run leaves it checking.
  * - N7  a retired runner's runs stay open.
- * - N8  a task shows in both the snapshot set and the Task Runs (keys repeat in the task view).
+ * - N8  a task shows twice, or a list entry that names no run shows as a task.
  * - N9  a deadline fires in the entry that opened it.
  * - N10 the first Known list after Unknown keeps a stale deadline, so a lagging list ends a run
  *       at once.
@@ -60,9 +60,8 @@
  *       the outcome.
  * - P2  a fact the provider says again is taken for the old one: A, B, A ends at B.
  * - P3  another runner's facts, or a retired one's, change a run beyond a real outcome.
- * - P4  a bare list entry handed to the run that starts after it overwrites that start.
- * - P5  a confirmation changes a Known list, counts from an earlier query, drops the list the ledger
- *       holds, or leaves a check its old deadline.
+ * - P5  a confirmation changes a Known list, counts from an earlier query, or leaves a check its old
+ *       deadline.
  * - P6  a runner that never listed its tasks stays Unknown after a confirmation.
  * - P7  a serving runner's facts from before its query was replaced lose a run, its description or
  *       its overtaking; or its list from then settles the tasks, or arms an alarm before they settle.
@@ -110,6 +109,25 @@
  * - C6  an end crossing the list that omits its command leaves the run checking, or lost over its
  *       real outcome, in either order.
  * - C7  Claude's runs stop being ordered by run id.
+ *
+ * conduit-test-hyx7k.14: the snapshot set goes. Of a list, the ledger keeps which runs it carries,
+ * that one came, and the mark: whether it has an entry the ledger cannot name. Written before the code:
+ * - M1  an entry the ledger cannot name opens a run or shows as a task, or shows no sign of itself, so
+ *       the runner reads as having none and is retired.
+ * - M2  an ambient one marks.
+ * - M3  a marked list stops doing a list's work: a named run it omits never ends lost, or one it names
+ *       stays checking, before or after a reconnect's confirmation.
+ * - M4  the mark outlives a list without such an entry, its query or its process.
+ * - M5  the mark is lost to a confirmation, a restart or a daemon start, or an earlier query's list
+ *       sets it.
+ * - M6  an older build's empty list leaves its tasks Unknown, so its idle runner is never retired.
+ * - M7  the same marked list again writes events.
+ * - M8  ending the session with only a mark or a paused run asks nobody, or a foreground run asks.
+ * - M9  a confirm given before a run started, paused, resumed or ended, or before the mark came or
+ *       went, still destroys.
+ * - M10 lost work names a run lost off its list, one in the foreground, or one whose real outcome came;
+ *       says nothing for a runner whose tasks were Unknown or marked; or says a label twice.
+ * - M11 while marked, a person cannot stop a run they can see, or "all" stops only the named ones.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -410,39 +428,16 @@ describe("[hyx7k.16] task facts apply in the order they arrive", () => {
 		});
 	});
 
-	it("a run that starts after its bare list entry takes the entry's facts, then its start's win", () => {
-		const p = pair();
-		snapshot(p, "r1:1", [
-			{
-				key: keyOf("a"),
-				taskType: "local_bash",
-				subagentType: "Explore",
-				description: "listed",
-				ambient: true,
-			},
-		]);
-		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }));
-		expect(runs(p.view()).get("a/r1")).toMatchObject({
-			description: "a r1",
-			taskType: "local_agent",
-			ambient: false,
-			backgrounded: true,
-		});
-		const tasks = p.view().tasks;
-		assert(tasks.tag === "live");
-		expect(tasks.tasks).toMatchObject([{ subagentType: "Explore" }]);
-	});
-
-	it("a confirmation says the list the ledger holds stands, and restarts the 60 s of a checking run", () => {
+	it("a confirmation ends Unknown, and restarts the 60 s of a checking run", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
-		list(p, "r1:1", [keyOf("p")]);
+		list(p, "r1:1", []);
 		p.advance(offList - 1);
 		p.restart();
 		p.started("r1:1", true);
 		expect(p.view().tasks.tag).toBe("unknown");
 		confirm(p, "r1:1");
-		expect(shown(p.view())).toEqual(["p/-", "a/r1"]);
+		expect(shown(p.view())).toEqual(["a/r1"]);
 		expect(p.alarmAt).toBe(p.now + offList);
 		// Delivered again behind a lost ack, by which time the tasks are Known.
 		p.advance(1_000);
@@ -460,14 +455,14 @@ describe("[hyx7k.16] task facts apply in the order they arrive", () => {
 		task(p, "r1:1", keyOf("a", "r2"), update({ description: "renamed" }));
 		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
 		expect(runs(p.view()).get("a/r2")?.description).toBe("renamed");
-		list(p, "r1:1", [keyOf("b", "r1"), keyOf("p")]);
+		list(p, "r1:1", [keyOf("b", "r1")]);
 		expect(runs(p.view()).get("a/r2")?.checking).toBe(true);
 		expect(p.view().tasks.tag).toBe("unknown");
 		expect(p.alarmAt).toBeUndefined();
-		list(p, "r1:1", [keyOf("b", "r1"), keyOf("p")]);
+		list(p, "r1:1", [keyOf("b", "r1")]);
 		expect(p.events).toBe(0);
 		confirm(p, "r1:2");
-		expect(shown(p.view()).sort()).toEqual(["a/r2", "b/r1", "p/-"]);
+		expect(shown(p.view()).sort()).toEqual(["a/r2", "b/r1"]);
 		expect(p.alarmAt).toBe(p.now + offList);
 		// The runner delivers in order, so nothing earlier follows what settled them.
 		list(p, "r1:1", []);
@@ -495,12 +490,12 @@ describe("[hyx7k.16] task facts apply in the order they arrive", () => {
 		expect(p.view().tasks.tag).toBe("unknown");
 		confirm(p, "r1:1");
 		expect(shown(p.view())).toEqual([]);
-		list(p, "r1:1", [keyOf("p")]);
+		list(p, "r1:1", [keyOf("p", "r1")]);
 		p.daemonStart(1_000);
 		p.started("r1:1", true);
 		expect(p.view().tasks.tag).toBe("unknown");
 		confirm(p, "r1:1");
-		expect(shown(p.view())).toEqual(["p/-"]);
+		expect(shown(p.view())).toEqual(["p/r1"]);
 	});
 });
 
@@ -698,7 +693,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(p.alarmAt).toBeUndefined();
 		p.advance(1);
 		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
-		list(p, "r1:1", [keyOf("p")]);
+		list(p, "r1:1", []);
 		expect(p.alarmAt).toBe(p.now + offList);
 	});
 
@@ -738,15 +733,6 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(runs(p.view()).get("a/r1")?.outcome).toBe("completed");
 	});
 
-	it("N8: a run is one task in the view, beside the runner's snapshot set", () => {
-		const p = pair();
-		task(p, "r1:1", ...start("a", "r1"));
-		list(p, "r1:1", [keyOf("p"), keyOf("a", "r1")]);
-		const tasks = p.view().tasks;
-		assert(tasks.tag === "live");
-		expect(tasks.tasks.map(({ key }) => id(key))).toEqual(["p/-", "a/r1"]);
-	});
-
 	it("S1-S3: an alarm due at the daemon's start waits for the runner's next list, over a second start too", () => {
 		for (const named of [true, false]) {
 			const p = pair();
@@ -782,7 +768,7 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		task(p, "r1:1", keyOf("a", "r1"), update({ paused: true }));
 		expect(p.daemonStart(offList * 2)).toBe(0);
 		task(p, "r1:1", keyOf("a", "r1"), update({ paused: false }));
-		list(p, "r1:1", [keyOf("p")]);
+		list(p, "r1:1", []);
 		p.daemonStart(offList * 2);
 		p.step({
 			verb: "settle",
@@ -859,27 +845,21 @@ describe("[hyx7k.4] Task Runs: the ledger's own cases", () => {
 		expect(runs(p.view()).get("a/r1")?.openedAt).toBe(p.now);
 	});
 
-	it("A: a runless list entry is its task's open run, whether the list or the start came first", () => {
-		for (const startFirst of [true, false]) {
-			const p = pair();
-			if (startFirst) task(p, "r1:1", ...start("a", "r1"));
-			list(p, "r1:1", [keyOf("a")]);
-			if (!startFirst) task(p, "r1:1", ...start("a", "r1"));
-			expect(shown(p.view())).toEqual(["a/r1"]);
-			expect(runs(p.view()).get("a/r1")?.checking).toBe(false);
-			expect(p.alarmAt).toBeUndefined();
-			list(p, "r1:1", [keyOf("a")]);
-			list(p, "r1:1", [keyOf("a")]);
-			expect(p.events).toBe(0);
-		}
-		// A later run's end, whose start the ledger never saw, overtakes r1 too: a bare entry then
-		// names no open run and stays in the snapshot set.
+	it("A: a runless list entry is its task's open run", () => {
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", [keyOf("a")]);
+		expect(shown(p.view())).toEqual(["a/r1"]);
+		expect(runs(p.view()).get("a/r1")?.checking).toBe(false);
+		expect(p.alarmAt).toBeUndefined();
+		list(p, "r1:1", [keyOf("a")]);
+		expect(p.events).toBe(0);
+		// A later run's end, whose start the ledger never saw, overtakes r1 too: a bare entry then
+		// names no open run.
 		task(p, "r1:1", keyOf("a", "r3"), { tag: "ended", outcome: "completed" });
 		expect(runs(p.view()).get("a/r1")?.reason).toBe("off list");
 		list(p, "r1:1", [keyOf("a")]);
-		expect(shown(p.view())).toEqual(["a/-"]);
+		expect(p.view().tasks).toMatchObject({ tag: "unknown", tasks: [] });
 	});
 
 	it("LI7: a later run's end from a retired runner is recorded and leaves the open run be", () => {
@@ -1016,6 +996,208 @@ const byMain = { ...foreground, awaitedBy: "main" } as const;
 /** Launched by another run, which waits for it. */
 const under = (parentTaskId: string) =>
 	({ ...foreground, awaitedBy: "parent", parentTaskId }) as const;
+
+describe("[hyx7k.14] a list entry the ledger cannot name marks its runner", () => {
+	const plain = keyOf("p");
+	const lose = (p: Pair, runnerId = "r1") =>
+		p.step({
+			verb: "settle",
+			settlement: { kind: "process_lost", runnerId, retiredAt: p.now },
+		});
+	let ends = 0;
+	/** Ends the session; the entry a person is asked to confirm, or undefined when it needs none. */
+	const endSession = (p: Pair) => {
+		p.step({
+			verb: "control",
+			control: { kind: "end", commandId: `end-${++ends}`, deadlineAt: null },
+		});
+		return p.view().pendingConfirm?.snapshotEntry;
+	};
+	const answerConfirm = (p: Pair, snapshotEntry: number | undefined) => {
+		assert(snapshotEntry !== undefined, "a confirm is asked for");
+		return p.step({
+			verb: "control",
+			control: { kind: "confirm_escalation", snapshotEntry },
+		});
+	};
+	const marked = { tag: "unknown", label: "r1:1", tasks: [] } as const;
+
+	it("M1, M6, M7: it opens no run and reads unknown until a list without one; an empty list ends Unknown", () => {
+		const p = pair();
+		list(p, "r1:1", [plain]);
+		expect(p.view()).toMatchObject({ tasks: marked, anythingMayAct: true });
+		expect(p.view().taskRuns ?? []).toEqual([]);
+		list(p, "r1:1", [plain]);
+		expect(p.events).toBe(0);
+		list(p, "r1:1", []);
+		expect(p.view()).toMatchObject({
+			tasks: { tag: "none" },
+			anythingMayAct: false,
+		});
+		p.daemonStart(1_000);
+		p.started("r1:1", true);
+		expect(p.view().tasks).toEqual({ tag: "unknown", label: "r1:1" });
+		list(p, "r1:1", []);
+		expect(p.view().tasks).toEqual({ tag: "none" });
+	});
+
+	it("M2: an ambient one marks nothing", () => {
+		const p = pair();
+		snapshot(p, "r1:1", [
+			{ key: plain, taskType: "monitor", description: "w", ambient: true },
+		]);
+		expect(p.view()).toMatchObject({
+			tasks: { tag: "none" },
+			anythingMayAct: false,
+		});
+	});
+
+	it.each([
+		"none",
+		"a restart",
+		"a reconnect's confirmation",
+	])("M3, M5: a run its list omits ends lost after 60 s and the runner stays marked, with %s between", (between) => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1"));
+		list(p, "r1:1", [plain, keyOf("b", "r1")]);
+		if (between === "a restart") p.restart();
+		if (between === "a reconnect's confirmation") {
+			p.advance(offList - 1);
+			p.daemonStart(offList);
+			p.started("r1:1", true);
+			expect(p.view().tasks).toEqual({ tag: "unknown", label: "r1:1" });
+			p.advance(offList);
+			expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+			confirm(p, "r1:1");
+		}
+		expect(runs(p.view()).get("a/r1")?.checking).toBe(true);
+		expect(runs(p.view()).get("b/r1")?.checking).toBe(false);
+		p.advance(offList - 1);
+		expect(runs(p.view()).get("a/r1")?.state).toBe("open");
+		p.advance(1);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			outcome: "lost",
+			reason: "off list",
+		});
+		task(p, "r1:1", keyOf("b", "r1"), end("completed"));
+		expect(p.view()).toMatchObject({ tasks: marked, anythingMayAct: true });
+	});
+
+	it("M4, M5: the mark goes with its query or its process, and only the current query's list sets it", () => {
+		const p = pair();
+		list(p, "r1:1", [plain]);
+		p.observe("r1:2", { kind: "activity" });
+		list(p, "r1:1", [plain]);
+		expect(p.events).toBe(0);
+		confirm(p, "r1:2");
+		expect(p.view().tasks).toEqual({ tag: "none" });
+		list(p, "r1:2", [plain]);
+		expect(p.view().tasks).toMatchObject({ tag: "unknown", tasks: [] });
+		lose(p);
+		expect(p.view().tasks).toEqual({ tag: "none" });
+		p.started("r2:1");
+		expect(p.view().tasks).toEqual({ tag: "none" });
+	});
+
+	it("M8, M9: ending the session asks for a mark alone, and again once the mark has gone and come back", () => {
+		const p = pair();
+		list(p, "r1:1", [plain]);
+		const asked = endSession(p);
+		expect(p.view().pendingConfirm).toMatchObject({
+			step: "end_session",
+			tasks: marked,
+		});
+		task(p, "r1:1", ...start("a", "r1"));
+		expect(answerConfirm(p, asked)).toMatchObject({ tag: "Rejected" });
+		list(p, "r1:1", [keyOf("a", "r1")]);
+		const named = p.view().pendingConfirm?.snapshotEntry;
+		expect(p.view().pendingConfirm?.tasks.tag).toBe("live");
+		list(p, "r1:1", [plain, keyOf("a", "r1")]);
+		expect(answerConfirm(p, named)).toMatchObject({ tag: "Rejected" });
+		expect(answerConfirm(p, p.view().pendingConfirm?.snapshotEntry).tag).toBe(
+			"Accepted",
+		);
+	});
+
+	it("M8: ending the session does not ask for a foreground run", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1", { backgrounded: false }));
+		expect(endSession(p)).toBeUndefined();
+	});
+
+	it("M8, M9: ending the session asks for a paused run, and a confirm from before it paused, resumed or ended asks again", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1"));
+		let asked = endSession(p);
+		for (const event of [
+			update({ paused: true }),
+			update({ paused: false }),
+			end("completed"),
+		]) {
+			task(p, "r1:1", keyOf("a", "r1"), event);
+			expect(answerConfirm(p, asked)).toMatchObject({ tag: "Rejected" });
+			asked = p.view().pendingConfirm?.snapshotEntry;
+		}
+		task(p, "r1:1", keyOf("b", "r1"), update({ paused: true }));
+		expect(p.view().pendingConfirm?.tasks).toMatchObject({
+			tag: "live",
+			tasks: [{ key: keyOf("b", "r1") }],
+		});
+	});
+
+	it("M10: lost work names the background runs that ended with their process, and only those", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("off", "r1"));
+		list(p, "r1:1", []);
+		p.advance(offList);
+		task(p, "r1:1", ...start("fg", "r1", { backgrounded: false }));
+		task(p, "r1:1", ...start("a", "r1"));
+		task(p, "r1:1", ...start("b", "r1"));
+		list(p, "r1:1", [keyOf("a", "r1"), keyOf("b", "r1")]);
+		expect(p.view().lostWork).toEqual([]);
+		lose(p);
+		lose(p);
+		expect(p.view().lostWork).toMatchObject([
+			{ tag: "known", label: "r1:1", tasks: [{ key: keyOf("a", "r1") }, {}] },
+		]);
+		p.restart();
+		// Its real outcome still came: it was not lost.
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		expect(p.view().lostWork).toMatchObject([
+			{ tag: "known", tasks: [{ key: keyOf("b", "r1") }] },
+		]);
+	});
+
+	it.each([
+		"marked",
+		"Unknown",
+	])("M10: a runner whose tasks were %s says once that work may be lost, whatever runs it named", (how) => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", [keyOf("a", "r1"), ...(how === "marked" ? [plain] : [])]);
+		if (how === "Unknown") p.started("r1:1", true);
+		lose(p);
+		lose(p);
+		expect(p.view().lostWork).toEqual([{ tag: "unknown", label: "r1:1" }]);
+	});
+
+	it("M11: while marked, a run a person names stops, and all tasks do not", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("a", "r1"));
+		list(p, "r1:1", [plain, keyOf("a", "r1")]);
+		const stopTasks = (tasks: "all" | readonly TaskKey[]) =>
+			p.step({ verb: "control", control: { kind: "stop_tasks", tasks } });
+		expect(stopTasks("all").tag).toBe("Rejected");
+		expect(stopTasks([plain]).tag).toBe("Rejected");
+		const stopped = stopTasks([keyOf("a", "r1")]);
+		assert(stopped.tag === "Accepted");
+		expect(stopped.effects).toMatchObject([
+			{ effect: { kind: "stop_task", key: keyOf("a", "r1") } },
+		]);
+	});
+});
 
 describe("[hyx7k.15] a foreground run ends with what waits for it", () => {
 	it.each([
@@ -1682,6 +1864,11 @@ function checkStep(
 		/** The step was the main thread's idle at a runner whose runs these are. */
 		readonly idle?: { readonly interrupted: boolean };
 		readonly waits: Waits;
+		/** What the trace holds the current runner's tasks to be, after the step (hyx7k.14). */
+		readonly unknown: boolean;
+		readonly marked: boolean;
+		/** The daemon started, and the runner has yet to reattach. */
+		readonly detached: boolean;
 	},
 ) {
 	const after = runs(view);
@@ -1731,17 +1918,19 @@ function checkStep(
 		open.length,
 		"N19: two runs of one task are open",
 	);
-	const shown = view.tasks.tag === "live" ? view.tasks.tasks : [];
+	// S4: a daemon start leaves a list with no off-list alarm Known until its runner reattaches.
+	assert.equal(
+		view.tasks.tag === "unknown",
+		context.marked ||
+			(context.detached ? view.tasks.tag === "unknown" : context.unknown),
+		"M1, M4, M5: the runner reads unknown while its tasks are Unknown or its list is marked",
+	);
+	const shown = view.tasks.tag === "none" ? [] : (view.tasks.tasks ?? []);
 	const ids = shown.map(({ key }) => id(key));
 	assert.equal(new Set(ids).size, ids.length, "N8: a task shows twice");
-	const runless = new Set(
-		shown.flatMap(({ key }) => (key.runId === undefined ? [key.taskId] : [])),
-	);
 	assert(
-		!shown.some(
-			({ key }) => key.runId !== undefined && runless.has(key.taskId),
-		),
-		"N8: a runless entry shows beside its task's run",
+		shown.every(({ key }) => key.runId !== undefined),
+		"N8: a list entry that names no run shows as a task",
 	);
 }
 
@@ -1750,6 +1939,8 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 	let runner = 1;
 	let querySeq = 1;
 	let unknown = false;
+	/** hyx7k.14: the current query's last list had an entry naming no open run, not ambient. */
+	let marked = false;
 	/** The daemon started and the runner has yet to reattach, which precedes anything it says. */
 	let detached = false;
 	const said: Frame[] = [];
@@ -1792,9 +1983,17 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 			: runner > 1
 				? "r1:1"
 				: undefined;
-	const deliver = (label: string, frame: Frame) => {
-		p.observe(label, evidenceOf(frame, p.now));
-		said.push(frame);
+	const current = (evidence: Unsolicited) => {
+		p.observe(labelNow(), evidence);
+		if (evidence.kind !== "tasks_snapshot") return;
+		unknown = false;
+		const open = [...runs(p.view()).values()].flatMap(({ key, state }) =>
+			state === "open" ? [key.taskId] : [],
+		);
+		marked = evidence.tasks.some(
+			({ key, ambient }) =>
+				key.runId === undefined && !ambient && !open.includes(key.taskId),
+		);
 	};
 	/** The step just taken, again: it writes and changes nothing. */
 	const silent = (again: () => void, why: string) => {
@@ -1815,10 +2014,12 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 			case "raise":
 				querySeq++;
 				unknown = true;
+				marked = false;
 				p.observe(labelNow(), { kind: "activity" });
 				break;
 			case "reattach":
 				querySeq++;
+				marked = false;
 				reconnect();
 				break;
 			case "reconnect":
@@ -1829,6 +2030,7 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 				runner = 2;
 				querySeq = 1;
 				unknown = false;
+				marked = false;
 				detached = false;
 				p.started(labelNow());
 				for (const run of p.view().taskRuns ?? [])
@@ -1888,8 +2090,7 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 				frame = said.at(-1 - (action.back % said.length));
 				if (frame === undefined) continue;
 				const again = evidenceOf(frame, p.now);
-				p.observe(labelNow(), again);
-				if (frame.t === "list") unknown = false;
+				current(again);
 				silent(() => p.observe(labelNow(), again), "F4, F5: a repeat");
 				break;
 			}
@@ -1914,13 +2115,14 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 				const label = olderLabel();
 				if (label === undefined) continue;
 				frame = action.frame;
-				deliver(label, frame);
+				p.observe(label, evidenceOf(frame, p.now));
+				said.push(frame);
 				break;
 			}
 			default:
 				frame = action;
-				deliver(labelNow(), frame);
-				if (frame.t === "list") unknown = false;
+				current(evidenceOf(frame, p.now));
+				said.push(frame);
 		}
 		const ended = p.endedRuns.slice(endedBefore);
 		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
@@ -1936,6 +2138,9 @@ function runTrace(provider: TaskProvider, actions: readonly Action[]) {
 		checkStep(before, p.view(), {
 			provider,
 			waits,
+			unknown,
+			marked,
+			detached,
 			...(idled === undefined ? {} : { idle: idled }),
 			...(action.t === "wait" ? { alarm: { unknown: wasUnknown } } : {}),
 			// S1: its alarms fire before the runner lists again.

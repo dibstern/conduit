@@ -48,19 +48,18 @@ interface Scanned {
 	readonly command: string;
 	readonly cwd: string;
 	/** The Claude background task its stdout file names. */
-	readonly taskKey?: TaskKey;
+	readonly taskId?: string;
 	/** The commands of its process and that process's ancestors. */
 	readonly chain: readonly string[];
 }
 
 /**
  * 8.7: the one open Task Run in this directory whose command a process of the server's chain runs,
- * bare or under a shell's -c; none when several match.
+ * bare or under a shell's -c; none when several match. Only Codex runs carry a cwd.
  */
 const runServing = (
 	view: LedgerView | undefined,
-	cwd: string,
-	chain: readonly string[],
+	{ cwd, chain }: Pick<Scanned, "cwd" | "chain">,
 ) => {
 	const [only, another] = (view?.taskRuns ?? []).filter(
 		(run) =>
@@ -74,6 +73,18 @@ const runServing = (
 			),
 	);
 	return another === undefined ? only : undefined;
+};
+
+/** 8.7 Task link: the latest run of the task whose output file the server writes, else runServing's. */
+const taskLink = (
+	view: LedgerView | undefined,
+	server: Pick<Scanned, "taskId" | "cwd" | "chain">,
+): { readonly taskKey?: TaskKey } => {
+	const run =
+		server.taskId === undefined
+			? runServing(view, server)
+			: view?.taskRuns?.filter((r) => r.key.taskId === server.taskId).at(-1);
+	return run === undefined ? {} : { taskKey: run.key };
 };
 
 /** A Claude background task's stdout file (8.7): `.../tasks/<task id>.output`. */
@@ -411,7 +422,7 @@ export const makePortWatcherLive = (
 							server,
 							command: found?.command ?? "",
 							cwd: found?.cwd ?? "",
-							...(taskId === undefined ? {} : { taskKey: { taskId } }),
+							...(taskId === undefined ? {} : { taskId }),
 						};
 					};
 					return {
@@ -495,10 +506,8 @@ export const makePortWatcherLive = (
 					const now = yield* Clock.currentTimeMillis;
 					return yield* commit.write((project) =>
 						Effect.gen(function* () {
-							const entryOf = (sessionId: string) =>
-								loadLedgerView(sessionId).pipe(
-									Effect.map((view) => view?.servers?.get(request.port)),
-								);
+							const entryIn = (view: LedgerView | undefined) =>
+								view?.servers?.get(request.port);
 							// An unmarked server another session declared is that session's, in any project:
 							// the daemon's projects share this store. Every owner is checked before the
 							// caller's write, which this transaction would commit.
@@ -508,14 +517,15 @@ export const makePortWatcherLive = (
 								WHERE l.state = 'Open' AND l.session_id != ${caller}
 									AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = l.session_id
 										AND e.type = 'evidence.server_seen')`) {
-								const entry = yield* entryOf(id);
+								const entry = entryIn(yield* loadLedgerView(id));
 								if (
 									entry !== undefined &&
 									keyOf(entry.key) === keyOf(target.server)
 								)
 									return another;
 							}
-							const entry = yield* entryOf(caller);
+							const view = yield* loadLedgerView(caller);
+							const entry = entryIn(view);
 							// A repeated mark (a model's retry) is already recorded.
 							if (
 								entry?.source === "declared" &&
@@ -523,12 +533,18 @@ export const makePortWatcherLive = (
 								keyOf(entry.key) === keyOf(target.server)
 							)
 								return { kind: "marked" } as const;
+							const { taskId, ...server } = target;
 							yield* project(
 								yield* store.appendBatch([
 									canonicalEvent(
 										"evidence.server_seen",
 										caller,
-										{ ...target, source: "declared", role: request.role },
+										{
+											...server,
+											...taskLink(view, { ...target, chain: [] }),
+											source: "declared",
+											role: request.role,
+										},
 										{ provider: owned.provider, createdAt: now },
 									),
 								]),
@@ -576,19 +592,18 @@ export const makePortWatcherLive = (
 										),
 									);
 							}
-							for (const { server, command, cwd, chain, ...output } of mine) {
-								// 8.7 Task link: a server no task output file links goes to its session's Task Run
-								// that serves it, or stays session-level. Only Codex runs carry a cwd.
-								const taskKey =
-									output.taskKey ?? runServing(view, cwd, chain)?.key;
+							for (const seen of mine) {
+								const { server, command, cwd } = seen;
+								const link = taskLink(view, seen);
 								const entry = servers?.get(server.port);
 								const since = held.get(server.port)?.since ?? now;
 								// A server seen in its command's turn is recorded before that Task Run opens, so it
-								// is recorded again once the scan finds its run.
+								// is recorded again once the scan finds its run. So is one an earlier build linked to
+								// its task with no run.
 								const unlinked =
 									entry?.source === "detected" &&
-									entry.taskKey === undefined &&
-									taskKey !== undefined;
+									entry.taskKey?.runId === undefined &&
+									link.taskKey?.runId !== undefined;
 								if (
 									(entry === undefined ||
 										keyOf(entry.key) !== keyOf(server) ||
@@ -603,7 +618,7 @@ export const makePortWatcherLive = (
 												server,
 												command,
 												cwd,
-												...(taskKey === undefined ? {} : { taskKey }),
+												...link,
 												source: "detected",
 											},
 											meta,

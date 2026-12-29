@@ -173,6 +173,22 @@ describe("Why busy agrees with the busy indicator", () => {
 					wakeTask: { taskId: "shell" },
 					tag: "Running",
 				},
+				taskRuns: [
+					{
+						key: { taskId: "shell", runId: "shell-run" },
+						taskType: "local_bash",
+						kind: "shell",
+						description: "sleep 8",
+						state: "ended",
+						outcome: "completed",
+						checking: false,
+						paused: false,
+						pausedMs: 0,
+						backgrounded: true,
+						ambient: false,
+						openedAt: 2_000,
+					},
+				],
 			});
 			const wake = yield* expectView("a wake Run", ["run"]);
 			expect(wake?.reasons[0]).toEqual({
@@ -198,20 +214,28 @@ describe("Why busy agrees with the busy indicator", () => {
 			});
 			const monitoring = yield* expectView("monitoring", ["background"]);
 			expect(monitoring?.reasons[0]).toMatchObject({ activity: "monitoring" });
-			background.publish("root", {
-				tag: "unknown",
-				label: "root-runner:2",
-				stale: [
-					{
-						key: { taskId: "watch" },
-						taskType: "monitor",
-						description: "tail the log",
-						ambient: false,
-						kind: "monitor",
-						class: "monitoring",
-					},
-				],
-			});
+			background.publish(
+				"root",
+				{ tag: "unknown", label: "root-runner:2" },
+				undefined,
+				{
+					taskRuns: [
+						{
+							key: { taskId: "watch", runId: "watch-run" },
+							taskType: "monitor",
+							kind: "monitor",
+							description: "tail the log",
+							state: "open",
+							checking: true,
+							paused: false,
+							pausedMs: 0,
+							backgrounded: true,
+							ambient: false,
+							openedAt: 3_000,
+						},
+					],
+				},
+			);
 			const checking = yield* expectView("checking", ["checking"]);
 			expect(checking?.reasons[0]).toMatchObject({
 				stale: [{ label: expect.stringContaining("tail the log") }],

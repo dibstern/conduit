@@ -221,20 +221,28 @@ describe("foreground daemon process harness", () => {
 		harness = await ProcessHarness.start({ restartProof: true });
 		let browser = await harness.connect();
 		const sessionId = await browser.createSession("Background checking proof");
-		type State = Awaited<ReturnType<typeof sessionBackground>>;
+		type State = {
+			readonly backgroundWork: unknown;
+			readonly backgroundTasks: readonly unknown[];
+			readonly staleTasks: readonly string[];
+			readonly tasksChecking: unknown;
+		};
 		const states: Record<string, State> = {};
 		const none: State = {
 			backgroundWork: null,
 			backgroundTasks: [],
+			staleTasks: [],
 			tasksChecking: false,
 		};
 		const checking: State = { ...none, tasksChecking: true };
-		const stateOf = (row: Record<string, unknown>) =>
-			({
-				backgroundWork: row["backgroundWork"] ?? null,
-				backgroundTasks: row["backgroundTasks"] ?? [],
-				tasksChecking: row["tasksChecking"] ?? false,
-			}) as State;
+		const stateOf = (row: Record<string, unknown>): State => ({
+			backgroundWork: row["backgroundWork"] ?? null,
+			backgroundTasks: (row["backgroundTasks"] ?? []) as unknown[],
+			staleTasks: ((row["staleTasks"] ?? []) as { id: string }[]).map(
+				(task) => task.id,
+			),
+			tasksChecking: row["tasksChecking"] ?? false,
+		});
 		const rows = (cursor: number) =>
 			browser.frames
 				.slice(cursor)
@@ -267,9 +275,8 @@ describe("foreground daemon process harness", () => {
 		};
 		const same = (expected: State) => (state: State) =>
 			JSON.stringify(state) === JSON.stringify(expected);
-		// The task lists the ledger folded for this session, in order, with the label each came
-		// under: each change to a runner's known tasks (8.4, D44).
-		const taskLists = () => {
+		// The labels under which the runner's tasks became known, in order (8.2-8.4, D44).
+		const knownLabels = () => {
 			const db = new DatabaseSync(harness?.daemonStorePath() ?? "", {
 				readOnly: true,
 			});
@@ -277,17 +284,17 @@ describe("foreground daemon process harness", () => {
 				return (
 					db
 						.prepare(
-							"SELECT json_extract(c.value, '$.value.tasks.label') AS label, json_array_length(json_extract(c.value, '$.value.tasks.tasks')) AS tasks FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'runner' AND json_extract(c.value, '$.value.tasks.tag') = 'Known' ORDER BY e.entry_seq",
+							"SELECT json_extract(c.value, '$.value.latest') AS label FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'runner' AND json_extract(c.value, '$.value.tasks') = 'Known' ORDER BY e.entry_seq",
 						)
-						.all(sessionId) as { label: string; tasks: number }[]
-				).map(({ label, tasks }) => ({ label, tasks }));
+						.all(sessionId) as { label: string }[]
+				).map(({ label }) => label);
 			} finally {
 				db.close();
 			}
 		};
 		const querySeqOf = (label: string | undefined) =>
 			Number(label?.slice(label.lastIndexOf(":") + 1));
-		let lists: ReturnType<typeof taskLists> = [];
+		let labels: string[] = [];
 		const restart = async (holdCatchUp: boolean) => {
 			await harness?.kill();
 			await harness?.restart(
@@ -312,12 +319,15 @@ describe("foreground daemon process harness", () => {
 			const launched = states["launched"] ?? none;
 			// The same query reattached: checking while its confirmation is held.
 			await restart(true);
-			await settle("same-query", same(checking));
+			await settle(
+				"same-query",
+				same({ ...checking, staleTasks: ["restart-background-task"] }),
+			);
 			await restart(false);
 			await settle("caught-up", same(launched));
-			// The query ends and the next send starts another in the same runner.
+			// Its task finishes, the query ends and the next send starts another in the same runner.
 			const ending = browser.frames.length;
-			writeFileSync(join(harness.root, "restart-background-change"), "end");
+			writeFileSync(join(harness.root, "restart-background-change"), "finish");
 			await settle("ended", same(none), ending);
 			// Failure modes (lane audit 193-196): 193. the new query keeps the ended query's
 			// certainty instead of starting Unknown under its own label; 194. the new query lists
@@ -340,11 +350,10 @@ describe("foreground daemon process harness", () => {
 				),
 			);
 			expect(states["second-query"]).toEqual(none);
-			lists = taskLists();
-			const [ended, replaced] = lists.slice(-2);
-			expect(replaced?.tasks).toEqual(0);
-			expect(ended?.label).toMatch(/:\d+$/);
-			expect(querySeqOf(replaced?.label)).toBe(querySeqOf(ended?.label) + 1);
+			labels = knownLabels();
+			const [ended, replaced] = labels.slice(-2);
+			expect(ended).toMatch(/:\d+$/);
+			expect(querySeqOf(replaced)).toBe(querySeqOf(ended) + 1);
 			// Reattached after its query was replaced: the confirmation is the new query's, so it
 			// settles the tasks once it lands.
 			await restart(true);
@@ -355,7 +364,7 @@ describe("foreground daemon process harness", () => {
 			mkdirSync("test-results/process-harness", { recursive: true });
 			writeFileSync(
 				"test-results/process-harness/background-checking-state.json",
-				JSON.stringify({ sessionId, states, taskLists: lists }, null, 2),
+				JSON.stringify({ sessionId, states, knownLabels: labels }, null, 2),
 			);
 		}
 	});
@@ -553,14 +562,16 @@ describe("foreground daemon process harness", () => {
 			await vi.waitFor(
 				async () => {
 					after = await sessionBackground(browser, sessionId);
+					// The list no longer carries the first task's run, which is no end (8.3): it reads as
+					// checking until its own outcome or its alarm.
 					expect(after).toEqual({
-						backgroundWork: change === "replace" ? "working" : null,
+						backgroundWork: null,
 						backgroundTasks: tasks.map((task) => ({
 							...task,
 							kind: "subagent",
 							firstSeenAt: expect.any(Number),
 						})),
-						tasksChecking: false,
+						tasksChecking: true,
 					});
 				},
 				{ timeout: 5000 },

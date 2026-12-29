@@ -746,7 +746,7 @@ describe("Tool rows on the Run Ledger", () => {
 	);
 
 	it.effect(
-		"a snapshot that drops a task ends its row in the same transaction; a late outcome fills only the status; replay agrees (15)",
+		"a task off its list for a minute ends its row in the same transaction; a late outcome fills only the status; replay agrees (15)",
 		() =>
 			Effect.gen(function* () {
 				const snapshot = (tasks: readonly string[], t: number) =>
@@ -755,9 +755,8 @@ describe("Tool rows on the Run Ledger", () => {
 						"s1",
 						{
 							label: "rn:1",
-							// No run id: the per-runner snapshot set, where a drop ends the task (8.3).
 							tasks: tasks.map((taskId) => ({
-								key: { taskId },
+								key: { taskId, runId: `${taskId}-run` },
 								taskType: "local_bash",
 								description: "sleep 60",
 								ambient: false,
@@ -778,10 +777,16 @@ describe("Tool rows on the Run Ledger", () => {
 					toolRunning("s1", "bg", { providerTaskId: "task-1" }, 1011),
 					snapshot(["task-1"], 1012),
 					end("s1", "r1", 1020),
+					snapshot([], 1030),
 				];
-				const drop = snapshot([], 1030);
+				const drop = canonicalEvent(
+					"evidence.alarm_fired",
+					"s1",
+					{ alarmAt: 61_030 },
+					at(61_030),
+				);
 				// A silent command's real outcome has no result, unlike the turn-end settle a run-ended row refuses.
-				const late = toolCompleted("s1", "bg", "", 1040);
+				const late = toolCompleted("s1", "bg", "", 61_040);
 				const live = yield* withStore(
 					Effect.gen(function* () {
 						yield* project(before);
@@ -793,14 +798,14 @@ describe("Tool rows on the Run Ledger", () => {
 							);
 						expect(yield* row("bg")).toMatchObject({
 							status: null,
-							ended_at: 1030,
+							ended_at: 61_030,
 							ended_by: "delisted",
 							version,
 						});
 						yield* project([late]);
 						expect(yield* row("bg")).toMatchObject({
 							status: "completed",
-							ended_at: 1030,
+							ended_at: 61_030,
 							ended_by: "delisted",
 						});
 						return yield* rows;

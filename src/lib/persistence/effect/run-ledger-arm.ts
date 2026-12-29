@@ -1262,7 +1262,7 @@ const handsOverUnmoved = (
 	!handedOver.has(event.sessionId) ||
 	(decision.tag === "Accepted" &&
 		event.type === "evidence.tasks_snapshot" &&
-		view.tasks.tag === "live" &&
+		view.tasks.tag !== "none" &&
 		view.tasks.label === event.data.label);
 
 /** A function declaration: projectors-effect imports it while this module imports that one. */
@@ -1411,8 +1411,9 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					readonly index?: number;
 					readonly text: string;
 				}[] = [];
+				const told = new Set(before.lostWork.map(({ label }) => label));
 				for (const [index, lost] of view.lostWork
-					.slice(before.lostWork.length)
+					.filter(({ label }) => !told.has(label))
 					.entries()) {
 					const [stored] =
 						lost.tag === "known"
@@ -1454,8 +1455,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				const [failedStop] =
 					event.type === "evidence.effect_outcome" &&
 					(event.data.outcome.tag === "permanent" ||
-						event.data.outcome.tag === "not_sent") &&
-					view.tasks.tag === "live"
+						event.data.outcome.tag === "not_sent")
 						? yield* sql<{ key: string }>`
 								SELECT json_extract(payload_json, '$.effect.key') AS key FROM provider_command_outbox
 								WHERE command_id = ${event.data.commandId} AND effect_type = 'stop_task'`
@@ -1463,14 +1463,12 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				const stopKey = failedStop
 					? (JSON.parse(failedStop.key) as TaskKey)
 					: undefined;
-				const stillLive =
-					stopKey && view.tasks.tag === "live"
-						? view.tasks.tasks.find(
-								(task) =>
-									task.key.taskId === stopKey.taskId &&
-									task.key.runId === stopKey.runId,
-							)
-						: undefined;
+				const stillLive = view.taskRuns?.find(
+					({ key, state }) =>
+						state === "open" &&
+						key.taskId === stopKey?.taskId &&
+						key.runId === stopKey.runId,
+				);
 				if (stillLive) {
 					const detail = (yield* storedSnapshot(
 						event.sessionId,

@@ -93,6 +93,7 @@ describe("Schema Migration", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -206,6 +207,7 @@ describe("Schema Migration", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`

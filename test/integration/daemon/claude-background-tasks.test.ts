@@ -45,28 +45,23 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					}[];
 				}),
 			})),
-			// The ledger's open Task Runs and unnamed runner tasks now (8.3, 8.4, D44), and the event
-			// it has decided through.
+			// The open Task Runs the runner still lists (8.3, 8.4, D44), and the event the ledger has
+			// decided through.
 			known: (() => {
 				const known = db
-					.prepare<[string], { decided: number; tasks: string }>(
-						"SELECT s.event_sequence AS decided, json_extract(r.value_json, '$.tasks.tasks') AS tasks FROM run_ledger_records r JOIN run_ledger_sessions s ON s.session_id = r.session_id WHERE r.session_id = ? AND r.kind = 'runner' AND json_extract(r.value_json, '$.tasks.tag') = 'Known' ORDER BY r.id DESC LIMIT 1",
+					.prepare<[string], { decided: number }>(
+						"SELECT s.event_sequence AS decided FROM run_ledger_records r JOIN run_ledger_sessions s ON s.session_id = r.session_id WHERE r.session_id = ? AND r.kind = 'runner' AND json_extract(r.value_json, '$.tasks') = 'Known' ORDER BY r.id DESC LIMIT 1",
 					)
 					.get(sessionId);
 				return (
 					known && {
 						decided: known.decided,
-						taskIds: [
-							...(JSON.parse(known.tasks) as { key: { taskId: string } }[]).map(
-								(task) => task.key.taskId,
-							),
-							...db
-								.prepare<[string], string>(
-									"SELECT json_extract(value_json, '$.key.taskId') FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun' AND json_extract(value_json, '$.state') = 'Open'",
-								)
-								.pluck()
-								.all(sessionId),
-						],
+						taskIds: db
+							.prepare<[string], string>(
+								"SELECT json_extract(value_json, '$.key.taskId') FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun' AND json_extract(value_json, '$.state') = 'Open' AND json_extract(value_json, '$.checking') IS NULL",
+							)
+							.pluck()
+							.all(sessionId),
 					}
 				);
 			})(),
@@ -394,7 +389,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 				cursor,
 			);
 		};
-		const watching = await rowAfter([
+		const watchers = [
 			{
 				task_id: "ambient-watcher",
 				task_type: "local_bash",
@@ -406,7 +401,8 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 				task_type: "monitor",
 				description: "Monitor the build",
 			},
-		]);
+		];
+		const watching = await rowAfter(watchers);
 		const stored = read(harness, sessionId).snapshots.at(-1);
 		proof["classes"] = {
 			watching: {
@@ -427,6 +423,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		expect(watching["attention"]).toBe("monitoring");
 
 		const shell = await rowAfter([
+			...watchers,
 			{
 				task_id: "test-shell",
 				task_type: "local_bash",
@@ -438,6 +435,8 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			backgroundTasks: shell["backgroundTasks"],
 		};
 		expect(shell["backgroundTasks"]).toEqual([
+			expect.objectContaining({ id: "ambient-watcher", kind: "shell" }),
+			expect.objectContaining({ id: "build-monitor", kind: "monitor" }),
 			expect.objectContaining({ id: "test-shell", kind: "shell" }),
 		]);
 		expect(shell["backgroundWork"]).toBe("working");

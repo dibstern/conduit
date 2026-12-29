@@ -12,11 +12,22 @@ import {
 	makeEffectMigrationLoader,
 	makeEffectSqlMigrator,
 } from "../../../src/lib/persistence/effect/migrations.js";
+import { loadLedger } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { decodeStoredEventRow } from "../../../src/lib/persistence/effect/stored-event-row.js";
 import {
 	PROJECT_TREE_DATA_MIGRATION,
 	readMigrationSql,
 } from "../../../src/lib/persistence/schema.js";
+import {
+	evolve,
+	initialSessionLedgerState,
+	recordsEvent,
+	viewLedger,
+} from "../../../src/lib/provider/run-ledger/run-ledger-decider.js";
+import {
+	decodeChange,
+	type StoredChange,
+} from "../../../src/lib/provider/run-ledger/run-ledger-records.js";
 import { seedLegacyEventStore } from "../../helpers/legacy-event-store.js";
 
 function makeFileSqlLayer(seed?: (filename: string) => void) {
@@ -89,6 +100,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -139,6 +151,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			const read = sql`SELECT command_id, recorded_status, status, settled_transmission, lease_owner
 				FROM provider_command_outbox ORDER BY request_sequence`;
@@ -249,6 +262,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -307,6 +321,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
 			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
@@ -359,6 +374,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(
 				yield* sql`SELECT draft_key, promoted_session_id FROM input_drafts ORDER BY draft_key`,
@@ -383,6 +399,7 @@ it.effect("drops the stored session status and keeps the row, twice over", () =>
 			[127, "sessions_new_worktree"],
 			[128, "run_ledger_session_delete"],
 			[129, "provider_run_task_run"],
+			[130, "run_ledger_drop_task_set"],
 		]);
 		yield* effectMigrationEntries["0124_sessions_drop_status"];
 		expect(
@@ -418,6 +435,7 @@ it.effect("opens New worktree for sessions closed before it existed", () =>
 			[127, "sessions_new_worktree"],
 			[128, "run_ledger_session_delete"],
 			[129, "provider_run_task_run"],
+			[130, "run_ledger_drop_task_set"],
 		]);
 		expect(
 			yield* sql`SELECT id, new_worktree FROM sessions ORDER BY id`,
@@ -546,6 +564,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -1135,6 +1154,7 @@ const expectedNames = [
 	"sessions_new_worktree",
 	"run_ledger_session_delete",
 	"provider_run_task_run",
+	"run_ledger_drop_task_set",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -1230,6 +1250,7 @@ it.effect(
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -1326,6 +1347,7 @@ describe("Effect migration lineage", () => {
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1521,6 +1543,7 @@ describe("Effect migration lineage", () => {
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1603,6 +1626,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1788,6 +1812,7 @@ describe("Effect migration lineage", () => {
 					127,
 					128,
 					129,
+					130,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 1, 1, '/repo/worktree', 123)`;
@@ -1952,8 +1977,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 129", () => {
-		expect(migrationEntries).toHaveLength(129);
+	it("registers the contiguous production chain from 1 through 130", () => {
+		expect(migrationEntries).toHaveLength(130);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -2199,6 +2224,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -2349,6 +2375,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2478,6 +2505,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2581,6 +2609,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -3229,6 +3258,7 @@ describe("Effect migration lineage", () => {
 				[127, "sessions_new_worktree"],
 				[128, "run_ledger_session_delete"],
 				[129, "provider_run_task_run"],
+				[130, "run_ledger_drop_task_set"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -3395,6 +3425,7 @@ describe("Effect migration lineage", () => {
 					[127, "sessions_new_worktree"],
 					[128, "run_ledger_session_delete"],
 					[129, "provider_run_task_run"],
+					[130, "run_ledger_drop_task_set"],
 				]);
 				const rows = yield* sql<{
 					id: string;
@@ -3420,6 +3451,188 @@ describe("Effect migration lineage", () => {
 					["g-fork", 3, 2, 1],
 					["h-already-seen", 9, 9, 0],
 				]);
+				expect(yield* makeEffectSqlMigrator()).toEqual([]);
+			}).pipe(Effect.provide(makeFileSqlLayer())),
+	);
+
+	// hyx7k.14: how it can go wrong: a runner's stored list with a task of plain main's (no run id)
+	// loses its mark, so the runner is retired under live work; an ambient one marks; a list of an
+	// older query reads as this one's; a dropped lost-work row leaves a gap the load refuses; a row
+	// already in the new shape is rewritten.
+	it.effect(
+		"0130 keeps what each runner's stored task list said, and no copy of it",
+		() =>
+			Effect.gen(function* () {
+				yield* makeEffectSqlMigrator(prefix(129));
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('s1', 'claude', 'Kept', 1, 1)`;
+				yield* sql`INSERT INTO run_ledger_sessions (session_id, provider, state, entry_seq)
+					VALUES ('s1', 'claude', 'Open', 3)`;
+				const task = (taskId: string, more: object = {}) => ({
+					key: { taskId },
+					taskType: "shell",
+					description: taskId,
+					ambient: false,
+					kind: "shell",
+					class: "work",
+					...more,
+				});
+				const runner = (key: string, latest: string, tasks: unknown) => ({
+					kind: "runner",
+					key,
+					value: { retired: false, latest, tasks },
+				});
+				const lost = (key: string, value: unknown) => ({
+					kind: "lostWork",
+					key,
+					value,
+				});
+				const entries = [
+					[
+						runner("bare", "bare:1", {
+							tag: "Known",
+							label: "bare:1",
+							tasks: [task("b1")],
+						}),
+						runner("ambient", "ambient:1", {
+							tag: "Known",
+							label: "ambient:1",
+							tasks: [task("b1", { ambient: true })],
+						}),
+						runner("named", "named:1", {
+							tag: "Known",
+							label: "named:1",
+							tasks: [task("b1", { key: { taskId: "b1", runId: "run-b1" } })],
+						}),
+						lost("0", { label: "a:1", tag: "known", tasks: [task("b1")] }),
+					],
+					[
+						runner("stale", "stale:1", {
+							tag: "Unknown",
+							label: "stale:1",
+							stale: [task("b1")],
+						}),
+						runner("unheard", "unheard:1", {
+							tag: "Unknown",
+							label: "unheard:1",
+						}),
+						runner("older", "older:2", {
+							tag: "Known",
+							label: "older:1",
+							tasks: [task("b1")],
+						}),
+						lost("1", { label: "b:1", tag: "unknown" }),
+						lost("2", { label: "c:1", tag: "known", tasks: [task("b1")] }),
+					],
+					[
+						{
+							kind: "runner",
+							key: "gone",
+							value: { retired: true, latest: "gone:1" },
+						},
+						{
+							kind: "runner",
+							key: "new",
+							value: { retired: false, latest: "new:1", tasks: "Known" },
+						},
+						lost("3", { label: "d:1", tag: "unknown" }),
+						runner("bare", "bare:1", {
+							tag: "Known",
+							label: "bare:1",
+							tasks: [],
+						}),
+					],
+				];
+				for (const [index, changes] of entries.entries())
+					yield* sql`INSERT INTO run_ledger_entries
+						(session_id, entry_seq, event_sequence, cause_json, changes_json)
+						VALUES ('s1', ${index + 1}, ${index + 1}, '{"event":1}', ${JSON.stringify(changes)})`;
+				const last = new Map(
+					entries
+						.flat()
+						.map((change) => [`${change.kind} ${change.key}`, change]),
+				);
+				for (const change of last.values())
+					yield* sql`INSERT INTO run_ledger_records (session_id, kind, key, value_json)
+						VALUES ('s1', ${change.kind}, ${change.key}, ${JSON.stringify(change.value)})`;
+
+				yield* makeEffectSqlMigrator();
+
+				const live = (latest: string, tasks: string, unnamed?: true) => ({
+					retired: false,
+					latest,
+					tasks,
+					...(unnamed ? { unnamed } : {}),
+				});
+				const log = yield* sql<{ changes_json: string }>`
+					SELECT changes_json FROM run_ledger_entries ORDER BY entry_seq`;
+				const changes = log.map(
+					(row) => JSON.parse(row.changes_json) as readonly StoredChange[],
+				);
+				expect(changes).toEqual([
+					[
+						{
+							kind: "runner",
+							key: "bare",
+							value: live("bare:1", "Known", true),
+						},
+						{
+							kind: "runner",
+							key: "ambient",
+							value: live("ambient:1", "Known"),
+						},
+						{ kind: "runner", key: "named", value: live("named:1", "Known") },
+					],
+					[
+						{
+							kind: "runner",
+							key: "stale",
+							value: live("stale:1", "Unknown", true),
+						},
+						{
+							kind: "runner",
+							key: "unheard",
+							value: live("unheard:1", "Unknown"),
+						},
+						{ kind: "runner", key: "older", value: live("older:2", "Unknown") },
+						lost("0", { label: "b:1", tag: "unknown" }),
+					],
+					[
+						{
+							kind: "runner",
+							key: "gone",
+							value: { retired: true, latest: "gone:1" },
+						},
+						{ kind: "runner", key: "new", value: live("new:1", "Known") },
+						lost("1", { label: "d:1", tag: "unknown" }),
+						{ kind: "runner", key: "bare", value: live("bare:1", "Known") },
+					],
+				]);
+				// LI4: the records load the state the log folds to.
+				const folded = changes
+					.flat()
+					.map(decodeChange)
+					.reduce(
+						(book, change) => evolve(book, recordsEvent([change])),
+						initialSessionLedgerState("s1", "claude"),
+					);
+				const loaded = yield* loadLedger("s1");
+				expect(loaded && viewLedger(loaded.state)).toEqual(viewLedger(folded));
+				const runners = yield* sql<{ key: string; value_json: string }>`
+					SELECT key, value_json FROM run_ledger_records WHERE kind = 'runner'`;
+				const foldedRunners = new Map(
+					changes
+						.flat()
+						.flatMap(({ kind, key, value }) =>
+							kind === "runner" ? [[key, value] as const] : [],
+						),
+				);
+				expect(
+					new Map(
+						runners.map(({ key, value_json }) => [key, JSON.parse(value_json)]),
+					),
+				).toEqual(foldedRunners);
 				expect(yield* makeEffectSqlMigrator()).toEqual([]);
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);

@@ -46,6 +46,13 @@
 // 30. an ended row keeps its images, or a retryable one loses them.
 // Task lists (8.3, conduit-test-hyx7k.2). How they could fail:
 // 31. a repeated list writes an entry, or its newer display never reaches the reader.
+// A list entry the ledger cannot name, and lost work read from Task Runs (conduit-test-hyx7k.14).
+// How they could fail:
+// 32. beside such an entry a repeated list's newer display of a named run never reaches the reader;
+// 33. beside such an entry a named run's failed stop shows no notice;
+// 34. a lost process's notice is missing, comes twice, or names another process's lost work;
+// 35. a rebuild from the event log forgets that the current list has such an entry.
+// 36. beside such an entry the browser's Stop of a named run is refused, or its Stop all is not.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +62,7 @@ import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
+import { stopTasks } from "../../../src/lib/handlers/background-tasks.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
 	EventStoreEffectTag,
@@ -1627,4 +1635,222 @@ describe("Run Ledger arm", () => {
 				}),
 			),
 	);
+
+	describe("beside a list entry the ledger cannot name (hyx7k.14)", () => {
+		const claude = (
+			type: "started" | "listed" | "lost",
+			createdAt: number,
+			runner = "rn",
+			detail?: string,
+		) => {
+			const label = `${runner}:1`;
+			const task = {
+				key: { taskId: "shell-1", runId: `run-${runner}` },
+				taskType: "local_bash",
+				description: "Watch tests",
+				ambient: false,
+			};
+			const { key, ...facts } = task;
+			return {
+				started: [
+					canonicalEvent(
+						"evidence.process_started",
+						"s1",
+						{ runnerId: runner, label, reattached: false },
+						at(createdAt, {}, "claude"),
+					),
+					canonicalEvent(
+						"evidence.task_event",
+						"s1",
+						{
+							label,
+							key,
+							event: { tag: "started", ...facts, backgrounded: true },
+						},
+						at(createdAt, {}, "claude"),
+					),
+				],
+				listed: [
+					canonicalEvent(
+						"evidence.tasks_snapshot",
+						"s1",
+						{
+							label,
+							tasks: [
+								{ ...task, ...(detail ? { detail } : {}) },
+								{ ...task, key: { taskId: "old" } },
+							],
+						},
+						at(createdAt, {}, "claude"),
+					),
+				],
+				lost: [
+					canonicalEvent(
+						"evidence.process_lost",
+						"s1",
+						{ runnerId: runner, retiredAt: createdAt },
+						at(createdAt, {}, "claude"),
+					),
+				],
+			}[type];
+		};
+		const session = makeSessionCreatedEvent("s1", {
+			provider: "claude",
+			createdAt: 1000,
+		});
+		const notices = Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			return (yield* sql<{
+				text: string;
+			}>`SELECT part.text FROM message_parts part JOIN messages message ON message.id = part.message_id
+				WHERE message.session_id = 's1' AND message.kind = 'notice' ORDER BY message.ordinal`).map(
+				({ text }) => text,
+			);
+		});
+
+		it.effect("hands a repeated list's newer display over (32)", () =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					const handed: unknown[] = [];
+					ledgerTasksWakes.set(
+						yield* SqlClient.SqlClient,
+						new Set([
+							(_session, _tasks, snapshot) => void handed.push(snapshot),
+						]),
+					);
+					yield* commit([
+						session,
+						...claude("started", 1001),
+						...claude("listed", 1002),
+					]);
+					const { entries } = yield* ledgerRows;
+					yield* commit(claude("listed", 1003, "rn", "pnpm test --watch"));
+					expect((yield* ledgerRows).entries).toEqual(entries);
+					expect(handed.at(-1)).toMatchObject({
+						tasks: [{ detail: "pnpm test --watch" }, {}],
+						at: 1003,
+					});
+				}),
+			),
+		);
+
+		it.effect("shows a named run's failed stop (33)", () =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					yield* commit([
+						session,
+						...claude("started", 1001),
+						...claude("listed", 1002, "rn", "pnpm test --watch"),
+						canonicalEvent(
+							"tasks.stop_requested",
+							"s1",
+							{ tasks: [{ taskId: "shell-1", runId: "run-rn" }] },
+							at(1003, {}, "claude"),
+						),
+					]);
+					const [stop] = (yield* ledgerRows).outbox;
+					yield* commit([
+						canonicalEvent(
+							"evidence.effect_outcome",
+							"s1",
+							{
+								commandId: stop?.command_id ?? "",
+								transmission: 1,
+								token: JSON.parse(stop?.payload_json ?? "{}").token,
+								outcome: { tag: "permanent", code: "refused" },
+							},
+							at(1004, {}, "claude"),
+						),
+					]);
+					expect(yield* notices).toEqual([
+						"Could not stop pnpm test --watch (shell); it is still running",
+					]);
+				}),
+			),
+		);
+
+		it.effect("stops a named run by id, and never all of them (36)", () =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					yield* commit([
+						session,
+						...claude("started", 1001),
+						...claude("listed", 1002),
+					]);
+					const refused = (tasks: "all" | readonly string[]) =>
+						stopTasks("s1", tasks).pipe(
+							Effect.flip,
+							Effect.map((error) => "message" in error && error.message),
+						);
+					expect(yield* refused("all")).toBe(
+						"Background tasks are still being checked; try again in a moment",
+					);
+					expect(yield* refused(["old"])).toBe(
+						"That background task is not running",
+					);
+					expect((yield* ledgerRows).outbox).toEqual([]);
+					yield* stopTasks("s1", ["shell-1"]);
+					expect((yield* ledgerRows).outbox).toMatchObject([
+						{
+							effect_type: "stop_task",
+							payload_json: expect.stringContaining('"runId":"run-rn"'),
+						},
+					]);
+				}),
+			),
+		);
+
+		it.effect("tells of each lost process's work once, as its own (34)", () =>
+			withStore(
+				Effect.gen(function* () {
+					const commit = yield* makeCommitAndSignal;
+					yield* commit([
+						session,
+						...claude("started", 1001, "r1"),
+						...claude("lost", 1002, "r1"),
+						...claude("started", 1003, "r2"),
+						...claude("listed", 1004, "r2"),
+						...claude("lost", 1005, "r2"),
+						...claude("started", 1006, "r3"),
+						...claude("lost", 1007, "r3"),
+					]);
+					expect(yield* notices).toEqual([
+						"Background work ended: (shell): Watch tests",
+						"Background work may have been lost",
+						"Background work ended: (shell): Watch tests",
+					]);
+				}),
+			),
+		);
+
+		it.effect("keeps the mark through a rebuild from the event log (35)", () =>
+			Effect.gen(function* () {
+				const events = [
+					session,
+					...claude("started", 1001),
+					...claude("listed", 1002),
+				];
+				const online = yield* withStore(
+					Effect.gen(function* () {
+						yield* projectOnline(events);
+						return yield* loadLedgerView("s1");
+					}),
+				);
+				const rebuilt = yield* withStore(
+					Effect.gen(function* () {
+						const store = yield* EventStoreEffectTag;
+						for (const event of events) yield* store.append(event);
+						yield* (yield* ProjectionRunnerEffectTag).recover();
+						return yield* loadLedgerView("s1");
+					}),
+				);
+				expect(online?.tasks.tag).toBe("unknown");
+				expect(online?.taskRuns).toHaveLength(1);
+				expect(rebuilt).toEqual(online);
+			}),
+		);
+	});
 });
