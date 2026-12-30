@@ -132,6 +132,8 @@ function externalGate(
 			for (const socket of remoteSockets) socket.destroy();
 		}),
 		reachable: externallyReachable(settings, readPort, (socket) => {
+			// One connection carries many requests, and may have closed during the check.
+			if (socket.destroyed || remoteSockets.has(socket)) return;
 			remoteSockets.add(socket);
 			socket.once("close", () => remoteSockets.delete(socket));
 		}),

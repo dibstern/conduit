@@ -2,7 +2,8 @@
 // - Conduit runs the Tailscale CLI, or writes the status file, at startup, on a settings
 //   change, during preview discovery or at shutdown.
 // - A paired browser loses its identity when Conduit restarts.
-// - The mapping, PIN or backend goes away and an open socket or a new request still works.
+// - The mapping, PIN or backend goes away and an open socket, a new request or one already
+//   let in but still sending its body still works.
 // - Losing remote access also closes local access or somebody else's listener.
 // - A stale, future-dated, malformed, writable, oversized or ambiguous status verifies.
 // - A remote caller passes as local with `Host: localhost`, or a local one passes as remote.
@@ -19,6 +20,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer, request } from "node:http";
+import { connect as connectTcp } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -172,6 +174,23 @@ async function signIn(port: number) {
 	const { cookie } = await http(port, "/auth", own, { pin: "4321" });
 	return connect(port, [], { ...own, cookie });
 }
+/** A sign-in that has been let in but hasn't sent its PIN yet. */
+async function startSignIn(port: number) {
+	const socket = connectTcp(port, "127.0.0.1");
+	socket.on("error", () => {});
+	let received = "";
+	socket.on("data", (chunk) => {
+		received += chunk;
+	});
+	const closed = once(socket, "close").then(() => received);
+	socket.write(
+		`POST /auth HTTP/1.1\r\nHost: ${dns}\r\nX-Forwarded-Proto: https\r\nOrigin: ${origin}\r\nContent-Type: application/json\r\nContent-Length: 14\r\nExpect: 100-continue\r\n\r\n`,
+	);
+	await once(socket, "data");
+	// A later request being answered means the check on this one is over too.
+	expect((await http(port, "/", remote)).status).toBe(302);
+	return { closed };
+}
 const paired = { ...remote, origin: app };
 type Device = { environmentId: string; credential: string };
 async function pair(port: number, host: WebSocket): Promise<Device> {
@@ -281,9 +300,11 @@ it.each([
 		const host = await signIn(port);
 		const device = await pair(port, host);
 		const peer = await dial(port, device);
+		const pending = await startSignIn(port);
 		const closed = Promise.all([once(host, "close"), once(peer, "close")]);
 		await change(port);
 		await closed;
+		expect(await pending.closed).toBe("HTTP/1.1 100 Continue\r\n\r\n");
 		for (const [url, body] of [
 			["/", undefined],
 			["/auth", { pin: "4321" }],
