@@ -212,8 +212,10 @@ export class AuthManager {
 			return false;
 		}
 
-		const presented = Buffer.from(cookie.slice(separator + 1), "hex");
-		const expected = Buffer.from(this.signExpiry(expiresAt), "hex");
+		// Compared as text: hex decoding would accept other spellings of one cookie,
+		// and worker pools tell browsers apart by theirs.
+		const presented = Buffer.from(cookie);
+		const expected = Buffer.from(this.cookieFor(expiresAt));
 		if (presented.length !== expected.length) return false;
 		return timingSafeEqual(presented, expected);
 	}
@@ -244,13 +246,16 @@ export class AuthManager {
 	 * Changing the PIN rotates the key, which logs existing sessions out.
 	 */
 	private createCookie(): string {
-		const expiresAt = this.now() + this.cookieExpiryMs;
-		return `${expiresAt}.${this.signExpiry(expiresAt)}`;
+		return this.cookieFor(this.now() + this.cookieExpiryMs);
 	}
 
-	private signExpiry(expiresAt: number): string {
-		return createHmac("sha256", `conduit:session:${this.currentPin ?? ""}`)
+	private cookieFor(expiresAt: number): string {
+		const signature = createHmac(
+			"sha256",
+			`conduit:session:${this.currentPin ?? ""}`,
+		)
 			.update(String(expiresAt))
 			.digest("hex");
+		return `${expiresAt}.${signature}`;
 	}
 }

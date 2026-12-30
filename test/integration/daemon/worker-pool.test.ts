@@ -7,8 +7,8 @@
 // - An expired, reused, forged or borrowed challenge or grant is accepted.
 // - A grant for one worker, app origin or browser works for another.
 // - The pool's access exceeds what the worker allows this hub.
-// - A revoked browser enrolls again on its own, or a different one can't.
-// - A different machine takes over an approved hostname.
+// - A revoked browser enrolls again on its own, say by respelling its cookie, or a different one can't.
+// - A different machine takes over an approved hostname, or one that an approved worker left.
 // - A refused enrollment disconnects or changes anybody else.
 // - A paired device, a CLI caller or a signed-out browser manages the pool.
 // - Turning trust off on the worker still admits the hub.
@@ -216,6 +216,7 @@ async function signIn(host: Host) {
 	};
 	return {
 		id: digest(cookie),
+		cookie,
 		devices: (action: object) => ask("ManageEnvironment", action),
 		pool: (action: WorkerPoolAction): Promise<WorkerPool> =>
 			ask("ManageWorkerPool", action),
@@ -350,6 +351,11 @@ it("adds an approved worker once, for one browser, until it is revoked", async (
 	await closed;
 	expect((await ticket()).status).toBe(403);
 	expect((await enroll(browser, worker, hub)).reply.status).toBe(403);
+	// Its cookie spelled another way would make it look like a new browser.
+	const [name, value = ""] = browser.cookie.split("=");
+	await expect(
+		connect(hub, hub.origin, { cookie: `${name}=${value.toUpperCase()}` }),
+	).rejects.toThrow("socket hang up");
 	// A fresh sign-in with the hub's PIN is a new browser.
 	expect((await enroll(await signIn(hub), worker, hub)).reply.status).toBe(200);
 });
@@ -547,6 +553,46 @@ it("keeps the approval to the origins and identities the owner saw", async () =>
 		"can't read its saved worker pool",
 	);
 	expect(readFileSync(state, "utf8")).toBe("{");
+});
+
+it("remembers the address a worker moved away from", async () => {
+	const { browser, entry } = await pair();
+	const moved = { ...entry, origin: "https://moved.example.ts.net" };
+	const stranger: PoolWorker = {
+		workerId: "i-2",
+		environmentId: "2f4a4fd0-6f3f-4a7e-9d86-1f0f43d3a002",
+		name: "Stranger",
+		origin: entry.origin,
+	};
+	const origins = [entry.origin, moved.origin];
+	const states = async (...workers: PoolWorker[]) => {
+		writeInventory({ origins, workers });
+		const { pool } = await browser.pool({ kind: "list" });
+		return pool?.workers.map(({ state }) => state);
+	};
+	writeInventory({ origins, workers: [entry] });
+	await browser.pool({
+		kind: "approve",
+		source: inventory,
+		origins,
+		rights: read,
+	});
+
+	expect(await states(moved)).toEqual(["changed"]);
+	await browser.pool({ kind: "approveWorker", worker: moved });
+	expect(await states(moved, stranger)).toEqual(["approved", "changed"]);
+	await expect(
+		browser.pool({
+			kind: "enroll",
+			environmentId: stranger.environmentId,
+			challenge: digest("x"),
+		}),
+	).rejects.toThrow("isn't in the approved pool");
+
+	// Approving the stranger leaves the moved worker alone, and the old pairing retired.
+	await browser.pool({ kind: "approveWorker", worker: stranger });
+	expect(await states(moved, stranger)).toEqual(["approved", "approved"]);
+	expect(await states(entry)).toEqual(["changed"]);
 });
 
 it("matches one machine name in the owner's own tailnet", () => {

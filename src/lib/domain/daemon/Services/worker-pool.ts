@@ -61,7 +61,10 @@ const Pool = Schema.Struct({
 	source: Schema.String,
 	origins: WorkerInventory.fields.origins,
 	rights: EnvironmentRights,
-	/** Every identity seen while it was allowed. Reusing part of one needs a fresh approval. */
+	/**
+	 * Every identity seen while it was allowed, latest approval first. Reusing
+	 * part of one, even one since replaced, needs a fresh approval.
+	 */
 	known: Schema.Array(Identity),
 });
 type Pool = typeof Pool.Type;
@@ -107,11 +110,8 @@ function classify(pool: Pool, worker: PoolWorker): PoolWorkerState {
 	if (!pool.origins.some((pattern) => matchesOrigin(pattern, worker.origin)))
 		return "outside";
 	const own = identityOf(worker);
-	return pool.known.some(
-		(known) => overlaps(known, own) && !isDeepStrictEqual(known, own),
-	)
-		? "changed"
-		: "approved";
+	const latest = pool.known.find((known) => overlaps(known, own));
+	return !latest || isDeepStrictEqual(latest, own) ? "approved" : "changed";
 }
 
 /** The pool as its source describes it now. Newly allowed identities join `known`. */
@@ -181,10 +181,7 @@ const approveWorker = ({ key, pool }: Stored, worker: PoolWorker) =>
 			key,
 			pool: {
 				...pool,
-				known: [
-					...pool.known.filter((known) => !overlaps(known, worker)),
-					identityOf(worker),
-				],
+				known: [identityOf(worker), ...pool.known],
 			},
 		};
 	});
