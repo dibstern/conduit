@@ -50,22 +50,21 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude Stop tasks (real SDK)", () => {
 				await Effect.runPromise(
 					browser.rpc.SwitchPermissionMode({ sessionId, mode: "full" }),
 				);
-				// The sidebar's row carries the ledger's tasks; the session's own row never does.
+				// The session as the sidebar shows it, with its root's tasks.
 				const row = (
 					predicate: (row: Record<string, unknown>) => boolean,
 					cursor = browser.frames.length,
 				) =>
 					browser.waitFor(
 						(message) =>
-							message["type"] === "session_row" &&
+							message["type"] === "session_shown" &&
 							message["id"] === sessionId &&
-							"workspaceHint" in message &&
 							predicate(message),
 						cursor,
 						240_000,
 					);
-				const listed = row((message) =>
-					Array.isArray(message["backgroundTasks"]),
+				const listed = row(
+					(message) => (message["tasks"] as unknown[]).length > 0,
 				);
 				const turn = browser.send(sessionId, PROMPT, 300_000);
 				let turnEnded = false;
@@ -77,18 +76,18 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude Stop tasks (real SDK)", () => {
 						turnEnded = true;
 					},
 				);
-				evidence["listed"] = (await listed)["backgroundTasks"];
+				evidence["listed"] = (await listed)["tasks"];
 				const after = browser.frames.length;
 				evidence["stop"] = await Effect.runPromise(
 					browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 				);
 				evidence["turnEndedBeforeEmptied"] = turnEnded;
 				const emptied = await row(
-					(message) => message["backgroundTasks"] === undefined,
+					(message) => (message["tasks"] as unknown[]).length === 0,
 					after,
 				);
 				evidence["emptied"] = {
-					processing: emptied["processing"],
+					processing: emptied["status"] !== "idle",
 					turnEnded,
 				};
 				evidence["text"] = (await turn).chunks.join("");

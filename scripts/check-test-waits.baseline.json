@@ -1486,7 +1486,7 @@
 		"timeout-override": 1
 	},
 	"test/unit/project-services/interim-badge-broadcast.test.ts": {
-		"polling": 8
+		"polling": 3
 	},
 	"test/unit/project-services/monitoring-wiring.test.ts": {
 		"polling": 1

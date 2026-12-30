@@ -1,19 +1,44 @@
-// The viewed session's Task Runs (hyx7k.5), fed by its SubscribeRootTasks stream: the last root
-// message, held as the shared module holds it. Nothing else in the browser knows what a run's state is.
+// Every root's Task Runs as this browser holds them: the viewed session's, from its own
+// SubscribeRootTasks stream, and each listed root's, from its connection's session list. Nothing
+// else in the browser knows what a run's state is.
 
 import { Effect, Fiber, Stream } from "effect";
-import { applyRootEnvelope, type HeldRoot } from "../../root-tasks.js";
+import type { RootTaskRun } from "../../contracts/root-tasks.js";
+import { applyRootEnvelope, type HeldRoot, runsOf } from "../../root-tasks.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
+import { sessionSubscription } from "../transport/session-subscription.svelte.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
-import { localId, projectSockets } from "./environment-session.svelte.js";
+import {
+	localId,
+	machineFor,
+	projectSockets,
+	rootChange,
+	sessionRef,
+} from "./environment-session.svelte.js";
 
-let held = $state.raw<HeldRoot | undefined>();
-export const rootTasks = {
-	get held() {
-		return held;
-	},
-};
+let opened = $state.raw<HeldRoot | undefined>();
+
+const names = (root: HeldRoot, sessionId: string) =>
+	root.rootId === sessionId || sessionId in root.statuses;
+
+/**
+ * The root of `sessionId`: the opened one once its stream has spoken, otherwise the session list's.
+ * Every surface reads through here, so no two of them can show different copies.
+ */
+export function heldRoot(sessionId: string): HeldRoot | undefined {
+	if (opened && names(opened, sessionId)) return opened;
+	const ref = sessionRef(sessionId);
+	const listed = (ref ? machineFor(ref) : sessionSubscription)?.roots;
+	return (
+		listed?.get(sessionId) ??
+		[...(listed?.values() ?? [])].find((root) => names(root, sessionId))
+	);
+}
+
+/** The runs of `sessionId` and everything under it, in the order they opened. */
+export const sessionRuns = (sessionId: string): RootTaskRun[] =>
+	runsOf(heldRoot(sessionId), sessionId);
 
 /** The root messages of `sessionId`, across disconnects. */
 const rootMessages = (project: string, sessionId: string) =>
@@ -36,12 +61,11 @@ let fiber: Fiber.Fiber<void, never> | null = null;
 
 /**
  * Follow the runtime root of `sessionId`, an explicit argument rather than the ambient selection.
- * What is held stays until the new view's first message, since a child session shares its root's
- * runs; `null` or another project lets go of it at once.
+ * What the old view's stream said goes with it, so nothing stale outlives its feed.
  */
 export function viewRootTasks(project: string, sessionId: string | null): void {
 	if (viewed?.project === project && viewed.sessionId === sessionId) return;
-	if (sessionId === null || viewed?.project !== project) held = undefined;
+	opened = undefined;
 	viewed = { project, sessionId };
 	const current = ++generation;
 	const old = fiber;
@@ -63,7 +87,8 @@ async function follow(
 	fiber = runtime.runFork(
 		Stream.runForEach(rootMessages(project, sessionId), (envelope) =>
 			Effect.sync(() => {
-				if (isCurrent()) held = applyRootEnvelope(held, envelope);
+				if (isCurrent())
+					opened = applyRootEnvelope(opened, rootChange(sessionId, envelope));
 			}),
 		),
 	);

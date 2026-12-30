@@ -103,12 +103,15 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		await browser.followSessions();
 		const sessionId = await browser.createSession("Background tasks");
 		await browser.followSession(sessionId);
-		const row = (cursor: number, tasks: (value: unknown) => boolean) =>
+		const row = (
+			cursor: number,
+			tasks: (tasks: readonly unknown[]) => boolean,
+		) =>
 			browser.waitFor(
 				(message) =>
-					message["type"] === "session_row" &&
+					message["type"] === "session_shown" &&
 					message["id"] === sessionId &&
-					tasks(message["backgroundTasks"]),
+					tasks(message["tasks"] as unknown[]),
 				cursor,
 			);
 		expect(
@@ -123,17 +126,17 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			),
 		).toMatchObject({ ok: true, handedOff: true });
 
-		const listed = await row(0, (tasks) => Array.isArray(tasks));
-		expect(listed["backgroundTasks"]).toEqual([
+		const listed = await row(0, (tasks) => tasks.length > 0);
+		expect(listed["tasks"]).toEqual([
 			expect.objectContaining({
 				id: "bxtrbpf91",
-				type: "local_bash",
+				taskType: "local_bash",
 				kind: "shell",
 				description: "sleep 8",
 			}),
 		]);
 		const live = read(fixture, sessionId);
-		proof["live"] = { ...live, row: listed["backgroundTasks"] };
+		proof["live"] = { ...live, row: listed["tasks"] };
 		const label = live.started.at(-1)?.label;
 		expect(label).toMatch(/^.+:\d+$/);
 		expect(live.snapshots.at(-1)).toMatchObject({
@@ -150,9 +153,9 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, "claude-replay-release"), "release");
-		const emptied = await row(cursor, (tasks) => tasks === undefined);
+		const emptied = await row(cursor, (tasks) => tasks.length === 0);
 		const ended = read(fixture, sessionId);
-		proof["ended"] = { ...ended, row: emptied["backgroundTasks"] ?? null };
+		proof["ended"] = { ...ended, row: emptied["tasks"] };
 		expect(ended.snapshots.at(-1)).toMatchObject({ label, tasks: [] });
 		expect(ended.known?.taskIds).toEqual([]);
 		expect(ended.known?.decided).toBeGreaterThanOrEqual(
@@ -211,7 +214,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		) =>
 			browser.waitFor(
 				(message) =>
-					message["type"] === "session_row" &&
+					message["type"] === "session_shown" &&
 					message["id"] === sessionId &&
 					ready(message),
 				cursor,
@@ -223,7 +226,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			0,
 			(message) =>
 				message["status"] === "idle" &&
-				Array.isArray(message["backgroundTasks"]),
+				(message["tasks"] as unknown[]).length > 0,
 		);
 		const runEnded = rows();
 		proof["runEnded"] = runEnded;
@@ -246,7 +249,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		fixture.claudeReplayer?.release();
 		// The ledger's task end and the row's outcome are separate events; wait for both.
 		await Promise.all([
-			row(cursor, (message) => message["backgroundTasks"] === undefined),
+			row(cursor, (message) => (message["tasks"] as unknown[]).length === 0),
 			browser.waitFor(
 				(message) =>
 					message["type"] === "transcript_message" &&
@@ -290,19 +293,22 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		harness = fixture;
 		const browser = await fixture.connect();
 		const sessionId = await browser.createSession("Tasks end with their query");
-		const row = (cursor: number, tasks: (value: unknown) => boolean) =>
+		const row = (
+			cursor: number,
+			tasks: (tasks: readonly unknown[]) => boolean,
+		) =>
 			browser.waitFor(
 				(message) =>
-					message["type"] === "session_row" &&
+					message["type"] === "session_shown" &&
 					message["id"] === sessionId &&
-					tasks(message["backgroundTasks"]),
+					tasks(message["tasks"] as unknown[]),
 				cursor,
 			);
 		await browser.send(
 			sessionId,
 			`background-tasks:${JSON.stringify([{ task_id: "query-task", task_type: "local_bash", description: "Watch the build" }])}`,
 		);
-		await row(0, (tasks) => Array.isArray(tasks));
+		await row(0, (tasks) => tasks.length > 0);
 		// The fake ends a stall- query's stream once Stop interrupts its turn.
 		const stall = "stall-with-tasks";
 		const stalled = browser.send(sessionId, stall).catch(() => undefined);
@@ -316,9 +322,9 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			commandId: randomUUID(),
 		});
 		await stalled;
-		const emptied = await row(cursor, (tasks) => tasks === undefined);
+		const emptied = await row(cursor, (tasks) => tasks.length === 0);
 		const ended = read(fixture, sessionId);
-		proof["queryEnded"] = { ...ended, row: emptied["backgroundTasks"] ?? null };
+		proof["queryEnded"] = { ...ended, row: emptied["tasks"] };
 		expect(ended.snapshots.at(-1)).toMatchObject({ tasks: [] });
 		expect(ended.known?.taskIds).toEqual([]);
 		expect(ended.known?.decided).toBeGreaterThanOrEqual(
@@ -344,23 +350,23 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		await browser.send(sessionId, `background-tasks:${JSON.stringify(tasks)}`);
 		const row = await browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				Array.isArray(message["backgroundTasks"]),
+				(message["tasks"] as unknown[]).length > 0,
 		);
 		proof["unknownKind"] = {
-			backgroundWork: row["backgroundWork"],
-			backgroundTasks: row["backgroundTasks"],
+			background: row["background"],
+			tasks: row["tasks"],
 			attention: row["attention"],
 		};
-		expect(row["backgroundTasks"]).toEqual([
+		expect(row["tasks"]).toEqual([
 			expect.objectContaining({
 				id: "future-task",
-				type: "future_task",
+				taskType: "future_task",
 				kind: "future_task",
 			}),
 		]);
-		expect(row["backgroundWork"]).toBe("working");
+		expect(row["background"]).toBe("working");
 		expect(row["attention"]).toBe("working");
 	});
 
@@ -385,10 +391,9 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			);
 			return browser.waitFor(
 				(message) =>
-					message["type"] === "session_row" &&
+					message["type"] === "session_shown" &&
 					message["id"] === sessionId &&
-					Array.isArray(message["backgroundTasks"]) &&
-					message["backgroundTasks"].length === counted,
+					(message["tasks"] as unknown[]).length === counted,
 				cursor,
 			);
 		};
@@ -409,8 +414,8 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		const stored = read(harness, sessionId).snapshots.at(-1);
 		proof["classes"] = {
 			watching: {
-				backgroundWork: watching["backgroundWork"],
-				backgroundTasks: watching["backgroundTasks"],
+				background: watching["background"],
+				tasks: watching["tasks"],
 				stored,
 			},
 		};
@@ -418,10 +423,10 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			expect.objectContaining({ taskType: "local_bash", ambient: true }),
 			expect.objectContaining({ taskType: "monitor", ambient: false }),
 		]);
-		expect(watching["backgroundTasks"]).toEqual([
+		expect(watching["tasks"]).toEqual([
 			expect.objectContaining({ id: "build-monitor", kind: "monitor" }),
 		]);
-		expect(watching["backgroundWork"]).toBe("monitoring");
+		expect(watching["background"]).toBe("monitoring");
 		expect(watching["attention"]).toBe("monitoring");
 
 		const shell = await rowAfter(
@@ -436,14 +441,14 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			2,
 		);
 		(proof["classes"] as Record<string, unknown>)["shell"] = {
-			backgroundWork: shell["backgroundWork"],
-			backgroundTasks: shell["backgroundTasks"],
+			background: shell["background"],
+			tasks: shell["tasks"],
 		};
-		expect(shell["backgroundTasks"]).toEqual([
+		expect(shell["tasks"]).toEqual([
 			expect.objectContaining({ id: "build-monitor", kind: "monitor" }),
 			expect.objectContaining({ id: "test-shell", kind: "shell" }),
 		]);
-		expect(shell["backgroundWork"]).toBe("working");
+		expect(shell["background"]).toBe("working");
 		expect(shell["attention"]).toBe("working");
 	});
 });

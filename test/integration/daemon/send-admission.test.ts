@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { Effect, Fiber, Stream } from "effect";
 import { expect, it, vi } from "vitest";
 import type { InputDraftEnvelope } from "../../../src/lib/contracts/ws-rpc.js";
+import { openTasks, runsOf } from "../../../src/lib/root-tasks.js";
 import {
 	type ProcessMark,
 	taskStopFixture,
@@ -16,6 +17,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { readAppendedText } from "../../helpers/read-appended-text.js";
+import { readRoot } from "../../helpers/shown-sessions.js";
 
 it.each([
 	{ withNewerDraft: false, restart: false },
@@ -97,12 +99,9 @@ it.each([
 			);
 		subscription = subscribe();
 		await vi.waitFor(() => expect(drafts).toHaveLength(1));
-		const before = await Effect.runPromise(
-			viewer.rpc.ListDaemonSessions({ projectSlug: "process-test" }),
+		const tasksBefore = openTasks(
+			runsOf(await readRoot(viewer, sessionId), sessionId),
 		);
-		const tasksBefore = before.sessions.find(
-			(session) => session.id === sessionId,
-		)?.backgroundTasks;
 		expect(tasksBefore).toHaveLength(taskStopFixture.length);
 		observations["backgroundTasksBefore"] = tasksBefore;
 		const inputId = randomUUID();
@@ -246,12 +245,9 @@ it.each([
 				["query-interrupted", "query-closed"].includes(mark.kind),
 			),
 		).toEqual([]);
-		const after = await Effect.runPromise(
-			viewer.rpc.ListDaemonSessions({ projectSlug: "process-test" }),
+		const tasksAfter = openTasks(
+			runsOf(await readRoot(viewer, sessionId), sessionId),
 		);
-		const tasksAfter = after.sessions.find(
-			(session) => session.id === sessionId,
-		)?.backgroundTasks;
 		expect(tasksAfter).toEqual(tasksBefore);
 		observations["backgroundTasksAfter"] = tasksAfter;
 		observations["sdkBeforeResend"] = sdkMarks();

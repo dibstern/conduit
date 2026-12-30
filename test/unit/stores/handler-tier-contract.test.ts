@@ -19,10 +19,7 @@ import {
 	type SessionActivity,
 	type SessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
-import {
-	openSessionForSetup,
-	WORKING_ACTIVITY,
-} from "../../../src/lib/frontend/stories/session-setup.js";
+import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
 import { testActivity, testMessages } from "../../helpers/test-session-slot.js";
 
 /** Shallow snapshot of a SessionActivity, converting Sets to plain arrays
@@ -71,7 +68,7 @@ afterEach(() => {
 });
 
 describe("followSessionTurn — tier contract", () => {
-	const working = { activity: WORKING_ACTIVITY };
+	const working = { status: "busy" } as const;
 
 	it("a working row opens a turn in the activity tier", () => {
 		ta.endedGeneration = ta.turnGeneration;
@@ -88,7 +85,7 @@ describe("followSessionTurn — tier contract", () => {
 
 	it("a row leaving working clears activity in-flight state", () => {
 		ta.currentMessageId = "msg-1";
-		followSessionTurn("test-session", {}, working);
+		followSessionTurn("test-session", { status: "idle" }, working);
 		expect(ta.endedGeneration).toBe(ta.turnGeneration);
 		expect(ta.currentMessageId).toBeNull();
 	});

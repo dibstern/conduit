@@ -153,13 +153,21 @@ const lostNotices = async (browser: BrowserClient, sessionId: string) =>
 
 type StopConfirm = {
 	readonly snapshotEntry: number;
-	readonly tasks?: readonly { readonly id: string }[];
+	/** The running tasks the page lists beside the ask, from the root message. */
+	readonly tasks: readonly { readonly id: string }[];
 	readonly step?: "end_session";
 };
-const confirmOf = (message: Record<string, unknown>) =>
-	message["stopConfirm"] as StopConfirm | undefined;
+const confirmOf = (
+	message: Record<string, unknown>,
+): StopConfirm | undefined =>
+	message["stopConfirm"]
+		? ({
+				...(message["stopConfirm"] as object),
+				tasks: message["tasks"],
+			} as StopConfirm)
+		: undefined;
 
-/** The sidebar's row for the session, from `cursor` on, matching `predicate`. */
+/** What the session list shows for the session, from `cursor` on, matching `predicate`. */
 const row = (
 	browser: BrowserClient,
 	sessionId: string,
@@ -168,14 +176,13 @@ const row = (
 ) =>
 	browser.waitFor(
 		(message) =>
-			message["type"] === "session_row" &&
+			message["type"] === "session_shown" &&
 			message["id"] === sessionId &&
-			"workspaceHint" in message &&
 			predicate(message),
 		cursor,
 	);
 
-/** The deaf held turn, once its four tasks show on the session row. */
+/** The deaf held turn, once its four tasks show in the session list. */
 const startTurn = async (
 	harness: ProcessHarness,
 	browser: BrowserClient,
@@ -187,10 +194,9 @@ const startTurn = async (
 	void turn.catch(() => undefined);
 	await browser.waitFor(
 		(message) =>
-			message["type"] === "session_row" &&
+			message["type"] === "session_shown" &&
 			message["id"] === sessionId &&
-			Array.isArray(message["backgroundTasks"]) &&
-			message["backgroundTasks"].length === taskStopFixture.length,
+			(message["tasks"] as unknown[]).length === taskStopFixture.length,
 	);
 	// test-waits-allow polling: the fake SDK reports its held turn only through sdk-proof.ndjson.
 	const held = await vi.waitFor(() => {
@@ -295,7 +301,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		);
 		const first = confirmOf(asked);
 		proof["asked"] = first;
-		expect(first?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(first?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		// A stuck Stop names no step: the page reads it as a Stop, not a held close.
 		expect(first?.step).toBeUndefined();
 		// test-waits-allow real-wait: nothing destroying is an absence past the deadline.
@@ -315,7 +321,10 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		const reasked = confirmOf(
 			await row(browser, sessionId, refreshedFrom, (message) => {
 				const confirm = confirmOf(message);
-				return confirm !== undefined && confirm.tasks?.length === 3;
+				return (
+					confirm?.tasks.length === 3 &&
+					confirm.snapshotEntry > (first?.snapshotEntry ?? 0)
+				);
 			}),
 		);
 		proof["asked again"] = reasked;
@@ -393,16 +402,14 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			sessionId,
 			cursor,
 			(message) =>
-				message["status"] === "idle" &&
-				message["processing"] === undefined &&
-				message["backgroundTasks"] === undefined,
+				message["status"] === "idle" && message["background"] === "idle",
 		);
 		proof["confirmed: last row"] = {
 			status: settled["status"],
 			attention: settled["attention"],
-			backgroundWork: settled["backgroundWork"] ?? null,
+			tasks: settled["tasks"],
 		};
-		expect(settled["backgroundWork"]).toBeUndefined();
+		expect(settled["tasks"]).toEqual([]);
 		// 8.4 L5: the tasks the confirm ended are a timeline entry.
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 		const lost = await vi.waitFor(async () => {
@@ -459,7 +466,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		await stopped;
 		const events = read(fixture, sessionId);
 		proof["ended on its own"] = {
-			row: { status: lifted["status"], tasks: lifted["backgroundTasks"] },
+			row: { status: lifted["status"], tasks: lifted["tasks"] },
 			events,
 		};
 		expect(events.map((event) => event.type)).toEqual(["interrupt.requested"]);
@@ -482,7 +489,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			browser,
 			sessionId,
 			cursor,
-			(message) => message["backgroundTasks"] === undefined,
+			(message) => (message["tasks"] as unknown[]).length === 0,
 		);
 
 		const askedFrom = browser.frames.length;
@@ -536,11 +543,11 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		const reasked = confirmOf(
 			await row(after, sessionId, 0, (message) => {
 				const confirm = confirmOf(message);
-				return confirm?.tasks?.length === taskStopFixture.length;
+				return confirm?.tasks.length === taskStopFixture.length;
 			}),
 		);
 		proof["restart: asked again"] = { before: first, after: reasked };
-		expect(reasked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(reasked?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		// The reattach is a newer snapshot entry, so the pre-restart confirm is stale.
 		expect(reasked?.snapshotEntry).toBeGreaterThan(first?.snapshotEntry ?? 0);
 		// test-waits-allow real-wait: nothing destroying is an absence past the deadline.
@@ -633,7 +640,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			),
 		);
 		proof["refresh: asked"] = { repliedMs, asked };
-		expect(asked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(asked?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		// 2897: the ask names the held close, so the page asks with no turn live.
 		expect(asked?.step).toBe("end_session");
 		// test-waits-allow real-wait: nothing destroying is an absence over time.
@@ -696,7 +703,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		};
 		expect(
 			confirmOf(idle)
-				?.tasks?.map((task) => task.id)
+				?.tasks.map((task) => task.id)
 				.sort(),
 		).toEqual(allIds);
 		expect(held).toEqual([{ status: "held", errorCode: null }]);
@@ -738,14 +745,14 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		const reasked = confirmOf(
 			await row(after, sessionId, 0, (message) => {
 				const confirm = confirmOf(message);
-				return confirm?.tasks?.length === taskStopFixture.length;
+				return confirm?.tasks.length === taskStopFixture.length;
 			}),
 		);
 		// test-waits-allow real-wait: nothing destroying is an absence over time.
 		await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS));
 		const held = endRows(fixture, sessionId);
 		proof["restart refresh: held"] = { reasked, rows: held };
-		expect(reasked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(reasked?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		expect(held).toEqual([{ status: "held", errorCode: null }]);
 		expect(
 			read(fixture, sessionId).filter((event) => event.retire !== null),
@@ -788,7 +795,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		);
 		proof["no snapshot: asked"] = asked;
 		expect(asked?.snapshotEntry).toBeGreaterThan(0);
-		expect(asked?.tasks).toBeUndefined();
+		expect(asked?.tasks).toEqual([]);
 		// test-waits-allow real-wait: nothing destroying is an absence past the deadline.
 		await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS));
 		expect(closedQueries(fixture, queryId)).toEqual([]);
@@ -830,7 +837,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			browser,
 			sessionId,
 			cursor,
-			(message) => message["backgroundTasks"] === undefined,
+			(message) => (message["tasks"] as unknown[]).length === 0,
 		);
 		const stopped = stop(browser, sessionId);
 		// test-waits-allow real-wait: the Stop must be committed with no tasks before one starts.
@@ -843,7 +850,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			),
 		);
 		proof["late task asked"] = asked;
-		expect(asked?.tasks?.map((task) => task.id)).toEqual(["task-stop-monitor"]);
+		expect(asked?.tasks.map((task) => task.id)).toEqual(["task-stop-monitor"]);
 		// test-waits-allow real-wait: nothing destroying is an absence past the deadline.
 		await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS));
 		expect(closedQueries(fixture, queryId)).toEqual([]);
@@ -918,8 +925,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			sessionId,
 			from,
 			(message) =>
-				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === taskStopFixture.length + 1,
+				(message["tasks"] as unknown[]).length === taskStopFixture.length + 1,
 		);
 		const deleted = await deleting;
 		const outcome = {
@@ -992,7 +998,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			),
 		);
 		expect(asked?.step).toBe("end_session");
-		expect(asked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(asked?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		// test-waits-allow real-wait: nothing destroying is an absence over time.
 		await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS));
 		const held = endTargets(fixture, sessionId);
@@ -1197,7 +1203,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		proof["dismiss: dismissed"] = {
 			rows: endTargets(fixture, sessionId),
 			closed: closedQueries(fixture, queryId).length,
-			tasks: after["backgroundTasks"],
+			tasks: after["tasks"],
 			composer: kept,
 			again: again._tag === "Failure" ? String(again.failure) : again.success,
 		};
@@ -1211,7 +1217,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		expect(closedQueries(fixture, queryId)).toEqual([]);
 		expect(enqueued()).toEqual([]);
 		expect(
-			(after["backgroundTasks"] as { id: string }[]).map(({ id }) => id).sort(),
+			(after["tasks"] as { id: string }[]).map(({ id }) => id).sort(),
 		).toEqual(allIds);
 		expect(kept.draft).toBe(text);
 		expect(kept.notices).toHaveLength(1);
@@ -1446,7 +1452,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			sent: sendsOf(fixture, [text, second]),
 			rows: endTargets(fixture, sessionId),
 		};
-		expect(asked?.tasks?.map((task) => task.id).sort()).toEqual(allIds);
+		expect(asked?.tasks.map((task) => task.id).sort()).toEqual(allIds);
 		expect(whileHeld).toEqual([]);
 		expect(closedWhileHeld).toBe(0);
 		expect(sendsOf(fixture, [second])[0]?.queryId).not.toBe(queryId);

@@ -222,7 +222,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 					projectSlug: "myapp",
 					title: `${group} task ${i + 1}`,
 					status: group === "running" ? "busy" : "idle",
-					attention: group === "running" ? "working" : "idle",
+					attention: "idle",
 					...(group === "pinned" ? { pinnedAt: PINNED_CLOCK_MS } : {}),
 				})),
 			);

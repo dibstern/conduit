@@ -45,10 +45,10 @@ const sidebar = Effect.gen(function* () {
 	return yield* sql<{
 		session_id: string;
 		version: number;
-		members: string | null;
+		shown: string | null;
 		questions: number | null;
 		retained: number | null;
-	}>`SELECT session_id, version, json_extract(row, '$.members') AS members,
+	}>`SELECT session_id, version, json_extract(row, '$.session.id') AS shown,
 		json_extract(row, '$.session.pendingQuestionCount') AS questions,
 		json_extract(row, '$.onlyRetainedSteers') AS retained
 		FROM session_sidebar ORDER BY session_id`;
@@ -84,7 +84,7 @@ describe("refreshCrossProjectSidebar", () => {
 						{
 							session_id: "r",
 							version: before + 1,
-							members: '["r"]',
+							shown: "r",
 							questions: null,
 							retained: null,
 						},
@@ -101,7 +101,7 @@ describe("refreshCrossProjectSidebar", () => {
 					expect((yield* sidebar)[0]).toEqual({
 						session_id: "r",
 						version: 99,
-						members: '["c","r"]',
+						shown: "r",
 						questions: 1,
 						retained: null,
 					});
@@ -137,7 +137,7 @@ describe("refreshSidebar", () => {
 					{
 						session_id: "r",
 						version: 5,
-						members: '["r"]',
+						shown: "r",
 						questions: null,
 						retained: 1,
 					},
@@ -156,7 +156,7 @@ describe("refreshSidebar", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* insertSession("r");
 				yield* refreshSidebar(["r"], 5);
-				expect((yield* sidebar)[0]?.members).toBe('["r"]');
+				expect((yield* sidebar)[0]?.shown).toBe("r");
 
 				yield* sql`UPDATE sessions SET archived_at = 3 WHERE id = 'r'`;
 				yield* refreshSidebar(["r"], 6);
@@ -164,7 +164,7 @@ describe("refreshSidebar", () => {
 					{
 						session_id: "r",
 						version: 6,
-						members: null,
+						shown: null,
 						questions: null,
 						retained: null,
 					},

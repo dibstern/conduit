@@ -36,7 +36,7 @@ const PROMPT = `Run this in the foreground (not in the background): ${COMMAND}\n
 type Row = Record<string, unknown> & {
 	goalPhase?: { tag: string; action?: { kind: string }; send?: string };
 	goalState?: { goal?: unknown };
-	processing?: boolean;
+	status?: string;
 };
 
 /**
@@ -135,7 +135,7 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude goals (real SDK)", () => {
 				// only an idle one is the end.
 				await row(
 					(message) =>
-						shown(message) === "Cleared" && message.processing !== true,
+						shown(message) === "Cleared" && message.status === "idle",
 					clearAt,
 				);
 
@@ -146,7 +146,7 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude goals (real SDK)", () => {
 				const steps = rows
 					.map((message) => ({
 						shown: shown(message),
-						processing: message.processing === true,
+						processing: message.status !== "idle",
 					}))
 					.filter(
 						(step, index, all) =>

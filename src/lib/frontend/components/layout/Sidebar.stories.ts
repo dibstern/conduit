@@ -140,12 +140,12 @@ function seedFinalSidebar(phone = false, singleAccount = false) {
 			{
 				id: "typed",
 				title: "Typed session list",
-				attention: "working" as const,
+				status: "busy" as const,
 			},
 			{
 				id: "webkit",
 				title: "Webkit e2e flake",
-				attention: "working" as const,
+				status: "busy" as const,
 			},
 			{
 				id: "release",

@@ -7,27 +7,32 @@ import {
 	type RootFacts,
 	type RunLinks,
 } from "../../session/session-activity-view.js";
-import type { StoredEvent } from "../events.js";
 import { loadLedgerView } from "./run-ledger-store.js";
 
 /**
- * The session whose runner and Run Ledger run this one: itself, or the topmost ancestor it is a
- * child session of. A side thread runs its own; a fork has no parent.
+ * The sessions whose runners and Run Ledgers run `sessionIds`: each itself, or the topmost ancestor
+ * it is a child session of. A side thread runs its own; a fork has no parent.
  */
-export const runtimeRootOf = (sessionId: string) =>
+export const runtimeRootsOf = (sessionIds: readonly string[]) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const [root] = yield* sql<{ id: string }>`
-			WITH RECURSIVE up(id, depth) AS (
-				SELECT ${sessionId}, 0
+		const roots = yield* sql<{ id: string }>`
+			WITH RECURSIVE up(id) AS (
+				SELECT value FROM json_each(${JSON.stringify(sessionIds)})
 				UNION
-				SELECT parent.id, up.depth + 1 FROM up
+				SELECT parent.id FROM up
 				JOIN sessions child ON child.id = up.id AND child.side_thread = 0
 				JOIN sessions parent ON parent.id = child.parent_id
 			)
-			SELECT id FROM up ORDER BY depth DESC LIMIT 1`;
-		return root?.id ?? sessionId;
+			SELECT id FROM up WHERE NOT EXISTS (
+				SELECT 1 FROM sessions child JOIN sessions parent ON parent.id = child.parent_id
+				WHERE child.id = up.id AND child.side_thread = 0
+			)`;
+		return roots.map(({ id }) => id);
 	});
+
+export const runtimeRootOf = (sessionId: string) =>
+	Effect.map(runtimeRootsOf([sessionId]), ([root]) => root ?? sessionId);
 
 /**
  * The roots of the bound list with the child sessions their ledgers run. The unary plus, and
@@ -95,12 +100,9 @@ const joinLinks = (
  * What each root's Task Runs show from their own owners, by `runKey`: the detail from the launching
  * tool row, the Child Session from the Run that names the Task Run, and the parent, for a start that
  * named none, from the Run whose turn made that call, or by the session's task alone when no turn
- * holds it. With `open`, only the runs still open.
+ * holds it.
  */
-export const loadRunLinks = (
-	rootIds: readonly string[],
-	which: "all" | "open" = "all",
-) =>
+export const loadRunLinks = (rootIds: readonly string[]) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		// A fork's copy of the launching row carries the same call id, so the row's session matters.
@@ -121,8 +123,7 @@ export const loadRunLinks = (
 			LEFT JOIN messages message ON message.id = part.message_id
 			LEFT JOIN turns turn ON turn.id = message.turn_id
 			LEFT JOIN provider_runs launching ON launching.id = turn.run_id
-			WHERE record.session_id IN (SELECT value FROM json_each(?)) AND record.kind = 'taskRun'
-				${which === "open" ? "AND json_extract(record.value_json, '$.state') = 'Open'" : ""}`,
+			WHERE record.session_id IN (SELECT value FROM json_each(?)) AND record.kind = 'taskRun'`,
 			[JSON.stringify(rootIds), JSON.stringify(rootIds)],
 		);
 		if (runs.length === 0) return joinLinks([], []);
@@ -136,99 +137,117 @@ export const loadRunLinks = (
 		return joinLinks(runs, children);
 	});
 
-/** `loadRunLinks` for every root with an open run, for the session rows. */
-export const loadOpenRunLinks = Effect.gen(function* () {
+/** The child sessions open Task Runs run, whichever of a resumed task's runs is open. */
+export const loadOpenTaskChildren = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	const roots = yield* sql<{ session_id: string }>`
-		SELECT DISTINCT session_id FROM run_ledger_records
-		WHERE kind = 'taskRun' AND json_extract(value_json, '$.state') = 'Open'`;
-	return yield* loadRunLinks(
-		roots.map(({ session_id }) => session_id),
-		"open",
-	);
+	const rows = yield* sql<{ session_id: string }>`
+		WITH open_task(id) AS MATERIALIZED (
+			SELECT json_extract(value_json, '$.key.taskId') FROM run_ledger_records
+			WHERE kind = 'taskRun' AND json_extract(value_json, '$.state') <> 'Ended'
+		)
+		SELECT DISTINCT session_id FROM provider_runs
+		WHERE task_run IS NOT NULL
+			AND json_extract(task_run, '$.taskId') IN (SELECT id FROM open_task)`;
+	return new Set(rows.map(({ session_id }) => session_id));
 });
 
-/** What can take a launching tool row away, which names no run. */
-const REMOVALS: ReadonlySet<StoredEvent["type"]> = new Set([
-	"message.part.removed",
-	"message.removed",
-	"session.rewind_committed",
-	"head.moved",
-]);
-
-/**
- * The roots with an open run that one of these events can change the session row of: a run's own
- * launching tool row, or, for any run of the root, a removal or a session named as a task's, which
- * is the parent of whatever was launched in it. A session that joins or leaves moves its root's row
- * already.
- */
-export const rootsLearning = (events: readonly StoredEvent[]) =>
-	Effect.gen(function* () {
-		const sources = events.flatMap(
-			({
-				type,
-				sessionId,
-				data,
-			}): { sessionId: string; partId?: string; anyRun?: true }[] => {
-				if (REMOVALS.has(type) || (type === "run.started" && data.taskRun))
-					return [{ sessionId, anyRun: true }];
-				return type === "tool.started" ||
-					(type === "tool.running" &&
-						(data.input || data.metadata?.["workflowName"]))
-					? [{ sessionId, partId: data.partId }]
-					: [];
-			},
-		);
-		if (sources.length === 0) return [];
-		const sql = yield* SqlClient.SqlClient;
-		const roots = yield* sql<{ session_id: string }>`
-			SELECT DISTINCT record.session_id FROM json_each(${JSON.stringify(sources)}) source
-			JOIN sessions session ON session.id = source.value ->> 'sessionId'
-			LEFT JOIN message_parts part ON part.id = source.value ->> 'partId'
-			JOIN run_ledger_records record ON record.session_id IN (session.id, session.root_id)
-				AND record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') = 'Open'
-			WHERE json_extract(record.value_json, '$.toolCallId') = part.call_id
-				OR source.value ->> 'anyRun'`;
-		return roots.map(({ session_id }) => session_id);
-	});
-
-/** A runtime root and its child sessions; empty when the root is gone. */
-const loadFamily = (rootId: string) =>
+/** Each root that exists, with its child sessions. */
+const loadFamilies = (rootIds: readonly string[]) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const sessions = yield* sql.unsafe<{ id: string; running: number }>(
+		const sessions = yield* sql.unsafe<{
+			root_id: string;
+			id: string;
+			running: number;
+		}>(
 			`${FAMILY}
-			SELECT session.id, EXISTS (
+			SELECT family.root_id, session.id, EXISTS (
 				SELECT 1 FROM provider_runs run
 				WHERE run.session_id = session.id AND run.status IN ('pending', 'running')
 			) AS running
 			FROM family JOIN sessions session ON session.id = family.id ORDER BY session.id`,
-			[JSON.stringify([rootId])],
+			[JSON.stringify(rootIds)],
 		);
-		return sessions.some(({ id }) => id === rootId)
-			? sessions.map((row) => ({ ...row, running: row.running === 1 }))
-			: [];
+		const families = new Map<string, RootFacts["children"][number][]>(
+			sessions
+				.filter(({ id, root_id }) => id === root_id)
+				.map(({ id }) => [id, []]),
+		);
+		for (const { root_id, id, running } of sessions)
+			if (id !== root_id)
+				families.get(root_id)?.push({ id, running: running === 1 });
+		return families;
 	});
 
-/** One runtime root as the store holds it, and the store's version; no root when it is gone. */
-export const loadRootFacts = (rootId: string) =>
+/**
+ * Those of `families` whose ledger holds something open (a Run, a Task Run or a server) or whose
+ * child session runs, which may be an ended Task Run's. The others have no open run and nothing that
+ * gives a status, so a list reads no history to say so.
+ */
+const withOpenWork = (families: ReadonlyMap<string, RootFacts["children"]>) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const ids = JSON.stringify([...families.keys()]);
+		const roots = yield* sql<{ id: string }>`
+			SELECT ledger.session_id AS id FROM run_ledger_sessions ledger
+			WHERE ledger.session_id IN (SELECT value FROM json_each(${ids})) AND (
+				ledger.state = 'Open' OR EXISTS (
+					SELECT 1 FROM run_ledger_records record
+					WHERE record.session_id = ledger.session_id AND (record.kind = 'server'
+						OR record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') <> 'Ended')
+				)
+			)`;
+		const working = new Set(roots.map(({ id }) => id));
+		for (const [id, children] of families)
+			if (children.some(({ running }) => running)) working.add(id);
+		return [...working];
+	});
+
+/**
+ * The runtime roots of `rootIds` that exist, as the store holds them, and the store's version. With
+ * `open`, a root with nothing open is given without its ended runs.
+ */
+export const loadRoots = (
+	rootIds: readonly string[],
+	which: "all" | "open" = "all",
+) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		return yield* sql.withTransaction(
 			Effect.gen(function* () {
 				const [counter] = yield* sql<{ value: number }>`
 					SELECT value FROM read_model_counter WHERE id = 1`;
-				const version = counter?.value ?? 0;
-				const sessions = yield* loadFamily(rootId);
-				if (sessions.length === 0) return { version };
-				const links = (yield* loadRunLinks([rootId])).get(rootId) ?? new Map();
-				const ledger = yield* loadLedgerView(rootId);
-				const root: RootFacts = {
-					...(ledger ? ledgerFacts(ledger, links) : { runs: [], servers: [] }),
-					rootId,
-					children: sessions.filter(({ id }) => id !== rootId),
-				};
-				return { version, root };
+				const families = yield* loadFamilies(rootIds);
+				const working =
+					which === "all" ? rootIds : yield* withOpenWork(families);
+				const links = yield* loadRunLinks(working);
+				const ledgers = new Map(
+					yield* Effect.forEach(working, (id) =>
+						Effect.map(loadLedgerView(id), (ledger) => [id, ledger] as const),
+					),
+				);
+				const roots = [...families].map(([rootId, children]): RootFacts => {
+					const ledger = ledgers.get(rootId);
+					return {
+						...(ledger
+							? ledgerFacts(ledger, links.get(rootId) ?? new Map())
+							: { runs: [], servers: [] }),
+						rootId,
+						children,
+					};
+				});
+				return { version: counter?.value ?? 0, roots };
 			}),
 		);
 	});
+
+/** The sessions the sidebar lists for these projects. */
+export const loadListedIds = (projectIds: readonly string[]) =>
+	Effect.flatMap(SqlClient.SqlClient, (sql) =>
+		Effect.map(
+			sql<{ id: string }>`
+				SELECT session_id AS id FROM session_sidebar
+				WHERE row IS NOT NULL AND ${sql.in("project_id", projectIds)}`,
+			(rows) => rows.map(({ id }) => id),
+		),
+	);

@@ -1,7 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { LaunchStep } from "../../../src/lib/contracts/session-workspace.js";
 import type { HistoryMessageSchema } from "../../../src/lib/contracts/ws-rpc.js";
-import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { detailRowsOf } from "../../../test/helpers/detail-rows.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
@@ -64,7 +63,6 @@ const launchRow = (
 	title: PROMPT,
 	status:
 		launch.phase === "ready" && launch.setup !== "failed" ? "busy" : "idle",
-	activity: rowActivity(launch.phase === "ready" && launch.setup !== "failed"),
 	projectSlug: "myapp",
 	updatedAt: PINNED_CLOCK_MS,
 	...(launch.phase === "preparing"
@@ -188,7 +186,6 @@ export const launchRailHandlers: StepHandler[] = [
 					setup: "is missing",
 				}),
 				status: "idle",
-				activity: rowActivity(false),
 			});
 		},
 	},

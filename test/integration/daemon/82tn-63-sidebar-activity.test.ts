@@ -21,24 +21,17 @@ import {
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type BusyRow, sessionIndicator } from "../../../src/lib/root-tasks.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { listedRoot } from "../../helpers/shown-sessions.js";
 
 type Row = Record<string, unknown>;
-type Activity = { foreground?: string; label?: string } | undefined;
-
-/** What the tab's sidebar shows for a root: its roll-up (attention, processing) and own view. */
-const sidebar = (row: Row | undefined) => ({
-	attention: row?.["attention"] ?? null,
-	processing: row?.["processing"] ?? false,
-	label: (row?.["activity"] as Activity)?.label ?? null,
-});
 
 /** The session view: the family feed's own answer for one session. */
-const inSession = (row: Row | undefined) =>
-	(row?.["activity"] as Activity)?.foreground ?? null;
+const inSession = (row: Row | undefined) => row?.["status"] ?? null;
 
 /** Every shell frame the tab received that carries `id`, in order. */
 const shellFrames = (browser: ProcessBrowser, id: string) =>
@@ -56,12 +49,25 @@ const shellFrames = (browser: ProcessBrowser, id: string) =>
 			.map((row) => ({
 				tag,
 				sequence: message["sequence"],
-				...sidebar(row),
+				id,
+				status: row["status"],
+				attention: row["attention"],
 			}));
 	});
 
-const latestShell = (browser: ProcessBrowser, id: string) =>
-	shellFrames(browser, id).at(-1);
+/** What the tab's sidebar shows for a root: its latest row joined with its root's message. */
+const latestShell = (browser: ProcessBrowser, id: string) => {
+	const row = shellFrames(browser, id).at(-1);
+	return (
+		row && {
+			attention: sessionIndicator(
+				row as unknown as BusyRow,
+				listedRoot(browser.frames, id),
+			),
+			status: row.status,
+		}
+	);
+};
 
 /** The latest row the session view's family feed sent for `id`. */
 const latestFamily = (browser: ProcessBrowser, id: string) => {
@@ -101,7 +107,7 @@ const runsOf = (fixture: ProcessHarness, sessionId: string) => {
 	}
 };
 
-const WORKING = { attention: "working", processing: true, label: "working" };
+const WORKING = { attention: "working", status: "busy" } as const;
 
 describe("a session's working state reaches an open tab's sidebar (82tn.63)", () => {
 	let harness: ProcessHarness | undefined;
@@ -160,7 +166,7 @@ describe("a session's working state reaches an open tab's sidebar (82tn.63)", ()
 			const check = async (
 				label: string,
 				expected: {
-					readonly root: ReturnType<typeof sidebar>;
+					readonly root: ReturnType<typeof latestShell>;
 					readonly rootInSession: string;
 					readonly childRuns?: readonly { status: string }[];
 				},
@@ -185,11 +191,7 @@ describe("a session's working state reaches an open tab's sidebar (82tn.63)", ()
 								? (latestShell(tab, child) ?? null)
 								: null;
 							record["childRuns"] = child ? runsOf(fixture, child) : [];
-							expect({
-								attention: row?.attention,
-								processing: row?.processing,
-								label: row?.label,
-							}).toEqual(expected.root);
+							expect(row).toEqual(expected.root);
 							expect(record["rootInSession"]).toBe(expected.rootInSession);
 							expect(record["childRuns"]).toEqual(expected.childRuns ?? []);
 						},
@@ -219,7 +221,7 @@ describe("a session's working state reaches an open tab's sidebar (82tn.63)", ()
 			await step(
 				"the root's turn started, no child yet",
 				10,
-				{ root: WORKING, rootInSession: "working" },
+				{ root: WORKING, rootInSession: "busy" },
 				() => {
 					turn = viewer
 						.send(root, "Ask a subagent to summarise package.json")
@@ -228,12 +230,12 @@ describe("a session's working state reaches an open tab's sidebar (82tn.63)", ()
 			);
 			await step("the child runs (after its first tool call)", 36, {
 				root: WORKING,
-				rootInSession: "working",
+				rootInSession: "busy",
 				childRuns: [{ status: "running" }],
 			});
 			await step("the child ended, the root still runs", 40, {
 				root: WORKING,
-				rootInSession: "working",
+				rootInSession: "busy",
 				childRuns: [{ status: "completed" }],
 			});
 			rmSync(hold);
@@ -242,8 +244,7 @@ describe("a session's working state reaches an open tab's sidebar (82tn.63)", ()
 				// The viewer has the session open, so the tab may read it seen or unseen; never working.
 				root: {
 					attention: expect.stringMatching(/^(idle|done-unread)$/),
-					processing: false,
-					label: "idle",
+					status: "idle",
 				},
 				rootInSession: "idle",
 				childRuns: [{ status: "completed" }],

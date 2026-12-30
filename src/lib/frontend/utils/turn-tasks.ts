@@ -3,7 +3,6 @@
 
 import type { RootTaskRun } from "../../contracts/root-tasks.js";
 import {
-	activeRuns,
 	type LaunchState,
 	runKey,
 	TASK_GROUPS,
@@ -69,7 +68,7 @@ export interface TurnTasks {
 	readonly groups: readonly {
 		readonly kind: TaskGroup;
 		readonly tasks: readonly TurnTask[];
-		/** How many of them are not paused, which is what the badge and chips count. */
+		/** The turn's count of this kind, nested tasks included: what the badge and chips show. */
 		readonly running: number;
 	}[];
 	readonly finished: readonly TurnTask[];
@@ -104,7 +103,7 @@ export function turnTasks(
 			),
 		),
 	);
-	const { open, finished, launches, uncalled } = turnTaskRows(runs, {
+	const { open, finished, launches, uncalled, running } = turnTaskRows(runs, {
 		calls: new Set(tools.keys()),
 		from: turnStart(turn) ?? until,
 		until,
@@ -119,13 +118,13 @@ export function turnTasks(
 		rows.flatMap((row) => shown.get(row) ?? []);
 	return {
 		groups: TASK_GROUPS.map((kind) => {
-			const rows = open.filter(({ run }) => taskGroup(run.taskType) === kind);
+			const ofKind = (run: RootTaskRun) => taskGroup(run.taskType) === kind;
 			return {
 				kind,
-				tasks: tasksOf(rows),
-				running: activeRuns(rows.map(({ run }) => run)).length,
+				tasks: tasksOf(open.filter(({ run }) => ofKind(run))),
+				running: running.filter(ofKind).length,
 			};
-		}).filter((group) => group.tasks.length > 0),
+		}).filter((group) => group.tasks.length + group.running > 0),
 		finished: tasksOf(finished),
 		byCall: new Map(
 			[...shown].map(([{ run }, task]) => [run.toolCallId ?? task.id, task]),
@@ -185,7 +184,7 @@ function turnTask(
 	return {
 		id: runKey(run.key),
 		taskId: run.key.taskId,
-		kind: taskKind({ type: run.taskType, kind: run.kind }),
+		kind: taskKind(run),
 		title: run.description,
 		...(run.detail ? { detail: run.detail } : {}),
 		state,

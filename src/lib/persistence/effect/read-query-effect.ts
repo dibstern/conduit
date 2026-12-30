@@ -45,18 +45,13 @@ import {
 } from "../../session/claude-worktree-state.js";
 import { decodeNewWorktree } from "../../session/new-worktree.js";
 import {
-	type ActivityOf,
-	type Running,
-	rollUpActivity,
 	rowAttention,
 	rowStatus,
-	runningAttention,
 } from "../../session/session-activity-view.js";
 import type { SessionSkillMessage } from "../../session/session-skills.js";
 import {
 	GoalStuckSchema,
 	type HistoryMessage,
-	type SessionActivityView,
 	type SessionAttention,
 	type SessionInfo,
 	SessionPermissionModeSchema,
@@ -187,9 +182,6 @@ export const pendingApprovalCountsByType = (
 	return { questions, permissions };
 };
 
-/** Prompts roll up as counts, so a member's activity is read without them. */
-const noPrompts = { approvals: 0, questions: 0 } as const;
-
 const decodeWorkspace = Schema.decodeUnknownSync(
 	Schema.fromJsonString(SessionWorkspaceSchema),
 );
@@ -207,11 +199,6 @@ const decodeWorktreeMarkers = Schema.decodeUnknownSync(
 );
 
 type BackgroundOf = (sessionId: string) => SessionBackground | undefined;
-type Member = { activity: SessionActivityView; backgroundChild: boolean };
-type Pending = {
-	readonly questions?: number | undefined;
-	readonly permissions?: number | undefined;
-};
 
 interface SessionListOptions {
 	readonly now?: number;
@@ -225,35 +212,20 @@ interface SessionListOptions {
 	readonly pendingPermissionCounts?: ReadonlyMap<string, number>;
 	readonly hintDismissals?: ReadonlyMap<string, number> | undefined;
 	readonly backgroundOf?: BackgroundOf | undefined;
-	/** 8.1: absent where only stored state is read (the sidebar projector), so nothing runs. */
-	readonly activityOf?: ActivityOf | undefined;
+	/** Absent where only stored state is read (the sidebar projector), so nothing runs. */
+	readonly openRuns?: ReadonlySet<string> | undefined;
 }
 
-/** What a root collects from its family: members' activity, unread state and prompt counts. */
+/** What a root collects from its family: members' unread state and prompt counts. */
 interface Subtree {
-	readonly members: Member[];
 	unread: boolean;
 	questions: number;
 	permissions: number;
 }
 
-/** Sessions that run as another session's background task, so their activity reads as background. */
-const taskChildIds = (
-	ids: Iterable<string>,
-	backgroundOf: BackgroundOf | undefined,
-) =>
-	new Set(
-		[...ids].flatMap(
-			(id) =>
-				backgroundOf?.(id)?.tasks.flatMap((task) =>
-					task.childSessionId ? [task.childSessionId] : [],
-				) ?? [],
-		),
-	);
-
 /**
  * Where a member rolls up: its prompts reach each Side Thread ancestor and the family root, and its
- * activity reaches the nearest Side Thread ancestor, else the root.
+ * unread state reaches the nearest Side Thread ancestor, else the root.
  */
 const rollUpRoots = (
 	id: string,
@@ -273,14 +245,13 @@ const rollUpRoots = (
 		root = parent;
 	}
 	return {
-		activityRoot: sideThreads[0] ?? root,
+		unreadRoot: sideThreads[0] ?? root,
 		promptRoots: new Set([...sideThreads, root]),
 	};
 };
 
 const subtreeOf = (subtrees: Map<string, Subtree>, id: string): Subtree => {
 	const subtree = subtrees.get(id) ?? {
-		members: [],
 		unread: false,
 		questions: 0,
 		permissions: 0,
@@ -304,17 +275,6 @@ const addPrompts = (
 	}
 };
 
-const addActivity = (
-	subtree: Subtree,
-	id: string,
-	backgroundChild: boolean,
-	opts: SessionListOptions,
-) => {
-	const activity = opts.activityOf?.(id, noPrompts);
-	if (activity) subtree.members.push({ activity, backgroundChild });
-	subtree.unread ||= opts.unreadSessionIds?.has(id) === true;
-};
-
 const rollUpSubtrees = (
 	rows: readonly SessionRow[],
 	parentMap: ReadonlyMap<string, string>,
@@ -330,25 +290,21 @@ const rollUpSubtrees = (
 		...rows.map((row) => row.id),
 		...parentMap.keys(),
 	]);
-	const backgroundChildren = taskChildIds(
-		[...new Set([...familyIds, ...parentMap.values()])].filter(contributes),
-		opts.backgroundOf,
-	);
 	const subtrees = new Map<string, Subtree>();
 	for (const id of [...familyIds].filter(contributes)) {
-		const { activityRoot, promptRoots } = rollUpRoots(
+		const { unreadRoot, promptRoots } = rollUpRoots(
 			id,
 			parentMap,
 			sideThreadIds,
 		);
 		addPrompts(subtrees, id, promptRoots, opts);
-		const rolled = subtreeOf(subtrees, activityRoot);
-		addActivity(rolled, id, backgroundChildren.has(id), opts);
+		subtreeOf(subtrees, unreadRoot).unread ||=
+			opts.unreadSessionIds?.has(id) === true;
 	}
 	return subtrees;
 };
 
-/** A row's prompts, members and unread state: its subtree's when it heads one, else its own. */
+/** A row's prompts and unread state: its subtree's when it heads one, else its own. */
 const rowRollup = (
 	row: SessionRow,
 	subtree: Subtree | undefined,
@@ -358,51 +314,18 @@ const rowRollup = (
 		? {
 				questions: subtree.questions,
 				permissions: subtree.permissions,
-				members: subtree.members,
 				unread: subtree.unread || row.unread === 1,
 			}
 		: {
 				questions: opts.pendingQuestionCounts?.get(row.id),
 				permissions: opts.pendingPermissionCounts?.get(row.id),
-				members: [],
 				unread: row.unread === 1,
 			};
 
-/** The session's own view activity and what it rolls up to with its members. */
-const viewActivity = (
-	activityOf: ActivityOf | undefined,
-	id: string,
-	pending: Pending,
-	members: readonly Member[],
-): { activity: SessionActivityView | undefined; running: Running } => {
-	const activity = activityOf?.(id, {
-		approvals: pending.permissions ?? 0,
-		questions: pending.questions ?? 0,
-	});
-	return {
-		activity,
-		running: activity ? rollUpActivity(activity, members) : "idle",
-	};
-};
-
-const activityFields = (
-	activity: SessionActivityView | undefined,
-	running: Running,
-) => ({
-	...(running === "working" ? { processing: true as const } : {}),
-	...(activity ? { activity } : {}),
+const backgroundFields = (background: SessionBackground | undefined) => ({
+	...(background?.wakeRun ? { wakeRun: background.wakeRun } : {}),
+	...(background?.stopConfirm ? { stopConfirm: background.stopConfirm } : {}),
 });
-
-const backgroundFields = (background: SessionBackground | undefined) => {
-	if (!background) return {};
-	return {
-		...(background.work ? { backgroundWork: background.work } : {}),
-		...(background.tasks.length ? { backgroundTasks: background.tasks } : {}),
-		...(background.checking ? { tasksChecking: true as const } : {}),
-		...(background.wakeRun ? { wakeRun: background.wakeRun } : {}),
-		...(background.stopConfirm ? { stopConfirm: background.stopConfirm } : {}),
-	};
-};
 
 const workspaceFields = (
 	row: SessionRow,
@@ -510,17 +433,10 @@ const sessionInfo = (
 	opts: SessionListOptions,
 ): SessionProjection & { readonly updatedAt: number } => {
 	const rollup = rowRollup(row, subtree, opts);
-	const background = opts.backgroundOf?.(row.id);
-	const { activity, running } = viewActivity(
-		opts.activityOf,
-		row.id,
-		rollup,
-		rollup.members,
-	);
 	return {
 		id: row.id,
 		title: row.title,
-		status: rowStatus(activity),
+		status: rowStatus(opts.openRuns?.has(row.id) === true, false),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 		...(row.last_user_message_at == null
@@ -531,24 +447,19 @@ const sessionInfo = (
 		...goalFields(row),
 		...settingsFields(row),
 		...forkFields(row),
-		...activityFields(activity, running),
-		...backgroundFields(background),
-		...(background?.stale ? { staleTasks: background.stale } : {}),
+		...backgroundFields(opts.backgroundOf?.(row.id)),
 		...(rollup.questions && { pendingQuestionCount: rollup.questions }),
 		...(rollup.permissions && { pendingPermissionCount: rollup.permissions }),
 		...lifecycleFields(row),
 		...keepFields(row),
 		...launchFields(row),
 		...deriveSessionSnooze(row, opts.now),
-		attention: rowAttention(
-			{
-				approvals: rollup.permissions ?? 0,
-				questions: rollup.questions ?? 0,
-				errored: row.last_turn_error_at !== null,
-				unread: rollup.unread,
-			},
-			running,
-		),
+		attention: rowAttention({
+			approvals: rollup.permissions ?? 0,
+			questions: rollup.questions ?? 0,
+			errored: row.last_turn_error_at !== null,
+			unread: rollup.unread,
+		}),
 	};
 };
 
@@ -572,54 +483,26 @@ const decodeSidebarRow = Schema.decodeUnknownSync(
 	Schema.fromJsonString(SidebarRowSchema),
 );
 
-/** A row stored before 82tn.32.30 may still say working or monitoring; only the view says so now. */
-const viewDecidedAttention = new Set<SessionAttention>([
-	"idle",
-	"done-unread",
-	"working",
-	"monitoring",
-]);
+/** Rows stored before root messages carried task state may still hold a task's word. */
+const ownAttention = (stored: SessionAttention = "idle"): SessionAttention =>
+	stored === "working" || stored === "monitoring" ? "idle" : stored;
 
 /**
- * A stored sidebar row as the sidebar shows it now. Background work and snooze
- * depend on the moment of reading, so they are applied here, as the full
- * session list applies them, and never stored.
+ * A stored sidebar row as the sidebar shows it now. Its own Run, wake Run and snooze depend on the
+ * moment of reading, so they are applied here, as the full session list applies them, and never
+ * stored.
  */
 const sidebarItem = (
 	row: SidebarRow,
-	backgroundOf?: BackgroundOf,
-	activityOf?: ActivityOf,
-): SessionProjection => {
-	const backgroundChildren = taskChildIds(row.members, backgroundOf);
-	const { activity, running } = viewActivity(
-		activityOf,
-		row.session.id,
-		{
-			questions: row.session.pendingQuestionCount,
-			permissions: row.session.pendingPermissionCount,
-		},
-		activityOf
-			? row.members.map((id) => ({
-					activity: activityOf(id, noPrompts),
-					backgroundChild: backgroundChildren.has(id),
-				}))
-			: [],
-	);
-	const { processing: _stored, ...session } = row.session;
-	const stored = row.session.attention ?? "idle";
-	return {
-		...session,
-		// 8.1 (2734): stored rows hold no busy (the projector reads no view); the view says it now.
-		status: rowStatus(activity),
-		updatedAt: row.lastActivity,
-		...activityFields(activity, running),
-		...backgroundFields(backgroundOf?.(row.session.id)),
-		...deriveSessionSnooze(row.snooze),
-		attention: viewDecidedAttention.has(stored)
-			? runningAttention(running, stored === "done-unread")
-			: stored,
-	};
-};
+	view: ListView | undefined,
+): SessionProjection => ({
+	...row.session,
+	status: rowStatus(view?.openRuns?.has(row.session.id) === true, false),
+	updatedAt: row.lastActivity,
+	...backgroundFields(view?.backgroundOf?.(row.session.id)),
+	...deriveSessionSnooze(row.snooze),
+	attention: ownAttention(row.session.attention),
+});
 
 export class ReadQueryEffectError extends Data.TaggedError(
 	"ReadQueryEffectError",
@@ -758,7 +641,7 @@ export interface ReadQueryEffect {
 			orderColumn?: "updated_at" | "archived_at";
 			before?: { at: number; id: string };
 			backgroundOf?: (sessionId: string) => SessionBackground | undefined;
-			activityOf?: ActivityOf;
+			openRuns?: ReadonlySet<string>;
 			hintDismissals?: ReadonlyMap<string, number>;
 		},
 	) => Effect.Effect<
@@ -889,8 +772,10 @@ export interface ReadQueryEffect {
 			readonly backgroundOf?: (
 				sessionId: string,
 			) => SessionBackground | undefined;
-			/** 8.1: what each session is doing; see session-activity-view. */
-			readonly activityOf?: ActivityOf;
+			/** The sessions whose own Run is active. */
+			readonly openRuns?: ReadonlySet<string>;
+			/** The child sessions of open Task Runs. */
+			readonly taskChildren?: ReadonlySet<string>;
 			/** Also list every sidebar row, for a resume checksum. */
 			readonly listing?: boolean;
 		},
@@ -1254,7 +1139,8 @@ type SessionListRange = NonNullable<
 type ListView = {
 	readonly hintDismissals?: ReadonlyMap<string, number> | undefined;
 	readonly backgroundOf?: BackgroundOf | undefined;
-	readonly activityOf?: ActivityOf | undefined;
+	readonly openRuns?: ReadonlySet<string> | undefined;
+	readonly taskChildren?: ReadonlySet<string> | undefined;
 };
 type FamilyRow = {
 	id: string;
@@ -1296,7 +1182,7 @@ const familyListOptions = (
 	pendingPermissionCounts: pending.permissions,
 	hintDismissals,
 	backgroundOf: view?.backgroundOf,
-	activityOf: view?.activityOf,
+	openRuns: view?.openRuns,
 });
 
 /** The member a family base is bounded to; a window reads every member that moved. */
@@ -1305,15 +1191,17 @@ const boundedView = (range: SessionListRange) =>
 		? range.viewed
 		: undefined;
 
-/** A bounded family keeps the viewed member's Side Threads and every member working or waiting on a prompt. */
+/** A bounded family keeps the viewed member's Side Threads and every member working, run by a live task or waiting on a prompt. */
 const keepsMember = (
 	member: FamilyMember,
 	viewed: string,
 	pending: PendingCounts,
-	activityOf: ActivityOf | undefined,
+	{ openRuns, taskChildren }: ListView,
 ) =>
 	(member.side_thread === 1 && member.parent_id === viewed) ||
-	activityOf?.(member.id, noPrompts).foreground === "working" ||
+	openRuns?.has(member.id) ||
+	// A live task can open an idle child in the task drawer.
+	taskChildren?.has(member.id) ||
 	pending.questions.has(member.id) ||
 	pending.permissions.has(member.id);
 
@@ -1339,13 +1227,8 @@ const selectBoundedMembers = (
 	// Keep the anchor even if the viewed member was deleted.
 	include(familyOf);
 	include(viewed);
-	for (const member of family) {
-		if (keepsMember(member, viewed, pending, view.activityOf))
-			include(member.id);
-		// A live task can open an idle child in the task drawer.
-		for (const child of taskChildIds([member.id], view.backgroundOf))
-			include(child);
-	}
+	for (const member of family)
+		if (keepsMember(member, viewed, pending, view)) include(member.id);
 	return selected;
 };
 
@@ -1387,7 +1270,7 @@ const sidebarEntries = (
 		return [
 			{
 				item: {
-					...sidebarItem(sidebar, view?.backgroundOf, view?.activityOf),
+					...sidebarItem(sidebar, view),
 					workspaceHint:
 						hintDismissals?.get(sidebar.session.id) === workspace_hint_sequence
 							? undefined

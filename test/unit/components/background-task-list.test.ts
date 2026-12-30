@@ -6,7 +6,7 @@ import {
 	tasksPanel,
 } from "../../../src/lib/frontend/components/session/background-tasks.svelte.js";
 import { sessionViewState } from "../../../src/lib/frontend/stores/session-view.svelte.js";
-import type { BackgroundTask } from "../../../src/lib/shared-types.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 
 describe("BackgroundTaskList drill-in", () => {
 	beforeEach(() => {
@@ -20,12 +20,9 @@ describe("BackgroundTaskList drill-in", () => {
 	});
 
 	it("offers drill-in only after an agent's Child Session becomes available", async () => {
-		const agent: BackgroundTask = {
-			id: "agent",
-			type: "local_agent",
+		const agent = rootTaskRun("agent", "run", {
 			description: "Review the router",
-			firstSeenAt: Date.now(),
-		};
+		});
 		const view = render(BackgroundTaskList, { props: { tasks: [agent] } });
 		expect(
 			screen.queryByRole("button", { name: "Open Review the router" }),
@@ -44,13 +41,11 @@ describe("BackgroundTaskList drill-in", () => {
 		render(BackgroundTaskList, {
 			props: {
 				tasks: [
-					{
-						id: "shell",
-						type: "local_bash",
+					rootTaskRun("shell", "run", {
+						taskType: "local_bash",
 						description: "Run the server",
-						firstSeenAt: Date.now(),
 						childSessionId: "old-shell-child",
-					},
+					}),
 				],
 			},
 		});
@@ -64,13 +59,10 @@ describe("BackgroundTaskList drill-in", () => {
 		render(BackgroundTaskList, {
 			props: {
 				tasks: [
-					{
-						id: "agent",
-						type: "local_agent",
+					rootTaskRun("agent", "run", {
 						description: "Review the router",
-						firstSeenAt: 0,
 						childSessionId: "child",
-					},
+					}),
 				],
 				onstop,
 			},
@@ -83,5 +75,15 @@ describe("BackgroundTaskList drill-in", () => {
 		expect(onstop).toHaveBeenCalledWith("agent");
 		expect(taskDrawer.task).toBeNull();
 		expect(screen.getByText("Review the router")).toBeTruthy();
+	});
+
+	it("offers no stop for an agent its caller waits on, which the server would refuse", () => {
+		render(BackgroundTaskList, {
+			props: {
+				tasks: [rootTaskRun("agent", "run", { backgrounded: false })],
+				onstop: vi.fn(),
+			},
+		});
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 });

@@ -27,7 +27,7 @@
 	import { selection } from "../../stores/selection.svelte.js";
 	import { openTask } from "../session/background-tasks.svelte.js";
 	import { ENDED_BY_LABEL, elapsed, launchMeta, launchStatus, launchUsage, NO_TASKS, type TurnTasks } from "../../utils/turn-tasks.js";
-	import { activeRuns } from "../../../root-tasks.js";
+	import { activeTasks } from "../../../root-tasks.js";
 	import { partStyle, segmentAppearance } from "./activity-style.js";
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import SkillDoc from "./SkillDoc.svelte";
@@ -88,7 +88,7 @@
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
 	const meta = $derived(duration === undefined ? "" : fmtDuration(duration));
 	const chips = $derived(preview ? previewChips(preview) : []);
-	const nestedRunning = $derived(launch ? activeRuns(launch.nested).length : 0);
+	const nestedRunning = $derived(launch ? activeTasks(launch.nested).length : 0);
 	const launchTime = $derived(launch && elapsed(launch, clock.now));
 	const launchTone = $derived(
 		launch?.state.kind === "running"

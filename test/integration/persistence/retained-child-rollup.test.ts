@@ -1,4 +1,4 @@
-// Failure modes: retained descendants contaminate processing/attention; changing
+// Failure modes: retained descendants contaminate attention; changing
 // registration leaves cached rows or versioned readers stale; history is lost.
 // Bulk removal fails after saving the registry and leaves it disagreeing with the copy.
 // Sidebar-only writes requeue failed steers or change session versions.
@@ -53,12 +53,10 @@ import {
 } from "../../../src/lib/persistence/events.js";
 import type { SidebarRow } from "../../../src/lib/persistence/sidebar-row.js";
 import type { StoredProject } from "../../../src/lib/types.js";
-import { publishRun } from "../../helpers/ledger-tasks.js";
 import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 
 describe("retained child sidebar roll-up", () => {
 	it.each([
-		"busy",
 		"permission",
 		"question",
 	] as const)("counts a retained %s child only while its project is registered", async (state) => {
@@ -100,18 +98,13 @@ describe("retained child sidebar roll-up", () => {
 										provider: "opencode",
 										parentId: "parent",
 									}),
-									// A busy child is the Run Ledger's live view, published below (82tn.32.30).
-									...(state === "busy"
-										? []
-										: [
-												canonicalEvent(`${state}.asked`, "child", {
-													id: "child-approval",
-													sessionId: "child",
-													questions: [],
-													toolName: "Bash",
-													input: {},
-												}),
-											]),
+									canonicalEvent(`${state}.asked`, "child", {
+										id: "child-approval",
+										sessionId: "child",
+										questions: [],
+										toolName: "Bash",
+										input: {},
+									}),
 								);
 							}
 							yield* runner.projectBatch(yield* store.appendBatch(events));
@@ -163,8 +156,6 @@ describe("retained child sidebar roll-up", () => {
 						const events = yield* EventStoreEffectTag;
 						const runner = yield* ProjectionRunnerEffectTag;
 						yield* runner.recover();
-						if (state === "busy")
-							publishRun((yield* SessionActivityTag).background, "child");
 						const writeParentStatus = () =>
 							Effect.gen(function* () {
 								yield* runner.projectBatch(
@@ -200,8 +191,7 @@ describe("retained child sidebar roll-up", () => {
 									["full session list", full.find(({ id }) => id === "parent")],
 								] as const) {
 									expect.soft(session, label).toBeDefined();
-									// 8.1 (CONTRACT.md 2734): a stored row holds no busy; readers add it from the view.
-									const busy = state === "busy" && label !== "stored sidebar";
+									// 8.1 (CONTRACT.md 2734): a stored row holds no busy; readers add it.
 									expect
 										.soft(
 											session && "status" in session
@@ -211,18 +201,13 @@ describe("retained child sidebar roll-up", () => {
 										)
 										.toBe(label === "stored sidebar" ? undefined : "idle");
 									expect
-										.soft(session?.processing ?? false, label)
-										.toBe(registered && busy);
-									expect
 										.soft(session?.attention, label)
 										.toBe(
-											!registered || (state === "busy" && !busy)
+											!registered
 												? "idle"
-												: state === "busy"
-													? "working"
-													: state === "permission"
-														? "needs-approval"
-														: "needs-reply",
+												: state === "permission"
+													? "needs-approval"
+													: "needs-reply",
 										);
 								}
 								if (after !== undefined) {
@@ -309,9 +294,10 @@ describe("retained child sidebar roll-up", () => {
 						yield* check(true, initial);
 						yield* writeParentStatus();
 						const registered = yield* check(true);
-						const beforeRemovalFailure = yield* sql`SELECT row,
+						const readParent = sql`SELECT json_remove(row, '$.version') AS row,
 							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
 							FROM session_sidebar WHERE session_id = 'parent'`;
+						const beforeRemovalFailure = yield* readParent;
 						yield* sql`CREATE TEMP TRIGGER fail_rollup BEFORE UPDATE ON session_sidebar
 							BEGIN SELECT RAISE(ABORT, 'rollup failure'); END`;
 						const entered = yield* Deferred.make<void>();
@@ -398,7 +384,11 @@ describe("retained child sidebar roll-up", () => {
 								slug,
 							);
 						}
+						expect(yield* readParent).toEqual(beforeRemovalFailure);
 						yield* remove(concurrent.slug);
+						// Retained never left the registry's announced copy, so its failed removal moves no row.
+						const sidebar = sql`SELECT version, row FROM session_sidebar`;
+						const beforeOneRemoval = yield* sidebar;
 						yield* sql`CREATE TEMP TRIGGER fail_rollup BEFORE UPDATE ON session_sidebar
 							BEGIN SELECT RAISE(ABORT, 'rollup failure'); END`;
 						const failedRemoval = yield* Effect.exit(remove(retained.slug));
@@ -413,11 +403,8 @@ describe("retained child sidebar roll-up", () => {
 						expect(projects ? yield* Ref.get(projects) : undefined).toContain(
 							retained.slug,
 						);
-						expect(
-							yield* sql`SELECT row,
-							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
-							FROM session_sidebar WHERE session_id = 'parent'`,
-						).toEqual(beforeRemovalFailure);
+						expect(yield* sidebar).toEqual(beforeOneRemoval);
+						expect(yield* readParent).toEqual(beforeRemovalFailure);
 						yield* remove(retained.slug);
 						expect(yield* has(retained.slug)).toBe(false);
 						expect
@@ -452,7 +439,6 @@ describe("retained child sidebar roll-up", () => {
 						const parent = (yield* rows.read()).rows.find(
 							({ item }) => item.id === "parent",
 						)?.item;
-						expect(parent?.processing ?? false).toBe(false);
 						expect(parent?.attention).toBe("idle");
 						const events = yield* EventStoreEffectTag;
 						const runner = yield* ProjectionRunnerEffectTag;
@@ -465,21 +451,15 @@ describe("retained child sidebar roll-up", () => {
 									provider: "opencode",
 									parentId: "child",
 								}),
-								...(state === "busy"
-									? []
-									: [
-											canonicalEvent(`${state}.asked`, "grandchild", {
-												id: "grandchild-approval",
-												sessionId: "grandchild",
-												questions: [],
-												toolName: "Bash",
-												input: {},
-											}),
-										]),
+								canonicalEvent(`${state}.asked`, "grandchild", {
+									id: "grandchild-approval",
+									sessionId: "grandchild",
+									questions: [],
+									toolName: "Bash",
+									input: {},
+								}),
 							]),
 						);
-						const { background } = yield* SessionActivityTag;
-						if (state === "busy") publishRun(background, "grandchild");
 						const checkGrandchild = (active: boolean) =>
 							Effect.gen(function* () {
 								const cached = (yield* rows.read()).rows.find(
@@ -493,17 +473,12 @@ describe("retained child sidebar roll-up", () => {
 									["listed ancestry", listed],
 								] as const) {
 									expect
-										.soft(root?.processing ?? false, label)
-										.toBe(active && state === "busy");
-									expect
 										.soft(root?.attention, label)
 										.toBe(
 											active
-												? state === "busy"
-													? "working"
-													: state === "permission"
-														? "needs-approval"
-														: "needs-reply"
+												? state === "permission"
+													? "needs-approval"
+													: "needs-reply"
 												: "idle",
 										);
 									expect
@@ -515,25 +490,17 @@ describe("retained child sidebar roll-up", () => {
 								}
 							});
 						yield* checkGrandchild(true);
-						// The Run ends: the view holds no active Run for the grandchild.
-						if (state === "busy")
-							background.publish("grandchild", { tag: "none" });
 						yield* runner.projectBatch(
 							yield* events.appendBatch([
-								state === "busy"
-									? canonicalEvent("session.status", "grandchild", {
-											sessionId: "grandchild",
-											status: "idle",
+								state === "permission"
+									? canonicalEvent("permission.resolved", "grandchild", {
+											id: "grandchild-approval",
+											decision: "once",
 										})
-									: state === "permission"
-										? canonicalEvent("permission.resolved", "grandchild", {
-												id: "grandchild-approval",
-												decision: "once",
-											})
-										: canonicalEvent("question.resolved", "grandchild", {
-												id: "grandchild-approval",
-												answers: {},
-											}),
+									: canonicalEvent("question.resolved", "grandchild", {
+											id: "grandchild-approval",
+											answers: {},
+										}),
 							]),
 						);
 						yield* checkGrandchild(false);

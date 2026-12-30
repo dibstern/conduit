@@ -161,7 +161,7 @@
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29
 		},
 		"src/lib/domain/daemon/Layers/project-startup.ts": {
-			"lib.domain.daemon.Layers.project-startup.startProject": 28
+			"lib.domain.daemon.Layers.project-startup.startProject": 24
 		},
 		"src/lib/domain/daemon/Layers/provider-adapters-layer.ts": {
 			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 109
@@ -280,7 +280,7 @@
 			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
 		},
 		"src/lib/domain/daemon/Services/session-activity.ts": {
-			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 41
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 29
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
 			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
@@ -304,8 +304,7 @@
 			"lib.domain.daemon.Services.usage-forecast.forecastUsage": 12
 		},
 		"src/lib/domain/daemon/Services/worktree-cleanup-service.ts": {
-			"lib.domain.daemon.Services.worktree-cleanup-service.cleanUpWorktreesNow": 3,
-			"lib.domain.daemon.Services.worktree-cleanup-service.requestWorktreeCleanup": 3
+			"lib.domain.daemon.Services.worktree-cleanup-service.cleanUpWorktreesNow": 3
 		},
 		"src/lib/domain/persistence/Services/port-watcher.ts": {
 			"lib.domain.persistence.Services.port-watcher.killServer": 23,
@@ -521,7 +520,7 @@
 			"lib.frontend.stores.chat.svelte.advanceTurnIfNewMessage": 8,
 			"lib.frontend.stores.chat.svelte.currentContextLimit": 8,
 			"lib.frontend.stores.chat.svelte.findMessage": 4,
-			"lib.frontend.stores.chat.svelte.followSessionTurn": 19,
+			"lib.frontend.stores.chat.svelte.followSessionTurn": 15,
 			"lib.frontend.stores.chat.svelte.restoreContextFromMessages": 21,
 			"lib.frontend.stores.chat.svelte.updateContextFromTokens": 13
 		},
@@ -712,7 +711,7 @@
 		"src/lib/frontend/stores/turn.svelte.ts": {
 			"lib.frontend.stores.turn.svelte.predictsHandoff": 13,
 			"lib.frontend.stores.turn.svelte.send": 29,
-			"lib.frontend.stores.turn.svelte.stop": 27,
+			"lib.frontend.stores.turn.svelte.stop": 19,
 			"lib.frontend.stores.turn.svelte.turn": 22
 		},
 		"src/lib/frontend/stores/ui.svelte.ts": {
@@ -786,9 +785,6 @@
 		},
 		"src/lib/frontend/transport/session-detail-wire.ts": {
 			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
-		},
-		"src/lib/frontend/transport/session-subscription.svelte.ts": {
-			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 10
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 14,
@@ -1047,7 +1043,7 @@
 			"lib.persistence.effect.claude-event-persist-effect.persistUserMessage": 53
 		},
 		"src/lib/persistence/effect/commit-and-signal.ts": {
-			"lib.persistence.effect.commit-and-signal.write": 51
+			"lib.persistence.effect.commit-and-signal.write": 50
 		},
 		"src/lib/persistence/effect/head-realignment.ts": {
 			"lib.persistence.effect.head-realignment.readOpenCodeHolders": 7,
@@ -1809,9 +1805,6 @@
 			"lib.server.ws-rpc.session-diff.subscribeSessionDiff": 3,
 			"lib.server.ws-rpc.session-diff.toolCallChanges": 9,
 			"lib.server.ws-rpc.session-diff.turnCapture": 7
-		},
-		"src/lib/session-busy.ts": {
-			"lib.session-busy.busySessionIds": 14
 		},
 		"src/lib/session/auto-archive-sweep.ts": {
 			"lib.session.auto-archive-sweep.archiveIdleSessions": 4

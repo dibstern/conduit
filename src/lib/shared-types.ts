@@ -14,6 +14,7 @@ import type {
 	ProviderDriverKind,
 	ProviderSessionCapabilities,
 } from "./contracts/provider-instance.js";
+import type { RootTaskRun } from "./contracts/root-tasks.js";
 import {
 	LaunchStepSchema,
 	NewWorktreeSchema,
@@ -252,39 +253,13 @@ export const SessionAttentionSchema = Schema.Literals([
 	...SESSION_ATTENTION_TIERS,
 ]);
 
-/** Live Claude background tasks that outlive their turn, by what they are doing. */
-export const BackgroundWorkSchema = Schema.Literals(["working", "monitoring"]);
-export type BackgroundWork = typeof BackgroundWorkSchema.Type;
-
-/** A live Claude background task (shell, agent, monitor, ...). */
-export const BackgroundTaskSchema = Schema.Struct({
-	id: Schema.String,
-	/** SDK task_type, e.g. local_bash, local_agent, monitor_mcp. */
-	type: Schema.String,
-	/** The Run Ledger's kind (8.2): shell, subagent, workflow, or the task_type verbatim. */
-	kind: Schema.optional(Schema.String),
-	description: Schema.String,
-	/** The originating shell command, agent type or workflow name, when known. */
-	detail: Schema.optional(Schema.String),
-	/** Epoch ms when conduit first saw this task id; the SDK gives no start time. */
-	firstSeenAt: Schema.Number,
-	/** An agent's Child Session. */
-	childSessionId: Schema.optional(Schema.String),
-	/** The task that started this one, for a task started inside an agent. */
-	parentTaskId: Schema.optional(Schema.String),
-	/** Ancestors beyond the live list, nearest first; supplied by task ownership. */
-	ancestorTaskIds: Schema.optional(Schema.Array(Schema.String)),
-});
-export type BackgroundTask = typeof BackgroundTaskSchema.Type;
-
 /** 32.25's decided copy for a task: "pnpm test (shell)", or "(kind): description" with no command. */
 export const backgroundTaskText = ({
 	kind,
-	type,
 	description,
 	detail,
-}: Pick<BackgroundTask, "kind" | "type" | "description" | "detail">) =>
-	detail ? `${detail} (${kind ?? type})` : `(${kind ?? type}): ${description}`;
+}: Pick<RootTaskRun, "kind" | "description" | "detail">) =>
+	detail ? `${detail} (${kind})` : `(${kind}): ${description}`;
 
 /** A live server of the session's (8.7): the Run Ledger's entry for one port. */
 export const SessionServerSchema = Schema.Struct({
@@ -403,33 +378,26 @@ export const GoalPhaseSchema = Schema.Union([
 ]);
 
 /** What the session's background is doing (8.2, 8.7): work reads working; the rest are calm. */
-export const SessionBackgroundActivitySchema = Schema.Literals([
-	"none",
-	"work",
-	"monitoring",
-	"serving",
-	"unknown",
-]);
 export type SessionBackgroundActivity =
-	typeof SessionBackgroundActivitySchema.Type;
-export const SessionActivityLabelSchema = Schema.Literals([
-	"idle",
-	"working",
-	"background",
-	"needs-you",
-]);
-export type SessionActivityLabel = typeof SessionActivityLabelSchema.Type;
+	| "none"
+	| "work"
+	| "monitoring"
+	| "serving"
+	| "unknown";
+export type SessionActivityLabel =
+	| "idle"
+	| "working"
+	| "background"
+	| "needs-you";
 
-/** The one answer to what a session is doing (82tn.32.30, 8.1); every surface reads only this. */
-export const SessionActivityViewSchema = Schema.Struct({
+/** The server's one answer to what a session is doing (82tn.32.30, 8.1); it never goes on the wire. */
+export interface SessionActivityView {
 	/** A Run of the ledger's, input or wake, from Queued until it ends. */
-	foreground: Schema.Literals(["idle", "working"]),
-	background: SessionBackgroundActivitySchema,
-	needsYou: Schema.optional(Schema.Literals(["approval", "reply"])),
-	label: SessionActivityLabelSchema,
-	goal: Schema.optional(GoalPhaseSchema),
-});
-export type SessionActivityView = typeof SessionActivityViewSchema.Type;
+	readonly foreground: "idle" | "working";
+	readonly background: SessionBackgroundActivity;
+	readonly needsYou?: "approval" | "reply";
+	readonly label: SessionActivityLabel;
+}
 
 /** One wire shape for projected sessions and daemon-wide lists. */
 export const SessionInfoSchema = Schema.Struct({
@@ -437,6 +405,7 @@ export const SessionInfoSchema = Schema.Struct({
 	/** Effective live account, or null when the stored binding cannot route. */
 	accountId: Schema.NullOr(Schema.String),
 	title: Schema.String,
+	/** The session's own Run: active, retrying or none. Its root message says what its tasks do. */
 	status: SessionStatusSchema,
 	/** Whether explicit Stop has a target; absence preserves older-client behavior. */
 	canStop: Schema.optional(Schema.Boolean),
@@ -446,9 +415,6 @@ export const SessionInfoSchema = Schema.Struct({
 	/** Latest human-authored message in this session alone, in epoch milliseconds. */
 	lastUserMessageAt: Schema.optional(Schema.Number),
 	messageCount: Schema.optional(Schema.Number),
-	processing: Schema.optional(Schema.Boolean),
-	/** 8.1: what the session is doing, the one answer every surface reads (82tn.32.30). */
-	activity: Schema.optional(SessionActivityViewSchema),
 	goalState: Schema.optional(SessionGoalChangedPayloadSchema),
 	/** Present only while a goal action is pending or its send failed. */
 	goalPhase: Schema.optional(GoalPhaseSchema),
@@ -480,27 +446,18 @@ export const SessionInfoSchema = Schema.Struct({
 	pendingQuestionCount: Schema.optional(Schema.Number),
 	pendingPermissionCount: Schema.optional(Schema.Number),
 	attention: Schema.optional(SessionAttentionSchema),
-	/** This session's own background work; unlike attention, not rolled up. */
-	backgroundWork: Schema.optional(BackgroundWorkSchema),
-	/** The live tasks behind backgroundWork, oldest first. */
-	backgroundTasks: Schema.optional(Schema.Array(BackgroundTaskSchema)),
-	/** A reattached runner's tasks are unknown until it lists or confirms them (8.3). */
-	tasksChecking: Schema.optional(Schema.Literal(true)),
-	/** While checking, the last known tasks, shown greyed: never live, never stoppable. */
-	staleTasks: Schema.optional(Schema.Array(BackgroundTaskSchema)),
 	/** The active Run is one the provider started by itself, named by its waking task (8.3). */
 	wakeRun: Schema.optional(
 		Schema.Struct({ task: Schema.optional(Schema.String) }),
 	),
 	/**
 	 * A Stop past its deadline asks before it ends background tasks (8.4): the snapshot entry the
-	 * confirm names and the tasks it would end; no tasks means the background state is unknown.
+	 * confirm names. The tasks it would end are the root message's open runs.
 	 * `end_session` names a held close (a refresh), which asks with no turn live (2897).
 	 */
 	stopConfirm: Schema.optional(
 		Schema.Struct({
 			snapshotEntry: Schema.Number,
-			tasks: Schema.optional(Schema.Array(BackgroundTaskSchema)),
 			step: Schema.optional(Schema.Literal("end_session")),
 		}),
 	),
@@ -950,7 +907,7 @@ const UserMessageSchema = Schema.Struct({
 
 /** Bump on wire-contract changes. The build ID covers behavioural changes
  *  with the same wire shape. Absence marks a daemon older than the handshake. */
-export const WS_PROTOCOL_VERSION = 9;
+export const WS_PROTOCOL_VERSION = 10;
 
 // -- Combined BrowserMessage schema union --
 

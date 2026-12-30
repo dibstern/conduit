@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The client's processing phase follows the session's shell row (ni8.35):
-// the row's foreground activity is the server signal for "a turn is running",
-// so a working row starts the turn and the row leaving working ends it, in
-// every tab. Its status alone does not.
+// the row's status says whether the session's own Run is active, so a busy row
+// starts the turn and the row going idle ends it, in every tab. What its tasks
+// do is the root message's to say, and starts no turn (hyx7k.6).
 import { type Effect, ManagedRuntime } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,20 +22,19 @@ import {
 	applyFamilyChange,
 	clearSessionState,
 	resetSessionFamily,
+	sessionAttention,
 } from "../../../src/lib/frontend/stores/session.svelte.js";
 import { viewTranscript } from "../../../src/lib/frontend/stores/transcript.svelte.js";
 import { uiState } from "../../../src/lib/frontend/stores/ui.svelte.js";
 import { usageState } from "../../../src/lib/frontend/stores/usage.svelte.js";
 import { _resetRateLimit } from "../../../src/lib/frontend/stores/ws-send.svelte.js";
-import {
-	openSessionForSetup,
-	WORKING_ACTIVITY,
-} from "../../../src/lib/frontend/stories/session-setup.js";
+import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
 import {
 	makeWsRpcClientsLayer,
 	type WsRpcClients,
 } from "../../../src/lib/frontend/transport/shared-client.js";
 import type { SessionInfo } from "../../../src/lib/frontend/types.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 import { makeRpcWire } from "../../helpers/rpc-wire.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
 import {
@@ -50,14 +49,12 @@ vi.mock("../../../src/lib/frontend/transport/runtime.js", () => ({
 		runtime.runPromise(effect),
 }));
 
-/** A busy or retrying row is working, as the server reports it. */
 const row = (status: SessionInfo["status"]): SessionInfo => ({
 	projectSlug: "project-a",
 	accountId: null,
 	id: "s",
 	title: "s",
 	status,
-	...(status === "idle" ? {} : { activity: WORKING_ACTIVITY }),
 });
 const upsert = (status: SessionInfo["status"]) =>
 	applySessionChange({ _tag: "upsert", item: row(status) });
@@ -105,14 +102,22 @@ it("a working row starts the turn and the row going idle ends it once", () => {
 	expect(activity().endedGeneration).toBe(activity().turnGeneration);
 });
 
-it("a busy status without working activity does not start the turn", () => {
+it("a background task working under an idle row starts no turn", () => {
 	snapshot("idle");
 	const { activity: slot } = getOrCreateSessionSlot("s");
 	const generation = slot.turnGeneration;
 	applySessionChange({
-		_tag: "upsert",
-		item: { ...row("idle"), status: "busy" },
+		_tag: "roots",
+		roots: [
+			{
+				rootId: "s",
+				open: [rootTaskRun("shell", "run")],
+				ended: [],
+				statuses: { s: "working" },
+			},
+		],
 	});
+	expect(sessionAttention(row("idle"))).toBe("working");
 	expect(getSessionPhase("s")).toBe("idle");
 	expect(slot.turnGeneration).toBe(generation);
 });
@@ -167,7 +172,6 @@ it("a child session, which has no shell row, starts from its family row", () => 
 				id: "root",
 				title: "Root",
 				status: "busy",
-				activity: WORKING_ACTIVITY,
 			},
 			{
 				projectSlug: "project-a",
@@ -175,7 +179,6 @@ it("a child session, which has no shell row, starts from its family row", () => 
 				id: "child",
 				title: "Child",
 				status: "busy",
-				activity: WORKING_ACTIVITY,
 				parentID: "root",
 			},
 		],
@@ -811,12 +814,11 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(false);
 	});
 
-	it("the guess ignores rolled-up processing and prompts belonging to descendants or no session", async () => {
+	it("the guess ignores prompts belonging to descendants or no session", async () => {
 		applySessionChange({
 			_tag: "upsert",
 			item: {
 				...row("idle"),
-				processing: true,
 				pendingQuestionCount: 2,
 				pendingPermissionCount: 2,
 			},

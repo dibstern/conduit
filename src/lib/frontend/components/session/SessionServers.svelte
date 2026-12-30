@@ -8,7 +8,8 @@
 <script lang="ts">
 	import { sessionRef } from "../../stores/environment-session.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
-	import { findSession, sessionState } from "../../stores/session.svelte.js";
+	import { sessionRuns } from "../../stores/root-tasks.svelte.js";
+	import { sessionState } from "../../stores/session.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { confirm, showToast } from "../../stores/ui.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
@@ -24,7 +25,7 @@
 	const { visible = true }: { pane?: boolean; onClose?: () => void; visible?: boolean } = $props();
 	const servers = $derived(currentServers());
 	// The background task each linked server writes to (8.7), by task id.
-	const tasks = $derived(new Map((findSession(sessionState.currentId ?? "")?.backgroundTasks ?? []).map((task) => [task.id, task.description])));
+	const tasks = $derived(new Map(sessionRuns(sessionState.currentId ?? "").map((run) => [run.key.taskId, run.description])));
 	// Reading the clock ticks it every second, so a hidden pane leaves it alone.
 	const now = $derived(visible ? clock.now : 0);
 	// Past interpreters and flags to the program: `node .bin/vite --port 5173` reads vite.
@@ -86,7 +87,7 @@
 					<small class="flex min-w-0 items-center gap-1 text-[11px] text-text-muted">
 						<span class="min-w-0 truncate font-mono">{link ?? `localhost:${server.port}`}</span>
 						<span aria-hidden="true">·</span>
-						<span data-testid="session-server-uptime" class="shrink-0">{taskAge({ firstSeenAt: server.startedAt }, now)}</span>
+						<span data-testid="session-server-uptime" class="shrink-0">{taskAge(server.startedAt, now)}</span>
 						<span aria-hidden="true">·</span>
 						<span data-testid="session-server-source" class="shrink-0">{server.source === "declared" ? "marked by the agent" : "detected"}</span>
 						{#if task !== undefined}

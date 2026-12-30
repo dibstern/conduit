@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
+import { rootTaskRun } from "../../../test/helpers/root-task-run.js";
 import type { StepHandler } from "../runtime.js";
-import { setSessionRowStatus } from "./shared.js";
+import { setRootRuns, setSessionRowStatus } from "./shared.js";
 
 const openSession = (page: Page): string => {
 	const sessionId = new URL(page.url()).pathname.split("/")[2];
@@ -10,33 +11,27 @@ const openSession = (page: Page): string => {
 
 export const sessionActivityHandlers: StepHandler[] = [
 	{
-		// 4ejl7 and 3wxx: the server reads a wake Run as working while the stored status reads idle.
-		name: "wake turn with an idle stored status",
-		match: /^Claude's wake turn runs while the stored status reads idle$/,
+		// 4ejl7 and 3wxx: a wake Run is the session's own, so the composer can stop it.
+		name: "wake turn runs",
+		match: /^Claude's wake turn runs$/,
 		run: async ({ world }) => {
 			const sessionId = openSession(world.page);
-			setSessionRowStatus(world.page, sessionId, "idle", {
-				activity: {
-					foreground: "working",
-					background: "none",
-					label: "working",
-				},
-				processing: true,
-				attention: "working",
+			setSessionRowStatus(world.page, sessionId, "busy", {
 				wakeRun: { task: "sleep 8" },
 			});
 		},
 	},
 	{
-		name: "background tasks with a busy stored status",
-		match: /^only background tasks run while the stored status reads busy$/,
+		name: "background tasks after the session's own Run ended",
+		match: /^the session's own Run ends while a background task still runs$/,
 		run: async ({ world }) => {
 			const sessionId = openSession(world.page);
-			setSessionRowStatus(world.page, sessionId, "busy", {
-				activity: { foreground: "idle", background: "work", label: "working" },
-				processing: true,
-				attention: "working",
+			setSessionRowStatus(world.page, sessionId, "idle", {
+				wakeRun: undefined,
 			});
+			setRootRuns(world.page, sessionId, [
+				rootTaskRun("task-sleep", "task-sleep-1"),
+			]);
 		},
 	},
 	{

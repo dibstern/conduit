@@ -11,8 +11,6 @@ import {
 	type SessionLedgerState,
 	viewLedger,
 } from "../provider/run-ledger/run-ledger-decider.js";
-import type { SessionActivityView } from "../shared-types.js";
-import { deriveSessionActivity } from "./session-activity-view.js";
 
 /** A person's approval or answer, its Run, or nothing. */
 export type SessionState =
@@ -26,13 +24,15 @@ export type SessionState =
  * Run: whatever needs a person shows first.
  */
 export const sessionStateOf = (
-	activity: SessionActivityView | undefined,
+	approvals: number,
+	questions: number,
+	running: boolean,
 ): SessionState =>
-	activity?.needsYou === "approval"
+	approvals > 0
 		? "needs_approval"
-		: activity?.needsYou === "reply"
+		: questions > 0
 			? "needs_answer"
-			: activity?.foreground === "working"
+			: running
 				? "running"
 				: "idle";
 
@@ -95,15 +95,9 @@ const readFamilyState = (
 			return {
 				approvalId: prompts.find(({ type }) => type !== "question")?.id,
 				base: sessionStateOf(
-					deriveSessionActivity({
-						...(active ? { run: { origin: active.origin } } : {}),
-						runs: [],
-						servers: [],
-						prompts: {
-							approvals: prompts.length - questions.length,
-							questions: questions.length,
-						},
-					}),
+					prompts.length - questions.length,
+					questions.length,
+					active !== undefined,
 				),
 				...(oldest
 					? {

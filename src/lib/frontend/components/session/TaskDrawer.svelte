@@ -6,7 +6,9 @@
 <script lang="ts">
 	import { selection } from "../../stores/selection.svelte.js";
 	import { untrack } from "svelte";
-	import { rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
+	import { activeTasks } from "../../../root-tasks.js";
+	import { sessionRuns } from "../../stores/root-tasks.svelte.js";
+	import { sessionState } from "../../stores/session.svelte.js";
 	import { createTranscriptView } from "../../stores/transcript.svelte.js";
 	import { uiState } from "../../stores/ui.svelte.js";
 	import MessageList from "../chat/MessageList.svelte";
@@ -25,8 +27,8 @@
 	const opener = active instanceof HTMLElement && active !== document.body ? active : null;
 
 	// The list is the open session's; the transcript is the selected task's.
-	const tasks = $derived(rootBackgroundTasks(sessionState.currentId ?? ""));
-	const listed = $derived(tasks.find((candidate) => candidate.id === task.id));
+	const tasks = $derived(activeTasks(sessionRuns(sessionState.currentId ?? "")));
+	const listed = $derived(tasks.find(({ key }) => key.taskId === task.id));
 
 	$effect(() => {
 		const project = selection.scope?.project ?? "";

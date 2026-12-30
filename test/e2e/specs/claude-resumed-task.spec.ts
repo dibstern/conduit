@@ -6,8 +6,10 @@
 // resumed. Held after the launches, after the first run ends, while the resumed run and the other
 // three are active, and once the resumed run has ended.
 //
-// The artifact lists, at each step, the root message the browser held to, what the header and the
-// turn show, and how many times the Run Ledger wrote; with a screenshot per step.
+// At each step the header, its pull-down, the turn's chips, badge and Tasks tab, the sidebar row and
+// the launch rows agree on what runs (F1).
+//
+// The artifact lists, at each step, the root message the browser held to, what those surfaces show, and how many times the Run Ledger wrote; with a screenshot per step.
 
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -25,9 +27,16 @@ import { ChatPage } from "../page-objects/chat.page.js";
 const AGENT_ONE = "toolu_01Jt1b4DRi4yDi2YmHdrsxcz";
 const RESUME = "toolu_01CCTa1G5dgJSDF6My8kwGwg";
 
-/** Every root message the page receives, in order. */
-const rootMessages = (page: Page): RootMessage[] => {
-	const received: RootMessage[] = [];
+const isListed = Schema.is(
+	Schema.Struct({
+		_tag: Schema.Literal("roots"),
+		roots: Schema.Array(RootMessageSchema),
+	}),
+);
+
+/** Every root message the page receives, in order: the opened root's and those of the session list. */
+const rootMessages = (page: Page) => {
+	const received = { opened: [] as RootMessage[], listed: [] as RootMessage[] };
 	page.on("websocket", (socket) =>
 		socket.on("framereceived", ({ payload }) => {
 			let frame: unknown;
@@ -36,10 +45,14 @@ const rootMessages = (page: Page): RootMessage[] => {
 			} catch {
 				return;
 			}
-			received.push(
-				...find(frame, Schema.is(RootMessageSchema)).filter(
-					Schema.is(RootMessageSchema),
-				),
+			const listed = find(frame, isListed)
+				.filter(isListed)
+				.flatMap(({ roots }) => roots);
+			received.listed.push(...listed);
+			received.opened.push(
+				...find(frame, Schema.is(RootMessageSchema))
+					.filter(Schema.is(RootMessageSchema))
+					.filter((message) => !listed.includes(message)),
 			);
 		}),
 	);
@@ -75,6 +88,9 @@ test.describe("Claude resumed task", () => {
 		const chat = new ChatPage(page);
 		const turn = page.locator(".turn-activity").first();
 		const chips = turn.getByTestId("turn-task-chip");
+		const sidebarRow = page.locator(
+			`#session-list [data-session-id="${sessionId}"]`,
+		);
 		const row = (toolId: string) =>
 			turn.locator(`.tool-item[data-tool-id="${toolId}"]`);
 
@@ -84,22 +100,47 @@ test.describe("Claude resumed task", () => {
 			want: { active: number; rows: Record<string, string> },
 		) => {
 			await test.step(name, async () => {
-				const tasks = `${want.active} background task${want.active === 1 ? "" : "s"}`;
-				await expect(
-					page.getByRole("button", { name: new RegExp(`^${tasks}(:|$)`) }),
-				).toBeVisible();
+				const header = page.getByRole("button", {
+					name: new RegExp(`^${want.active} background tasks(:|$)`),
+				});
+				await expect(header).toBeVisible();
+				await expect(sidebarRow).toHaveAttribute("aria-label", /^Working,/);
 				await expect(chips.first()).toHaveText(
 					new RegExp(`^\\s*${want.active}\\s+subagents?\\s*$`),
 					{ useInnerText: true },
 				);
 				// A running turn lists its last few steps, and a finished one folds them all.
 				await chat.expandTurnActivity();
+				// The turn settles on the last tab picked while it ran.
+				await turn.getByRole("tab", { name: /^Log/ }).click();
 				const earlier = turn.getByRole("button", {
 					name: /\d+ earlier steps?/,
 				});
 				if (await earlier.isVisible()) await earlier.click();
 				for (const [toolId, state] of Object.entries(want.rows))
 					await expect(row(toolId)).toHaveAttribute("data-launch-state", state);
+				const running = turn.locator(
+					'.tool-item[data-launch-state="running"]:visible',
+				);
+				await expect(running).toHaveCount(want.active);
+				await expect(turn.getByTestId("turn-tasks-badge")).toHaveText(
+					new RegExp(`^\\s*${want.active}\\s+running\\s*$`),
+				);
+				await turn.getByRole("tab", { name: /^Tasks/ }).click();
+				const group = turn.locator(
+					'[data-testid="turn-tasks-group"]:visible h3',
+				);
+				await expect(group).toHaveText([`Subagents ${want.active} running`]);
+				const listed = turn
+					.locator('[data-testid="turn-tasks-group"]:visible')
+					.getByTestId("turn-task-title");
+				const tasksTab = (await listed.allInnerTexts()).sort();
+				await header.click();
+				const pulldown = page.getByTestId("background-task-description");
+				await expect(pulldown).toHaveCount(want.active);
+				const headerTasks = (await pulldown.allInnerTexts()).sort();
+				// The same runs, not only as many of them.
+				expect(tasksTab).toEqual(headerTasks);
 				const path = testInfo.outputPath(`${name}.png`);
 				await page.screenshot({ path, animations: "disabled" });
 				await testInfo.attach(`${name}.png`, {
@@ -113,11 +154,16 @@ test.describe("Claude resumed task", () => {
 					report.push({
 						step: name,
 						active: {
-							header: want.active,
+							header: headerTasks,
 							turn: await chips.first().innerText(),
+							tasksTab,
+							tasksTabGroup: await group.allTextContents(),
+							launchRows: await running.count(),
+							sidebar: await sidebarRow.getAttribute("aria-label"),
 						},
 						rows: want.rows,
-						rootMessage: received.at(-1),
+						rootMessage: received.opened.at(-1),
+						listedRootMessage: received.listed.at(-1),
 						ledgerWrites: db
 							.prepare(
 								"SELECT count(*) AS n FROM run_ledger_entries WHERE session_id = ?",
@@ -127,6 +173,7 @@ test.describe("Claude resumed task", () => {
 				} finally {
 					db.close();
 				}
+				await header.click();
 			});
 		};
 

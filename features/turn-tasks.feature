@@ -9,8 +9,8 @@ Scenario Outline: The Tasks tab groups the running tasks and keeps the finished 
   And the transcript has a turn that launched a task in every state
   When I open the turn's steps
   And I select the turn Tasks tab
-  Then the Tasks badge reads "2 running"
-  And the Tasks tab groups read "Subagents 1 running | Shells 1 running"
+  Then the Tasks badge reads "3 running"
+  And the Tasks tab groups read "Subagents 1 running | Shells 2 running"
   And the "Fix the flaky test" task is running and reads "general-purpose agent · Running pnpm test" at "42s"
   And the "Fix the flaky test" task offers an open arrow
   And the "Run the dev server" task is running and reads "shell pnpm dev" at "1m 35s"
@@ -33,9 +33,9 @@ Scenario: A re-check of the session's tasks leaves its rows running, and Finishe
   When I open the turn's steps
   And I select the turn Tasks tab
   And the server re-checks the session's tasks
-  Then the Tasks badge reads "2 running"
-  And the turn's head chips read "1 subagent · 1 shell · 5 done"
-  And the Tasks tab groups read "Subagents 1 running | Shells 1 running"
+  Then the Tasks badge reads "3 running"
+  And the turn's head chips read "1 subagent · 2 shells · 5 done"
+  And the Tasks tab groups read "Subagents 1 running | Shells 2 running"
   And the "Fix the flaky test" task is running and reads "general-purpose agent · Running pnpm test" at "42s"
   When I open Finished
   Then Finished is open with 5 tasks
@@ -147,7 +147,7 @@ Scenario Outline: Head chips count what still runs by kind and what finished, an
   And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
   And the live "Run the dev server" task runs "pnpm dev"
   And the transcript has a turn that launched a task in every state
-  Then the turn's head chips read "1 subagent · 1 shell · 5 done"
+  Then the turn's head chips read "1 subagent · 2 shells · 5 done"
   And the messages region visually matches turn-tasks-chips-<viewport> at 98 percent
   When I tap the "shell" head chip
   Then the Shells group is in view
@@ -173,8 +173,8 @@ Scenario Outline: A paused task stays listed as paused, uncounted, and a resumed
   And I select the turn Tasks tab
   And the server pauses "Fix the flaky test" for the last 12 seconds
   And the finished "Review the router" agent is resumed by a message
-  Then the Tasks badge reads "2 running"
-  And the Tasks tab groups read "Subagents 1 running · 1 paused | Shells 1 running"
+  Then the Tasks badge reads "3 running"
+  And the Tasks tab groups read "Subagents 1 running · 1 paused | Shells 2 running"
   And the "Fix the flaky test" task is paused and reads "general-purpose agent · paused" at "30s"
   And the "Review the router" task is running and reads "general-purpose agent" at "30s"
   And Finished is collapsed with 5 tasks

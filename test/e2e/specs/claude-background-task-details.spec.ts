@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Page, TestInfo } from "@playwright/test";
-import type { BackgroundTask } from "../../../src/lib/shared-types.js";
+import type {
+	RootMessage,
+	RootTaskRun,
+} from "../../../src/lib/contracts/root-tasks.js";
+import {
+	activeTasks,
+	applyListedRoots,
+	type ListedRoots,
+	runsOf,
+} from "../../../src/lib/root-tasks.js";
 import { isRecord } from "../../../src/lib/utils.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
@@ -175,25 +184,18 @@ process.on("exit", () => {
 });
 
 function observeTasks(page: Page, sessionId: string) {
-	let latest: readonly BackgroundTask[] = [];
+	let roots: ListedRoots = new Map();
 	const visit = (value: unknown): void => {
 		if (Array.isArray(value)) {
 			for (const child of value) visit(child);
 		} else if (isRecord(value)) {
-			if (
-				value["id"] === sessionId &&
-				typeof value["title"] === "string" &&
-				typeof value["status"] === "string"
-			)
-				latest = Array.isArray(value["backgroundTasks"])
-					? (value["backgroundTasks"] as BackgroundTask[])
-					: [];
+			if (value["_tag"] === "roots")
+				roots = applyListedRoots(roots, value["roots"] as RootMessage[]);
 			for (const child of Object.values(value)) visit(child);
 		}
 	};
-	// Read only SubscribeShell rows, as the session store does. A family row is
-	// read before a newer shell row yet can arrive after it, so last-arrival
-	// across both streams shows a regression the UI never renders.
+	// Read only the root messages SubscribeShell carries: the opened root's own stream sends
+	// them too, and last arrival across both streams could show one the UI never renders.
 	const frames = (payload: string | Buffer) =>
 		String(payload)
 			.trim()
@@ -203,7 +205,7 @@ function observeTasks(page: Page, sessionId: string) {
 					const frame: unknown = JSON.parse(line);
 					return isRecord(frame) ? [frame] : [];
 				} catch {
-					return []; // Non-JSON data-plane frames carry no session rows.
+					return []; // Non-JSON data-plane frames carry no root messages.
 				}
 			});
 	page.on("websocket", (socket) => {
@@ -220,10 +222,10 @@ function observeTasks(page: Page, sessionId: string) {
 	});
 	return {
 		get tasks() {
-			return latest;
+			return activeTasks(runsOf(roots.get(sessionId), sessionId));
 		},
 		clear() {
-			latest = [];
+			roots = new Map();
 		},
 	};
 }
@@ -231,16 +233,12 @@ function observeTasks(page: Page, sessionId: string) {
 function evidence(page: Page, testInfo: TestInfo) {
 	const steps: {
 		step: string;
-		tasks: readonly BackgroundTask[];
+		tasks: readonly RootTaskRun[];
 		rows: unknown;
 		state?: unknown;
 	}[] = [];
 	return {
-		async record(
-			step: string,
-			tasks: readonly BackgroundTask[],
-			state?: unknown,
-		) {
+		async record(step: string, tasks: readonly RootTaskRun[], state?: unknown) {
 			const rows = await page
 				.locator(
 					'[data-testid="background-tasks-panel"], [data-testid="task-drawer"]',
@@ -324,9 +322,9 @@ test.describe("Claude background task ages", () => {
 				.click();
 			await report.record("original", snapshots.tasks);
 			const originalTasks = snapshots.tasks;
-			const original = snapshots.tasks.map(({ id, firstSeenAt }) => ({
-				id,
-				firstSeenAt,
+			const original = snapshots.tasks.map(({ key, openedAt }) => ({
+				key,
+				openedAt,
 			}));
 			// A browser clock an hour ahead must not change an age: the page reads
 			// the server's clock (ADR-0018).
@@ -339,7 +337,7 @@ test.describe("Claude background task ages", () => {
 				.click();
 			await report.record("restored", snapshots.tasks);
 			expect(
-				snapshots.tasks.map(({ id, firstSeenAt }) => ({ id, firstSeenAt })),
+				snapshots.tasks.map(({ key, openedAt }) => ({ key, openedAt })),
 			).toEqual(original);
 			for (const task of originalTasks) {
 				const age = page
@@ -353,7 +351,7 @@ test.describe("Claude background task ages", () => {
 					.getByTestId("background-task-age");
 				const matchesServerAge = async () => {
 					const shown = await age.textContent();
-					const seconds = (Date.now() - task.firstSeenAt) / 1000;
+					const seconds = (Date.now() - task.openedAt) / 1000;
 					// The page redraws once a second, so it may trail by a tick.
 					return [seconds, seconds - 1, seconds - 2].some(
 						(value) =>
@@ -478,7 +476,7 @@ for (const transcriptOnlySubagents of [false, true]) {
 				await expect
 					.poll(() =>
 						snapshots.tasks
-							.filter((task) => !task.childSessionId && !task.parentTaskId)
+							.filter((task) => !task.childSessionId && !task.parent)
 							.map((task) => task.description)
 							.sort(),
 					)

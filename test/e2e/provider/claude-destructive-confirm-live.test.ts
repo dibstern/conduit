@@ -35,7 +35,7 @@ const PROMPT = [
 type Shown = {
 	readonly id: string;
 	readonly kind?: string;
-	readonly type: string;
+	readonly taskType: string;
 	readonly description: string;
 	readonly detail?: string;
 };
@@ -44,9 +44,22 @@ type StopConfirm = {
 	readonly tasks?: readonly Shown[];
 };
 
+/** The ask a session shows, with the tasks its root lists. */
+const confirmOf = (
+	message: Record<string, unknown> | undefined,
+): StopConfirm | undefined =>
+	message?.["stopConfirm"]
+		? ({
+				...(message["stopConfirm"] as object),
+				tasks: message["tasks"],
+			} as StopConfirm)
+		: undefined;
+
 /** The decided copy for a task: "pnpm test (shell)", else "(kind): description". */
-const named = ({ kind, type, description, detail }: Shown) =>
-	detail ? `${detail} (${kind ?? type})` : `(${kind ?? type}): ${description}`;
+const named = ({ kind, taskType, description, detail }: Shown) =>
+	detail
+		? `${detail} (${kind ?? taskType})`
+		: `(${kind ?? taskType}): ${description}`;
 
 const lostNotices = async (browser: BrowserClient, sessionId: string) =>
 	(await browser.history(sessionId)).flatMap((message) =>
@@ -88,28 +101,26 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude stuck Stop confirm (real SDK)", () => {
 				await Effect.runPromise(
 					browser.rpc.SwitchPermissionMode({ sessionId, mode: "full" }),
 				);
-				// The sidebar's row carries the ledger's tasks and the ask.
+				// The session as the sidebar shows it: its root's tasks and the ask.
 				const row = (
 					predicate: (row: Record<string, unknown>) => boolean,
 					cursor = browser.frames.length,
 				) =>
 					browser.waitFor(
 						(message) =>
-							message["type"] === "session_row" &&
+							message["type"] === "session_shown" &&
 							message["id"] === sessionId &&
-							"workspaceHint" in message &&
 							predicate(message),
 						cursor,
 						240_000,
 					);
 				const listed = row(
 					(message) =>
-						Array.isArray(message["backgroundTasks"]) &&
-						message["backgroundTasks"].length > 0,
+						Array.isArray(message["tasks"]) && message["tasks"].length > 0,
 				);
 				const turn = browser.send(sessionId, PROMPT, 300_000);
 				void turn.catch(() => undefined);
-				const tasks = (await listed)["backgroundTasks"] as Shown[];
+				const tasks = (await listed)["tasks"] as Shown[];
 				evidence["listed"] = tasks;
 
 				const askedFrom = browser.frames.length;
@@ -120,12 +131,14 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude stuck Stop confirm (real SDK)", () => {
 					}),
 				);
 				void stopped.catch(() => undefined);
-				const asked = (await row(
-					(message) => message["stopConfirm"] !== undefined,
-					askedFrom,
-				)) as { stopConfirm: StopConfirm };
-				evidence["asked"] = asked.stopConfirm;
-				expect(asked.stopConfirm.tasks?.map((task) => task.id)).toEqual(
+				const asked = confirmOf(
+					await row(
+						(message) => message["stopConfirm"] !== undefined,
+						askedFrom,
+					),
+				);
+				evidence["asked"] = asked;
+				expect(asked?.tasks?.map((task) => task.id)).toEqual(
 					tasks.map((task) => task.id),
 				);
 				// test-waits-allow real-wait: nothing closing is an absence past the deadline.
@@ -139,15 +152,16 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude stuck Stop confirm (real SDK)", () => {
 				// test-waits-allow polling: each try reads the newest ask the browser has.
 				await vi.waitFor(
 					async () => {
-						const newest = browser.frames
-							.slice(askedFrom)
-							.filter(
-								({ message }) =>
-									message["type"] === "session_row" &&
-									message["id"] === sessionId &&
-									"workspaceHint" in message,
-							)
-							.at(-1)?.message["stopConfirm"] as StopConfirm | undefined;
+						const newest = confirmOf(
+							browser.frames
+								.slice(askedFrom)
+								.filter(
+									({ message }) =>
+										message["type"] === "session_shown" &&
+										message["id"] === sessionId,
+								)
+								.at(-1)?.message,
+						);
 						// A gone ask means the turn ended by itself, which this check cannot use.
 						if (newest === undefined) {
 							answers.push({ gone: true });

@@ -238,7 +238,7 @@ const openCode = partialFake<OpenCodeModelServiceTag["Service"]>({
 const row = (
 	id: string,
 	projectSlug: string,
-	activity?: SessionInfo["activity"],
+	more: Partial<SessionInfo> = {},
 ): SessionInfo => ({
 	id,
 	accountId: "cursor",
@@ -246,22 +246,13 @@ const row = (
 	status: "idle",
 	projectSlug,
 	model: { model: "composer", provider: "cursor" },
-	...(activity ? { activity } : {}),
-});
-const view = (
-	foreground: "idle" | "working",
-	needsYou?: "approval" | "reply",
-): SessionInfo["activity"] => ({
-	foreground,
-	background: "none",
-	label: "idle",
-	...(needsYou ? { needsYou } : {}),
+	...more,
 });
 const rows = [
 	row("ses_idle", "app"),
-	{ ...row("ses_run", "app", view("working")), launchedBy: "lead" },
-	row("ses_ask", "app", view("working", "approval")),
-	row("ses_reply", "app", view("idle", "reply")),
+	row("ses_run", "app", { status: "busy", launchedBy: "lead" }),
+	row("ses_ask", "app", { status: "busy", pendingPermissionCount: 1 }),
+	row("ses_reply", "app", { pendingQuestionCount: 1 }),
 	row("ses_docs", "docs"),
 ];
 

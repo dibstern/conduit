@@ -144,7 +144,7 @@
 							<div class="mt-[8px] mb-[3px] font-mono text-[10.5px] text-text-dimmer">Started</div>
 							<ul class="m-0 list-none p-0">
 								{#each task.nested as nested (runKey(nested.key))}
-									{@const kind = taskKind({ type: nested.taskType, kind: nested.kind })}
+									{@const kind = taskKind(nested)}
 									{@const nestedStopping = stoppingTasks.has(nested.key.taskId)}
 									<li data-testid="turn-task-nested" class="flex h-[26px] min-w-0 items-center gap-[7px] text-[12px]">
 										<span class="flex shrink-0" style:color={kind.hue}><Icon name={kind.icon} size={12} /></span>
@@ -166,12 +166,13 @@
 {/snippet}
 
 <div role="region" aria-label="Turn tasks" data-testid="turn-tasks" class="@container border-t border-border px-[12px] py-[8px] text-[12.5px] text-text">
-	{#each tasks.groups as group (group.kind)}
+	{#each tasks.groups.filter((group) => group.tasks.length > 0) as group (group.kind)}
+		{@const paused = group.tasks.filter((task) => task.state.kind === "paused").length}
 		<section data-testid="turn-tasks-group" data-kind={group.kind}>
 			<h3 class="flex items-center gap-[7px] px-[6px] pt-[10px] pb-[5px] text-[12px] font-semibold">
 				<span style:color={TASK_GROUP_LOOKS[group.kind].icon.hue}><Icon name={TASK_GROUP_LOOKS[group.kind].icon.icon} size={14} /></span>
 				{TASK_GROUP_LOOKS[group.kind].name}
-				<span class="font-mono text-[11px] font-normal text-text-dimmer">{[group.running && `${group.running} running`, group.tasks.length > group.running && `${group.tasks.length - group.running} paused`].filter(Boolean).join(" · ")}</span>
+				<span class="font-mono text-[11px] font-normal text-text-dimmer">{[group.running && `${group.running} running`, paused && `${paused} paused`].filter(Boolean).join(" · ")}</span>
 			</h3>
 			<ul class="m-0 list-none p-0">
 				{#each group.tasks as task (task.id)}{@render row(task)}{/each}

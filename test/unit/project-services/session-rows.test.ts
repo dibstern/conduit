@@ -31,14 +31,22 @@ import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger
 import {
 	type CanonicalEvent,
 	canonicalEvent,
-	type EventPayloadMap,
 } from "../../../src/lib/persistence/events.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
-import { publishLedgerTasks, publishRun } from "../../helpers/ledger-tasks.js";
+import {
+	activeRunEvents,
+	publishLedgerTasks,
+} from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
 } from "../../helpers/mock-factories.js";
+import {
+	created,
+	end,
+	process,
+	start,
+} from "../../helpers/root-task-events.js";
 
 const sessionId = "same-session";
 
@@ -46,7 +54,6 @@ const rowFields = (row: SessionInfo | undefined) => {
 	if (!row) throw new Error("Expected the seeded session row");
 	return {
 		attention: row.attention,
-		backgroundWork: row.backgroundWork,
 		compacting: row.compacting,
 		retrying: row.retrying,
 		workspaceHint: row.workspaceHint,
@@ -54,19 +61,33 @@ const rowFields = (row: SessionInfo | undefined) => {
 	};
 };
 
+/** What a row said of its Task Runs before their root message did (hyx7k.6). */
+const TASK_FIELDS = [
+	"activity",
+	"processing",
+	"backgroundWork",
+	"backgroundTasks",
+	"tasksChecking",
+	"staleTasks",
+];
+
 const claude = (metadata = {}) => ({ provider: "claude", metadata });
 
 /** A store whose Task Runs reach the session rows, as a daemon wires them. */
 const rowsOfTasks = Effect.gen(function* () {
 	const activity = yield* SessionActivityTag;
+	/** The sessions whose rows a hand-over wrote again. */
+	const moved: string[] = [];
 	ledgerTasksWakes.set(
 		yield* SqlClient.SqlClient,
 		new Set([
-			(id, tasks, ledger) =>
-				void activity.background.publish(id, tasks, ledger),
+			(id, tasks, ledger) => {
+				if (activity.background.publish(id, tasks, ledger)) moved.push(id);
+			},
 		]),
 	);
 	return {
+		moved,
 		commit: yield* makeCommitAndSignal,
 		rows: yield* makeSessionRows({ slug: "project", folders: ["/tmp"] }),
 	};
@@ -145,235 +166,59 @@ describe("Session Rows read paths", () => {
 	}
 
 	it.effect(
-		"a row's task takes its command and Child Session from their owners; learning or losing one after it started sends the row (hyx7k.5)",
+		"a row says whether its own Run is active, and nothing of its Task Runs, which write no row (hyx7k.6)",
 		() =>
 			Effect.gen(function* () {
-				const { commit, rows } = yield* rowsOfTasks;
-				const key = { taskId: "a", runId: "r-a" };
-				let seen = 0;
-				/** The tasks of the root's row, when it changed since the last look. */
-				const sent = Effect.suspend(() => rows.read({ after: seen })).pipe(
-					Effect.map((list) => {
-						seen = list.version;
-						return list.rows.find(({ item }) => item.id === sessionId)?.item
-							.backgroundTasks;
-					}),
-				);
+				const { commit, rows, moved } = yield* rowsOfTasks;
+				const read = Effect.map(rows.read(), ({ rows: [row] }) => {
+					if (!row) throw new Error("Expected the seeded session row");
+					return row;
+				});
+				const quiet = Effect.fn(function* (
+					events: readonly CanonicalEvent[],
+					status: SessionInfo["status"],
+				) {
+					const { version } = yield* read;
+					moved.length = 0;
+					yield* commit(events);
+					const { item, version: after } = yield* read;
+					expect({ moved, after, status: item.status }).toEqual({
+						moved: [],
+						after: version,
+						status,
+					});
+					expect(["idle", "done-unread"]).toContain(item.attention);
+					for (const field of TASK_FIELDS)
+						expect(item).not.toHaveProperty(field);
+				});
 				yield* commit([
+					created(sessionId),
+					...activeRunEvents(sessionId),
 					canonicalEvent(
-						"session.created",
+						"message.created",
 						sessionId,
-						{ sessionId, title: "Root", provider: "claude" },
-						claude(),
+						{ sessionId, messageId: "u1", inputId: "ledger-u1", role: "user" },
+						claude({ runId: "ledger-u1-run" }),
 					),
-					canonicalEvent(
-						"session.created",
-						"child",
-						{
-							sessionId: "child",
-							title: "Child",
-							provider: "claude",
-							parentId: sessionId,
-						},
-						claude(),
-					),
-					canonicalEvent(
-						"evidence.process_started",
-						sessionId,
-						{ runnerId: "rn", label: "rn:1", reattached: false },
-						claude(),
-					),
-					canonicalEvent(
-						"evidence.task_event",
-						sessionId,
-						{
-							label: "rn:1",
-							key,
-							event: {
-								tag: "started",
-								taskType: "local_agent",
-								description: "Look around",
-								backgrounded: true,
-								ambient: false,
-								toolCallId: "call-a",
-							},
-						},
-						claude(),
-					),
-				]);
-				const started = yield* sent;
-				expect(started).toMatchObject([{ id: "a" }]);
-				expect(started?.[0]).not.toHaveProperty("detail");
-				expect(yield* sent).toBeUndefined();
-				yield* commit([
-					canonicalEvent(
-						"tool.started",
-						sessionId,
-						{
-							messageId: "m",
-							partId: "p",
-							toolName: "Task",
-							callId: "call-a",
-							input: {
-								tool: "Task",
-								description: "Look",
-								prompt: "Look",
-								subagentType: "Explore",
-							},
-						},
-						claude(),
-					),
-				]);
-				expect(yield* sent).toMatchObject([{ id: "a", detail: "Explore" }]);
-				yield* commit([
 					canonicalEvent(
 						"run.started",
-						"child",
-						{ inputId: "in-c", requestedRunId: "run-c", taskRun: key },
-						claude({ runId: "run-c" }),
+						sessionId,
+						{ inputId: "ledger-u1", requestedRunId: "ledger-u1-run" },
+						claude({ runId: "ledger-u1-run" }),
 					),
+					process(sessionId),
 				]);
-				expect(yield* sent).toMatchObject([
-					{ id: "a", detail: "Explore", childSessionId: "child" },
-				]);
+				yield* quiet([start("a", {}, sessionId)], "busy");
 				yield* commit([
 					canonicalEvent(
-						"tool.running",
+						"turn.completed",
 						sessionId,
-						{ messageId: "m", partId: "p", metadata: { toolUses: 3 } },
-						claude(),
+						{ messageId: "m1" },
+						claude({ runId: "ledger-u1-run" }),
 					),
 				]);
-				expect(yield* sent).toBeUndefined();
-				yield* commit([
-					canonicalEvent(
-						"tool.running",
-						sessionId,
-						{
-							messageId: "m",
-							partId: "p",
-							metadata: { workflowName: "Audit" },
-						},
-						claude(),
-					),
-				]);
-				expect(yield* sent).toMatchObject([{ id: "a", detail: "Audit" }]);
-				yield* commit([
-					canonicalEvent(
-						"message.part.removed",
-						sessionId,
-						{ messageId: "m", partId: "p" },
-						claude(),
-					),
-				]);
-				const lost = yield* sent;
-				expect(lost).toMatchObject([{ id: "a", childSessionId: "child" }]);
-				expect(lost?.[0]).not.toHaveProperty("detail");
-			}).pipe(Effect.provide(rowsOfTasksLayer)),
-	);
-
-	it.effect(
-		"after each commit the rows sent show an open run what a fresh list does, whichever session joins or leaves its family late (hyx7k.5)",
-		() =>
-			Effect.gen(function* () {
-				const { commit, rows } = yield* rowsOfTasks;
-				const session = (id: string, more = {}) =>
-					canonicalEvent(
-						"session.created",
-						id,
-						{ sessionId: id, title: id, provider: "claude", ...more },
-						claude(),
-					);
-				const a = { taskId: "a", runId: "r-a" };
-				const task = (
-					key: { taskId: string; runId: string },
-					event: EventPayloadMap["evidence.task_event"]["event"],
-				) =>
-					canonicalEvent(
-						"evidence.task_event",
-						sessionId,
-						{ label: "rn:1", key, event },
-						claude(),
-					);
-				const start = (key: { taskId: string; runId: string }) =>
-					task(key, {
-						tag: "started",
-						taskType: "local_bash",
-						description: key.taskId,
-						backgrounded: true,
-						ambient: false,
-						toolCallId: `call-${key.taskId}`,
-					});
-				let seen = 0;
-				let held: unknown;
-				/** Commits, and reads the root's row the way a browser that stays is sent it. */
-				const shows = (step: string, ...events: CanonicalEvent[]) =>
-					Effect.gen(function* () {
-						yield* commit(events);
-						const sent = yield* rows.read({ after: seen });
-						seen = sent.version;
-						const row = sent.rows.find(({ item }) => item.id === sessionId);
-						if (row) held = row.item.backgroundTasks;
-						const fresh = (yield* rows.read({ after: 0 })).rows.find(
-							({ item }) => item.id === sessionId,
-						)?.item.backgroundTasks;
-						expect(held, step).toEqual(fresh);
-						return fresh?.find(({ id }) => id === "n");
-					});
-				yield* shows(
-					"n starts",
-					session(sessionId),
-					session("child"),
-					canonicalEvent(
-						"evidence.process_started",
-						sessionId,
-						{ runnerId: "rn", label: "rn:1", reattached: false },
-						claude(),
-					),
-					start(a),
-					task(a, { tag: "ended", outcome: "completed" }),
-					canonicalEvent(
-						"tool.started",
-						"child",
-						{
-							messageId: "m",
-							partId: "p",
-							toolName: "Bash",
-							callId: "call-n",
-							input: { tool: "Bash", command: "pnpm dev" },
-						},
-						claude(),
-					),
-					start({ taskId: "n", runId: "r-n" }),
-				);
-				expect(
-					yield* shows(
-						"its session joins",
-						session("child", { parentId: sessionId }),
-					),
-				).toMatchObject({ detail: "pnpm dev" });
-				expect(
-					yield* shows(
-						"its session is the ended a",
-						canonicalEvent(
-							"run.started",
-							"child",
-							{ inputId: "in-c", requestedRunId: "run-c", taskRun: a },
-							claude({ runId: "run-c" }),
-						),
-					),
-				).toMatchObject({ parentTaskId: "a" });
-				expect(
-					yield* shows(
-						"its session is deleted",
-						canonicalEvent(
-							"session.deleted",
-							"child",
-							{ sessionId: "child" },
-							claude(),
-						),
-					),
-				).not.toHaveProperty("detail");
+				yield* quiet([start("b", { taskType: "monitor" }, sessionId)], "idle");
+				yield* quiet([end("a", sessionId), end("b", sessionId)], "idle");
 			}).pipe(Effect.provide(rowsOfTasksLayer)),
 	);
 
@@ -438,8 +283,6 @@ describe("Session Rows read paths", () => {
 					]);
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'b', 'project', ${sessionId}, ${provider}, 'send_turn', 'steer', '{}', 'running', 1, 1, 1)`;
-					// 82tn.32.30: busy, and so Stop, follow the view's active Run; these facts skip the arm.
-					publishRun((yield* SessionActivityTag).background, sessionId);
 					const visible = Effect.map(rows.list(), (items) =>
 						items.find(({ id }) => id === sessionId),
 					);
@@ -498,143 +341,137 @@ describe("Session Rows read paths", () => {
 		);
 	}
 
-	for (const [taskType, attention] of [
-		// 8.2 (CONTRACT.md 2778-2781): monitor tasks monitor; a shell is work.
-		["monitor", "monitoring"],
-		["local_bash", "working"],
-	] as const) {
-		it.effect(
-			`shares ${attention} activity and hint dismissals across all four readers`,
-			() => {
-				const configDir = mkdtempSync(join(tmpdir(), "conduit-session-rows-"));
-				const projectDir = join(configDir, "project-folder");
-				const slug = "project";
-				const folders: [string] = [projectDir];
-				mkdirSync(projectDir);
-				return Effect.gen(function* () {
-					yield* Effect.addFinalizer(() =>
-						Effect.sync(() =>
-							rmSync(configDir, { recursive: true, force: true }),
-						),
-					);
-					const activity = yield* makeSessionActivity;
-					const activityLayer = Layer.succeed(SessionActivityTag)(activity);
-					const persistence = makePersistenceEffectLayer(
-						join(configDir, "events.db"),
-						slug,
-						undefined,
-						SessionEventBusLive,
-					).pipe(Layer.provide(activityLayer));
-					const store = Layer.effect(
-						PersistenceStore,
-						Effect.context<PersistenceStoreContext>(),
-					).pipe(Layer.provideMerge(persistence));
-					const layer = Layer.mergeAll(
-						store,
-						activityLayer,
-						SessionEventBusLive,
-						Layer.succeed(ConfigTag)(
-							makeMockConfig({ configDir, projectDir, slug }),
-						),
-						Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-						makeProjectRegistryLive([{ slug, title: "Project", folders }]),
-					);
-					yield* Effect.gen(function* () {
-						const sql = yield* SqlClient.SqlClient;
-						const readQuery = yield* ReadQueryEffectTag;
-						const accounts = yield* AccountDirectory;
-						const runner = yield* ProjectionRunnerEffectTag;
-						yield* runner.recover();
-						const commit = yield* makeCommitAndSignal;
-						yield* commit([
-							canonicalEvent("session.created", sessionId, {
-								sessionId,
-								title: "Shared row",
-								provider: "claude",
-							}),
-							canonicalEvent("session.workspace_hint_changed", sessionId, {
-								path: "/workspace/hint",
-							}),
-						]);
-						publishLedgerTasks(activity.background, {
+	it.effect(
+		"shares a session's own facts and hint dismissals across all four readers",
+		() => {
+			const configDir = mkdtempSync(join(tmpdir(), "conduit-session-rows-"));
+			const projectDir = join(configDir, "project-folder");
+			const slug = "project";
+			const folders: [string] = [projectDir];
+			mkdirSync(projectDir);
+			return Effect.gen(function* () {
+				yield* Effect.addFinalizer(() =>
+					Effect.sync(() =>
+						rmSync(configDir, { recursive: true, force: true }),
+					),
+				);
+				const activity = yield* makeSessionActivity;
+				const activityLayer = Layer.succeed(SessionActivityTag)(activity);
+				const persistence = makePersistenceEffectLayer(
+					join(configDir, "events.db"),
+					slug,
+					undefined,
+					SessionEventBusLive,
+				).pipe(Layer.provide(activityLayer));
+				const store = Layer.effect(
+					PersistenceStore,
+					Effect.context<PersistenceStoreContext>(),
+				).pipe(Layer.provideMerge(persistence));
+				const layer = Layer.mergeAll(
+					store,
+					activityLayer,
+					SessionEventBusLive,
+					Layer.succeed(ConfigTag)(
+						makeMockConfig({ configDir, projectDir, slug }),
+					),
+					Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
+					makeProjectRegistryLive([{ slug, title: "Project", folders }]),
+				);
+				yield* Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const readQuery = yield* ReadQueryEffectTag;
+					const accounts = yield* AccountDirectory;
+					const runner = yield* ProjectionRunnerEffectTag;
+					yield* runner.recover();
+					const commit = yield* makeCommitAndSignal;
+					yield* commit([
+						canonicalEvent("session.created", sessionId, {
 							sessionId,
-							kind: "snapshot",
-							tasks: [
-								{ id: "task", type: taskType, description: "Background work" },
-							],
-						});
-						activity.compactions.observe([
-							canonicalEvent("session.compaction", sessionId, {
-								sessionId,
-								state: "started",
-								detail: "Compacting context",
-							}),
-						]);
-						activity.retries.observe([
-							canonicalEvent("session.status", sessionId, {
-								sessionId,
-								status: "retry",
-								message: "Retrying request",
-							}),
-						]);
-						yield* commit.write((_project, _stamp, overlay) =>
-							overlay([sessionId]),
-						);
-						const operations = makeSessionListOperations({
-							readQuery,
-							sql,
-							accounts,
-							activity,
-							projectFolders: folders,
-							projectSlug: slug,
-						});
-						const readAll = Effect.gen(function* () {
-							const daemonProject = yield* operations.serviceListSessions();
-							const shell = yield* Stream.runHead(
-								subscribeShell().pipe(
-									Stream.filter((frame) => frame._tag !== "projects"),
+							title: "Shared row",
+							provider: "claude",
+						}),
+						canonicalEvent("session.workspace_hint_changed", sessionId, {
+							path: "/workspace/hint",
+						}),
+					]);
+					publishLedgerTasks(activity.background, {
+						sessionId,
+						kind: "snapshot",
+						tasks: [{ id: "task", type: "local_bash", description: "Build" }],
+					});
+					activity.compactions.observe([
+						canonicalEvent("session.compaction", sessionId, {
+							sessionId,
+							state: "started",
+							detail: "Compacting context",
+						}),
+					]);
+					activity.retries.observe([
+						canonicalEvent("session.status", sessionId, {
+							sessionId,
+							status: "retry",
+							message: "Retrying request",
+						}),
+					]);
+					yield* commit.write((_project, _stamp, overlay) =>
+						overlay([sessionId]),
+					);
+					const operations = makeSessionListOperations({
+						readQuery,
+						sql,
+						accounts,
+						activity,
+						projectFolders: folders,
+						projectSlug: slug,
+					});
+					const readAll = Effect.gen(function* () {
+						const daemonProject = yield* operations.serviceListSessions();
+						const shell = yield* Stream.runHead(
+							subscribeShell().pipe(
+								Stream.filter(
+									(frame) =>
+										frame._tag !== "projects" && frame._tag !== "roots",
 								),
-							);
-							const family = yield* Stream.runHead(
-								subscribeSessionFamily({ sessionId }),
-							);
-							const daemon = yield* listDaemonSessions();
-							expect(daemon.availability).toEqual([
-								{ projectSlug: slug, available: true },
-							]);
-							return [
-								daemonProject.find((row) => row.id === sessionId),
-								snapshotRow(shell),
-								snapshotRow(family),
-								daemon.sessions.find((row) => row.id === sessionId),
-							];
-						});
-						const visible = yield* readAll;
-						for (const row of visible)
-							expect(rowFields(row)).toEqual({
-								attention,
-								backgroundWork: attention,
-								compacting: "Compacting context",
-								retrying: "Retrying request",
-								workspaceHint: "/workspace/hint",
-								status: "idle",
-							});
-						const [stored] = yield* sql<{ workspace_hint_sequence: number }>`
-						SELECT workspace_hint_sequence FROM sessions WHERE id = ${sessionId}`;
-						if (!stored) throw new Error("Expected the stored hint generation");
-						activity.hintDismissals.set(
-							sessionId,
-							stored.workspace_hint_sequence,
+							),
 						);
-						for (const row of yield* readAll) {
-							expect(rowFields(row)).toEqual({
-								...rowFields(visible[0]),
-								workspaceHint: undefined,
-							});
-						}
-					}).pipe(Effect.provide(layer, { local: true }));
-				});
-			},
-		);
-	}
+						const family = yield* Stream.runHead(
+							subscribeSessionFamily({ sessionId }),
+						);
+						const daemon = yield* listDaemonSessions();
+						expect(daemon.availability).toEqual([
+							{ projectSlug: slug, available: true },
+						]);
+						return [
+							daemonProject.find((row) => row.id === sessionId),
+							snapshotRow(shell),
+							snapshotRow(family),
+							daemon.sessions.find((row) => row.id === sessionId),
+						];
+					});
+					const visible = yield* readAll;
+					for (const row of visible)
+						expect(rowFields(row)).toEqual({
+							attention: "idle",
+							compacting: "Compacting context",
+							retrying: "Retrying request",
+							workspaceHint: "/workspace/hint",
+							status: "idle",
+						});
+					const [stored] = yield* sql<{ workspace_hint_sequence: number }>`
+						SELECT workspace_hint_sequence FROM sessions WHERE id = ${sessionId}`;
+					if (!stored) throw new Error("Expected the stored hint generation");
+					activity.hintDismissals.set(
+						sessionId,
+						stored.workspace_hint_sequence,
+					);
+					for (const row of yield* readAll) {
+						expect(rowFields(row)).toEqual({
+							...rowFields(visible[0]),
+							workspaceHint: undefined,
+						});
+					}
+				}).pipe(Effect.provide(layer, { local: true }));
+			});
+		},
+	);
 });

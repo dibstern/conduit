@@ -1,10 +1,11 @@
 import type { Page, TestInfo } from "@playwright/test";
 import { AccountUnroutable } from "../../../src/lib/contracts/limit-recovery.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
 import { initMessages } from "../fixtures/mockup-state.js";
 import { expect, test } from "../helpers/replay-fixture.js";
-import { mockWsRpc, rowActivity } from "../helpers/rpc-mock.js";
+import { mockWsRpc } from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
 
 // Failures must keep the action, reveal only a server-supplied reason, and
@@ -120,14 +121,19 @@ test("background task stop shows the server refusal and keeps the task", async (
 		title: "Background task refusal",
 		status: "idle",
 		updatedAt: Date.now(),
-		backgroundTasks: [
-			{
-				id: "refused-task",
-				type: "local_bash",
+	});
+	rpc.setRootTasks({
+		rootId: "sess-mockup-001",
+		open: [
+			rootTaskRun("refused-task", "refused-task-1", {
+				taskType: "local_bash",
+				kind: "shell",
 				description: "Watch tests",
-				firstSeenAt: Date.now(),
-			},
+				openedAt: Date.now(),
+			}),
 		],
+		ended: [],
+		statuses: { "sess-mockup-001": "working" },
 	});
 	await page
 		.getByRole("button", { name: /^\d+ background tasks?(:|$)/ })
@@ -173,25 +179,32 @@ for (const ending of [
 				},
 			],
 		});
-		const tasks = ["watch-tests", "watch-build"].map((id) => ({
-			id,
-			type: "local_bash",
-			description: id,
-			firstSeenAt: Date.now(),
-		}));
+		const tasks = ["watch-tests", "watch-build"].map((id) =>
+			rootTaskRun(id, `${id}-1`, {
+				taskType: "local_bash",
+				kind: "shell",
+				description: id,
+				openedAt: Date.now(),
+			}),
+		);
 		const row = {
 			id: sessionId,
 			projectSlug: "myapp",
 			accountId: "stop-account",
 			title: "Stop follow-up",
 			status: "busy",
-			activity: rowActivity(true),
 			updatedAt: Date.now(),
-			backgroundTasks: tasks,
 		};
-		// The composer reads busy from the row's activity, not its status (82tn.32.30).
-		const idle = { ...row, status: "idle", activity: rowActivity(false) };
+		const idle = { ...row, status: "idle" };
+		const setTasks = (open: typeof tasks) =>
+			rpc.setRootTasks({
+				rootId: sessionId,
+				open,
+				ended: [],
+				statuses: { [sessionId]: open.length > 0 ? "working" : "idle" },
+			});
 		rpc.upsertShellRow(row);
+		setTasks(tasks);
 		await expect(
 			page.getByRole("button", { name: /^2 background tasks(:|$)/ }),
 		).toBeVisible();
@@ -237,20 +250,16 @@ for (const ending of [
 						name: /^2 background tasks(:|$)/,
 					}),
 				).toBeVisible();
-				rpc.upsertShellRow({ ...idle, backgroundTasks: [] });
+				setTasks([]);
 			} else if (ending === "tasks finish") {
-				rpc.upsertShellRow({
-					...idle,
-					backgroundTasks: tasks.slice(0, 1),
-				});
+				setTasks(tasks.slice(0, 1));
 				await expect(offer).toContainText("Turn stopped. 1 task still running");
-				rpc.upsertShellRow({ ...idle, backgroundTasks: [] });
+				setTasks([]);
 			} else if (ending === "navigate") {
 				rpc.upsertShellRow({
 					...idle,
 					id: "another-session",
 					title: "Another session",
-					backgroundTasks: [],
 				});
 				await page
 					.getByRole("link", { name: /Another session/ })

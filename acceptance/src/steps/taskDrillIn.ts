@@ -1,5 +1,4 @@
 import { expect, type Page } from "@playwright/test";
-import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { type LiveTask, setLiveTasks } from "./backgroundTasks.js";
@@ -152,7 +151,6 @@ export const taskDrillInHandlers: StepHandler[] = [
 				parentID: parent,
 				title: "Fix the flaky test",
 				status: "busy",
-				activity: rowActivity(true),
 				messageCount: 2,
 				updatedAt: PINNED_CLOCK_MS,
 			});
@@ -174,19 +172,7 @@ export const taskDrillInHandlers: StepHandler[] = [
 		name: "finish every task and the Child Session",
 		match: /^every background task finishes$/,
 		run: ({ world }) => {
-			upsertRow(world.page, {
-				id: parentOf(world.page),
-				// undefined drops out of the JSON snapshot, clearing the tasks.
-				backgroundWork: undefined,
-				attention: undefined,
-				backgroundTasks: undefined,
-			});
-			upsertRow(world.page, {
-				id: FLAKY_TEST_SESSION,
-				status: "idle",
-				// The row's activity, not its status, ends the Child Session's turn.
-				activity: rowActivity(false),
-			});
+			upsertRow(world.page, { id: FLAKY_TEST_SESSION, status: "idle" });
 			publishChildTranscript(world.page, true);
 			finishRunningLaunches(world.page);
 		},

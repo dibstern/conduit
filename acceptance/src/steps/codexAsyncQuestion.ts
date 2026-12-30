@@ -141,7 +141,6 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 			expect(created.payload["instanceId"]).toBe("codex-work");
 			const input = sentInput(created);
 			setSessionRowStatus(world.page, sessionId, "busy", {
-				attention: "working",
 				pendingQuestionCount: 0,
 			});
 			await requireDaemonControl(world.page).sendMessages([

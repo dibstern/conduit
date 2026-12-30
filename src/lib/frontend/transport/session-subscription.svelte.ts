@@ -8,6 +8,11 @@
 
 import type { Stream } from "effect";
 import {
+	applyListedRoots,
+	keepListedRoots,
+	type ListedRoots,
+} from "../../root-tasks.js";
+import {
 	clearSessionChatState,
 	followSessionTurn,
 } from "../stores/chat.svelte.js";
@@ -24,6 +29,7 @@ import { deleteTurn } from "../stores/turn.svelte.js";
 import type { SessionInfo } from "../types.js";
 import type { WsRpcSubscriptions } from "./shared-client.js";
 import {
+	type Change,
 	emptySubscription,
 	reduce,
 	type SubscriptionState,
@@ -44,6 +50,7 @@ const identify = (session: SessionInfo): string => session.id;
 // mutates it, so a deep proxy would cost work to track writes that cannot
 // happen.
 let applied = $state.raw<SubscriptionState<SessionInfo>>(emptySubscription());
+let roots = $state.raw<ListedRoots>(new Map());
 let savedShell = $state.raw<ReadonlyMap<string, SessionInfo> | null>(null);
 
 /** Provisional rows only: no versions, synchronization or live row side effects. */
@@ -79,6 +86,10 @@ export const sessionSubscription = {
 	get rows(): ReadonlyMap<string, SessionInfo> {
 		return savedShell ?? applied.rows;
 	},
+	/** What the list last said of each listed root's tasks. */
+	get roots(): ListedRoots {
+		return roots;
+	},
 	/** Whether the server has said we hold everything. ni8.5.20/T-11 keys the
 	 *  switching state off this. */
 	get settled(): boolean {
@@ -95,31 +106,31 @@ export const sessionSubscription = {
 	},
 };
 
+/** The rows a change brings. */
+const arrivals = (change: Change<SessionInfo>): readonly SessionInfo[] =>
+	change._tag === "snapshot"
+		? change.rows
+		: change._tag === "upsert"
+			? [change.item]
+			: [];
+
 /**
  * Apply one change to the session map. The only writer.
  *
- * Project frames update project metadata without changing the row cursor.
+ * Project and root frames carry no version and leave the row cursor alone.
  */
 export function applySessionChange(change: ShellEnvelope): void {
 	if (change._tag === "projects") {
 		applyShellProjects(change);
 		return;
 	}
+	if (change._tag === "roots") {
+		roots = applyListedRoots(roots, change.roots);
+		return;
+	}
 	if (change._tag === "synchronized") transportFailureSince = null;
 	const next = reduce(applied, change, identify);
 	if (next === applied) return;
-	// The viewed session's model settings follow its row, so a switch made in
-	// another tab, or by the provider, lands in this tab's pickers.
-	const followViewedSession = (row: SessionInfo) => {
-		if (row.id !== sessionState.currentId) return;
-		followSessionModelSettings(row, applied.rows.get(row.id));
-	};
-	if (change._tag === "upsert") {
-		followViewedSession(change.item);
-		const previous = applied.rows.get(change.item.id);
-		followSessionTurn(change.item.id, change.item, previous);
-		followSessionResumes(change.item, previous);
-	}
 	// An archived root or one that gained a parent only leaves the list; one that is gone, or a
 	// child that is, comes marked deleted, live or on catch-up.
 	if (change._tag === "remove" && change.deleted === true) {
@@ -127,16 +138,19 @@ export function applySessionChange(change: ShellEnvelope): void {
 		leaveDeletedSession(change);
 		clearSessionChatState(change.id);
 	}
-	if (change._tag === "snapshot") {
-		// Snapshot omissions can be archives. Only an explicit deletion may clear
-		// chat state; the independent family subscription still owns open sessions.
-		for (const row of next.rows.values()) {
-			followViewedSession(row);
-			followSessionTurn(row.id, row, applied.rows.get(row.id));
-			followSessionResumes(row, applied.rows.get(row.id));
-		}
+	// Snapshot omissions can be archives. Only an explicit deletion may clear
+	// chat state; the independent family subscription still owns open sessions.
+	for (const row of arrivals(change)) {
+		const previous = applied.rows.get(row.id);
+		// The viewed session's model settings follow its row, so a switch made in
+		// another tab, or by the provider, lands in this tab's pickers.
+		if (row.id === sessionState.currentId)
+			followSessionModelSettings(row, previous);
+		followSessionTurn(row.id, row, previous);
+		followSessionResumes(row, previous);
 	}
 	applied = next;
+	roots = keepListedRoots(roots, (id) => next.rows.has(id));
 	savedShell = null;
 	settleReadMarks(next.rows);
 }
@@ -144,6 +158,7 @@ export function applySessionChange(change: ShellEnvelope): void {
 /** Clear the daemon shell when resetting the browser's session state. */
 export function resetSessionSubscription(): void {
 	applied = emptySubscription();
+	roots = new Map();
 	savedShell = null;
 	feedStatus = { _tag: "cold" };
 	transportFailureSince = null;

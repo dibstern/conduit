@@ -1,32 +1,39 @@
 import { expect, type Page } from "@playwright/test";
+import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
 import {
 	DeleteNeedsConfirm,
 	WsRpcError,
 } from "../../../src/lib/contracts/ws-rpc.js";
+import { rootTaskRun } from "../../../test/helpers/root-task-run.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRpcControl, setSessionRowStatus } from "./shared.js";
+import {
+	requireRpcControl,
+	setRootRuns,
+	setSessionRowStatus,
+} from "./shared.js";
 
 // The panel choice session (turnPanel.ts) holds the live turn whose head shows the stuck Stop.
 const SESSION = "sess-surfacing";
 const head = (page: Page) =>
 	page.locator("#messages .turn-activity").last().getByTestId("turn-live-head");
 
-const DEV = {
-	id: "b1",
-	type: "local_bash",
+const DEV = rootTaskRun("b1", "b1-1", {
+	taskType: "local_bash",
 	kind: "shell",
 	description: "Start the Vite dev server",
 	detail: "pnpm dev",
-	firstSeenAt: PINNED_CLOCK_MS - 60_000,
-};
-const VITEST = {
-	id: "b2",
-	type: "local_bash",
+	openedAt: PINNED_CLOCK_MS - 60_000,
+});
+const VITEST = rootTaskRun("b2", "b2-1", {
+	taskType: "local_bash",
 	kind: "shell",
 	description: "Run vitest in watch mode",
-	firstSeenAt: PINNED_CLOCK_MS - 30_000,
-};
+	openedAt: PINNED_CLOCK_MS - 30_000,
+});
+/** The session's tasks; undefined while the server cannot say. */
+const setTasks = (page: Page, tasks: readonly RootTaskRun[] | undefined) =>
+	setRootRuns(page, SESSION, tasks ?? [], tasks ? undefined : "unknown");
 
 /** The snapshot entry a newer snapshot moves the ask to before the page's next confirm lands. */
 const newer = new WeakMap<Page, number>();
@@ -34,16 +41,14 @@ const newer = new WeakMap<Page, number>();
 const ask = (
 	page: Page,
 	snapshotEntry: number,
-	tasks?: readonly object[],
+	tasks?: readonly RootTaskRun[],
 	step?: "end_session",
-) =>
+) => {
+	setTasks(page, tasks);
 	setSessionRowStatus(page, SESSION, step ? "idle" : "busy", {
-		stopConfirm: {
-			snapshotEntry,
-			...(tasks ? { tasks } : {}),
-			...(step ? { step } : {}),
-		},
+		stopConfirm: { snapshotEntry, ...(step ? { step } : {}) },
 	});
+};
 
 const stub = (page: Page) =>
 	requireRpcControl(page).setStubs({
@@ -172,13 +177,10 @@ export const stuckStopHandlers: StepHandler[] = [
 			/^the panel choice session's background is (a dev server and a vitest shell without its command|being checked), and deleting it needs a confirm of snapshot entry (\d+)$/,
 		run: ({ world, match }) => {
 			const entry = Number(match[2]);
-			setSessionRowStatus(
+			setSessionRowStatus(world.page, SESSION, "busy");
+			setTasks(
 				world.page,
-				SESSION,
-				"busy",
-				match[1] === "being checked"
-					? { tasksChecking: true }
-					: { backgroundTasks: [DEV, VITEST] },
+				match[1] === "being checked" ? undefined : [DEV, VITEST],
 			);
 			requireRpcControl(world.page).setStubs({
 				// The server refuses with the latest entry until the delete carries it (8.4).

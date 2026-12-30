@@ -4,6 +4,7 @@
 import { Effect } from "effect";
 import { SvelteMap } from "svelte/reactivity";
 import type { EnvironmentRights } from "../../contracts/environment.js";
+import type { RootMessage, RootTaskRun } from "../../contracts/root-tasks.js";
 import type { InputDraftKey } from "../../contracts/ws-rpc.js";
 import type { Machine } from "../transport/environments.svelte.js";
 import type { Profile } from "../transport/pairing.js";
@@ -121,17 +122,43 @@ export function scopeFields<T extends object>(
 export function scopedRow(owner: Owner, row: SessionInfo): SessionInfo {
 	return scopeFields(owner, row, "id", "projectSlug", "parentID");
 }
+/** A paired computer's root message under this browser's keys: its root, its rows and their Child Sessions. */
+export function scopedRoot(owner: Owner, message: RootMessage): RootMessage {
+	const scopedRun = (run: RootTaskRun) =>
+		scopeFields(owner, run, "childSessionId");
+	return {
+		rootId: scopedId(owner, message.rootId),
+		open: message.open.map(scopedRun),
+		ended: message.ended.map(scopedRun),
+		statuses: Object.fromEntries(
+			Object.entries(message.statuses).map(([id, status]) => [
+				scopedId(owner, id),
+				status,
+			]),
+		),
+	};
+}
+const scopedItems = <T>(change: Change<T>, scope: (item: T) => T): Change<T> =>
+	change._tag === "snapshot"
+		? { ...change, rows: change.rows.map(scope) }
+		: change._tag === "upsert"
+			? { ...change, item: scope(change.item) }
+			: change;
+/** The viewed session's root stream, keyed as its connection's. */
+export function rootChange(
+	sessionId: string,
+	change: Change<RootMessage>,
+): Change<RootMessage> {
+	const ref = sessionRef(sessionId);
+	return ref ? scopedItems(change, (row) => scopedRoot(ref, row)) : change;
+}
 export function familyChange(
 	project: string,
 	change: Change<SessionInfo>,
 ): Change<SessionInfo> {
 	const ref = sessionRef(project);
 	if (!ref) return change;
-	if (change._tag === "snapshot")
-		return { ...change, rows: change.rows.map((row) => scopedRow(ref, row)) };
-	if (change._tag === "upsert")
-		return { ...change, item: scopedRow(ref, change.item) };
 	if (change._tag === "remove")
 		return scopeFields(ref, change, "id", "projectSlug", "returnedTo");
-	return change;
+	return scopedItems(change, (row) => scopedRow(ref, row));
 }

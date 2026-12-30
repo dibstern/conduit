@@ -1,6 +1,8 @@
 // Display-only sidebar rows. Storage failures and incompatible records cost a
 // cold sidebar; these rows are never a shell subscription's resume base, so a
-// record from an older build is still drawn until the live rows replace it.
+// record from an older build of the same protocol is still drawn until the live
+// rows replace it. A row holds no task: it shows its own Run as last saved, and
+// what its tasks add once the live list sends its root.
 // One record holds every project's rows, as the shell feed does (m379.5).
 import { Option, Schema } from "effect";
 import { SessionInfoSchema } from "../../contracts/ws-rpc.js";
@@ -79,8 +81,7 @@ export const openSavedShell = (): Promise<SavedShell | undefined> =>
 					store.delete(KEY);
 					return;
 				}
-				// The saved rows are the last answer the server sent, activity included; the
-				// live snapshot replaces them.
+				// The saved rows are the last answer the server sent; the live snapshot replaces them.
 				done(record);
 			};
 		}),

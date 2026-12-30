@@ -32,6 +32,7 @@ import {
 import { makeSessionRows } from "../../../src/lib/domain/daemon/Services/session-rows.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { loadRoots } from "../../../src/lib/persistence/effect/root-tasks-store.js";
 import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import {
 	type CanonicalEvent,
@@ -39,6 +40,8 @@ import {
 	createEventId,
 } from "../../../src/lib/persistence/events.js";
 import { settleToolChildRuns } from "../../../src/lib/provider/session-run-settlement.js";
+import { applyRootMessage } from "../../../src/lib/root-tasks.js";
+import { deriveRootMessage } from "../../../src/lib/session/session-activity-view.js";
 import { whyBusy } from "../../../src/lib/session/why-busy.js";
 import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 
@@ -562,10 +565,13 @@ describe("a subagent's child Run settles from its Task Run (hyx7k.15)", () => {
 					});
 					const shown = Effect.gen(function* () {
 						const row = (yield* rows.list()).find(({ id }) => id === "c1");
-						if (!row) throw new Error("Expected the child's row");
+						const [root] = (yield* loadRoots([ROOT])).roots;
+						if (!row || !root) throw new Error("Expected the child's row");
+						const held = applyRootMessage(undefined, deriveRootMessage(root));
 						return {
 							status: row.status,
-							busy: whyBusy(row, { pending: [], messages: [] }) !== undefined,
+							busy:
+								whyBusy(row, held, { pending: [], messages: [] }) !== undefined,
 						};
 					});
 					yield* commit([

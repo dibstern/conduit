@@ -95,8 +95,8 @@ const waitingOnYou = (
 		(message) =>
 			message["type"] === "session_row" &&
 			message["id"] === sessionId &&
-			(message["activity"] as { needsYou?: string } | undefined)?.needsYou ===
-				needsYou &&
+			message["attention"] ===
+				(needsYou === "approval" ? "needs-approval" : "needs-reply") &&
 			Number(
 				message[
 					needsYou === "approval"
@@ -117,8 +117,6 @@ const noLongerWaiting = (
 		(message) =>
 			message["type"] === "session_row" &&
 			message["id"] === sessionId &&
-			(message["activity"] as { needsYou?: string } | undefined)?.needsYou ===
-				undefined &&
 			message["pendingPermissionCount"] === undefined &&
 			message["pendingQuestionCount"] === undefined,
 		cursor,

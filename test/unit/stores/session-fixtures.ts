@@ -40,6 +40,10 @@ type TestChange =
 			readonly deleted?: boolean;
 	  }
 	| { readonly _tag: "synchronized" };
+type RootsFrame = Extract<
+	Parameters<typeof applyFeedChange>[0],
+	{ _tag: "roots" }
+>;
 
 const sequenced = (change: TestChange): Change<SessionInfo> => {
 	if (change._tag === "synchronized") return change;
@@ -52,8 +56,8 @@ const sequenced = (change: TestChange): Change<SessionInfo> => {
 			: { ...change, sequence: version };
 };
 
-export function applySessionChange(change: TestChange): void {
-	applyFeedChange(sequenced(change));
+export function applySessionChange(change: TestChange | RootsFrame): void {
+	applyFeedChange(change._tag === "roots" ? change : sequenced(change));
 }
 
 /** A family feed change, sequenced like the shell's. */

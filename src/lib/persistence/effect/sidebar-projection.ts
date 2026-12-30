@@ -293,15 +293,9 @@ export const sidebarRows = (
 		pendingQuestionCounts: pending.questions,
 		pendingPermissionCounts: pending.permissions,
 	});
-	const members = membersByActivityRoot(
-		family,
-		contributingSessionIds,
-		sideThreadIds,
-		parentMap,
-	);
 	return new Map(
 		roots.flatMap((root, index) => {
-			const row = rootRow(root, items[index], version, members.get(root.id));
+			const row = rootRow(root, items[index], version);
 			return row === undefined ? [] : [[root.id, row] as const];
 		}),
 	);
@@ -321,40 +315,6 @@ const contributingIds = (
 	);
 };
 
-/** A session's activity stops at the first side thread above it. */
-const activityRoot = (
-	id: string,
-	sideThreadIds: ReadonlySet<string>,
-	parentMap: ReadonlyMap<string, string>,
-): string => {
-	const seen = new Set<string>();
-	let at = id;
-	while (!sideThreadIds.has(at) && !seen.has(at)) {
-		seen.add(at);
-		const parent = parentMap.get(at);
-		if (parent === undefined) return at;
-		at = parent;
-	}
-	return at;
-};
-
-const membersByActivityRoot = (
-	family: readonly FamilyMember[],
-	contributing: ReadonlySet<string> | undefined,
-	sideThreadIds: ReadonlySet<string>,
-	parentMap: ReadonlyMap<string, string>,
-) => {
-	const members = new Map<string, string[]>();
-	for (const row of family) {
-		if (contributing && !contributing.has(row.id)) continue;
-		const root = activityRoot(row.id, sideThreadIds, parentMap);
-		const group = members.get(root);
-		if (group === undefined) members.set(root, [row.id]);
-		else group.push(row.id);
-	}
-	return members;
-};
-
 /**
  * Older migrations build this projection before archive columns exist. An archived root leaves
  * a tombstone while its session still exists.
@@ -363,7 +323,6 @@ const rootRow = (
 	root: SessionRow,
 	item: ReturnType<typeof sessionRowsToSessionInfoList>[number] | undefined,
 	version: number,
-	members: string[] | undefined,
 ): SidebarRow | undefined => {
 	if (root.archived_at != null || item === undefined) return undefined;
 	const {
@@ -378,7 +337,6 @@ const rootRow = (
 	return {
 		version,
 		lastActivity: root.updated_at,
-		members: (members ?? []).sort(),
 		snooze: {
 			snoozed_at: root.snoozed_at,
 			snoozed_until: root.snoozed_until,

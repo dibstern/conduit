@@ -38,7 +38,6 @@ import {
 } from "./pending-writes.js";
 import type { ProjectionRunnerError } from "./projection-runner-effect.js";
 import { ProjectionRunnerEffectTag } from "./projection-runner-effect.js";
-import { rootsLearning } from "./root-tasks-store.js";
 import { settleEndedTaskRuns } from "./run-ledger-store.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
@@ -450,6 +449,25 @@ const storeRegisteredProjects = (
 		? Ref.set(projects, registered)
 		: Effect.void;
 
+/**
+ * Registering a project lists rows its absence hid, so even an unchanged one moves past every
+ * reader that lacks it.
+ */
+const listJoining = Effect.fn(function* (
+	projects: Ref.Ref<readonly string[]> | undefined,
+	registered: readonly string[] | undefined,
+	registering: boolean,
+	sessionIds: readonly string[],
+	version: number,
+) {
+	if (!registering || !registered) return false;
+	const announced = projects ? yield* Ref.get(projects) : [];
+	const joining = registered.filter((id) => !announced.includes(id));
+	return joining.length > 0
+		? yield* overlaySidebar(sessionIds, version, joining)
+		: false;
+});
+
 const makeCommitAndSignalWithStore = Effect.fn(function* (
 	eventStore: UnboundEventStoreEffect & { readonly projectId?: string },
 ) {
@@ -674,13 +692,17 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									version,
 									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-								const learning = yield* rootsLearning(stored).pipe(
-									Effect.provideService(SqlClient.SqlClient, sql),
-								);
 								const overlayMoved = yield* overlaySidebar(
-									[...overlaidSessions, ...learning],
+									overlaidSessions,
 									version,
 									registeredProjects,
+								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+								const joinedMoved = yield* listJoining(
+									projects,
+									registeredProjects,
+									options.registeredProjects !== undefined,
+									stampedSessions,
+									version,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 								yield* options.beforeCommit ?? Effect.void;
 								// 8.3 (hyx7k.15): whichever write ends a Task Run, or starts a child's
@@ -708,7 +730,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 								advance = yield* classifyAdvance(
 									sql,
 									advances,
-									sidebarMoved || overlayMoved,
+									[sidebarMoved, overlayMoved, joinedMoved].includes(true),
 									registeredProjects,
 									eventStore.projectId,
 								);

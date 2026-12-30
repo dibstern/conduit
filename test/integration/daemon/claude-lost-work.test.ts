@@ -15,14 +15,16 @@ import {
 type Row = Record<string, unknown>;
 type Shown = {
 	readonly kind?: string;
-	readonly type: string;
+	readonly taskType: string;
 	readonly description: string;
 	readonly detail?: string;
 };
 
 /** The decided copy for a task: "pnpm test (shell)", else "(kind): description". */
-const named = ({ kind, type, description, detail }: Shown) =>
-	detail ? `${detail} (${kind ?? type})` : `(${kind ?? type}): ${description}`;
+const named = ({ kind, taskType, description, detail }: Shown) =>
+	detail
+		? `${detail} (${kind ?? taskType})`
+		: `(${kind ?? taskType}): ${description}`;
 
 /** The session timeline's notice texts, as a reload reads them. */
 const notices = async (browser: BrowserClient, sessionId: string) =>
@@ -73,14 +75,13 @@ describe("lost background work", () => {
 		void browser.send(sessionId, "task-stop-foreground").catch(() => undefined);
 		const live = (await browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === taskStopFixture.length &&
+				(message["tasks"] as Shown[]).length === taskStopFixture.length &&
 				// A start names its task before the list tells the rest of it.
-				(message["backgroundTasks"] as Shown[]).every((task) => task.detail),
+				(message["tasks"] as Shown[]).every((task) => task.detail),
 		)) as Row;
-		const tasks = live["backgroundTasks"] as Shown[];
+		const tasks = live["tasks"] as Shown[];
 		await killRunner(harness);
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 		const lost = await vi.waitFor(async () => {
@@ -104,14 +105,13 @@ describe("lost background work", () => {
 		void browser.send(sessionId, "task-stop-foreground").catch(() => undefined);
 		const live = (await browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === taskStopFixture.length &&
+				(message["tasks"] as Shown[]).length === taskStopFixture.length &&
 				// A start names its task before the list tells the rest of it.
-				(message["backgroundTasks"] as Shown[]).every((task) => task.detail),
+				(message["tasks"] as Shown[]).every((task) => task.detail),
 		)) as Row;
-		const tasks = live["backgroundTasks"] as Shown[];
+		const tasks = live["tasks"] as Shown[];
 		await harness.kill();
 		await killRunner(harness);
 		await harness.restart();

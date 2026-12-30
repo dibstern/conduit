@@ -1,9 +1,13 @@
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+	RootMessage,
+	RootTaskRun,
+} from "../../../src/lib/contracts/root-tasks.js";
 import { DeleteNeedsConfirm } from "../../../src/lib/contracts/ws-rpc.js";
 import type { InstanceOption } from "../../../src/lib/frontend/stores/discovery.svelte.js";
 import type { SessionInfo } from "../../../src/lib/frontend/types.js";
-import type { BackgroundTask } from "../../../src/lib/shared-types.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 
 const world = await vi.hoisted(async () => ({
 	/** Reactive, so askMoved's effect sees a row change after it starts waiting. */
@@ -11,8 +15,6 @@ const world = await vi.hoisted(async () => ({
 		string,
 		SessionInfo
 	>(),
-	/** Child session id to its runtime root's id. */
-	roots: new Map<string, string>(),
 	instances: [] as InstanceOption[],
 	rpc: vi.fn(),
 }));
@@ -30,10 +32,6 @@ vi.mock(
 			typeof import("../../../src/lib/frontend/stores/session.svelte.js")
 		>()),
 		findSession: (id: string) => world.rows.get(id),
-		runtimeRoot: (id: string) => {
-			const root = world.roots.get(id) ?? id;
-			return { id: root, row: world.rows.get(root) };
-		},
 	}),
 );
 
@@ -50,14 +48,37 @@ import {
 	resolveConfirm,
 	uiState,
 } from "../../../src/lib/frontend/stores/ui.svelte.js";
+import {
+	applySessionChange,
+	resetSessionSubscription,
+} from "../../../src/lib/frontend/transport/session-subscription.svelte.js";
 
-const task = (id: string, parentTaskId?: string): BackgroundTask => ({
-	id,
-	type: "local_agent",
-	description: `Task ${id}`,
-	firstSeenAt: 0,
-	...(parentTaskId ? { parentTaskId } : {}),
-});
+const task = (id: string, parent?: string, more: Partial<RootTaskRun> = {}) =>
+	rootTaskRun(id, id, {
+		description: `Task ${id}`,
+		...(parent ? { parent: { taskId: parent, runId: parent } } : {}),
+		...more,
+	});
+/** What the root's message says of its open runs. */
+const holds = (
+	rootId: string,
+	open: readonly RootTaskRun[],
+	status: RootMessage["statuses"][string] = "working",
+	...children: string[]
+) =>
+	applySessionChange({
+		_tag: "roots",
+		roots: [
+			{
+				rootId,
+				open,
+				ended: [],
+				statuses: Object.fromEntries(
+					[rootId, ...children].map((id) => [id, status]),
+				),
+			},
+		],
+	});
 const row = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => {
 	const session: SessionInfo = {
 		id,
@@ -92,7 +113,7 @@ afterEach(() => {
 	resolveConfirm(false);
 	uiState.toasts = [];
 	world.rows.clear();
-	world.roots.clear();
+	resetSessionSubscription();
 	world.instances = [];
 	instanceState.providerCapabilities = {};
 	stoppingTasks.clear();
@@ -101,8 +122,8 @@ afterEach(() => {
 });
 
 describe("nestTasks", () => {
-	const ids = (tasks: readonly BackgroundTask[]) =>
-		nestTasks(tasks).map(({ task, depth }) => `${task.id}:${depth}`);
+	const ids = (tasks: readonly RootTaskRun[]) =>
+		nestTasks(tasks).map(({ task, depth }) => `${task.key.taskId}:${depth}`);
 
 	it("puts each task under its listed parent, one level deeper", () => {
 		expect(
@@ -155,7 +176,7 @@ describe("canStopTasks", () => {
 			instance("unknown", "opencode"),
 		];
 		row("root", { accountId: "own-yes" });
-		world.roots.set("child", "root");
+		holds("root", [], "working", "child");
 		row("child", { accountId: "own-no" });
 		expect(canStopTasks("child")).toBe(true);
 		row("a", { accountId: "own-no" });
@@ -178,8 +199,8 @@ describe("stopBackgroundTasks", () => {
 	it("stops all at the child's root, marking every listed task until the window ends", async () => {
 		vi.useFakeTimers();
 		world.rpc.mockResolvedValue(undefined);
-		row("root", { backgroundTasks: listed });
-		world.roots.set("child", "root");
+		row("root");
+		holds("root", listed, "working", "child");
 		await stopBackgroundTasks("child");
 		expect(world.rpc).toHaveBeenCalledWith("StopTasks", {
 			sessionId: "root",
@@ -194,7 +215,8 @@ describe("stopBackgroundTasks", () => {
 
 	it("stops a task's subtree, children first, and still sends an unlisted id", async () => {
 		world.rpc.mockResolvedValue(undefined);
-		row("root", { backgroundTasks: listed });
+		row("root");
+		holds("root", listed);
 		await stopBackgroundTasks("root", "agent");
 		await stopBackgroundTasks("root", "finished");
 		row("bare");
@@ -212,7 +234,8 @@ describe("stopBackgroundTasks", () => {
 		[undefined, "Failed to stop background tasks"],
 	])("clears the marks and toasts when stopping %s is refused", async (taskId, title) => {
 		world.rpc.mockRejectedValue(new Error("refused"));
-		row("root", { backgroundTasks: listed });
+		row("root");
+		holds("root", listed);
 		await stopBackgroundTasks("root", taskId);
 		expect(stoppingTasks.size).toBe(0);
 		expect(lastToast()).toBe(title);
@@ -237,8 +260,8 @@ describe("deleteAsking", () => {
 		await expect(deleteAsking(target)).rejects.toThrow("boom");
 	});
 
-	it("asks with the row's tasks, resends each refused entry, and stops when dismissed", async () => {
-		row("doomed", { backgroundTasks: [task("agent")] });
+	it("asks with the session's tasks, resends each refused entry, and stops when dismissed", async () => {
+		holds("doomed", [task("agent")]);
 		world.rpc
 			.mockRejectedValueOnce(needsConfirm(4))
 			.mockRejectedValueOnce(needsConfirm(5))
@@ -246,8 +269,8 @@ describe("deleteAsking", () => {
 		const deleted = deleteAsking(target);
 		await dialogOpened();
 		expect(uiState.confirmDialog).toMatchObject({ actionLabel: "Delete" });
-		expect(uiState.confirmDialog?.text).toMatch(
-			/^Deleting will end: .*Continue\?$/,
+		expect(uiState.confirmDialog?.text).toBe(
+			"Deleting will end: (subagent): Task agent. Continue?",
 		);
 		resolveConfirm(true);
 		await dialogOpened();
@@ -266,12 +289,24 @@ describe("deleteAsking", () => {
 		await expect(dismissed).resolves.toBeUndefined();
 	});
 
+	it("names a paused task: the server knows it, and deleting ends it", async () => {
+		holds("doomed", [task("agent", undefined, { paused: true })], "paused");
+		world.rpc.mockRejectedValueOnce(needsConfirm(1));
+		const deleted = deleteAsking(target);
+		await dialogOpened();
+		expect(uiState.confirmDialog?.text).toBe(
+			"Deleting will end: (subagent): Task agent. Continue?",
+		);
+		resolveConfirm(false);
+		await deleted;
+	});
+
 	it.each([
-		["checking", { tasksChecking: true, backgroundTasks: [task("agent")] }],
-		["no tasks", { backgroundTasks: [] }],
-		["no row", undefined],
-	] as const)("calls the state unknown with %s", async (_name, extra) => {
-		if (extra) row("doomed", extra);
+		["a task checking", [task("agent", undefined, { checking: true })]],
+		["no tasks", []],
+		["no root message", undefined],
+	] as const)("calls the state unknown with %s", async (_name, open) => {
+		if (open) holds("doomed", open);
 		world.rpc.mockRejectedValueOnce(needsConfirm(1));
 		const deleted = deleteAsking(target);
 		await dialogOpened();
@@ -300,10 +335,11 @@ describe("confirmStuckStop", () => {
 	const stuck = (
 		snapshotEntry: number,
 		extra: Partial<NonNullable<SessionInfo["stopConfirm"]>> = {},
-	) =>
-		row("stuck", {
-			stopConfirm: { snapshotEntry, tasks: [task("agent")], ...extra },
-		});
+		open = [task("agent")],
+	) => {
+		holds("stuck", open);
+		row("stuck", { stopConfirm: { snapshotEntry, ...extra } });
+	};
 
 	it("does nothing without a pending ask", async () => {
 		await confirmStuckStop("stuck");
@@ -311,15 +347,21 @@ describe("confirmStuckStop", () => {
 	});
 
 	it.each([
-		[{}, /^Stopping now will end: /, "Stop now"],
-		[{ step: "end_session" as const }, /^Closing will end: /, "Close now"],
+		[{}, undefined, /^Stopping now will end: /, "Stop now"],
 		[
-			{ step: "end_session" as const, tasks: undefined },
+			{ step: "end_session" as const },
+			undefined,
+			/^Closing will end: /,
+			"Close now",
+		],
+		[
+			{ step: "end_session" as const },
+			[],
 			/^Background state unknown\. Closing/,
 			"Close now",
 		],
-	])("asks before confirming the shown entry: %#", async (extra, text, actionLabel) => {
-		stuck(7, extra);
+	])("asks before confirming the shown entry: %#", async (extra, open, text, actionLabel) => {
+		stuck(7, extra, open);
 		world.rpc.mockResolvedValue(undefined);
 		const confirmed = confirmStuckStop("stuck");
 		await dialogOpened();

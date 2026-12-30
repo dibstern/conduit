@@ -11,11 +11,6 @@ export const SidebarRowSchema = Schema.Struct({
 	version: Schema.Number,
 	/** The root's `updated_at` as of that change: the sidebar's recency order. */
 	lastActivity: Schema.Number,
-	/**
-	 * The family sessions whose activity rolls into the root (none under a
-	 * side thread), for background work applied when the row is read.
-	 */
-	members: Schema.Array(Schema.String),
 	/** The root's snooze columns: whether it has woken depends on read time. */
 	snooze: Schema.Struct({
 		snoozed_at: Schema.NullOr(Schema.Number),
@@ -29,8 +24,7 @@ export const SidebarRowSchema = Schema.Struct({
 	onlyRetainedSteers: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * The root's summary with its family rolled up, without what is applied at
-	 * read time: status, activity, background work and snooze state. Its attention
-	 * is what the stored state alone gives: prompts, an error, or unread.
+	 * read time: its Runs, its servers and snooze state.
 	 */
 	session: SessionInfoSchema.mapFields(
 		Struct.omit([
@@ -38,11 +32,8 @@ export const SidebarRowSchema = Schema.Struct({
 			"projectSlug",
 			"status",
 			"updatedAt",
-			"activity",
-			"backgroundWork",
-			"backgroundTasks",
-			"staleTasks",
 			"wakeRun",
+			"stopConfirm",
 			"servers",
 			"compacting",
 			"retrying",

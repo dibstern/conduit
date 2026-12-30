@@ -4,8 +4,10 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
+import { openTasks, runsOf } from "../../../src/lib/root-tasks.js";
 import { responseChunks } from "../../helpers/fake-claude-process-sdk.js";
 import { readAppendedText } from "../../helpers/read-appended-text.js";
+import { readRoot } from "../../helpers/shown-sessions.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -49,12 +51,9 @@ test("folder admission places a failed message and restores a resendable draft",
 			.toBe(true);
 		await chat.waitForStreamingComplete();
 		const runnerPids = harness.runnerPids();
-		const before = await Effect.runPromise(
-			browser.rpc.ListDaemonSessions({ projectSlug: "process-test" }),
+		const tasksBefore = openTasks(
+			runsOf(await readRoot(browser, sessionId), sessionId),
 		);
-		const tasksBefore = before.sessions.find(
-			(session) => session.id === sessionId,
-		)?.backgroundTasks;
 		observations["backgroundTasksBefore"] = tasksBefore;
 		const extra = join(harness.root, "extra");
 		mkdirSync(extra);
@@ -97,12 +96,9 @@ test("folder admission places a failed message and restores a resendable draft",
 		observations["failedUserMessage"] = failedMessage;
 		observations["failedCommand"] = failedCommand;
 		await expect(page.getByTestId("background-tasks-row")).toBeVisible();
-		const after = await Effect.runPromise(
-			browser.rpc.ListDaemonSessions({ projectSlug: "process-test" }),
+		const tasksAfter = openTasks(
+			runsOf(await readRoot(browser, sessionId), sessionId),
 		);
-		const tasksAfter = after.sessions.find(
-			(session) => session.id === sessionId,
-		)?.backgroundTasks;
 		expect(tasksAfter).toEqual(tasksBefore);
 		observations["backgroundTasksAfter"] = tasksAfter;
 		expect(harness.runnerPids()).toEqual(runnerPids);

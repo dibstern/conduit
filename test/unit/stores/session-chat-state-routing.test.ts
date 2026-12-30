@@ -10,10 +10,7 @@ import {
 	sessionActivity,
 	sessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
-import {
-	openSessionForSetup,
-	WORKING_ACTIVITY,
-} from "../../../src/lib/frontend/stories/session-setup.js";
+import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
 
 afterEach(() => {
 	sessionActivity.clear();
@@ -35,14 +32,6 @@ it("a background session's working row moves only that session's phase", () => {
 		title: "B",
 		status: "busy",
 	});
-	expect(getSessionPhase("B")).toBe("idle");
-	applySessionUpsert({
-		projectSlug: "project-a",
-		id: "B",
-		title: "B",
-		status: "busy",
-		activity: WORKING_ACTIVITY,
-	});
 	expect(getSessionPhase("B")).toBe("processing");
 	expect(getSessionPhase("A")).toBe("idle");
 	expect(a.activity.endedGeneration).toBe(-1);
@@ -62,7 +51,6 @@ it("routes idle rows to the named background session", () => {
 		id: "B",
 		title: "B",
 		status: "busy",
-		activity: WORKING_ACTIVITY,
 	});
 	applySessionUpsert({
 		projectSlug: "project-a",

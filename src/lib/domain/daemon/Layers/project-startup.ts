@@ -116,14 +116,6 @@ export const startProject = (options: {
 					yield* (yield* makeCommitAndSignal).write(
 						(_project, _stamp, overlay) => overlay([sessionId]),
 					);
-					if (
-						config.requestWorktreeCleanup &&
-						activity.background.backgroundOf(sessionId) === undefined &&
-						(yield* sql<{ settled_at: number | null }>`
-							SELECT settled_at FROM sessions WHERE id = ${sessionId}
-						`)[0]?.settled_at != null
-					)
-						yield* config.requestWorktreeCleanup();
 				}).pipe(
 					Effect.catchCause((cause) =>
 						Effect.sync(() =>

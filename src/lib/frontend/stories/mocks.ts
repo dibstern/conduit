@@ -75,11 +75,6 @@ export const mockSessionProcessing: SessionInfo = {
 	updatedAt: Date.parse("2026-02-25T08:05:00Z"),
 	messageCount: 3,
 	status: "busy",
-	activity: { foreground: "working", background: "none", label: "working" },
-	processing: true,
-	// The row's word comes from the server's tier, never from `processing`, so
-	// the story has to say which tier this is to render as "Working".
-	attention: "working",
 };
 
 export const mockSessionLongTitle: SessionInfo = {
@@ -103,7 +98,6 @@ export const mockSessionNeedsApproval: SessionInfo = {
 	updatedAt: "2026-02-25T10:05:00Z",
 	messageCount: 7,
 	status: "idle",
-	processing: false,
 	attention: "needs-approval",
 };
 
@@ -116,7 +110,6 @@ export const mockSessionNeedsReply: SessionInfo = {
 	updatedAt: "2026-02-25T10:15:00Z",
 	messageCount: 4,
 	status: "idle",
-	processing: false,
 	attention: "needs-reply",
 };
 
@@ -129,7 +122,6 @@ export const mockSessionFailed: SessionInfo = {
 	updatedAt: "2026-02-25T10:25:00Z",
 	messageCount: 9,
 	status: "error",
-	processing: false,
 	attention: "error",
 };
 
@@ -142,7 +134,6 @@ export const mockSessionDoneUnread: SessionInfo = {
 	updatedAt: "2026-02-25T10:35:00Z",
 	messageCount: 6,
 	status: "idle",
-	processing: false,
 	attention: "done-unread",
 };
 
@@ -155,7 +146,6 @@ export const mockSessionIdle: SessionInfo = {
 	updatedAt: "2026-02-25T10:45:00Z",
 	messageCount: 2,
 	status: "idle",
-	processing: false,
 	attention: "idle",
 };
 
@@ -168,8 +158,6 @@ export const mockSubagentSession: SessionInfo = {
 	updatedAt: "2026-02-25T09:04:00Z",
 	messageCount: 4,
 	status: "busy",
-	activity: { foreground: "working", background: "none", label: "working" },
-	processing: true,
 	parentID: mockSession.id,
 };
 
@@ -182,7 +170,6 @@ export const mockForkSession: SessionInfo = {
 	updatedAt: "2026-02-25T09:12:00Z",
 	messageCount: 2,
 	status: "idle",
-	processing: false,
 	forkedFrom: mockSession.id,
 	forkMessageId: "msg-assistant-002",
 };
@@ -208,7 +195,6 @@ export const mockSessions: SessionInfo[] = [
 		updatedAt: Date.parse("2026-02-23T15:20:00Z"),
 		messageCount: 22,
 		status: "busy",
-		activity: { foreground: "working", background: "none", label: "working" },
 	},
 ];
 

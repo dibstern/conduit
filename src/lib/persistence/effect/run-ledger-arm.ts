@@ -1352,7 +1352,6 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						backgroundTaskText({
 							...links.get(event.sessionId)?.get(runKey(run.key)),
 							kind: run.kind,
-							type: run.taskType,
 							description: run.description,
 						}),
 					);

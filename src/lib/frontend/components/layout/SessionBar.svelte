@@ -22,6 +22,7 @@
 	import { selection } from "../../stores/selection.svelte.js";
 	import { tick, untrack } from "svelte";
 	import { currentChat, isProcessing } from "../../stores/chat.svelte.js";
+	import { activeTasks, runsOf } from "../../../root-tasks.js";
 	import { whyBusy } from "../../../session/why-busy.js";
 	import { discoveryState } from "../../stores/discovery.svelte.js";
 	import { dismissGoalMet, GOAL_LIMITED, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
@@ -33,6 +34,7 @@
 		isDuoChipRowFolded,
 		sessionViewState,
 	} from "../../stores/session-view.svelte.js";
+	import { heldRoot } from "../../stores/root-tasks.svelte.js";
 	import { findSession, getAttentionSessions, sessionAttention, sessionState } from "../../stores/session.svelte.js";
 	import { backToSessions } from "../../utils/session-read.js";
 	import { isDuo } from "../../utils/duo-pose.js";
@@ -99,10 +101,11 @@
 	const detailsGoal = $derived(goalFacts?.goal ?? goalFacts?.endedGoal);
 	let goalSubtitleEl: HTMLButtonElement | HTMLAnchorElement | undefined = $state();
 	let goalFocusHandedOff = false;
-	const backgroundTasks = $derived(session?.backgroundTasks ?? []);
-	const staleTasks = $derived(session?.staleTasks ?? []);
+	const root = $derived(session && heldRoot(session.id));
+	const backgroundTasks = $derived(session ? activeTasks(runsOf(root, session.id)) : []);
 	// A reattached runner's tasks read as checking until it lists or confirms (8.3).
-	const tasksShown = $derived(backgroundTasks.length > 0 || session?.tasksChecking === true);
+	const tasksListed = $derived(backgroundTasks.some((task) => !task.checking));
+	const tasksShown = $derived(backgroundTasks.length > 0 || (session !== undefined && root?.statuses[session.id] === "unknown"));
 	const goalShown = $derived(goal.phase !== null && goal.phase !== "cleared" && !isGoalMetDismissed(goalFacts));
 	// The family push carries the whole tree; prefer the versioned shell row.
 	const sideThreads = $derived.by(() => {
@@ -125,7 +128,7 @@
 		};
 	});
 	$effect(() => {
-		if (backgroundTasks.length === 0) tasksPanel.open = false;
+		if (!tasksListed) tasksPanel.open = false;
 	});
 
 	let details: GoalDetails | null = $state(null);
@@ -306,6 +309,7 @@
 
 	const project = $derived(composerProjects().find((p) => p.slug === selection.scope?.project));
 	const supportsTaskStop = $derived(canStopTasks(sessionState.currentId));
+	const stoppable = $derived(supportsTaskStop && backgroundTasks.some((task) => task.backgrounded && !task.checking));
 
 	const attentionCount = $derived(
 		getAttentionSessions(sessionState.currentId, getDescendantSessionIds).size,
@@ -314,7 +318,7 @@
 	const activeView = $derived(activeSessionView());
 	const collapsed = $derived(isBarCollapsed() && activeView === "chat" && !goalDetails.open && !sideThreadsPanel.open && !tasksPanel.open);
 	// 82tn.56: open only while the indicator reads busy; every reason is Session Activity's.
-	const busyView = $derived(session && !collapsed ? whyBusy(session, { pending: currentChat().transcript?.pending ?? [], messages: currentChat().transcript?.rows ?? [] }) : undefined);
+	const busyView = $derived(session && !collapsed ? whyBusy(session, root, { pending: currentChat().transcript?.pending ?? [], messages: currentChat().transcript?.rows ?? [] }) : undefined);
 	const duo = $derived(isDuo(sessionViewState.pose));
 	const chipsFolded = $derived(isDuoChipRowFolded() && !goalDetails.open && !tasksPanel.open);
 	// A running server is not an unread update, so Servers stays out of the island's count.
@@ -383,7 +387,7 @@
 
 {#if goalDetails.open && detailsGoal}
 	{#if !sessionViewState.compact}<Button variant="scrim-clear" size="content" tabindex={-1} ariaLabel="Close goal details" data-testid="goal-details-scrim" class="fixed inset-0 z-[var(--z-dropdown)]" onclick={() => closeGoalDetails(true)} />{/if}
-{:else if tasksPanel.open && backgroundTasks.length > 0 && !sessionViewState.compact}
+{:else if tasksPanel.open && tasksListed && !sessionViewState.compact}
 	<Button variant="scrim-clear" size="content" tabindex={-1} ariaLabel="Close background tasks" data-testid="background-tasks-scrim" class="fixed inset-0 z-[var(--z-dropdown)]" onclick={() => { tasksPanel.open = false; }} />
 {:else if sideThreadsPanel.open && !sessionViewState.compact}
 	<Button variant="scrim-clear" size="content" tabindex={-1} ariaLabel="Close Side Threads" data-testid="side-threads-scrim" class="fixed inset-0 z-[var(--z-dropdown)]" onclick={() => { sideThreadsPanel.open = false; }} />
@@ -565,12 +569,12 @@
 {/snippet}
 
 {#snippet tasksRow(layout: "subtitle" | "swipe" | "strip")}
-	{#if backgroundTasks.length > 0}
-		<BackgroundTasksRow tasks={backgroundTasks} {layout} onstopall={supportsTaskStop && layout === "strip" ? () => { void stopBackgroundTasks(sessionState.currentId); } : undefined} />
+	{#if tasksListed}
+		<BackgroundTasksRow tasks={backgroundTasks} {layout} onstopall={stoppable && layout === "strip" ? () => { void stopBackgroundTasks(sessionState.currentId); } : undefined} />
 	{:else}
 		<span data-testid="background-tasks-checking" role="status" class="truncate text-[12px] leading-[16px] text-text-secondary">Checking tasks…</span>
 		<!-- Decision 4A: the last known list stays in sight, greyed, until the runner lists or confirms. -->
-		{#if staleTasks.length > 0}<BackgroundTasksRow tasks={staleTasks} {layout} stale />{/if}
+		{#if backgroundTasks.length > 0}<BackgroundTasksRow tasks={backgroundTasks} {layout} />{/if}
 	{/if}
 {/snippet}
 
@@ -856,8 +860,8 @@
 		</Surface>
 	{/if}
 
-	{#if tasksPanel.open && backgroundTasks.length > 0}
-		<BackgroundTasksPanel tasks={backgroundTasks} compact={sessionViewState.compact} onstop={supportsTaskStop ? (taskId) => { void stopBackgroundTasks(sessionState.currentId, taskId); } : undefined} onstopall={supportsTaskStop ? () => { void stopBackgroundTasks(sessionState.currentId); } : undefined} />
+	{#if tasksPanel.open && tasksListed}
+		<BackgroundTasksPanel tasks={backgroundTasks} compact={sessionViewState.compact} onstop={supportsTaskStop ? (taskId) => { void stopBackgroundTasks(sessionState.currentId, taskId); } : undefined} onstopall={stoppable ? () => { void stopBackgroundTasks(sessionState.currentId); } : undefined} />
 	{/if}
 
 	{#if sideThreadsPanel.open}

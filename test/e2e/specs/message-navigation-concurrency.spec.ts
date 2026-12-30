@@ -7,13 +7,13 @@ import type {
 	SessionDetailWindowRequest,
 	WsRpcError,
 } from "../../../src/lib/contracts/ws-rpc.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 import { makeRpcStream } from "../../helpers/rpc-wire.js";
 import { expect, test } from "../helpers/replay-fixture.js";
 import { mockWsRpc, sendMockFamily } from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
 
 const sessionId = "claude-subagent-navigation";
-const rootId = "navigation-parent";
 const projectSlug = "e2e-replay";
 const createdAt = Date.UTC(2026, 9, 27);
 const promptId = (index: number) => `prompt-${index}`;
@@ -123,7 +123,7 @@ test("same-session panes navigate independently and discard superseded targets",
 	harness,
 }, testInfo) => {
 	const details: ReturnType<typeof makeDetail>[] = [];
-	await mockWsRpc(page, {
+	const rpc = await mockWsRpc(page, {
 		stubs: {
 			ResolveSession: () => ({ projectSlug }),
 			ViewSession: () => ({ ok: true }),
@@ -151,30 +151,11 @@ test("same-session panes navigate independently and discard superseded targets",
 			],
 		},
 	});
-	const root = {
-		id: rootId,
-		title: "Navigation parent",
-		status: "idle",
-		updatedAt: createdAt,
-		backgroundTasks: [
-			{
-				id: "navigation-task",
-				type: "local_agent",
-				description: "Review navigation",
-				firstSeenAt: createdAt,
-				childSessionId: sessionId,
-			},
-		],
-	};
-	const child = {
+	const session = {
 		id: sessionId,
-		title: "Navigation child",
+		title: "Navigation session",
 		status: "idle",
 		updatedAt: createdAt,
-		parentID: rootId,
-		// Adversarial, schema-valid metadata exposes the same session in both
-		// views through normal clicks; this is not a normal server task tree.
-		backgroundTasks: root.backgroundTasks,
 		messageCount: 240,
 	};
 	await mockDaemonWebSocket(page, {
@@ -190,11 +171,25 @@ test("same-session panes navigate independently and discard superseded targets",
 				],
 				current: projectSlug,
 			},
-			{ type: "shell_snapshot", roots: true, sessions: [root, child] },
+			{ type: "shell_snapshot", roots: true, sessions: [session] },
 		],
 		responses: new Map(),
 	});
-	sendMockFamily(page, [root, child]);
+	sendMockFamily(page, [session]);
+	// An adversarial task whose child session is its own root exposes the same session in both views
+	// through normal clicks.
+	rpc.setRootTasks({
+		rootId: sessionId,
+		open: [
+			rootTaskRun("navigation-task", "navigation-task-1", {
+				description: "Review navigation",
+				openedAt: createdAt,
+				childSessionId: sessionId,
+			}),
+		],
+		ended: [],
+		statuses: { [sessionId]: "working" },
+	});
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
 	await page.goto(`${harness.appBaseUrl}/s/${sessionId}`);

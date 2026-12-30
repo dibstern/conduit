@@ -30,7 +30,6 @@ import {
 	shouldArchiveIdleSession,
 } from "../../../src/lib/session/auto-archive-policy.js";
 import { readPersistedAutoArchiveFacts } from "../../../src/lib/session/auto-archive-sweep.js";
-import { activityFrom } from "../../helpers/ledger-tasks.js";
 
 const scope = { projectIds: ["test-project"] } as const;
 
@@ -177,29 +176,23 @@ it.effect(
 					{ metadata: { runId: "child-run" } },
 				),
 			]);
-			// The agent's Run, as SessionActivity reads it (82tn.32.30).
-			const activityOf = activityFrom({ running: ["agent"] });
+			const openRuns = new Set(["agent"]);
 			for (const rows of [
-				yield* read.listSessionInfos(scope, { activityOf }),
+				yield* read.listSessionInfos(scope, { openRuns }),
 				(yield* read.readSessionList(scope, {
 					familyOf: "root",
 					viewed: "side",
-					activityOf,
+					openRuns,
 				})).rows.map(({ item }) => item),
 			]) {
 				expect(rows.find(({ id }) => id === "agent")).toMatchObject({
 					status: "busy",
-					processing: true,
-					attention: "working",
 				});
-				expect(rows.find(({ id }) => id === "side")).toMatchObject({
-					status: "idle",
-					processing: true,
-					attention: "working",
-				});
-				const root = rows.find(({ id }) => id === "root");
-				expect(root).toMatchObject({ status: "idle", attention: "idle" });
-				expect(root).not.toHaveProperty("processing");
+				for (const id of ["side", "root"])
+					expect(rows.find((row) => row.id === id)).toMatchObject({
+						status: "idle",
+						attention: "idle",
+					});
 			}
 		}).pipe(
 			Effect.provide(makePersistenceEffectLayer(":memory:", "test-project"), {
@@ -236,13 +229,13 @@ it.effect(
 					status: "error",
 				}),
 			]);
-			// Only "live" holds an active Run, as SessionActivity reads it (8.1).
-			const activityOf = activityFrom({ running: ["live"] });
-			const listed = yield* read.listSessionInfos(scope, { activityOf });
+			// Only "live" holds an active Run (8.1).
+			const openRuns = new Set(["live"]);
+			const listed = yield* read.listSessionInfos(scope, { openRuns });
 			const window = (yield* read.readSessionList(scope, {
 				familyOf: "root",
 				viewed: "root",
-				activityOf,
+				openRuns,
 			})).rows.map(({ item }) => item);
 			for (const rows of [listed, window]) {
 				expect(rows.find(({ id }) => id === "live")).toMatchObject({
@@ -514,165 +507,6 @@ describe("typed session row derivations", () => {
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
-	it.effect("rolls live background work into root attention", () =>
-		Effect.gen(function* () {
-			yield* makeEffectSqlMigrator();
-			yield* seedSession("root");
-			yield* seedSession("child", { parentId: "root" });
-			const sql = yield* SqlClient.SqlClient;
-			const rows = yield* sql<SessionRow>`SELECT * FROM sessions ORDER BY id`;
-			const tasks = [
-				{
-					id: "agent-1",
-					type: "local_agent",
-					description: "Audit auth",
-					firstSeenAt: 100,
-				},
-			];
-			const converted = sessionRowsToSessionInfoList(rows, {
-				parentMap: new Map([["child", "root"]]),
-				backgroundOf: (id) =>
-					id === "child" ? { work: "working", tasks } : undefined,
-				activityOf: activityFrom({ background: { child: "work" } }),
-			});
-			for (const item of converted) {
-				expect(item).toMatchObject({
-					processing: true,
-					attention: "working",
-				});
-			}
-			expect(converted.find((item) => item.id === "child")).toMatchObject({
-				backgroundWork: "working",
-				backgroundTasks: tasks,
-			});
-			expect(converted.find((item) => item.id === "root")).not.toHaveProperty(
-				"backgroundTasks",
-			);
-			expect(sessionRowsToSessionInfoList(rows)[0]).not.toHaveProperty(
-				"backgroundTasks",
-			);
-		}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-
-	it.effect(
-		"carries monitoring tasks through list and subscription reads",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				yield* seedSession("monitor");
-				yield* seedSession("idle");
-				yield* projectSidebar();
-				const tasks = [
-					{
-						id: "watch-1",
-						type: "local_bash",
-						description: "Watch tests",
-						firstSeenAt: 100,
-					},
-				];
-				const options = {
-					backgroundOf: (id: string) =>
-						id === "monitor"
-							? { work: "monitoring" as const, tasks }
-							: undefined,
-					activityOf: activityFrom({ background: { monitor: "monitoring" } }),
-				};
-				const readQuery = yield* makeReadQueryEffect;
-				const lists = [
-					yield* readQuery.listSessionInfos(scope, options),
-					(yield* readQuery.readSessionList(scope, options)).rows.map(
-						(row) => row.item,
-					),
-				];
-				for (const list of lists) {
-					const monitor = list.find((row) => row.id === "monitor");
-					expect(monitor).toMatchObject({
-						status: "idle",
-						attention: "monitoring",
-						backgroundWork: "monitoring",
-						backgroundTasks: tasks,
-					});
-					expect(monitor).not.toHaveProperty("processing");
-					expect(list.find((row) => row.id === "idle")).not.toHaveProperty(
-						"backgroundTasks",
-					);
-				}
-			}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-
-	// A background child's busy status must not turn its idle parent Working.
-	// Suppressing every child would hide a foreground sibling or the parent's
-	// own busy/retry status; sidebar and family reads must make the same choice.
-	it.effect(
-		"keeps background child turns busy while the parent monitors without hiding foreground siblings",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				yield* seedSession("monitor");
-				yield* seedSession("agent", { parentId: "monitor" });
-				yield* seedSession("foreground", { parentId: "monitor" });
-				const tasks = [
-					{
-						id: "agent-1",
-						type: "local_agent",
-						description: "Audit auth",
-						firstSeenAt: 100,
-						childSessionId: "agent",
-					},
-				];
-				const backgroundOf = (id: string) =>
-					id === "monitor" ? { work: "monitoring" as const, tasks } : undefined;
-				const readQuery = yield* makeReadQueryEffect;
-				for (const [status, siblingStatus, attention] of [
-					["idle", "idle", "monitoring"],
-					["idle", "busy", "working"],
-					["busy", "idle", "working"],
-					["retry", "idle", "working"],
-				] as const) {
-					yield* projectSidebar();
-					// Each busy session's Run, as SessionActivity reads it (82tn.32.30).
-					const options = {
-						backgroundOf,
-						activityOf: activityFrom({
-							running: [
-								"agent",
-								...(status === "idle" ? [] : ["monitor"]),
-								...(siblingStatus === "idle" ? [] : ["foreground"]),
-							],
-							background: { monitor: "monitoring" },
-						}),
-					};
-					const lists = [
-						yield* readQuery.listSessionInfos(scope, options),
-						(yield* readQuery.readSessionList(scope, options)).rows.map(
-							(row) => row.item,
-						),
-						(yield* readQuery.readSessionList(scope, {
-							...options,
-							familyOf: "monitor",
-						})).rows.map((row) => row.item),
-					];
-					for (const list of lists) {
-						const parent = list.find((row) => row.id === "monitor");
-						// A retry is busy: the view knows a Run, not why it waits (`retrying` says why).
-						expect(parent).toMatchObject({
-							status: status === "retry" ? "busy" : status,
-							attention,
-							backgroundTasks: tasks,
-						});
-						if (attention === "monitoring")
-							expect(parent).not.toHaveProperty("processing");
-						else expect(parent?.processing).toBe(true);
-					}
-					expect(lists[0]?.find((row) => row.id === "agent")).toMatchObject({
-						status: "busy",
-						attention: "working",
-						processing: true,
-					});
-				}
-			}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-
 	// Session Activity orders attention (session-activity-view.test.ts); the row hands it these facts.
 	it.effect("hands the row's error and prompt counts to its attention", () =>
 		Effect.gen(function* () {
@@ -711,7 +545,7 @@ describe("typed session row derivations", () => {
 	);
 
 	it.effect(
-		"rolls nested descendant activity and counts into the root before choosing attention",
+		"rolls nested descendant prompts into the root before choosing attention",
 		() =>
 			Effect.gen(function* () {
 				yield* makeEffectSqlMigrator();
@@ -725,14 +559,13 @@ describe("typed session row derivations", () => {
 						["child", "root"],
 						["grandchild", "child"],
 					]),
-					statuses: { grandchild: { type: "busy" } },
-					activityOf: activityFrom({ running: ["grandchild"] }),
+					openRuns: new Set(["grandchild"]),
 					pendingQuestionCounts: new Map([["child", 1]]),
 					pendingPermissionCounts: new Map([["grandchild", 2]]),
 				};
 				const converted = sessionRowsToSessionInfoList(rows, options);
 				expect(converted.find((row) => row.id === "root")).toMatchObject({
-					processing: true,
+					status: "idle",
 					pendingQuestionCount: 1,
 					pendingPermissionCount: 2,
 					attention: "needs-approval",
@@ -745,9 +578,6 @@ describe("typed session row derivations", () => {
 						?.pendingPermissionCount,
 				).toBe(2);
 				expect(
-					converted.find((row) => row.id === "child")?.processing,
-				).toBeUndefined();
-				expect(
 					converted.find((row) => row.id === "child")?.pendingPermissionCount,
 				).toBeUndefined();
 				const root = rows.find((row) => row.id === "root");
@@ -756,7 +586,6 @@ describe("typed session row derivations", () => {
 					converted.find((row) => row.id === "root"),
 				);
 				const familyOptions = {
-					statuses: options.statuses,
 					pendingQuestionCounts: options.pendingQuestionCounts,
 					pendingPermissionCounts: options.pendingPermissionCounts,
 				};
@@ -804,16 +633,7 @@ describe("typed session row derivations", () => {
 				const options = {
 					parentMap,
 					sideThreadIds: new Set(["side"]),
-					statuses: { agent: { type: "retry" } },
 					unreadSessionIds: new Set(["side", "agent"]),
-					backgroundOf: (id: string) =>
-						id === "agent"
-							? { work: "working" as const, tasks: [] }
-							: undefined,
-					activityOf: activityFrom({
-						running: ["agent"],
-						background: { agent: "work" },
-					}),
 				};
 				const rootRows = rows.filter((row) => row.id === "root");
 				for (const selected of [rows, rootRows]) {
@@ -821,7 +641,6 @@ describe("typed session row derivations", () => {
 						(row) => row.id === "root",
 					);
 					expect(root?.attention).toBe("idle");
-					expect(root?.processing).toBeUndefined();
 					expect(root?.unread).toBeUndefined();
 					const prompted = sessionRowsToSessionInfoList(selected, {
 						...options,
@@ -833,31 +652,12 @@ describe("typed session row derivations", () => {
 						pendingQuestionCount: 1,
 						pendingPermissionCount: 2,
 					});
-					expect(prompted?.processing).toBeUndefined();
 				}
-				const side = sessionRowsToSessionInfoList(rows, options).find(
-					(row) => row.id === "side",
-				);
-				expect(side).toMatchObject({ attention: "working", processing: true });
-				const unread = sessionRowsToSessionInfoList(rows, {
-					...options,
-					backgroundOf: () => undefined,
-					activityOf: activityFrom({}),
-				}).find((row) => row.id === "side");
-				expect(unread?.attention).toBe("done-unread");
-				const monitoring = sessionRowsToSessionInfoList(rootRows, {
-					...options,
-					backgroundOf: () => ({ work: "monitoring", tasks: [] }),
-					activityOf: activityFrom({
-						background: {
-							root: "monitoring",
-							side: "monitoring",
-							agent: "monitoring",
-						},
-					}),
-				})[0];
-				// The root's own monitoring remains visible; only descendant monitoring is blocked.
-				expect(monitoring?.attention).toBe("monitoring");
+				expect(
+					sessionRowsToSessionInfoList(rows, options).find(
+						(row) => row.id === "side",
+					)?.attention,
+				).toBe("done-unread");
 				const readQuery = yield* makeReadQueryEffect;
 				yield* sql`UPDATE sessions SET last_turn_end_version = 1 WHERE id = 'side'`;
 				expect(
@@ -868,7 +668,7 @@ describe("typed session row derivations", () => {
 	);
 
 	it.effect(
-		"prompts cross every Side Thread ancestor while activity stops at the nearest",
+		"prompts cross every Side Thread ancestor while unread state stops at the nearest",
 		() =>
 			Effect.gen(function* () {
 				yield* makeEffectSqlMigrator();
@@ -888,7 +688,6 @@ describe("typed session row derivations", () => {
 						["agent", "inner"],
 					]),
 					sideThreadIds: new Set(["outer", "inner"]),
-					activityOf: activityFrom({ running: ["agent"] }),
 					unreadSessionIds: new Set(["agent"]),
 				};
 				const prompted = sessionRowsToSessionInfoList(rows, {
@@ -903,19 +702,9 @@ describe("typed session row derivations", () => {
 						pendingPermissionCount: 2,
 					});
 				}
-				for (const id of ["root", "outer"]) {
-					expect(
-						prompted.find((row) => row.id === id)?.processing,
-					).toBeUndefined();
+				for (const id of ["root", "outer"])
 					expect(prompted.find((row) => row.id === id)?.unread).toBeUndefined();
-				}
-				expect(prompted.find((row) => row.id === "inner")?.processing).toBe(
-					true,
-				);
-				const unread = sessionRowsToSessionInfoList(rows, {
-					...options,
-					activityOf: activityFrom({}),
-				});
+				const unread = sessionRowsToSessionInfoList(rows, options);
 				expect(unread.find((row) => row.id === "inner")?.attention).toBe(
 					"done-unread",
 				);

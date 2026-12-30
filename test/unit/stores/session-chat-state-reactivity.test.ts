@@ -46,7 +46,6 @@ import {
 	openSessionForSetup,
 	setSessionWorkingForSetup,
 } from "../../../src/lib/frontend/stories/session-setup.js";
-import { applySessionUpsert } from "./session-fixtures.js";
 
 const TEST_ID = "test-reactivity-session";
 
@@ -116,10 +115,8 @@ describe("two-tier reactivity", () => {
 		expect(chat.turnGeneration).toBe(7);
 	});
 
-	it("getSessionPhase reads the row's activity, not its status", () => {
+	it("getSessionPhase reads whether the row's own Run is active", () => {
 		getOrCreateSessionActivity(TEST_ID);
-		applySessionUpsert({ id: TEST_ID, title: TEST_ID, status: "busy" });
-		expect(getSessionPhase(TEST_ID)).toBe("idle");
 		setSessionWorkingForSetup(TEST_ID, true);
 		expect(getSessionPhase(TEST_ID)).toBe("processing");
 		setSessionWorkingForSetup(TEST_ID, false);

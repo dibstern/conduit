@@ -1,7 +1,8 @@
 /**
  * The only Task Run logic a browser runs (hyx7k.5): how a root message replaces what is held, which
- * of a root's runs a session or one of its turns shows, and what state each shows. The Run Ledger
- * owns every run's state; what is held here is a keyed copy of what it said.
+ * of a root's runs a session or one of its turns shows, what state each shows, how many count, and
+ * what a session row reads beside them. The Run Ledger owns every run's state; what is held here is
+ * a keyed copy of what it said.
  */
 import type {
 	RootMessage,
@@ -9,6 +10,11 @@ import type {
 	RootTaskRun,
 } from "./contracts/root-tasks.js";
 import type { RootTasksEnvelope } from "./contracts/ws-rpc.js";
+import {
+	backgroundTaskText,
+	type SessionAttention,
+	type SessionInfo,
+} from "./shared-types.js";
 
 export interface HeldRoot {
 	readonly rootId: string;
@@ -41,6 +47,30 @@ export function applyRootMessage(
 		]),
 	};
 }
+
+/** The session list's roots, by id. It sends a root's open runs whole and never an ended one. */
+export type ListedRoots = ReadonlyMap<string, HeldRoot>;
+
+export const applyListedRoots = (
+	held: ListedRoots,
+	messages: readonly RootMessage[],
+): ListedRoots =>
+	new Map([
+		...held,
+		...messages.map(
+			(message) =>
+				[message.rootId, applyRootMessage(undefined, message)] as const,
+		),
+	]);
+
+/** A root's copy goes when its row leaves the list. */
+export const keepListedRoots = (
+	held: ListedRoots,
+	isListed: (rootId: string) => boolean,
+): ListedRoots => {
+	const kept = [...held].filter(([rootId]) => isListed(rootId));
+	return kept.length === held.size ? held : new Map(kept);
+};
 
 /** What is held once `envelope` is read. A snapshot replaces it all; an empty one's root is gone. */
 export function applyRootEnvelope(
@@ -246,6 +276,8 @@ export interface TaskRows {
 	readonly launches: readonly TaskRow[];
 	/** Those of `open` and `finished` that need a launching row of their own: no call has one. */
 	readonly uncalled: readonly TaskRow[];
+	/** The turn's part of the count: its open rows' tasks and those beneath them. */
+	readonly running: readonly RootTaskRun[];
 }
 
 export function turnTaskRows(
@@ -261,20 +293,227 @@ export function turnTaskRows(
 			state: launchState(run),
 		}));
 	const listed = launches.filter(({ run }) => isListed(run));
+	const open = listed.filter(({ run }) => run.state !== "ended");
 	return {
-		open: listed.filter(({ run }) => run.state !== "ended"),
+		open,
 		finished: listed.filter(({ run }) => run.state === "ended"),
 		launches,
 		uncalled: listed.filter(
 			({ run }) => run.backgrounded && run.toolCallId === undefined,
 		),
+		// A task called by the turn can also be beneath another it called.
+		running: activeTasks([
+			...new Set(open.flatMap(({ run, nested }) => [run, ...nested])),
+		]),
 	};
 }
 
-/** The runs a surface counts: open, checking included, and neither paused nor ambient. */
+/** Open runs, checking included, that are neither paused nor ambient. */
 export const activeRuns = <
 	Run extends Pick<RootTaskRun, "state" | "paused" | "ambient">,
 >(
 	runs: readonly Run[],
 ): Run[] =>
 	runs.filter((run) => run.state !== "ended" && !run.paused && !run.ambient);
+
+/** The tasks every surface counts (F14), of a session's runs or of a turn's rows and those beneath. */
+export const activeTasks = (runs: readonly RootTaskRun[]): RootTaskRun[] =>
+	activeRuns(runs).filter(isTask);
+
+/** What stopping every task stops: a paused or ambient one ends with its session's process too. */
+export const openTasks = (runs: readonly RootTaskRun[]): RootTaskRun[] =>
+	runs.filter((run) => run.state !== "ended" && isTask(run));
+
+/** The task ids stopping `taskId` names: the open tasks beneath it, the latest first, then itself. */
+export function stopTaskIds(
+	runs: readonly RootTaskRun[],
+	taskId: string,
+): [string, ...string[]] {
+	const tops = runs.filter(
+		(run) => run.state !== "ended" && run.key.taskId === taskId,
+	);
+	const beneath = openTasks(runTree(runs).under(tops))
+		.reverse()
+		.map(({ key }) => key.taskId);
+	const [first = taskId, ...rest] = new Set([
+		...beneath.filter((id) => id !== taskId),
+		taskId,
+	]);
+	return [first, ...rest];
+}
+
+/** The tasks closing a session ends; undefined while the server cannot say. */
+export function tasksClosingEnds(
+	held: HeldRoot | undefined,
+	sessionId: string,
+): RootTaskRun[] | undefined {
+	const tasks = openTasks(runsOf(held, sessionId));
+	const known =
+		held?.statuses[sessionId] !== "unknown" &&
+		tasks.length > 0 &&
+		tasks.every(({ checking }) => !checking);
+	return known ? tasks : undefined;
+}
+
+/** A session row's own facts: none is of a Task Run. */
+export type BusyRow = Pick<
+	SessionInfo,
+	| "id"
+	| "status"
+	| "attention"
+	| "wakeRun"
+	| "servers"
+	| "pendingPermissionCount"
+	| "pendingQuestionCount"
+>;
+
+/** The status word: a session's own Run joined with its tasks. A paused agent's open turn is paused. */
+const statusOf = (
+	row: Pick<BusyRow, "id" | "status">,
+	held: HeldRoot | undefined,
+): RootSessionStatus => {
+	const tasks = held?.statuses[row.id] ?? "idle";
+	const running = row.status !== undefined && row.status !== "idle";
+	return running && (tasks !== "paused" || row.id === held?.rootId)
+		? "working"
+		: tasks;
+};
+
+/** What a row's indicator shows: what needs the user, the last turn's error, what runs, an unread end. */
+export const sessionIndicator = (
+	row: Pick<BusyRow, "id" | "status" | "attention">,
+	held: HeldRoot | undefined,
+): SessionAttention => {
+	const own = row.attention ?? "idle";
+	if (own !== "idle" && own !== "done-unread") return own;
+	switch (statusOf(row, held)) {
+		case "working":
+			return "working";
+		case "unknown":
+		case "serving":
+		case "monitoring":
+			return "monitoring";
+		default:
+			return own;
+	}
+};
+
+/** One thing the session holds open, with when it started. */
+export interface WhyBusyItem {
+	readonly label: string;
+	readonly since: number;
+}
+
+export type WhyBusyReason =
+	| {
+			readonly kind: "needs-you";
+			readonly approvals: number;
+			readonly questions: number;
+	  }
+	| {
+			readonly kind: "run";
+			readonly origin: "input" | "wake";
+			/** The task that woke a wake Run, when known. */
+			readonly task?: string;
+			/** Inputs waiting behind the Run (the pending tray). */
+			readonly queued: number;
+	  }
+	| {
+			readonly kind: "background";
+			readonly activity: RootTaskRun["class"];
+			readonly tasks: readonly WhyBusyItem[];
+			readonly servers: readonly WhyBusyItem[];
+	  }
+	| { readonly kind: "checking"; readonly stale: readonly WhyBusyItem[] }
+	| { readonly kind: "members" };
+
+const itemsOf = (runs: readonly RootTaskRun[]): WhyBusyItem[] =>
+	runs.map((run) => ({ label: backgroundTaskText(run), since: run.openedAt }));
+
+/** What waits on the user, then the row's own Run with the `queued` inputs behind it. */
+const rowReasons = (row: BusyRow, queued: number): WhyBusyReason[] => {
+	const approvals = row.pendingPermissionCount ?? 0;
+	const questions = row.pendingQuestionCount ?? 0;
+	const { wakeRun, status = "idle" } = row;
+	return [
+		...(approvals + questions > 0
+			? [{ kind: "needs-you", approvals, questions } as const]
+			: []),
+		...(status === "idle"
+			? []
+			: [
+					{
+						kind: "run",
+						origin: wakeRun ? "wake" : "input",
+						...(wakeRun?.task === undefined ? {} : { task: wakeRun.task }),
+						queued,
+					} as const,
+				]),
+	];
+};
+
+/** An awaited server is work and a serving one calm (8.7), as in the server's own status. */
+const activityOf = (
+	tasks: readonly RootTaskRun[],
+	servers: NonNullable<BusyRow["servers"]>,
+): RootTaskRun["class"] => {
+	const has = (wanted: RootTaskRun["class"]) =>
+		tasks.some((task) => task.class === wanted);
+	if (has("work") || servers.some(({ role }) => role === "awaited"))
+		return "work";
+	return has("serving") || servers.length > 0 ? "serving" : "monitoring";
+};
+
+/** The tasks and servers running in the background, then the tasks being checked (8.3), greyed. */
+const taskReasons = (
+	{ servers = [] }: BusyRow,
+	counted: readonly RootTaskRun[],
+	checking: boolean,
+): WhyBusyReason[] => {
+	const live = counted.filter((task) => !task.checking);
+	const stale = counted.filter((task) => task.checking);
+	return [
+		...(live.length + servers.length > 0
+			? [
+					{
+						kind: "background",
+						activity: activityOf(live, servers),
+						tasks: itemsOf(live),
+						servers: servers.map(({ command, port, startedAt }) => ({
+							label: `${command} :${port}`,
+							since: startedAt,
+						})),
+					} as const,
+				]
+			: []),
+		...(checking || stale.length > 0
+			? [{ kind: "checking", stale: itemsOf(stale) } as const]
+			: []),
+	];
+};
+
+const CALM: ReadonlySet<SessionAttention> = new Set([
+	"error",
+	"done-unread",
+	"idle",
+]);
+
+/** Why a row reads busy (82tn.56); undefined while its indicator is calm. */
+export const busyReasons = (
+	row: BusyRow,
+	held: HeldRoot | undefined,
+	queued: number,
+): readonly WhyBusyReason[] | undefined => {
+	if (CALM.has(sessionIndicator(row, held))) return undefined;
+	const runs = activeRuns(runsOf(held, row.id));
+	const checking = held?.statuses[row.id] === "unknown";
+	const reasons = [
+		...rowReasons(row, queued),
+		...taskReasons(row, runs.filter(isTask), checking),
+	];
+	if (reasons.length > 0) return reasons;
+	// A step its agent waits on is no task to list; with none, a subagent's own turn is what runs.
+	return runs.length > 0
+		? [{ kind: "background", activity: "work", tasks: [], servers: [] }]
+		: [{ kind: "members" }];
+};

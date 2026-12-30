@@ -9,7 +9,6 @@ import {
 	type CanonicalEvent,
 	canonicalEvent,
 } from "../../../src/lib/persistence/events.js";
-import { activityFrom } from "../../helpers/ledger-tasks.js";
 import {
 	makeSessionCreatedEvent,
 	makeSessionStatusEvent,
@@ -17,13 +16,13 @@ import {
 
 const scope = { projectIds: ["test-project"] } as const;
 
-/** `running`: the sessions SessionActivity reads a Run for; row status is not activity (82tn.32.30). */
+/** `running`: the sessions whose own Run is active; row status is not activity (82tn.32.30). */
 const readModelAfter = (
 	events: readonly CanonicalEvent[],
 	running: readonly string[] = [],
 ) =>
 	Effect.gen(function* () {
-		const activityOf = activityFrom({ running });
+		const openRuns = new Set(running);
 		const store = yield* EventStoreEffectTag;
 		const runner = yield* ProjectionRunnerEffectTag;
 		const readQuery = yield* ReadQueryEffectTag;
@@ -32,7 +31,7 @@ const readModelAfter = (
 			yield* runner.projectEvent(yield* store.append(event));
 		}
 
-		const shell = yield* readQuery.readSessionList(scope, { activityOf });
+		const shell = yield* readQuery.readSessionList(scope, { openRuns });
 		// Resolve the anchor as SubscribeSessionFamily does, including deleted
 		// anchors so a missing shell row cannot hide surviving family members.
 		const anchors = new Set(
@@ -46,7 +45,7 @@ const readModelAfter = (
 		);
 		const families = yield* Effect.forEach(anchors, (id) =>
 			readQuery
-				.readSessionList(scope, { familyOf: id, activityOf })
+				.readSessionList(scope, { familyOf: id, openRuns })
 				.pipe(Effect.map((family) => ({ id, rows: family.rows }))),
 		);
 		return {
@@ -64,7 +63,6 @@ const readModelAfter = (
 							item.id,
 							{
 								status: item.status,
-								processing: item.processing ?? false,
 								unread: item.unread ?? false,
 								attention: item.attention,
 							},
@@ -118,7 +116,6 @@ const sideThread = canonicalEvent("session.created", "side-thread", {
 });
 const idle = {
 	status: "idle",
-	processing: false,
 	unread: false,
 	attention: "idle",
 };
@@ -173,7 +170,7 @@ describe("session read-model contract", () => {
 		}),
 	);
 
-	it.effect("rolls a busy subagent up only to its owner's sidebar row", () =>
+	it.effect("keeps a busy subagent's Run off every sidebar row", () =>
 		Effect.gen(function* () {
 			expect(
 				yield* readModelAfter(
@@ -193,7 +190,7 @@ describe("session read-model contract", () => {
 					unrelated: ["unrelated"],
 				},
 				rollups: {
-					source: { ...idle, processing: true, attention: "working" },
+					source: idle,
 					unrelated: idle,
 				},
 				lineage: {
@@ -353,37 +350,39 @@ describe("session read-model contract", () => {
 		}),
 	);
 
-	it.effect("rolls a Fork's busy subagent up to the Fork, not its Source", () =>
-		Effect.gen(function* () {
-			expect(
-				yield* readModelAfter(
-					[
-						source,
-						forkOf("fork", "source"),
-						canonicalEvent("session.created", "fork-subagent", {
-							sessionId: "fork-subagent",
-							title: "Fork subagent",
-							provider: "opencode",
-							parentId: "fork",
-						}),
-						makeSessionStatusEvent("fork-subagent", "busy"),
-					],
-					["fork-subagent"],
-				),
-			).toStrictEqual({
-				roots: ["fork", "source"],
-				families: { fork: ["fork", "fork-subagent"], source: ["source"] },
-				rollups: {
-					fork: { ...idle, processing: true, attention: "working" },
-					source: idle,
-				},
-				lineage: {
-					fork: forkLineage("source"),
-					"fork-subagent": { ...noLineage, parentID: "fork" },
-					source: noLineage,
-				},
-			});
-		}),
+	it.effect(
+		"holds a Fork's busy subagent in the Fork's Family, not its Source's",
+		() =>
+			Effect.gen(function* () {
+				expect(
+					yield* readModelAfter(
+						[
+							source,
+							forkOf("fork", "source"),
+							canonicalEvent("session.created", "fork-subagent", {
+								sessionId: "fork-subagent",
+								title: "Fork subagent",
+								provider: "opencode",
+								parentId: "fork",
+							}),
+							makeSessionStatusEvent("fork-subagent", "busy"),
+						],
+						["fork-subagent"],
+					),
+				).toStrictEqual({
+					roots: ["fork", "source"],
+					families: { fork: ["fork", "fork-subagent"], source: ["source"] },
+					rollups: {
+						fork: idle,
+						source: idle,
+					},
+					lineage: {
+						fork: forkLineage("source"),
+						"fork-subagent": { ...noLineage, parentID: "fork" },
+						source: noLineage,
+					},
+				});
+			}),
 	);
 
 	it.effect("records session.forked as lineage only", () =>
@@ -628,7 +627,8 @@ describe("session read-model contract", () => {
 						yield* readQuery.readSessionList(scope, { after: before.version }),
 					),
 				).toStrictEqual({
-					upserts: ["fork", "source"],
+					// The source's own row shows nothing of the member it lost.
+					upserts: ["fork"],
 					removes: [],
 				});
 			}).pipe(
@@ -708,7 +708,7 @@ describe("session read-model contract", () => {
 							source: ["source"],
 						},
 						rollups: {
-							fork: { ...idle, processing: true, attention: "working" },
+							fork: idle,
 							"fork-of-fork": idle,
 							source: idle,
 						},

@@ -8,7 +8,7 @@ import {
 	ReadQueryEffectTag,
 	type SessionScope,
 } from "../../../persistence/effect/read-query-effect.js";
-import { loadOpenRunLinks } from "../../../persistence/effect/root-tasks-store.js";
+import { loadOpenTaskChildren } from "../../../persistence/effect/root-tasks-store.js";
 import { readPublishedSessionGit } from "../../../persistence/effect/session-git-publication.js";
 import { sessionRunOwnersQuery } from "../../../provider/session-run-settlement.js";
 import { rowStatus } from "../../../session/session-activity-view.js";
@@ -45,9 +45,16 @@ const overlayFacts = (activity: SessionActivity, sessionId: string) => {
 	};
 };
 
+/** What the read adds to the stored rows, so no caller passes it. */
+type ReaderFacts =
+	| "backgroundOf"
+	| "openRuns"
+	| "taskChildren"
+	| "hintDismissals";
+
 type SessionListOptions = Omit<
 	NonNullable<Parameters<ReadQueryEffect["listSessionInfos"]>[1]>,
-	"backgroundOf" | "activityOf" | "hintDismissals"
+	ReaderFacts
 >;
 
 /** The common read path for full lists and versioned sidebar/family windows. */
@@ -67,27 +74,14 @@ export const makeSessionRows = (
 		const sessionScope: SessionScope | undefined = first && {
 			projectIds: [first.slug, ...rest.map(({ slug }) => slug)],
 		};
-		/**
-		 * Read in the rows' snapshot: the sessions with an open Run, their busy (5dwwx.35), and what
-		 * each open Task Run shows from its owners.
-		 */
-		const runs = Effect.all({ open: openRuns, links: loadOpenRunLinks }).pipe(
-			Effect.provideService(SqlClient.SqlClient, sql),
-		);
-		const overlay = ({ open, links }: Effect.Success<typeof runs>) => ({
-			backgroundOf: (sessionId: string) =>
-				activity.background.backgroundOf(sessionId, links.get(sessionId)),
-			// 8.1: what a session is doing, the one answer every row and roll-up reads.
-			activityOf: (
-				sessionId: string,
-				prompts: { readonly approvals: number; readonly questions: number },
-			) =>
-				activity.background.activityOf(
-					sessionId,
-					prompts,
-					activity.goals.phaseOf(sessionId),
-					open.has(sessionId),
-				),
+		/** Read in the rows' snapshot: the sessions with an open Run, their busy (5dwwx.35). */
+		const runs = Effect.all({
+			openRuns,
+			taskChildren: loadOpenTaskChildren,
+		}).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+		const overlay = (found: Effect.Success<typeof runs>) => ({
+			...found,
+			backgroundOf: activity.background.backgroundOf,
 			hintDismissals: activity.hintDismissals,
 		});
 		const readOwned = <T>(
@@ -195,7 +189,7 @@ export const makeSessionRows = (
 							...session,
 							...enriched,
 							status: rowStatus(
-								session.activity,
+								session.status !== "idle",
 								overlay.retrying !== undefined,
 							),
 							...(stop === undefined
@@ -252,7 +246,7 @@ export const makeSessionRows = (
 			read: (
 				range?: Omit<
 					NonNullable<Parameters<ReadQueryEffect["readSessionList"]>[1]>,
-					"backgroundOf" | "activityOf" | "hintDismissals"
+					ReaderFacts
 				>,
 			): Effect.Effect<
 				Omit<

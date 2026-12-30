@@ -60,6 +60,10 @@ never pages through `ListDaemonSessions` for browsing.
 
 - The browser keeps one row collection. Paging other projects, merging rows
   and revision-driven refetches for browsing are deleted.
+- Beside its rows the feed carries each listed root's open Task Runs and
+  statuses (conduit-test-hyx7k.6). They are read from the Run Ledger and sent
+  when they differ from the last sent on that connection, so they have no
+  version and no cursor: every connection starts with all of them.
 - The first payload grows with the number of non-archived sessions across all
   projects. The archive is what bounds it, so measure it against a real store
   when the feed ships.

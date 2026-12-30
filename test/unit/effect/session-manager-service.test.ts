@@ -81,7 +81,6 @@ import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js
 import { SqliteProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import type { ProviderInstance } from "../../../src/lib/provider/types.js";
 import type { ProjectServicesConfig } from "../../../src/lib/types.js";
-import { publishRun } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAgentService,
 	makeMockConfig,
@@ -149,7 +148,7 @@ function makeReadQueryEffect(
 					),
 					pendingQuestionCounts: pending.questions,
 					pendingPermissionCounts: pending.permissions,
-					...(options?.activityOf && { activityOf: options.activityOf }),
+					...(options?.openRuns && { openRuns: options.openRuns }),
 				}),
 			);
 		}),
@@ -1370,8 +1369,6 @@ describe("SessionManagerService", () => {
 		const layer = Layer.mergeAll(Layer.succeed(ReadQueryEffectTag)(readQuery));
 
 		return Effect.gen(function* () {
-			// Busy is the session's active Run, as SessionActivity holds it (82tn.32.30).
-			publishRun((yield* SessionActivityTag).background, "child-1");
 			const sessions = yield* listSessions("test-project", undefined, {
 				slug: "test-project",
 				folders: [tmpdir()],
@@ -1382,7 +1379,7 @@ describe("SessionManagerService", () => {
 					attention: "needs-reply",
 					title: "Untitled",
 					updatedAt: 100,
-					status: "busy",
+					status: "idle",
 					parentID: "root-1",
 				},
 				{
@@ -1447,7 +1444,6 @@ describe("SessionManagerService", () => {
 					forkMessageId: "msg-1",
 					forkPointTimestamp: 250,
 					attention: "idle",
-					activity: { foreground: "idle", background: "none", label: "idle" },
 					limitRecovery: null,
 					resumes: [],
 					worktreeMarkers: [],
@@ -1817,7 +1813,8 @@ describe("SessionManagerService", () => {
 				{
 					roots: true,
 					backgroundOf: expect.any(Function),
-					activityOf: expect.any(Function),
+					openRuns: new Set(),
+					taskChildren: new Set(),
 					hintDismissals: activity.hintDismissals,
 				},
 			);

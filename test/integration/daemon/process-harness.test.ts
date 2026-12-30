@@ -2,35 +2,31 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Effect, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeRunnerSocket } from "../../../src/lib/provider/claude/claude-runner-protocol.js";
 import type { RunnerMessage } from "../../../src/lib/provider/runner/runner-protocol.js";
+import { activeTasks, runsOf } from "../../../src/lib/root-tasks.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { readAppendedText } from "../../helpers/read-appended-text.js";
+import { readRoot } from "../../helpers/shown-sessions.js";
 
+/** What an opened session's root message says of it: its status word and its open tasks. */
 async function sessionBackground(browser: ProcessBrowser, sessionId: string) {
-	const envelopes = await Effect.runPromise(
-		browser.rpc.SubscribeShell({}).pipe(
-			Stream.filter((frame) => frame._tag !== "projects"),
-			Stream.take(1),
-			Stream.runCollect,
-			Effect.timeout("5 seconds"),
-		),
-	);
-	const snapshot = [...envelopes][0];
-	const session =
-		snapshot?._tag === "snapshot"
-			? snapshot.rows.find((session) => session.id === sessionId)
-			: undefined;
+	const held = await readRoot(browser, sessionId);
 	return {
-		backgroundWork: session?.backgroundWork ?? null,
-		backgroundTasks: session?.backgroundTasks ?? [],
-		tasksChecking: session?.tasksChecking ?? false,
+		background: held?.statuses[sessionId],
+		tasks: activeTasks(runsOf(held, sessionId)).map((run) => ({
+			id: run.key.taskId,
+			type: run.taskType,
+			kind: run.kind,
+			description: run.description,
+			openedAt: run.openedAt,
+			checking: run.checking,
+		})),
 	};
 }
 
@@ -145,17 +141,17 @@ describe("foreground daemon process harness", () => {
 		await browser.send(sessionId, "restart-background-work");
 		const expected = {
 			// 8.2 (CONTRACT.md 2778-2781): a shell is work.
-			backgroundWork: "working",
-			backgroundTasks: [
+			background: "working",
+			tasks: [
 				{
 					id: "restart-background-task",
 					type: "local_bash",
 					kind: "shell",
 					description: "Background restart proof",
-					firstSeenAt: expect.any(Number),
+					openedAt: expect.any(Number),
+					checking: false,
 				},
 			],
-			tasksChecking: false,
 		};
 		const states: Awaited<ReturnType<typeof sessionBackground>>[] = [];
 		try {
@@ -222,36 +218,33 @@ describe("foreground daemon process harness", () => {
 		let browser = await harness.connect();
 		const sessionId = await browser.createSession("Background checking proof");
 		type State = {
-			readonly backgroundWork: unknown;
-			readonly backgroundTasks: readonly unknown[];
-			readonly staleTasks: readonly string[];
-			readonly tasksChecking: unknown;
+			readonly background: unknown;
+			readonly tasks: readonly unknown[];
+			readonly checkingTasks: readonly string[];
 		};
 		const states: Record<string, State> = {};
 		const none: State = {
-			backgroundWork: null,
-			backgroundTasks: [],
-			staleTasks: [],
-			tasksChecking: false,
+			background: "idle",
+			tasks: [],
+			checkingTasks: [],
 		};
-		const checking: State = { ...none, tasksChecking: true };
+		const checking: State = { ...none, background: "unknown" };
 		const stateOf = (row: Record<string, unknown>): State => ({
-			backgroundWork: row["backgroundWork"] ?? null,
-			backgroundTasks: (row["backgroundTasks"] ?? []) as unknown[],
-			staleTasks: ((row["staleTasks"] ?? []) as { id: string }[]).map(
+			background: row["background"],
+			tasks: row["tasks"] as unknown[],
+			checkingTasks: (row["checkingTasks"] as { id: string }[]).map(
 				(task) => task.id,
 			),
-			tasksChecking: row["tasksChecking"] ?? false,
 		});
 		const rows = (cursor: number) =>
 			browser.frames
 				.slice(cursor)
 				.flatMap(({ message }) =>
-					message["type"] === "session_row" && message["id"] === sessionId
+					message["type"] === "session_shown" && message["id"] === sessionId
 						? [stateOf(message)]
 						: [],
 				);
-		// The row as the sidebar feed carries it, waited for by frame rather than polled.
+		// The session as the sidebar shows it, waited for by frame rather than polled.
 		const settle = async (
 			name: string,
 			matches: (state: State) => boolean,
@@ -261,7 +254,7 @@ describe("foreground daemon process harness", () => {
 				states[name] = stateOf(
 					await browser.waitFor(
 						(message) =>
-							message["type"] === "session_row" &&
+							message["type"] === "session_shown" &&
 							message["id"] === sessionId &&
 							matches(stateOf(message)),
 						cursor,
@@ -309,11 +302,11 @@ describe("foreground daemon process harness", () => {
 			browser = (await harness?.connect(sessionId)) ?? browser;
 		};
 		try {
-			await settle("fresh", () => true);
+			await settle("fresh", (state) => state.background !== undefined);
 			expect(states["fresh"]).toEqual(none);
 			await browser.send(sessionId, "restart-background-work");
-			await settle("launched", (state) => state.backgroundTasks.length > 0);
-			expect(states["launched"]?.backgroundTasks).toMatchObject([
+			await settle("launched", (state) => state.tasks.length > 0);
+			expect(states["launched"]?.tasks).toMatchObject([
 				{ id: "restart-background-task", kind: "shell" },
 			]);
 			const launched = states["launched"] ?? none;
@@ -321,7 +314,12 @@ describe("foreground daemon process harness", () => {
 			await restart(true);
 			await settle(
 				"same-query",
-				same({ ...checking, staleTasks: ["restart-background-task"] }),
+				// F11: a checking run is still open, so the session still reads working.
+				same({
+					...none,
+					background: "working",
+					checkingTasks: ["restart-background-task"],
+				}),
 			);
 			await restart(false);
 			await settle("caught-up", same(launched));
@@ -342,9 +340,10 @@ describe("foreground daemon process harness", () => {
 			states["second-query"] = stateOf(
 				await browser.waitFor(
 					(message) =>
-						message["type"] === "session_row" &&
+						message["type"] === "session_shown" &&
 						message["id"] === sessionId &&
-						message["status"] === "idle",
+						message["status"] === "idle" &&
+						message["background"] !== "working",
 					sending,
 					5000,
 				),
@@ -496,9 +495,7 @@ describe("foreground daemon process harness", () => {
 			{ timeout: 5000 },
 		);
 		const before = await sessionBackground(browser, sessionId);
-		expect(before.backgroundTasks).toMatchObject([
-			{ id: "restart-background-task" },
-		]);
+		expect(before.tasks).toMatchObject([{ id: "restart-background-task" }]);
 		const runner = harness.marks.find((mark) => mark.kind === "runner-started");
 		if (runner?.kind !== "runner-started")
 			throw new Error("Missing background runner proof");
@@ -565,13 +562,16 @@ describe("foreground daemon process harness", () => {
 					// The list no longer carries the first task's run, which is no end (8.3): it reads as
 					// checking until its own outcome or its alarm.
 					expect(after).toEqual({
-						backgroundWork: null,
-						backgroundTasks: tasks.map((task) => ({
-							...task,
-							kind: "subagent",
-							firstSeenAt: expect.any(Number),
-						})),
-						tasksChecking: true,
+						background: "working",
+						tasks: [
+							{ ...before.tasks[0], checking: true },
+							...tasks.map((task) => ({
+								...task,
+								kind: "subagent",
+								openedAt: expect.any(Number),
+								checking: false,
+							})),
+						],
 					});
 				},
 				{ timeout: 5000 },

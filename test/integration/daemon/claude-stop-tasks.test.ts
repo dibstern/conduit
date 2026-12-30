@@ -76,7 +76,7 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 	}
 };
 
-/** The held turn's query id, once its four tasks show on the session row. */
+/** The held turn's query id, once its four tasks show in the session list. */
 const startTurn = async (harness: ProcessHarness, browser: BrowserClient) => {
 	const sessionId = await browser.createSession("Stop tasks");
 	await browser.followSession(sessionId);
@@ -84,10 +84,9 @@ const startTurn = async (harness: ProcessHarness, browser: BrowserClient) => {
 	void turn.catch(() => undefined);
 	await browser.waitFor(
 		(message) =>
-			message["type"] === "session_row" &&
+			message["type"] === "session_shown" &&
 			message["id"] === sessionId &&
-			Array.isArray(message["backgroundTasks"]) &&
-			message["backgroundTasks"].length === taskStopFixture.length,
+			(message["tasks"] as unknown[]).length === taskStopFixture.length,
 	);
 	// test-waits-allow polling: the fake SDK reports its held turn only through sdk-proof.ndjson.
 	const held = await vi.waitFor(() => {
@@ -110,17 +109,14 @@ const turnUntouched = (harness: ProcessHarness, queryId: string) =>
 		),
 	).toEqual([]);
 
-// The sidebar's row carries the ledger's tasks; the session's own row (it names workspaceMismatch,
-// not workspaceHint) never does, so it cannot stand for an emptied list.
 const rowTasks =
 	(browser: BrowserClient, sessionId: string, cursor: number) =>
-	(predicate: (tasks: unknown) => boolean) =>
+	(count: number) =>
 		browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				"workspaceHint" in message &&
-				predicate(message["backgroundTasks"]),
+				(message["tasks"] as unknown[]).length === count,
 			cursor,
 		);
 
@@ -196,15 +192,11 @@ describe("Stop tasks through the Run Ledger", () => {
 		turnUntouched(harness, queryId);
 
 		writeFileSync(join(harness.root, "task-stop-confirm-all"), "release");
-		const emptied = await rowTasks(
-			browser,
-			sessionId,
-			cursor,
-		)((tasks) => tasks === undefined);
+		const emptied = await rowTasks(browser, sessionId, cursor)(0);
 		const ended = read(harness, sessionId);
 		proof["all: ended"] = {
 			lastSnapshot: ended.lastSnapshot,
-			row: emptied["backgroundTasks"] ?? null,
+			row: emptied["tasks"],
 			attention: emptied["attention"],
 		};
 		expect(JSON.parse(ended.lastSnapshot ?? "null")).toEqual([]);
@@ -363,11 +355,7 @@ describe("Stop tasks refuses what it cannot stop, with its reason", () => {
 		// Once a snapshot drops it, the shell is no longer a task to stop.
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, "task-stop-confirm-all"), "release");
-		await rowTasks(
-			browser,
-			sessionId,
-			cursor,
-		)((tasks) => Array.isArray(tasks) && tasks.length === 3);
+		await rowTasks(browser, sessionId, cursor)(3);
 		const finished = await refused(fixture, browser, sessionId, [
 			shell.task_id,
 		]);
@@ -490,7 +478,7 @@ describe("Stop tasks while other work is in flight", () => {
 		).toHaveLength(2);
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, "task-stop-confirm-all"), "release");
-		await rowTasks(browser, sessionId, cursor)((tasks) => tasks === undefined);
+		await rowTasks(browser, sessionId, cursor)(0);
 		writeFileSync(join(fixture.root, "task-stop-release-result"), "release");
 		await turn;
 		turnUntouched(fixture, queryId);
@@ -513,11 +501,7 @@ describe("Stop tasks while other work is in flight", () => {
 		await requested(fixture, 1);
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, `task-stop-end-${shell.task_id}`), "x");
-		await rowTasks(
-			browser,
-			sessionId,
-			cursor,
-		)((tasks) => Array.isArray(tasks) && tasks.length === 3);
+		await rowTasks(browser, sessionId, cursor)(3);
 		unhold(fixture);
 		const answer = await asked;
 		// test-waits-allow polling: the outcome reaches only the store.
@@ -633,11 +617,7 @@ describe("Stop tasks while other work is in flight", () => {
 		]);
 		const cursor = after.frames.length;
 		writeFileSync(join(fixture.root, "task-stop-confirm-all"), "release");
-		await rowTasks(
-			after,
-			sessionId,
-			cursor,
-		)((tasks) => Array.isArray(tasks) && tasks.length === 3);
+		await rowTasks(after, sessionId, cursor)(3);
 		turnUntouched(fixture, queryId);
 		writeFileSync(join(fixture.root, "task-stop-release-result"), "release");
 	});
@@ -662,12 +642,10 @@ describe("Stop tasks while other work is in flight", () => {
 		await fixture.claudeReplayer?.held();
 		const woken = await browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				"workspaceHint" in message &&
 				message["wakeRun"] !== undefined &&
-				Array.isArray(message["backgroundTasks"]) &&
-				message["backgroundTasks"].length === 2,
+				(message["tasks"] as unknown[]).length === 2,
 		);
 		expect(
 			await Effect.runPromise(
@@ -689,7 +667,6 @@ describe("Stop tasks while other work is in flight", () => {
 			(message) =>
 				message["type"] === "session_row" &&
 				message["id"] === sessionId &&
-				"workspaceHint" in message &&
 				message["wakeRun"] === undefined,
 			cursor,
 		);
@@ -701,11 +678,11 @@ describe("Stop tasks while other work is in flight", () => {
 		db.close();
 		proof["during a wake"] = {
 			wakeRun: woken["wakeRun"],
-			tasks: woken["backgroundTasks"],
+			tasks: woken["tasks"],
 			outbox: issued.outbox,
 			events: issued.events.map((event) => event.type),
 			ends,
-			afterWake: { processing: ended["processing"] ?? null },
+			afterWake: { status: ended["status"] },
 		};
 		expect(
 			issued.events.filter((event) =>

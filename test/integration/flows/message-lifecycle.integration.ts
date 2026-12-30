@@ -97,7 +97,6 @@ describe("Integration: Message Lifecycle", () => {
 		const done = await client.waitForTurnEnd();
 		expect(done.lastTurnEndVersion).toBeGreaterThan(0);
 		expect(done.status).toBe("idle");
-		expect(done.processing).not.toBe(true);
 		expect(done.attention).not.toBe("error");
 
 		await client.close();

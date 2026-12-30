@@ -104,7 +104,6 @@ function seedSideThread(parentStatus: SessionInfo["status"] = "idle"): void {
 		{
 			...mockSession,
 			status: parentStatus,
-			attention: parentStatus === "busy" ? "working" : "idle",
 		},
 		{ ...sideThread, status: "busy" },
 	]);

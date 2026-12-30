@@ -317,7 +317,7 @@ describe("Session workspace through the built daemon", () => {
 			(frame) =>
 				frame["type"] === "session_row" &&
 				frame["id"] === sessionId &&
-				frame["processing"] === true,
+				frame["status"] === "busy",
 		);
 		const cursor = browser.frames.length;
 		await sendRpcRequest(socket, {

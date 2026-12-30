@@ -264,7 +264,6 @@ describe("legacy Fork migration", () => {
 					({ session_id }) => session_id === "source",
 				)?.session;
 				expect(source).toMatchObject({ attention: "idle" });
-				expect(source?.processing ?? false).toBe(false);
 				expect(source?.unread ?? false).toBe(false);
 				expect(
 					(yield* sidebar).find(({ session_id }) => session_id === "fork")

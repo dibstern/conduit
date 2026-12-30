@@ -77,7 +77,7 @@ import {
 	makeTestProviderRuntimeIngestionLive,
 	ProviderRuntimeIngestionLive,
 } from "../../helpers/daemon-turns.js";
-import { publishLedgerTasks, publishRun } from "../../helpers/ledger-tasks.js";
+import { publishRun } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
@@ -315,7 +315,9 @@ const openShell = (options?: {
 	Effect.gen(function* () {
 		const q = yield* Queue.unbounded<Envelope<SessionInfo>>();
 		const run = Stream.runForEach(subscribeShell(options), (env) =>
-			env._tag === "projects" ? Effect.void : Queue.offer(q, env),
+			env._tag === "projects" || env._tag === "roots"
+				? Effect.void
+				: Queue.offer(q, env),
 		);
 		const fiber = yield* (
 			options?.readQuery === undefined
@@ -420,6 +422,7 @@ describe("subscribeShell", () => {
 							: subscribeSessionFamily({ sessionId: SID });
 					yield* Stream.runForEach(stream, (envelope) =>
 						envelope._tag === "projects" ||
+						envelope._tag === "roots" ||
 						(envelope._tag === "upsert" && envelope.item.id !== SID)
 							? Effect.void
 							: Queue.offer(q, envelope),
@@ -1552,7 +1555,9 @@ describe("subscribeShell", () => {
 			const scope = yield* Scope.make();
 			const q = yield* Queue.unbounded<Envelope<SessionInfo>>();
 			const fiber = yield* Stream.runForEach(subscribeShell(), (env) =>
-				env._tag === "projects" ? Effect.void : Queue.offer(q, env),
+				env._tag === "projects" || env._tag === "roots"
+					? Effect.void
+					: Queue.offer(q, env),
 			).pipe(Effect.forkIn(scope));
 
 			yield* takeN(q, 2); // running & subscribed
@@ -1622,49 +1627,6 @@ describe("subscribeShell", () => {
 				expect(delta.sequence).toBe(yield* readModelVersion);
 				expect(yield* Queue.size(q)).toBe(0);
 			}).pipe(Effect.provide(makeShellTestLayer(), { local: true })),
-	);
-
-	// Background work outlives the turn that started it, so the session row
-	// says idle while the work runs. Only the in-memory liveness knows.
-	it.effect(
-		"background work starting and ending reaches a live subscriber",
-		() => {
-			return Effect.gen(function* () {
-				const { background: liveness } = yield* SessionActivityTag;
-				yield* recoverProjections;
-				yield* commitThroughSeam([sessionCreated(SID)]);
-				const { q } = yield* openShell();
-				yield* takeN(q, 2);
-
-				const attentionAfter = (types: string[]) =>
-					Effect.gen(function* () {
-						publishLedgerTasks(liveness, {
-							sessionId: SID,
-							kind: "snapshot",
-							tasks: types.map((type, index) => ({
-								id: String(index),
-								type,
-								description: "Task",
-							})),
-						});
-						yield* (yield* makeCommitAndSignal).write(
-							(_project, _stamp, overlay) => overlay([SID]),
-						);
-						yield* Effect.yieldNow;
-						const delta = yield* Queue.take(q).pipe(
-							Effect.timeout("2 seconds"),
-						);
-						if (delta._tag !== "upsert") throw new Error("expected upsert");
-						return delta.item.attention;
-					});
-				expect(yield* attentionAfter(["local_workflow"])).toBe("working");
-				expect(yield* attentionAfter(["monitor"])).toBe("monitoring");
-				// 8.2 (CONTRACT.md 2778-2781): a shell is work.
-				expect(yield* attentionAfter(["local_bash"])).toBe("working");
-				expect(yield* attentionAfter([])).toBe("idle");
-				expect(yield* Queue.size(q)).toBe(0);
-			}).pipe(Effect.provide(makeShellTestLayer(), { local: true }));
-		},
 	);
 
 	it.effect(

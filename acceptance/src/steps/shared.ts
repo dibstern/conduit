@@ -1,14 +1,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { MessageSurfacingStatus } from "../../../src/lib/contracts/message-surfacing.js";
 import type {
+	RootSessionStatus,
+	RootTaskRun,
+} from "../../../src/lib/contracts/root-tasks.js";
+import type {
 	GetModelsResponse,
 	GetSessionSkillsResponseSchema,
 } from "../../../src/lib/contracts/ws-rpc.js";
 import { isRecord } from "../../../src/lib/utils.js";
-import {
-	type RecordedRpcRequest,
-	type RpcMockControl,
-	rowActivity,
+import type {
+	RecordedRpcRequest,
+	RpcMockControl,
 } from "../../../test/e2e/helpers/rpc-mock.js";
 import type { WsMockControl } from "../../../test/e2e/helpers/ws-mock.js";
 
@@ -103,12 +106,32 @@ export function setSessionRowStatus(
 	rpc.upsertShellRow({
 		title: sessionId,
 		...(row as object | undefined),
-		activity: rowActivity(status === "busy"),
 		...fields,
 		id: sessionId,
 		status,
 	});
 }
+
+/** What the server says of a root's open Task Runs, its own status word, and its agents'. */
+export const setRootRuns = (
+	page: Page,
+	rootId: string,
+	open: readonly RootTaskRun[],
+	status: RootSessionStatus = open.length > 0 ? "working" : "idle",
+): void =>
+	requireRpcControl(page).setRootTasks({
+		rootId,
+		open: [...open],
+		ended: [],
+		statuses: {
+			...Object.fromEntries(
+				open.flatMap(({ childSessionId }) =>
+					childSessionId ? [[childSessionId, "working" as const]] : [],
+				),
+			),
+			[rootId]: status,
+		},
+	});
 
 /** Make the app refetch GetModels the way a reconnect does: every shell
  *  `synchronized` marker refetches the catalogs. */

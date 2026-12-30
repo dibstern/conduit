@@ -24,9 +24,8 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { discoveryState, getSessionDriver } from "../../stores/discovery.svelte.js";
-	import { localId } from "../../stores/environment-session.svelte.js";
-	import { rootTasks } from "../../stores/root-tasks.svelte.js";
-	import { runsOf } from "../../../root-tasks.js";
+	import { heldRoot, sessionRuns } from "../../stores/root-tasks.svelte.js";
+	import { tasksClosingEnds } from "../../../root-tasks.js";
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
 	import { hasTasks, turnStart, turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
@@ -98,7 +97,7 @@
 		primary ? isProcessing() : isLlmActive(getSessionPhase(viewedSessionId ?? ""), chat.loadLifecycle),
 	);
 	let sentinelEl: HTMLElement | undefined = $state();
-	const runs = $derived(runsOf(rootTasks.held, localId(viewedSessionId ?? "")));
+	const runs = $derived(sessionRuns(viewedSessionId ?? ""));
 
 	const scrollCtrl = createScrollController(
 		() => chat.loadLifecycle,
@@ -441,7 +440,7 @@
 	// itself names its waking task on the live turn's head.
 	const headLabel = $derived.by((): RunLabel | undefined => {
 		const ask = activeSession?.stopConfirm;
-		if (ask) return { kind: ask.step ? "closing" : "stopping", stuck: ask.tasks ? { tasks: ask.tasks } : {} };
+		if (activeSession && ask) return { kind: ask.step ? "closing" : "stopping", stuck: { tasks: tasksClosingEnds(heldRoot(activeSession.id), activeSession.id) } };
 		const wake = activeSession?.wakeRun;
 		return wake && { kind: "woken", ...(wake.task ? { task: wake.task } : {}) };
 	});

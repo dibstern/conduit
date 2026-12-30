@@ -13,12 +13,22 @@ import type {
 	ServerStatus,
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
+import {
+	applyListedRoots,
+	keepListedRoots,
+	type ListedRoots,
+} from "../../root-tasks.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
 import { applyAlert } from "../stores/alerts.js";
 import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
 import { clock, HostClock, serverNow } from "../stores/clock.svelte.js";
 import { MachineSettings } from "../stores/daemon-settings.svelte.js";
-import { machines, scopedRow } from "../stores/environment-session.svelte.js";
+import {
+	localId,
+	machines,
+	scopedRoot,
+	scopedRow,
+} from "../stores/environment-session.svelte.js";
 import type { SessionInfo } from "../types.js";
 import { formatTimeAgo } from "../utils/format.js";
 import {
@@ -185,6 +195,8 @@ export class Machine {
 	projects = $state.raw<Projects>([]);
 	projectOrder = $state.raw<readonly string[]>([]);
 	private applied = $state.raw(emptySubscription<SessionInfo>());
+	/** Its listed roots' tasks, kept like its rows while it is offline. */
+	roots = $state.raw<ListedRoots>(new Map());
 	private socket: WebSocket | undefined;
 	private lastMessage = 0;
 	private version = 0;
@@ -273,6 +285,7 @@ export class Machine {
 		this.lifetime.abort();
 		this.down();
 		this.applied = emptySubscription();
+		this.roots = new Map();
 		this.projects = [];
 		this.projectOrder = [];
 		this.client = undefined;
@@ -384,7 +397,17 @@ export class Machine {
 		if (change._tag === "projects") {
 			this.projects = change.projects;
 			this.projectOrder = change.projectOrder ?? [];
-		} else this.applied = reduce(this.applied, change, (row) => row.id);
+		} else if (change._tag === "roots")
+			this.roots = applyListedRoots(
+				this.roots,
+				change.roots.map((root) => scopedRoot(this.profile, root)),
+			);
+		else {
+			this.applied = reduce(this.applied, change, (row) => row.id);
+			this.roots = keepListedRoots(this.roots, (id) =>
+				this.rows.has(localId(id)),
+			);
+		}
 		if (change._tag === "synchronized") this.synchronized = true;
 		this.ready();
 	}

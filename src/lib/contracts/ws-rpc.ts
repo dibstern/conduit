@@ -4381,9 +4381,22 @@ export const ShellProjectsFrameSchema = Schema.Struct({
 });
 export type ShellProjectsFrame = typeof ShellProjectsFrameSchema.Type;
 
+/** hyx7k.6: each listed root whose open runs or statuses this connection has yet to be sent. */
+const ListedRootsSchema = Schema.Struct({
+	_tag: Schema.Literal("roots"),
+	roots: Schema.Array(RootMessageSchema),
+});
+
+const ShellFrameSchema = Schema.Union([
+	ShellProjectsFrameSchema,
+	ListedRootsSchema,
+]);
+/** What the session list's stream carries beside its rows. */
+export type ShellFrame = typeof ShellFrameSchema.Type;
+
 export const ShellEnvelopeSchema = Schema.Union([
 	EnvelopeSchema(SessionInfoSchema),
-	ShellProjectsFrameSchema,
+	ShellFrameSchema,
 ]);
 export type ShellEnvelope = typeof ShellEnvelopeSchema.Type;
 

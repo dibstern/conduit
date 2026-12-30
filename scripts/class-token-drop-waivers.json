@@ -1,4 +1,6 @@
 {
+	"src/lib/frontend/components/session/BackgroundTaskList.svelte :: task.id": "conduit-test-hyx7k.6: not a class. The row's class compares task.id, which a root message's run names task.key.taskId.",
+	"src/lib/frontend/components/session/BackgroundTaskList.svelte :: task.type": "conduit-test-hyx7k.6: not a class. The row's class compares task.type, which a root message's run names task.taskType.",
 	"src/lib/frontend/components/input/QuestionDock.svelte :: flex-[0_1_auto]": "conduit-test-mwfdi.6: the strip's question became a TextButton that expands the dock. flex: 0 1 auto was the initial value anyway; shrink-[1000] now lets the question give way to the chips first.",
 	"src/lib/frontend/components/browser/BrowserSelectMenu.svelte :: max-h-[min(360px,60vh)]": "conduit-test-6zn97.22 caps the select menu at 360px or the room on its side of the field, whichever is less, through an inline max-height, so the menu never runs past the page frame.",
 	"src/lib/frontend/components/browser/BrowserView.svelte :: inset-x-0": {

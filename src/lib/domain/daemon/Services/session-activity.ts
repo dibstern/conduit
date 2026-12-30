@@ -9,48 +9,32 @@ import {
 	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import type {
-	LedgerView,
-	TaskKey,
-} from "../../../provider/run-ledger/run-ledger-model.js";
+import type { LedgerView } from "../../../provider/run-ledger/run-ledger-model.js";
 import type {
 	EventDelivery,
 	Interests,
 } from "../../../server/event-audiences.js";
 import {
 	deriveSessionActivity,
-	deriveSessionTasks,
 	ledgerFacts,
-	type RunLinks,
 	type SessionActivityFacts,
-	type SessionTasks,
+	wakeRunOf,
 } from "../../../session/session-activity-view.js";
 import { makeSessionCompactions } from "../../../session/session-compactions.js";
 import { makeSessionGoals } from "../../../session/session-goals.js";
 import { makeSessionLaunchSteps } from "../../../session/session-launch-steps.js";
 import { makeSessionRetries } from "../../../session/session-retries.js";
 import type {
-	BackgroundTask,
 	SessionActivityView,
+	SessionInfo,
 	SessionServer,
 } from "../../../shared-types.js";
 import { listenerOn } from "../../persistence/Services/port-watcher.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import { DaemonEvent, DaemonEventBusTag } from "./daemon-pubsub.js";
 
-/** Session Activity's tasks for a row, with the Stop ask the confirm gate holds. */
-export type SessionBackground = SessionTasks & {
-	/**
-	 * 8.4: a Stop past its deadline waits on the confirm gate. Its snapshot entry and tasks come
-	 * from one hand-over; no tasks means the background state is unknown.
-	 */
-	readonly stopConfirm?: {
-		readonly snapshotEntry: number;
-		readonly tasks?: readonly BackgroundTask[];
-		/** A held close (2897): the gate holds main's end_session step, with or without a turn. */
-		readonly step?: "end_session";
-	};
-};
+/** What a session's row says of its active wake Run and the Stop ask the confirm gate holds. */
+export type SessionBackground = Pick<SessionInfo, "wakeRun" | "stopConfirm">;
 
 /**
  * The arm's hand-over beyond tasks: the active Run (8.3), the session's Servers (8.7) and the
@@ -73,25 +57,28 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 			readonly ledger: LedgerActivity | undefined;
 		}
 	>();
-	const wakeOf = (ledger: LedgerActivity | undefined) =>
-		ledger?.active?.origin !== "wake"
-			? undefined
-			: ledger.active.wakeTask
-				? { task: ledger.active.wakeTask }
-				: ({} as { readonly task?: TaskKey });
 	const serversOf = (ledger: LedgerActivity | undefined) => [
 		...(ledger?.servers?.values() ?? []),
 	];
 	/** Session Activity's input: the session's runs, its servers and the ledger's active Run. */
 	const factsOf = (
 		entry: ReturnType<typeof views.get>,
-		links: RunLinks = new Map(),
 	): SessionActivityFacts => ({
 		...(entry
-			? ledgerFacts({ ...entry.ledger, tasks: entry.view }, links)
+			? ledgerFacts({ ...entry.ledger, tasks: entry.view }, new Map())
 			: { runs: [], servers: [] }),
 		prompts: { approvals: 0, questions: 0 },
 	});
+	/** 8.4: the pending confirm, which with no tasks left has nothing to ask about. */
+	const confirmOf = (entry: ReturnType<typeof views.get>) => {
+		const pending = entry?.ledger?.pendingConfirm;
+		if (pending === undefined || entry?.view.tag === "none") return undefined;
+		return {
+			snapshotEntry: pending.snapshotEntry,
+			// A held close (2897): the gate holds main's end_session step, with or without a turn.
+			...(pending.step === "end_session" ? { step: pending.step } : {}),
+		};
+	};
 	// Sessions whose Stop is past its deadline and waiting on the confirm gate (U2, row 213).
 	const held = new Set<string>();
 	return {
@@ -103,7 +90,7 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				if (held.delete(sessionId)) changed(sessionId);
 			};
 		},
-		/** The arm's committed view; true when what shows moved. */
+		/** The arm's committed view; true when what the row shows moved. */
 		publish(
 			sessionId: string,
 			view: LedgerView["tasks"],
@@ -112,66 +99,42 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 			const previous = views.get(sessionId);
 			const next = { view, ledger };
 			views.set(sessionId, next);
-			// A session not yet handed over shows no tasks, so a restart's first hand-over of none moves
+			// A session not yet handed over shows nothing, so a restart's first hand-over of nothing moves
 			// nothing and announces nothing.
-			const shown = (entry: typeof previous) => {
-				const ledger = entry?.ledger;
-				return JSON.stringify([
-					entry?.view ?? { tag: "none" },
-					ledger?.active?.origin,
-					wakeOf(ledger),
-					serversOf(ledger),
-					ledger?.pendingConfirm?.snapshotEntry,
-					ledger?.taskRuns,
+			const shown = (entry: typeof previous) =>
+				JSON.stringify([
+					entry?.ledger?.active?.origin,
+					wakeRunOf(factsOf(entry)),
+					serversOf(entry?.ledger),
+					confirmOf(entry),
 				]);
-			};
 			const moved = shown(previous) !== shown(next);
 			if (moved) changed(sessionId);
 			return moved;
 		},
-		/** `links`: what the session's runs show from their owners, read in the rows' snapshot. */
-		backgroundOf(
-			sessionId: string,
-			links?: RunLinks,
-		): SessionBackground | undefined {
+		backgroundOf(sessionId: string): SessionBackground {
 			const entry = views.get(sessionId);
-			const tasks = entry && deriveSessionTasks(factsOf(entry, links));
-			if (entry === undefined || tasks === undefined) return undefined;
+			const wakeRun = wakeRunOf(factsOf(entry));
 			// 8.4: the ask shows while U2 holds the Stop on a pending confirm, or while the gate holds
 			// an end_session step, which waits with no turn (CONTRACT.md 2875-2899).
-			const pending = entry.ledger?.pendingConfirm;
-			const closing = pending?.step === "end_session";
+			const confirm = confirmOf(entry);
 			const asking =
-				held.has(sessionId) || closing ? pending?.snapshotEntry : undefined;
-			if (asking === undefined || entry.view.tag === "none") return tasks;
-			// 8.3: while unknown the ask carries no tasks.
+				held.has(sessionId) || confirm?.step === "end_session"
+					? confirm
+					: undefined;
 			return {
-				...tasks,
-				stopConfirm: {
-					snapshotEntry: asking,
-					...(entry.view.tag === "live" ? { tasks: tasks.tasks } : {}),
-					...(closing ? { step: "end_session" as const } : {}),
-				},
+				...(wakeRun ? { wakeRun } : {}),
+				...(asking ? { stopConfirm: asking } : {}),
 			};
 		},
-		/**
-		 * 8.1 (2734): what the session is doing, read only from the ledger's hand-over, the goal
-		 * tracker's phase and the row's open prompts. `open`: the rows' snapshot says the session
-		 * has an open Run (`openRuns`): the ledger's committed active Run, read before its hand-over
-		 * arrives (a restart, a first touch), or a subagent child's own run record.
-		 */
+		/** 8.1 (2734): what the session is doing, read only from the ledger's hand-over and `prompts`. */
 		activityOf(
 			sessionId: string,
 			prompts: { readonly approvals: number; readonly questions: number },
-			goal?: SessionActivityView["goal"],
-			open?: boolean,
 		): SessionActivityView {
-			const facts = factsOf(views.get(sessionId));
 			return deriveSessionActivity({
-				...facts,
-				...(facts.run || !open ? {} : { run: { origin: "input" } }),
+				...factsOf(views.get(sessionId)),
 				prompts,
-				...(goal ? { goal } : {}),
 			});
 		},
 		/** 8.7: the ledger's Servers, each with the Preview Gate's link while the gate serves it. */

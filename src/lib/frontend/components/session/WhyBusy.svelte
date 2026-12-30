@@ -3,7 +3,7 @@
   answer with the open tool calls under it. A popover on desktop, a sheet on a phone.
 -->
 <script lang="ts">
-	import type { WhyBusyReason } from "../../../session/session-activity-view.js";
+	import type { WhyBusyReason } from "../../../root-tasks.js";
 	import type { WhyBusy } from "../../../session/why-busy.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import type { SessionAttention } from "../../types.js";
@@ -17,7 +17,7 @@
 
 	const spoken = $derived(ATTENTION_DISPLAY[attention].spoken);
 	const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
-	const age = (since: number | undefined) => (since === undefined ? undefined : taskAge({ firstSeenAt: since }, clock.now));
+	const age = (since: number | undefined) => (since === undefined ? undefined : taskAge(since, clock.now));
 
 	const headline = (reason: WhyBusyReason): string => {
 		switch (reason.kind) {

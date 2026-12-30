@@ -26,15 +26,12 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
-import {
-	type LedgerTaskRun,
-	ledgerTask,
-	type TaskKey,
-} from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
+import type { LedgerTaskRun } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { EventDelivery } from "../../../src/lib/server/event-audiences.js";
 import { publishLedgerTasks } from "../../helpers/ledger-tasks.js";
 
 describe("Session Activity", () => {
+	const noPrompts = { approvals: 0, questions: 0 };
 	const run = (
 		taskId: string,
 		runId: string,
@@ -178,9 +175,9 @@ describe("Session Activity", () => {
 				publishLedgerTasks(activity.background, background);
 				publishLedgerTasks(activity.background, background);
 				// 8.2 (CONTRACT.md 2778-2781): a shell is work.
-				expect(activity.background.backgroundOf("background")?.work).toBe(
-					"working",
-				);
+				expect(
+					activity.background.activityOf("background", noPrompts).background,
+				).toBe("work");
 				publishLedgerTasks(activity.background, {
 					sessionId: "background",
 					kind: "session-ended",
@@ -234,9 +231,8 @@ describe("Session Activity", () => {
 				activity.hintDismissals.set("hint-b", 2);
 				activity.hintDismissals.clear();
 				yield* TestClock.adjust("0 millis");
+				// What tasks run is the root message's to say, so no row is re-sent for them.
 				expect(changes).toEqual([
-					"background",
-					"background",
 					"compaction",
 					"compaction",
 					"retry",
@@ -250,7 +246,9 @@ describe("Session Activity", () => {
 					"hint-b",
 				]);
 				expect(activity.hintDismissals.size).toBe(0);
-				expect(activity.background.backgroundOf("background")).toBeUndefined();
+				expect(
+					activity.background.activityOf("background", noPrompts).background,
+				).toBe("none");
 				expect(activity.compactions.compactingOf("compaction")).toBeUndefined();
 				expect(activity.retries.retryingOf("retry")).toBeUndefined();
 			}),
@@ -286,36 +284,27 @@ describe("Session Activity", () => {
 							),
 						},
 					);
-				const read = () => ({
-					background: activity.background.backgroundOf("s"),
-					label: activity.background.activityOf("s", {
-						approvals: 0,
-						questions: 0,
-					}).label,
-				});
+				const read = () => activity.background.activityOf("s", noPrompts);
 				hand([], server);
-				expect(read()).toEqual({ background: undefined, label: "background" });
-				hand([], { role: "awaited" });
-				expect(read()).toEqual({
-					background: { work: "working", tasks: [] },
-					label: "working",
+				expect(read()).toMatchObject({
+					background: "serving",
+					label: "background",
 				});
+				hand([], { role: "awaited" });
+				expect(read()).toMatchObject({ background: "work", label: "working" });
 				const serving = [
 					run("w1", "r1", { taskType: "local_workflow", kind: "workflow" }),
 				];
 				hand(serving, { taskKey: { taskId: "w1", runId: "r1" } });
 				expect(read()).toMatchObject({
-					background: { work: "monitoring" },
+					background: "serving",
 					label: "background",
 				});
 				hand(serving, {
 					taskKey: { taskId: "w1", runId: "r1" },
 					role: "awaited",
 				});
-				expect(read()).toMatchObject({
-					background: { work: "working" },
-					label: "working",
-				});
+				expect(read()).toMatchObject({ background: "work", label: "working" });
 				const moved: string[] = [];
 				activity.onServersMoved.add((id) => moved.push(id));
 				activity.gateUrls.set(3000, "https://box.ts.net:3000");
@@ -327,7 +316,7 @@ describe("Session Activity", () => {
 				]);
 				expect(moved).toEqual(["s"]);
 				hand([]);
-				expect(read()).toEqual({ background: undefined, label: "idle" });
+				expect(read()).toMatchObject({ background: "none", label: "idle" });
 				expect(activity.background.ports().size).toBe(0);
 			}),
 	);
@@ -335,8 +324,6 @@ describe("Session Activity", () => {
 	// hyx7k.4 review round 2, written before the code: a wake naming a task's later run shows an
 	// earlier run's description; an open foreground Task Run never reaches Session Activity, so
 	// the session reads idle while it works (F11); a foreground run joins the background counts.
-	const noPrompts = { approvals: 0, questions: 0 };
-
 	it.effect("names a wake by the run it names, not its task's first run", () =>
 		Effect.gen(function* () {
 			const { background } = yield* makeSessionActivity;
@@ -357,7 +344,7 @@ describe("Session Activity", () => {
 					],
 				},
 			);
-			expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
+			expect(background.backgroundOf("s").wakeRun).toEqual({ task: "a r2" });
 		}),
 	);
 
@@ -386,39 +373,16 @@ describe("Session Activity", () => {
 						),
 					},
 				);
-				expect(background.backgroundOf("s")?.wakeRun).toEqual({ task: "a r2" });
+				expect(background.backgroundOf("s").wakeRun).toEqual({ task: "a r2" });
 			}
 		}),
 	);
 
 	it.effect(
-		"reads open foreground Task Runs from the ledger: work counts as working, never as a background task (F11)",
+		"reads open foreground Task Runs from the ledger: work counts as working (F11)",
 		() =>
 			Effect.gen(function* () {
 				const { background } = yield* makeSessionActivity;
-				const listed = run("b", "r1");
-				background.publish(
-					"s",
-					{
-						tag: "live",
-						label: "s-runner:1",
-						tasks: [
-							{
-								key: listed.key,
-								taskType: listed.taskType,
-								description: listed.description,
-								ambient: false,
-								kind: "subagent",
-								class: "work",
-							},
-						],
-					},
-					{ taskRuns: [run("a", "r1", { backgrounded: false }), listed] },
-				);
-				expect(
-					background.backgroundOf("s")?.tasks.map((task) => task.id),
-				).toEqual(["b"]);
-				expect(background.activityOf("s", noPrompts).label).toBe("working");
 				for (const quiet of [{ paused: true }, { ambient: true }]) {
 					background.publish(
 						"s",
@@ -428,7 +392,6 @@ describe("Session Activity", () => {
 						},
 					);
 					expect(background.activityOf("s", noPrompts).label).toBe("idle");
-					expect(background.backgroundOf("s")).toBeUndefined();
 				}
 				background.publish(
 					"s",
@@ -441,88 +404,50 @@ describe("Session Activity", () => {
 					foreground: "idle",
 					label: "working",
 				});
-				// No background task, so the row shows no task chip and counts none.
-				expect(background.backgroundOf("s")).toBeUndefined();
 			}),
 	);
 
-	// conduit-test-hyx7k.14, written before the code. The ledger's Task Runs are the only tasks a row
-	// shows. Failure modes: a list entry no Task Run holds shows as a task, listed or, once gone,
-	// remembered as ended; a runner with such an entry reads idle or hides the runs the ledger
-	// names; its confirm lists tasks, though more may run than those.
-	describe("a list entry the ledger cannot name", () => {
-		const listed = (key: TaskKey) => ({
-			key,
-			taskType: "local_agent",
-			description: "Old build's agent",
-			ambient: false,
-		});
-		const marked = { tag: "unknown", label: "s-runner:1" } as const;
-
-		it.effect("shows as unknown background work, never as a task", () =>
-			Effect.gen(function* () {
-				const { background } = yield* makeSessionActivity;
-				background.publish("s", marked, {});
-				expect(background.backgroundOf("s")).toEqual({
-					tasks: [],
-					checking: true,
-				});
-				expect(background.activityOf("s", noPrompts)).toMatchObject({
-					background: "unknown",
-					label: "background",
-				});
-				expect(background.hasLiveWork("s")).toBe(true);
-				background.publish(
-					"s",
-					{ tag: "none" },
-					{
-						active: {
-							runId: "wake",
-							inputs: [],
-							origin: "wake",
-							wakeTask: { taskId: "old" },
-							tag: "Running",
-						},
+	// conduit-test-hyx7k.14. The ledger's Task Runs are the only tasks: a list entry no Task Run holds
+	// reads as unknown work, and is never one of what a Stop's confirm or a wake Run names.
+	it.effect("a list entry the ledger cannot name is unknown work", () =>
+		Effect.gen(function* () {
+			const { background } = yield* makeSessionActivity;
+			const marked = { tag: "unknown", label: "s-runner:1" } as const;
+			background.publish("s", marked, {});
+			expect(background.activityOf("s", noPrompts)).toMatchObject({
+				background: "unknown",
+				label: "background",
+			});
+			expect(background.hasLiveWork("s")).toBe(true);
+			background.publish("s", marked, {
+				taskRuns: [run("a", "r1")],
+				pendingConfirm: {
+					step: "end_session",
+					labels: [marked.label],
+					snapshotEntry: 7,
+					tasks: marked,
+				},
+			});
+			expect(background.backgroundOf("s")).toEqual({
+				stopConfirm: { snapshotEntry: 7, step: "end_session" },
+			});
+			expect(background.activityOf("s", noPrompts).label).toBe("working");
+			background.publish(
+				"s",
+				{ tag: "none" },
+				{
+					active: {
+						runId: "wake",
+						inputs: [],
+						origin: "wake",
+						wakeTask: { taskId: "old" },
+						tag: "Running",
 					},
-				);
-				expect(background.backgroundOf("s")).toEqual({
-					tasks: [],
-					wakeRun: {},
-				});
-			}),
-		);
-
-		it.effect(
-			"leaves the runs the ledger names on the row, unconfirmable",
-			() =>
-				Effect.gen(function* () {
-					const { background } = yield* makeSessionActivity;
-					const named = run("a", "r1");
-					background.publish(
-						"s",
-						{ ...marked, tasks: [ledgerTask(listed(named.key))] },
-						{
-							taskRuns: [named],
-							pendingConfirm: {
-								step: "end_session",
-								labels: [marked.label],
-								snapshotEntry: 7,
-								tasks: marked,
-							},
-						},
-					);
-					expect(background.backgroundOf("s")).toMatchObject({
-						tasks: [{ id: "a", description: "a r1" }],
-						checking: true,
-						stopConfirm: { snapshotEntry: 7, step: "end_session" },
-					});
-					expect(background.backgroundOf("s")?.stopConfirm).not.toHaveProperty(
-						"tasks",
-					);
-					expect(background.activityOf("s", noPrompts).label).toBe("working");
-				}),
-		);
-	});
+				},
+			);
+			expect(background.backgroundOf("s")).toEqual({ wakeRun: {} });
+		}),
+	);
 
 	it.effect(
 		"keeps separate daemon instances isolated without a project store",
@@ -536,9 +461,8 @@ describe("Session Activity", () => {
 					tasks: [{ id: "task", type: "local_bash", description: "Watching" }],
 				});
 				first.hintDismissals.set("same-session-id", 1);
-				expect(
-					second.background.backgroundOf("same-session-id"),
-				).toBeUndefined();
+				expect(first.background.hasLiveWork("same-session-id")).toBe(true);
+				expect(second.background.hasLiveWork("same-session-id")).toBe(false);
 				expect(second.hintDismissals.has("same-session-id")).toBe(false);
 			}),
 	);

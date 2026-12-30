@@ -231,10 +231,9 @@ supports_websockets = false
 					const row = (predicate: (tasks: unknown) => boolean, cursor = 0) =>
 						browser.waitFor(
 							(message) =>
-								message["type"] === "session_row" &&
+								message["type"] === "session_shown" &&
 								message["id"] === id &&
-								"workspaceHint" in message &&
-								predicate(message["backgroundTasks"]),
+								predicate(message["tasks"]),
 							cursor,
 							TIMEOUT,
 						);
@@ -242,12 +241,12 @@ supports_websockets = false
 						(tasks) => Array.isArray(tasks) && tasks.length === 1,
 					);
 					evidence["listed"] = {
-						row: listed["backgroundTasks"],
+						row: listed["tasks"],
 						list: calls("thread/backgroundTerminals/list").at(-1),
 					};
-					expect(listed["backgroundTasks"]).toEqual([
+					expect(listed["tasks"]).toEqual([
 						expect.objectContaining({
-							type: "local_bash",
+							taskType: "local_bash",
 							kind: "shell",
 							description: expect.stringContaining("sleep 300"),
 						}),
@@ -258,7 +257,10 @@ supports_websockets = false
 							browser.rpc.StopTasks({ sessionId: id, tasks: "all" }),
 						),
 					).toEqual({ ok: true });
-					const emptied = await row((tasks) => tasks === undefined, cursor);
+					const emptied = await row(
+						(tasks) => Array.isArray(tasks) && tasks.length === 0,
+						cursor,
+					);
 					// test-waits-allow polling: the late finish reaches only the app-server capture.
 					await vi.waitFor(
 						() =>
@@ -276,7 +278,7 @@ supports_websockets = false
 					const lists = calls("thread/backgroundTerminals/list");
 					const stored = ledger(id);
 					Object.assign(evidence, {
-						emptied: emptied["backgroundTasks"] ?? null,
+						emptied: emptied["tasks"],
 						terminate,
 						lists,
 						lateFinish: captured().find(

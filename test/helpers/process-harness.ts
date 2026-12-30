@@ -95,6 +95,7 @@ import {
 	type RpcBuildIdentity,
 	RpcDecodeDiagnostics,
 } from "./rpc-decode-diagnostics.js";
+import { shownSessions } from "./shown-sessions.js";
 
 const cleanupProcesses = makeProductionProcessTable();
 
@@ -2693,6 +2694,7 @@ export class ProcessBrowser {
 	private instanceFeed: Fiber.Fiber<void, unknown> | undefined;
 	private sessions: Fiber.Fiber<void, unknown> | undefined;
 	private sessionsReady: Promise<void> | undefined;
+	private readonly shown = shownSessions();
 	private readonly details = new Map<string, Promise<void>>();
 	private readonly detailFibers = new Set<Fiber.Fiber<void, unknown>>();
 	private readonly families = new Map<string, Promise<void>>();
@@ -2892,7 +2894,8 @@ export class ProcessBrowser {
 
 	/**
 	 * Follow the project's session list as the sidebar does. Each row is
-	 * recorded as a `session_row` frame and each removal as `session_removed`.
+	 * recorded as a `session_row` frame and each removal as `session_removed`;
+	 * what a row reads with its root's tasks is a `session_shown` frame.
 	 */
 	followSessions(): Promise<void> {
 		if (this.sessionsReady) return this.sessionsReady;
@@ -2910,6 +2913,8 @@ export class ProcessBrowser {
 								? [envelope.item]
 								: [];
 					for (const row of rows) this.record({ ...row, type: "session_row" });
+					for (const session of this.shown(envelope))
+						this.record({ ...session, type: "session_shown" });
 					// The feed spans every project; following another project's
 					// rows would tie this browser to that project's lifetime.
 					if (this.followRows)
@@ -3014,6 +3019,8 @@ export class ProcessBrowser {
 										: [];
 							for (const row of rows)
 								this.record({ ...row, type: "session_row" });
+							for (const session of this.shown(envelope))
+								this.record({ ...session, type: "session_shown" });
 							yield* Effect.forEach(
 								rows,
 								(row) => Effect.promise(() => this.followSession(row.id)),
@@ -3366,28 +3373,43 @@ export class ProcessBrowser {
 				)
 				.map(({ message }) => Number(message["lastTurnEndVersion"] ?? -1)),
 		);
+		/**
+		 * Shell rows coalesce: a fast successor can replace this input's end before its idle row
+		 * arrives. Its own durable transcript timing still proves completion, for a row the session
+		 * has not left since; an earlier turn's idle row, before this one's busy row, never does.
+		 */
+		const endedInTranscript = (row: Record<string, unknown>) => {
+			const at = this.frames.findIndex(({ message }) => message === row);
+			const end = this.frames.findIndex(
+				({ message }, index) =>
+					index >= cursor &&
+					message["type"] === "transcript_message" &&
+					message["sessionId"] === sessionId &&
+					message["inputId"] === inputId &&
+					(message["turnTiming"] as { endedAt?: number } | undefined)
+						?.endedAt !== undefined,
+			);
+			return (
+				end !== -1 &&
+				!this.frames
+					.slice(at, end)
+					.some(
+						({ message }) =>
+							message["type"] === "session_row" &&
+							message["id"] === sessionId &&
+							message["status"] === "busy",
+					)
+			);
+		};
 		return this.waitFor(
 			(message) =>
 				message["type"] === "session_row" &&
 				message["id"] === sessionId &&
+				(message["status"] === "idle" || message["status"] === "error") &&
+				Number(message["lastTurnEndVersion"] ?? -1) > endedBefore &&
 				(inputId === undefined ||
 					message["lastTurnEndInputId"] === inputId ||
-					// Shell rows coalesce: a fast successor can replace this input's
-					// end before its idle row arrives. Its own durable transcript
-					// timing still proves completion; another input's end never does.
-					this.frames.slice(cursor).some(({ message: row }) => {
-						const timing = row["turnTiming"] as
-							| { endedAt?: number }
-							| undefined;
-						return (
-							row["type"] === "transcript_message" &&
-							row["sessionId"] === sessionId &&
-							row["inputId"] === inputId &&
-							timing?.endedAt !== undefined
-						);
-					})) &&
-				(message["status"] === "idle" || message["status"] === "error") &&
-				Number(message["lastTurnEndVersion"] ?? -1) > endedBefore,
+					endedInTranscript(message)),
 			cursor,
 			timeoutMs,
 		);

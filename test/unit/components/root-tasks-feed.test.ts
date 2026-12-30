@@ -3,13 +3,28 @@ import { Deferred, Effect, ManagedRuntime, Stream } from "effect";
 import { toStore } from "svelte/store";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
-import type { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
-import type { Envelope } from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
+import type {
+	RootTasksEnvelope,
+	WsRpcError,
+} from "../../../src/lib/contracts/ws-rpc.js";
+// First, so its effects find the modules it shares a cycle with already loaded.
+import "../../../src/lib/frontend/stores/session.svelte.js";
+import {
+	machines,
+	scopedId,
+	scopedRoot,
+} from "../../../src/lib/frontend/stores/environment-session.svelte.js";
+import type { Machine } from "../../../src/lib/frontend/transport/environments.svelte.js";
 import {
 	makeWsRpcClientsLayer,
 	type WsRpcClients,
 } from "../../../src/lib/frontend/transport/shared-client.js";
-import { type HeldRoot, runsOf } from "../../../src/lib/root-tasks.js";
+import type { SessionInfo } from "../../../src/lib/frontend/types.js";
+import {
+	applyListedRoots,
+	type HeldRoot,
+	runsOf,
+} from "../../../src/lib/root-tasks.js";
 import { rootTaskRun } from "../../helpers/root-task-run.js";
 import { makeRpcStream, makeRpcWire } from "../../helpers/rpc-wire.js";
 
@@ -20,12 +35,16 @@ const runtimeMock = vi.hoisted(() => ({
 vi.mock("../../../src/lib/frontend/transport/runtime.js", () => runtimeMock);
 
 import {
-	rootTasks,
+	heldRoot,
 	viewRootTasks,
 } from "../../../src/lib/frontend/stores/root-tasks.svelte.js";
+import {
+	applySessionChange,
+	resetSessionSubscription,
+} from "../../../src/lib/frontend/transport/session-subscription.svelte.js";
 
 type Feed = Effect.Success<
-	ReturnType<typeof makeRpcStream<Envelope<RootMessage>, WsRpcError>>
+	ReturnType<typeof makeRpcStream<RootTasksEnvelope, WsRpcError>>
 >;
 let feeds: Map<string, Deferred.Deferred<Feed>>;
 let runtime: ManagedRuntime.ManagedRuntime<WsRpcClients, never>;
@@ -34,7 +53,7 @@ const message = (over: Partial<RootMessage> = {}): RootMessage => ({
 	rootId: "root",
 	open: [],
 	ended: [],
-	statuses: {},
+	statuses: { [over.rootId ?? "root"]: "working" },
 	...over,
 });
 /** The stream a session's subscription opens, once it does. */
@@ -43,42 +62,64 @@ const feed = (sessionId: string) => {
 	feeds.set(sessionId, opening);
 	return opening;
 };
-/** Resolves once what the store holds satisfies `is`. */
-const heldUntil = (is: (held: HeldRoot | undefined) => boolean) =>
+/** Resolves once what is held for `sessionId` satisfies `is`. */
+const heldUntil = (
+	sessionId: string,
+	is: (held: HeldRoot | undefined) => boolean,
+) =>
 	new Promise<void>((resolve) => {
-		const stop = toStore(() => rootTasks.held).subscribe((held) => {
+		const stop = toStore(() => heldRoot(sessionId)).subscribe((held) => {
 			if (!is(held)) return;
 			resolve();
 			queueMicrotask(() => stop());
 		});
 	});
-/** Resolves once this many runs are held and `open` of them are open. */
-const heldRuns = (size: number, open = size) =>
+/** Resolves once a session shows exactly these runs. */
+const showing = (sessionId: string, ...runs: readonly string[]) =>
 	heldUntil(
-		(held) =>
-			held?.runs.size === size &&
-			[...held.runs.values()].filter(({ state }) => state === "open").length ===
-				open,
+		sessionId,
+		(held) => JSON.stringify(told(held, sessionId)) === JSON.stringify(runs),
 	);
 const send = async (
 	sessionId: string,
-	...envelopes: readonly Envelope<RootMessage>[]
+	...envelopes: readonly RootTasksEnvelope[]
 ) => {
 	const opened = await Effect.runPromise(Deferred.await(feed(sessionId)));
 	for (const envelope of envelopes)
 		await Effect.runPromise(opened.emit(envelope));
 };
-const shown = (sessionId: string) =>
-	runsOf(rootTasks.held, sessionId).map(
+const told = (held: HeldRoot | undefined, sessionId: string) =>
+	runsOf(held, sessionId).map(
 		(run) => `${run.description}: ${run.outcome ?? run.state}`,
 	);
+const shown = (sessionId: string) => told(heldRoot(sessionId), sessionId);
+
+const row = (id: string): SessionInfo => ({
+	id,
+	title: id,
+	status: "idle",
+	projectSlug: "project",
+	accountId: null,
+});
+let sequence = 0;
+/** The session list lists exactly these rows, as a new connection's snapshot does. */
+const listRows = (...ids: readonly string[]) =>
+	applySessionChange({
+		_tag: "snapshot",
+		rows: ids.map(row),
+		sequence: ++sequence,
+	});
+const listRoots = (...roots: readonly RootMessage[]) =>
+	applySessionChange({ _tag: "roots", roots });
+const run = (description: string) =>
+	rootTaskRun(description, "1", { description });
 
 beforeEach(() => {
 	feeds = new Map();
 	const wire = makeRpcWire({
 		SubscribeRootTasks: ({ sessionId }) =>
 			Stream.unwrap(
-				makeRpcStream<Envelope<RootMessage>, WsRpcError>().pipe(
+				makeRpcStream<RootTasksEnvelope, WsRpcError>().pipe(
 					Effect.map((opened) => {
 						Deferred.doneUnsafe(feed(sessionId), Effect.succeed(opened));
 						return opened.stream;
@@ -94,20 +135,21 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	viewRootTasks("project", null);
+	resetSessionSubscription();
+	machines.clear();
 	await runtime.dispose();
 	vi.resetAllMocks();
 });
 
 it("holds the viewed root's runs and follows its messages", async () => {
 	viewRootTasks("project", "root");
-	const audit = rootTaskRun("audit", "1", { description: "Audit" });
+	const audit = run("Audit");
 	await send(
 		"root",
 		{ _tag: "snapshot", rows: [message({ open: [audit] })], sequence: 1 },
 		{ _tag: "synchronized" },
 	);
-	await heldRuns(1);
-	expect(shown("root")).toEqual(["Audit: open"]);
+	await showing("root", "Audit: open");
 	await send("root", {
 		_tag: "upsert",
 		item: message({
@@ -115,54 +157,127 @@ it("holds the viewed root's runs and follows its messages", async () => {
 		}),
 		sequence: 2,
 	});
-	await heldRuns(1, 0);
-	expect(shown("root")).toEqual(["Audit: completed"]);
+	await showing("root", "Audit: completed");
 });
 
-it("keeps showing a root while one of its child sessions is opened", async () => {
-	viewRootTasks("project", "root");
-	const agent = rootTaskRun("agent", "1", {
-		description: "Agent",
-		childSessionId: "child",
+it("shows a child session from its root's list copy until its own stream speaks", async () => {
+	const agent = { ...run("Agent"), childSessionId: "child" };
+	const shell = { ...run("Shell"), parent: agent.key, openedAt: 2 };
+	const both = message({
+		open: [agent, shell],
+		statuses: { root: "working", child: "working" },
 	});
-	const shell = rootTaskRun("shell", "2", {
-		description: "Shell",
-		parent: agent.key,
-		openedAt: 2,
-	});
-	const all = message({ open: [agent, shell] });
-	await send("root", { _tag: "snapshot", rows: [all], sequence: 1 });
-	await heldRuns(2);
-	expect(shown("root")).toHaveLength(2);
+	listRows("root");
+	listRoots(both);
 	viewRootTasks("project", "child");
 	expect(shown("child")).toEqual(["Shell: open"]);
 	await send("child", {
 		_tag: "snapshot",
-		rows: [message({ open: [agent] })],
+		rows: [{ ...both, open: [agent] }],
 		sequence: 2,
 	});
-	await heldRuns(1);
-	expect(shown("child")).toEqual([]);
+	await showing("child");
+	// The root is the same root, so it reads the same stream.
+	expect(shown("root")).toEqual(["Agent: open"]);
+});
+
+it("shows an opened root from its own stream, whatever the list says before or after", async () => {
+	listRows("root");
+	listRoots(message({ open: [run("Listed first")] }));
+	viewRootTasks("project", "root");
+	expect(shown("root")).toEqual(["Listed first: open"]);
+	await send("root", {
+		_tag: "snapshot",
+		rows: [message({ open: [run("Opened")] })],
+		sequence: 1,
+	});
+	await showing("root", "Opened: open");
+	listRoots(message({ open: [run("Listed later")] }));
+	expect(shown("root")).toEqual(["Opened: open"]);
+	// Its stream closed, so what it said goes and the list's latest shows.
+	viewRootTasks("project", null);
+	expect(shown("root")).toEqual(["Listed later: open"]);
+});
+
+it("replaces a listed root whole, so a run that ended while the browser was away is gone", () => {
+	listRows("root", "quiet");
+	listRoots(
+		message({ open: [run("Audit")] }),
+		message({ rootId: "quiet", statuses: { quiet: "idle" } }),
+	);
+	expect(shown("root")).toEqual(["Audit: open"]);
+	expect(heldRoot("quiet")?.statuses).toEqual({ quiet: "idle" });
+	listRows("root", "quiet");
+	listRoots(message({ statuses: { root: "idle" } }));
+	expect(shown("root")).toEqual([]);
+	expect(heldRoot("root")?.statuses).toEqual({ root: "idle" });
+});
+
+it("drops the list's copy of a root that leaves it, not the opened one, and takes it back", async () => {
+	listRows("root", "gone");
+	listRoots(
+		message({ open: [run("Listed")] }),
+		message({ rootId: "gone", open: [run("Other")] }),
+	);
+	viewRootTasks("project", "root");
+	await send("root", {
+		_tag: "snapshot",
+		rows: [message({ open: [run("Opened")] })],
+		sequence: 1,
+	});
+	await showing("root", "Opened: open");
+	applySessionChange({ _tag: "remove", id: "root", sequence: ++sequence });
+	listRows("root-is-archived");
+	expect(shown("root")).toEqual(["Opened: open"]);
+	expect(heldRoot("gone")).toBeUndefined();
+	viewRootTasks("project", null);
+	expect(heldRoot("root")).toBeUndefined();
+	listRows("root");
+	listRoots(message({ open: [run("Back")] }));
+	expect(shown("root")).toEqual(["Back: open"]);
 });
 
 it("lets go of a deleted root, and of a root when nothing is viewed", async () => {
 	viewRootTasks("project", "root");
-	const open = [rootTaskRun("audit", "1")];
 	const snapshot = {
 		_tag: "snapshot",
-		rows: [message({ open })],
+		rows: [message({ open: [run("Audit")] })],
 		sequence: 1,
 	} as const;
 	await send("root", snapshot);
-	await heldRuns(1);
+	await showing("root", "Audit: open");
 	await send("root", { _tag: "remove", id: "root", sequence: 2 });
-	await heldUntil((held) => held === undefined);
+	await heldUntil("root", (held) => held === undefined);
 	viewRootTasks("project", "other");
 	await send("other", {
 		...snapshot,
-		rows: [message({ rootId: "other", open })],
+		rows: [message({ rootId: "other", open: [run("Audit")] })],
 	});
-	await heldUntil((held) => held?.rootId === "other");
+	await showing("other", "Audit: open");
 	viewRootTasks("project", null);
-	expect(rootTasks.held).toBeUndefined();
+	expect(heldRoot("other")).toBeUndefined();
+});
+
+it("keeps two computers' roots of one id apart, and a removed computer's go with it", () => {
+	const owner = {
+		environmentId: "00000000-0000-4000-8000-000000000001",
+		grantId: "00000000-0000-4000-8000-000000000002",
+	};
+	const paired = scopedId(owner, "root");
+	const agent = { ...run("Theirs"), childSessionId: "child" };
+	machines.set(owner.environmentId, {
+		profile: owner,
+		roots: applyListedRoots(new Map(), [
+			scopedRoot(owner, message({ open: [agent] })),
+		]),
+	} as unknown as Machine);
+	listRows("root");
+	listRoots(message({ open: [run("Ours")] }));
+	expect(shown("root")).toEqual(["Ours: open"]);
+	expect(shown(paired)).toEqual(["Theirs: open"]);
+	expect(runsOf(heldRoot(paired), paired)[0]?.childSessionId).toBe(
+		scopedId(owner, "child"),
+	);
+	machines.delete(owner.environmentId);
+	expect(heldRoot(paired)).toBeUndefined();
 });

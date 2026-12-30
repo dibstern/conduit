@@ -194,22 +194,20 @@ describe("durable Claude subagent child runs through the daemon", () => {
 			await fixture.restart();
 			const browser = await fixture.connect();
 			const parent = await browser.createSession(`Parent turn ${ending}`);
-			const childRow = (status: string) =>
+			const childRow = (reads: (row: Record<string, unknown>) => boolean) =>
 				browser.waitFor(
 					(message) =>
 						message["type"] === "session_row" &&
 						String(message["id"]).startsWith("claude-subagent-") &&
-						message["status"] === status,
+						reads(message),
 				);
 			await browser.followFamily(parent);
-			const busy = childRow("busy");
 			const turn = browser
 				.send(parent, "Ask a subagent to summarise package.json")
 				.catch(() => undefined);
-			await busy;
-			const idle = childRow("idle");
 			if (ending === "is stopped") {
 				await fixture.claudeReplayer?.held();
+				await childRow((row) => row["status"] === "busy");
 				await Effect.runPromise(
 					browser.rpc.CancelSession({
 						sessionId: parent,
@@ -217,7 +215,11 @@ describe("durable Claude subagent child runs through the daemon", () => {
 					}),
 				);
 			}
-			await idle;
+			// The failing turn's child is busy for milliseconds, so its rows may only show the end.
+			await childRow(
+				(row) =>
+					row["status"] === "idle" && row["lastTurnEndVersion"] !== undefined,
+			);
 			await turn;
 
 			const child = ledger(fixture, childId(fixture, parent));

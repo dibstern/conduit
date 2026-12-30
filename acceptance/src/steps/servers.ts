@@ -1,9 +1,14 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
+import { rootTaskRun } from "../../../test/helpers/root-task-run.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireDaemonControl, requireRpcControl } from "./shared.js";
+import {
+	requireDaemonControl,
+	requireRpcControl,
+	setRootRuns,
+} from "./shared.js";
 
 // Ages are against the frozen page clock, so uptimes read the same every run.
 const SERVERS = [
@@ -46,16 +51,6 @@ async function setServers(
 			status: "idle",
 			messageCount: 6,
 			...(row as object | undefined),
-			...(hosted && {
-				backgroundTasks: [
-					{
-						id: "task-1",
-						type: "local_bash",
-						description: hosted.task,
-						firstSeenAt: now,
-					},
-				],
-			}),
 			updatedAt: now,
 			// undefined drops out of the JSON snapshot, clearing earlier servers.
 			servers:
@@ -71,6 +66,22 @@ async function setServers(
 					: undefined,
 		},
 	]);
+	setRootRuns(
+		page,
+		id ?? "",
+		hosted
+			? [
+					rootTaskRun("task-1", "task-1-1", {
+						taskType: "local_bash",
+						kind: "shell",
+						class: "serving",
+						description: hosted.task,
+						openedAt: now,
+					}),
+				]
+			: [],
+		hosted ? "serving" : "idle",
+	);
 }
 
 const railButton = (page: Page) => page.getByTestId("views-rail-servers");

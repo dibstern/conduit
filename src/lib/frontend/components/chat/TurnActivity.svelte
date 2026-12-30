@@ -3,7 +3,7 @@
      Resting on the turn prefetches tool details; a strip tap opens its log row. -->
 <script module lang="ts">
 	import { selection as appSelection } from "../../stores/selection.svelte.js";
-	import type { BackgroundTask } from "../../../shared-types.js";
+	import type { RootTaskRun } from "../../../contracts/root-tasks.js";
 	/**
 	 * A stuck Stop waits for a confirm (8.4) and names the tasks closing would end; no tasks means
 	 * unknown. A held close (a refresh, 2897) asks the same way, on a live or settled turn.
@@ -11,8 +11,8 @@
 	export type RunLabel =
 		| { kind: "working" }
 		| { kind: "woken"; task?: string }
-		| { kind: "stopping"; stuck?: { readonly tasks?: readonly BackgroundTask[] } }
-		| { kind: "closing"; stuck: { readonly tasks?: readonly BackgroundTask[] } };
+		| { kind: "stopping"; stuck?: { readonly tasks?: readonly RootTaskRun[] | undefined } }
+		| { kind: "closing"; stuck: { readonly tasks?: readonly RootTaskRun[] | undefined } };
 </script>
 
 <script lang="ts">
@@ -45,9 +45,8 @@
 	import { primaryTranscript, type TranscriptView } from "../../stores/transcript.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
-	import { backgroundTaskText } from "../../../shared-types.js";
-	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
-	import { TASK_GROUP_LOOKS, taskKind } from "../../utils/task-kinds.js";
+	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks, taskNames } from "../session/background-tasks.svelte.js";
+	import { TASK_GROUP_LOOKS } from "../../utils/task-kinds.js";
 	import type { TaskGroup } from "../../../root-tasks.js";
 	import type { ModelExecution, ToolMessage, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
@@ -161,7 +160,8 @@
 		panel.tasks(at === "finished" ? at : undefined);
 		await tick();
 		const selector = at === "finished" ? '[data-testid="turn-tasks-finished"]' : `[data-testid="turn-tasks-group"][data-kind="${at}"]`;
-		const target = panelEl?.querySelector<HTMLElement>(selector);
+		// A kind the turn has only beneath its other tasks has no group of its own.
+		const target = panelEl?.querySelector<HTMLElement>(selector) ?? panelEl?.querySelector<HTMLElement>('[data-testid="turn-tasks-group"]');
 		if (target) await repositionTarget(target);
 	}
 	let headTooltip = $state(false);
@@ -189,7 +189,7 @@
 	const durations = $derived(stepDurations(segment, turn, final, now));
 	const duration = $derived(workingTime(turn, now));
 	const bill = $derived(economics(turn, now));
-	// The Tasks badge counts what the tab lists above Finished: its running tasks.
+	// The Tasks badge counts the turn's running tasks, the ones they started included.
 	const listedTasks = $derived(tasks.groups.reduce((count, group) => count + group.running, 0));
 	const phrase = $derived(countsPhrase(stats));
 	const logEntries = $derived([
@@ -211,7 +211,7 @@
 				const lead = label.kind === "closing" ? "Close is held" : "Stop is stuck";
 				const tasks = label.stuck.tasks;
 				if (!tasks) return `${lead}. Background state unknown`;
-				return `${lead}. Closing will end ${plural(tasks.length, "task")}: ${tasks.map((task) => backgroundTaskText({ ...task, kind: taskKind(task).label })).join(", ")}`;
+				return `${lead}. Closing will end ${plural(tasks.length, "task")}: ${taskNames(tasks)}`;
 			}
 			default: return assertNever(label);
 		}

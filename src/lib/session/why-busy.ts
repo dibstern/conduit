@@ -1,14 +1,15 @@
 /**
- * Why a session is busy (82tn.56): Session Activity's reasons with the open tool calls under it.
- * It adds no busy source: Session Activity derives every reason, and tool rows only list what is
- * open.
+ * Why a session is busy (82tn.56): the shared module's reasons, from the session's row and its
+ * root's message, with the open tool calls under it. It adds no busy source: tool rows only list
+ * what is open.
  */
-import type { HistoryMessage } from "../shared-types.js";
 import {
 	type BusyRow,
 	busyReasons,
+	type HeldRoot,
 	type WhyBusyReason,
-} from "./session-activity-view.js";
+} from "../root-tasks.js";
+import type { HistoryMessage } from "../shared-types.js";
 
 export interface OpenToolCall {
 	readonly callId: string;
@@ -54,8 +55,9 @@ const openToolsOf = (messages: readonly HistoryMessage[]): OpenToolCall[] =>
 /** Undefined while the busy indicator reads calm, so the view never shows beside a calm glyph. */
 export const whyBusy = (
 	row: BusyRow,
+	held: HeldRoot | undefined,
 	detail: WhyBusyDetail,
 ): WhyBusy | undefined => {
-	const reasons = busyReasons(row, detail.pending.length);
+	const reasons = busyReasons(row, held, detail.pending.length);
 	return reasons && { reasons, tools: openToolsOf(detail.messages) };
 };

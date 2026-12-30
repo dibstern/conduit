@@ -14,6 +14,7 @@ import {
 	DraftLaunchFailed,
 	type InputDraftKey,
 } from "../../contracts/ws-rpc.js";
+import { activeTasks } from "../../root-tasks.js";
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
@@ -44,6 +45,7 @@ import {
 } from "./instance.svelte.js";
 import { permissionsState } from "./permissions.svelte.js";
 import { getDraftProject, projectState } from "./project-state.svelte.js";
+import { sessionRuns } from "./root-tasks.svelte.js";
 import { getCurrentRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
@@ -200,16 +202,21 @@ export function deleteTurn(sessionId: string): void {
 export async function stop(sessionId: string): Promise<void> {
 	const session = findSession(sessionId);
 	const driver = getInstanceById(session?.accountId ?? "")?.driver;
+	// A task its agent waits on ends with the turn, so only a backgrounded one is worth the offer.
+	const outliving = () => {
+		const tasks = activeTasks(sessionRuns(sessionId));
+		return tasks.some((task) => task.backgrounded) ? tasks.length : 0;
+	};
 	const hadTasks =
 		getDriverTraits(driver)?.sessionCapabilities.supportsTaskStop &&
-		(session?.backgroundTasks?.length ?? 0) > 0;
+		outliving() > 0;
 	try {
 		await rpc("CancelSession", {
 			sessionId,
 			commandId: crypto.randomUUID(),
 		});
 		if (!hadTasks || sessionState.currentId !== sessionId) return;
-		const count = findSession(sessionId)?.backgroundTasks?.length ?? 0;
+		const count = outliving();
 		if (count === 0) return;
 		dismissTaskStopToast?.();
 		const id = showToast(
@@ -228,7 +235,7 @@ export async function stop(sessionId: string): Promise<void> {
 		// The offer follows the shown session, independent of composer mounts.
 		dismissTaskStopToast = $effect.root(() => {
 			$effect(() => {
-				const count = findSession(sessionId)?.backgroundTasks?.length ?? 0;
+				const count = outliving();
 				const active = sessionState.currentId === sessionId;
 				const toast = uiState.toasts.find((toast) => toast.id === id);
 				untrack(() => {

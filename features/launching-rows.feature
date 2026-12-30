@@ -8,9 +8,9 @@ Scenario Outline: A turn's launching rows show each task's state, time and usage
   And the transcript has a turn that launched a task in every state
   Then 2 launching steps breathe on the activity strip
   When I open the turn's steps
-  Then the Tasks badge reads "2 running"
+  Then the Tasks badge reads "3 running"
   When I select the turn Usage tab
-  Then the Tasks badge reads "2 running"
+  Then the Tasks badge reads "3 running"
   When I select the turn Log tab
   And the "Map the session store" launching row is completed and reads "done · 500ms"
   And the "Run the dev server" launching row is running and reads "1m 35s"
@@ -37,7 +37,7 @@ Scenario: The Tasks badge stops counting once the server ends its tasks
   And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
   And the transcript has a turn that launched a task in every state
   When I open the turn's steps
-  Then the Tasks badge reads "2 running"
+  Then the Tasks badge reads "3 running"
   When the session's live background tasks all finish
   Then the Tasks badge is gone
   And no launching steps breathe on the activity strip
@@ -52,7 +52,7 @@ Scenario: A run the server lost reads interrupted with its reason, whatever its 
   And the transcript has a turn that launched a task in every state
   When I open the turn's steps
   And the server ends "Run the dev server" as lost because "off list"
-  Then the Tasks badge reads "1 running"
+  Then the Tasks badge reads "2 running"
   And 1 launching step breathes on the activity strip
   And the "Run the dev server" launching row is interrupted and reads "interrupted: off list"
   And the "Run the dev server" launching row announces "interrupted: off list"
@@ -81,10 +81,10 @@ Scenario: A run the server finds again runs on
   When I open the turn's steps
   And the server ends "Run the dev server" as completed
   Then the "Run the dev server" launching row is completed and reads "done"
-  And the Tasks badge reads "1 running"
+  And the Tasks badge reads "2 running"
   When the server finds "Run the dev server" still running
   Then the "Run the dev server" launching row is running and reads "1m 35s"
-  And the Tasks badge reads "2 running"
+  And the Tasks badge reads "3 running"
   And 2 launching steps breathe on the activity strip
 
 Scenario: A paused run reads paused, holds its clock and is not counted
@@ -96,8 +96,8 @@ Scenario: A paused run reads paused, holds its clock and is not counted
   When I open the turn's steps
   And the server pauses "Fix the flaky test" for the last 12 seconds
   Then the "Fix the flaky test" launching row is paused and reads "paused · 30s · 12k tokens · 3 tools"
-  And the Tasks badge reads "1 running"
-  And the turn's head chips read "1 shell · 5 done"
+  And the Tasks badge reads "2 running"
+  And the turn's head chips read "2 shells · 5 done"
   And 1 launching step breathes on the activity strip
 
 Scenario: A resumed agent runs on the call that resumed it; its first run stays done
@@ -110,7 +110,7 @@ Scenario: A resumed agent runs on the call that resumed it; its first run stays 
   And the finished "Review the router" agent is resumed by a message
   Then the "resumed Review the router" launching row is running and reads "30s"
   And the "Review the router" launching row is completed and reads "done · 18s · 24k tokens · 6 tools"
-  And the Tasks badge reads "3 running"
+  And the Tasks badge reads "4 running"
   And 3 launching steps breathe on the activity strip
 
 Scenario: A main session sent to the background has a launching row though no call launched it
@@ -122,7 +122,7 @@ Scenario: A main session sent to the background has a launching row though no ca
   When I open the turn's steps
   And the main session is sent to the background
   Then the "Tidy the changelog" launching row is running and reads "15s"
-  And the Tasks badge reads "3 running"
+  And the Tasks badge reads "4 running"
 
 Scenario Outline: A turn that only replied shows its panel once its main session goes to the background
   Given the conduit app is served with the connected mockup

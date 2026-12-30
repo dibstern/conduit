@@ -6,7 +6,7 @@ import {
 } from "../../../src/lib/contracts/ws-rpc.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
 import { expect, test } from "../helpers/replay-fixture.js";
-import { mockWsRpc, rowActivity } from "../helpers/rpc-mock.js";
+import { mockWsRpc } from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
 
 const projectSlug = "e2e-replay";
@@ -777,7 +777,6 @@ test("a draft's first send shows working only once its session row reports the r
 		title: "Created",
 		status: "busy",
 		updatedAt: Date.now(),
-		activity: rowActivity(true),
 	});
 	await expect(page.locator("#stop")).toBeVisible();
 	await testInfo.attach("draft-working-from-row", {
@@ -1367,7 +1366,6 @@ test("a refused steer keeps the text and shows the server's reason", async ({
 		...rows[0],
 		id: seed,
 		status: "busy",
-		activity: rowActivity(true),
 	});
 	rpc.sendChunk(
 		"SubscribeSessionDetail",
@@ -1687,7 +1685,6 @@ test("input.submit response selects a materialized OpenCode session", async ({
 		title: "Materialized",
 		status: "busy",
 		updatedAt: Date.now(),
-		activity: rowActivity(true),
 	});
 	await expect(page.locator("#stop")).toBeVisible();
 	rpc.upsertShellRow({

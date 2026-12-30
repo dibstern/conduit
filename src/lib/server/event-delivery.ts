@@ -11,7 +11,7 @@ import type { Rpc, RpcGroup } from "effect/rpc";
 import { SCRATCH_PROJECT_SLUG } from "../contracts/scratch-project.js";
 import {
 	type PtyEnvelope,
-	type ShellProjectsFrame,
+	type ShellFrame,
 	WsRpcError,
 	type WsRpcGroup,
 } from "../contracts/ws-rpc.js";
@@ -263,9 +263,9 @@ export const deliverSessionRows = <
 	E,
 	R,
 >(
-	source: Stream.Stream<Envelope<A> | ShellProjectsFrame, E, R>,
+	source: Stream.Stream<Envelope<A> | ShellFrame, E, R>,
 	producerProjectId?: string,
-): Stream.Stream<Envelope<A> | ShellProjectsFrame, E, R> =>
+): Stream.Stream<Envelope<A> | ShellFrame, E, R> =>
 	Stream.unwrap(
 		Effect.gen(function* () {
 			const delivery = yield* currentEventDelivery;
@@ -289,9 +289,7 @@ export const deliverSessionRows = <
 			return deliverRows(
 				source,
 				delivery,
-				(
-					envelope,
-				): { audience: Audience; value: Envelope<A> | ShellProjectsFrame } => {
+				(envelope): { audience: Audience; value: Envelope<A> | ShellFrame } => {
 					switch (envelope._tag) {
 						case "projects":
 							hold.update(
@@ -330,18 +328,30 @@ export const deliverSessionRows = <
 							return { audience: row.audience, value: envelope };
 						}
 						case "remove": {
-							const audience =
-								(envelope.projectSlug === undefined
-									? undefined
-									: {
-											_tag: "project" as const,
-											projectId: envelope.projectSlug,
-										}) ??
-								Option.getOrUndefined(HashMap.get(held, envelope.id)) ??
-								({ _tag: "project", projectId } satisfies Audience);
+							const audience: Audience =
+								envelope.projectSlug === undefined
+									? Option.getOrElse(HashMap.get(held, envelope.id), () => ({
+											_tag: "project",
+											projectId,
+										}))
+									: { _tag: "project", projectId: envelope.projectSlug };
 							held = HashMap.remove(held, envelope.id);
 							return { audience, value: envelope };
 						}
+						case "roots":
+							return {
+								audience: { _tag: "global" } satisfies Audience,
+								value: {
+									...envelope,
+									// A root goes wherever its row went.
+									roots: envelope.roots.filter(({ rootId }) =>
+										Option.match(HashMap.get(held, rootId), {
+											onNone: () => true,
+											onSome: (row) => delivers(row, delivery.interests),
+										}),
+									),
+								},
+							};
 						case "synchronized":
 							return {
 								audience: { _tag: "global" } satisfies Audience,

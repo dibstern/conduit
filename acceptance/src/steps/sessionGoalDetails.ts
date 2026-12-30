@@ -5,7 +5,6 @@ import {
 } from "../../../src/lib/contracts/provider-instance.js";
 import type { SessionGoalChangedPayload } from "../../../src/lib/contracts/stored-event.js";
 import type { GoalSummary } from "../../../src/lib/contracts/ws-rpc.js";
-import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
@@ -268,7 +267,6 @@ export const sessionGoalDetailsHandlers: StepHandler[] = [
 					id: sessionId,
 					title: "Stabilise visual suite",
 					status: phase === "working" ? "busy" : "idle",
-					activity: rowActivity(phase === "working"),
 					updatedAt: now,
 					messageCount: 6,
 					goalState: facts,

@@ -20,11 +20,13 @@ import {
 import { join } from "node:path";
 import { Effect, Fiber, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type BusyRow, sessionIndicator } from "../../../src/lib/root-tasks.js";
 import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { listedRoot } from "../../helpers/shown-sessions.js";
 
 const PROOF = "test-results/82tn-32-30-session-activity.json";
 
@@ -41,12 +43,19 @@ const latest = (browser: ProcessBrowser, sessionId: string) => {
 	return last;
 };
 
-const shown = (row: Record<string, unknown> | undefined) => ({
-	activity: row?.["activity"] ?? null,
-	attention: row?.["attention"] ?? null,
-	processing: row?.["processing"] ?? false,
-	wakeRun: row?.["wakeRun"] ?? null,
-});
+/** What each feed's row shows, joined with the root message the session list sent. */
+const shown = (browser: ProcessBrowser, sessionId: string) => {
+	const held = listedRoot(browser.frames, sessionId);
+	const read = (row: Record<string, unknown> = { id: sessionId }) => ({
+		status: row["status"] ?? null,
+		background: held?.statuses[sessionId] ?? null,
+		attention: sessionIndicator(row as unknown as BusyRow, held),
+		wakeRun: row["wakeRun"] ?? null,
+	});
+	const rows = latest(browser, sessionId);
+	return { shell: read(rows["shell"]), family: read(rows["family"]) };
+};
+type Shown = ReturnType<typeof shown>["shell"];
 
 describe("Session activity over a Claude background shell and its wake", () => {
 	let harness: ProcessHarness | undefined;
@@ -98,7 +107,7 @@ describe("Session activity over a Claude background shell and its wake", () => {
 		const step = async (
 			label: string,
 			message: number,
-			expected: ReturnType<typeof shown>,
+			expected: Shown,
 			start?: () => void,
 		) => {
 			const id = steps.length + 1;
@@ -113,9 +122,7 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			await vi
 				.waitFor(
 					() => {
-						const rows = latest(browser, sessionId);
-						record["shell"] = shown(rows["shell"]);
-						record["family"] = shown(rows["family"]);
+						Object.assign(record, shown(browser, sessionId));
 						expect(record["shell"]).toEqual(expected);
 						expect(record["family"]).toEqual(expected);
 					},
@@ -128,7 +135,7 @@ describe("Session activity over a Claude background shell and its wake", () => {
 				.waitFor(
 					async () => {
 						record["project"] = await projectProcessing();
-						expect(record["project"]).toBe(expected.processing);
+						expect(record["project"]).toBe(expected.background === "working");
 					},
 					{ timeout: 10_000 },
 				)
@@ -137,11 +144,17 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			const reload = await fixture.connect();
 			await reload.followSessions();
 			await reload.followFamily(sessionId);
-			const rows = latest(reload, sessionId);
-			record["reload"] = {
-				shell: shown(rows["shell"]),
-				family: shown(rows["family"]),
-			};
+			// The list's roots follow its rows.
+			// test-waits-allow polling: the frames of two feeds settle on one answer.
+			await vi
+				.waitFor(() => {
+					record["reload"] = shown(reload, sessionId);
+					expect(record["reload"]).toEqual({
+						shell: expected,
+						family: expected,
+					});
+				})
+				.catch(() => {});
 			await reload.close();
 		};
 
@@ -149,13 +162,9 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			"the user turn, its shell started",
 			84,
 			{
-				activity: {
-					foreground: "working",
-					background: "work",
-					label: "working",
-				},
+				status: "busy",
+				background: "working",
 				attention: "working",
-				processing: true,
 				wakeRun: null,
 			},
 			() => {
@@ -165,34 +174,28 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			},
 		);
 		await step("after the turn's result, the shell still running", 85, {
-			activity: { foreground: "idle", background: "work", label: "working" },
+			status: "idle",
+			background: "working",
 			attention: "working",
-			processing: true,
 			wakeRun: null,
 		});
 		await step("Claude's wake turn (4ejl7)", 153, {
-			activity: { foreground: "working", background: "none", label: "working" },
+			status: "busy",
+			background: "working",
 			attention: "working",
-			processing: true,
 			wakeRun: { task: "sleep 8" },
 		});
 		rmSync(hold);
 		const done: Record<string, unknown> = { label: "after the wake" };
 		steps.push(done);
-		const idle = {
-			foreground: "idle",
-			background: "none",
-			label: "idle",
-		};
+		const idle = { status: "idle", background: "idle", wakeRun: null };
 		// test-waits-allow polling: rows are coalesced up to a second after the change.
 		await vi
 			.waitFor(
 				() => {
-					const rows = latest(browser, sessionId);
-					done["shell"] = shown(rows["shell"]);
-					done["family"] = shown(rows["family"]);
-					expect(done["shell"]).toMatchObject({ activity: idle });
-					expect(done["family"]).toMatchObject({ activity: idle });
+					Object.assign(done, shown(browser, sessionId));
+					expect(done["shell"]).toMatchObject(idle);
+					expect(done["family"]).toMatchObject(idle);
 				},
 				{ timeout: 10_000 },
 			)
@@ -209,13 +212,9 @@ describe("Session activity over a Claude background shell and its wake", () => {
 				shell: expected,
 				family: expected,
 				reload: { shell: expected, family: expected },
-				project: (expected as ReturnType<typeof shown>).processing,
+				project: (expected as Shown).background === "working",
 			});
-		expect(done["shell"]).toMatchObject({
-			activity: idle,
-			processing: false,
-			wakeRun: null,
-		});
+		expect(done["shell"]).toMatchObject(idle);
 		expect(done["family"]).toEqual(done["shell"]);
 		// test-waits-allow polling: the project snapshot moves only on the status poll interval.
 		await vi.waitFor(
@@ -341,7 +340,7 @@ describe("Session activity over a Claude background shell and its wake", () => {
 					: undefined;
 			steps.push({
 				label,
-				activity: latest(browser, sessionId)["shell"]?.["activity"] ?? null,
+				shown: shown(browser, sessionId).shell,
 				result,
 				...(undo === undefined ? {} : { undo }),
 			});
@@ -356,9 +355,10 @@ describe("Session activity over a Claude background shell and its wake", () => {
 		// test-waits-allow polling: rows are coalesced up to a second after the change.
 		await vi.waitFor(
 			() =>
-				expect(latest(browser, sessionId)["shell"]?.["activity"]).toMatchObject(
-					{ foreground: "idle", background: "work" },
-				),
+				expect(shown(browser, sessionId).shell).toMatchObject({
+					status: "idle",
+					background: "working",
+				}),
 			{ timeout: 5_000 },
 		);
 		const beside = await rewind(
@@ -391,9 +391,6 @@ describe("Session activity over a Claude background shell and its wake", () => {
 		await browser.followFamily(sessionId);
 		const goal = (row: Record<string, unknown> | undefined) => ({
 			goalPhase: row?.["goalPhase"] ?? null,
-			activityGoal:
-				(row?.["activity"] as Record<string, unknown> | undefined)?.["goal"] ??
-				null,
 		});
 		const steps: Record<string, unknown>[] = [];
 		proof[name] = { sessionId, steps };
@@ -434,20 +431,14 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			action: { kind: "clear" },
 			send: "Queued",
 		};
-		await both("a clear queued by Claude", {
-			goalPhase: queued,
-			activityGoal: queued,
-		});
+		await both("a clear queued by Claude", { goalPhase: queued });
 		await fixture.requestRpc({
 			_tag: "CancelSession",
 			sessionId,
 			commandId: randomUUID(),
 		});
 		await turn;
-		await both("cleared after the turn", {
-			goalPhase: null,
-			activityGoal: null,
-		});
+		await both("cleared after the turn", { goalPhase: null });
 		for (const { label, expected, shell, family } of steps)
 			expect({ shell, family }, String(label)).toEqual({
 				shell: expected,

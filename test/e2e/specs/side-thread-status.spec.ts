@@ -288,7 +288,7 @@ test.describe("OpenCode Side Thread status", () => {
 				.poll(() =>
 					pushes.family.filter((session) => session.id === parentId).at(-1),
 				)
-				.toMatchObject({ processing: true });
+				.toMatchObject({ status: "busy" });
 			await attachEvidence(
 				testInfo,
 				page,
@@ -313,9 +313,9 @@ test.describe("OpenCode Side Thread status", () => {
 					const parent = pushes.family
 						.filter((session) => session.id === parentId)
 						.at(-1);
-					return parent?.status === "idle" && !parent.processing;
+					return parent?.status;
 				})
-				.toBe(true);
+				.toBe("idle");
 			await expect(page).toHaveURL(new RegExp(`/s/${sideId}(?:\\?|$)`));
 			await expect(
 				chat.userMessages.filter({ hasText: parentFollowUp }),
@@ -661,7 +661,7 @@ for (const attention of ["permission", "question"] as const) {
 						const parent = pushes.family
 							.filter((session) => session.id === parentId)
 							.at(-1);
-						return (parent?.[counter] ?? 0) > 0 && !parent?.processing;
+						return (parent?.[counter] ?? 0) > 0 && parent?.status === "idle";
 					})
 					.toBe(true);
 				await attachEvidence(

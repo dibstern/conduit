@@ -195,12 +195,14 @@ export function currentChat(): SessionChatState {
 	return _currentChat;
 }
 
-/** The row's foreground, as SessionActivity answers it (CONTRACT.md 8.1): a Run, input or wake,
- *  reads processing; background tasks alone never do. */
+type TurnRow = Pick<SessionInfo, "status" | "lastTurnEndVersion">;
+
+/** Whether the session's own Run is active (CONTRACT.md 8.1), input or wake; its tasks never are. */
+const isRunning = (row: TurnRow | undefined): boolean =>
+	row?.status !== undefined && row.status !== "idle";
+
 export function getSessionPhase(id: string): ChatPhase {
-	return findSession(id)?.activity?.foreground === "working"
-		? "processing"
-		: "idle";
+	return isRunning(findSession(id)) ? "processing" : "idle";
 }
 
 export function getOrCreateSessionActivity(id: string): SessionActivity {
@@ -598,9 +600,7 @@ export function applyTerminalTurn(
 	return true;
 }
 
-type TurnRow = Pick<SessionInfo, "activity" | "lastTurnEndVersion">;
-
-/** Follows the row's foreground Run (CONTRACT.md 8.1): its start opens a turn generation, and its
+/** Follows the row's own Run (CONTRACT.md 8.1): its start opens a turn generation, and its
  *  end, or a newer reported turn end, finalizes the transcript. Idempotent, so the shell and family
  *  feeds may both report one row. */
 export function followSessionTurn(
@@ -610,14 +610,14 @@ export function followSessionTurn(
 ): void {
 	const activity = sessionActivity.get(id);
 	if (!activity) return;
-	if (next?.activity?.foreground === "working") {
+	if (isRunning(next)) {
 		if (activity.endedGeneration === activity.turnGeneration)
 			activity.turnGeneration++;
 		return;
 	}
 	const turnEndVersion = next?.lastTurnEndVersion;
 	if (
-		previous?.activity?.foreground !== "working" &&
+		!isRunning(previous) &&
 		(turnEndVersion ?? 0) <= (previous?.lastTurnEndVersion ?? 0)
 	)
 		return;

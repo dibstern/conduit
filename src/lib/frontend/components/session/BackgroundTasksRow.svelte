@@ -4,11 +4,12 @@
   are one button that opens BackgroundTasksPanel, which owns every stop control.
   `subtitle` (desktop) sits in the title's subline, as many pills as fit, then
   "+N". `swipe` (phones) is a row of every pill that scrolls sideways. `strip`
-  is the folded Duo's count strip. `stale` is the last known list while the
-  session's tasks are checked: greyed and inert, with no pull-down or stop.
+  is the folded Duo's count strip. A task the runner has yet to confirm is greyed;
+  while every one is, the row is inert, with no pull-down or stop.
 -->
 <script lang="ts">
-	import type { BackgroundTask } from "../../../shared-types.js";
+	import type { RootTaskRun } from "../../../contracts/root-tasks.js";
+	import { runKey } from "../../../root-tasks.js";
 	import { goalDetails } from "../../stores/goal.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
@@ -18,8 +19,9 @@
 	import { taskKind } from "../../utils/task-kinds.js";
 	import { sideThreadsPanel } from "./side-threads.svelte.js";
 
-	let { tasks, layout, onstopall, stale = false }: { tasks: readonly BackgroundTask[]; layout: "subtitle" | "swipe" | "strip"; onstopall?: (() => void) | undefined; stale?: boolean } = $props();
+	let { tasks, layout, onstopall }: { tasks: readonly RootTaskRun[]; layout: "subtitle" | "swipe" | "strip"; onstopall?: (() => void) | undefined } = $props();
 
+	const stale = $derived(tasks.every((task) => task.checking));
 	let width = $state(0);
 	const newest = $derived([...tasks].reverse());
 	// A pill is at most 200px; 40px keeps room for "+N".
@@ -36,17 +38,17 @@
 </script>
 
 {#snippet pills()}
-	{#each shown as task (task.id)}
+	{#each shown as task (runKey(task.key))}
 		{@const kind = taskKind(task)}
-		<span data-testid="background-task-chip" class="task-pill" style:--hue={kind.hue} title={task.detail ?? task.description}>
+		<span data-testid="background-task-chip" class="task-pill {task.checking && !stale ? 'opacity-50 grayscale' : ''}" style:--hue={kind.hue} title={task.detail ?? task.description}>
 			<span class="task-dot" data-monitor={kind.label === "monitor" ? "" : undefined}></span>
 			<span class="truncate">{task.description}</span>
-			<span class="task-age">{taskAge(task, clock.now)}</span>
+			<span class="task-age">{taskAge(task.openedAt, clock.now)}</span>
 		</span>
 	{/each}
 	{#if hidden.length > 0}
 		<span data-testid="background-tasks-more" class="task-more">
-			<span class="flex gap-[2px]" aria-hidden="true">{#each hidden.slice(0, 3) as task (task.id)}<span class="size-[5px] rounded-full" style:background={taskKind(task).hue}></span>{/each}</span>+{hidden.length}
+			<span class="flex gap-[2px]" aria-hidden="true">{#each hidden.slice(0, 3) as task (runKey(task.key))}<span class="size-[5px] rounded-full" style:background={taskKind(task).hue}></span>{/each}</span>+{hidden.length}
 		</span>
 	{/if}
 {/snippet}

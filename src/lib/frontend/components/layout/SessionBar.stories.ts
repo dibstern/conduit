@@ -35,7 +35,8 @@ import { mockSession, mockSessionLongTitle } from "../../stories/mocks.js";
 import {
 	openSessionForSetup,
 	setSessionGoalForSetup,
-	WORKING_ACTIVITY,
+	setSessionTasksForSetup,
+	taskForSetup,
 } from "../../stories/session-setup.js";
 import {
 	connectedSocket,
@@ -541,7 +542,7 @@ function setupGoalDetails(state: keyof typeof GOAL_DETAIL_FACTS) {
 	const cleanup = seedGoal(
 		GOAL_DETAIL_FACTS[state](goal),
 		state === "starting"
-			? { ...mockSession, status: "busy", activity: WORKING_ACTIVITY }
+			? { ...mockSession, status: "busy" }
 			: { ...mockSession, status: "idle", unread: false },
 	);
 	sessionState.now = goal.setAt + 41 * 60_000;
@@ -1192,7 +1193,6 @@ function setupSideThread() {
 			...mockSession,
 			title: "Batch A polish",
 			status: "busy",
-			attention: "working",
 		},
 		{
 			...mockSession,
@@ -1279,20 +1279,6 @@ function setupPhoneHeader() {
 			title: "Typed session list",
 			accountId: "claude",
 			unread: true,
-			backgroundTasks: [
-				{
-					id: "phone-task-1",
-					type: "local_bash",
-					description: "pnpm test:e2e",
-					firstSeenAt: Date.now(),
-				},
-				{
-					id: "phone-task-2",
-					type: "local_bash",
-					description: "pnpm check",
-					firstSeenAt: Date.now(),
-				},
-			],
 		},
 		{ ...mockSession, id: "phone-needs-reply", pendingQuestionCount: 1 },
 		{
@@ -1308,6 +1294,10 @@ function setupPhoneHeader() {
 			sideThread: true,
 		},
 		{ ...mockSession, id: "phone-needs-approval", pendingPermissionCount: 1 },
+	]);
+	setSessionTasksForSetup(mockSession.id, [
+		taskForSetup("phone-task-1", "pnpm test:e2e"),
+		taskForSetup("phone-task-2", "pnpm check"),
 	]);
 	return cleanup;
 }
@@ -2084,31 +2074,18 @@ export const DesktopBackgroundTasks: Story = {
 	beforeEach: () => {
 		sessionViewState.compact = false;
 		seedSkills();
-		const firstSeenAt = Date.now() - 6 * 60_000;
+		const openedAt = Date.now() - 6 * 60_000;
 		seedSessions([
 			{
 				...mockSession,
-				backgroundTasks: [
-					{
-						id: "t1",
-						type: "local_bash",
-						description: "Run full gate with baseline orphan check",
-						firstSeenAt,
-					},
-					{
-						id: "t2",
-						type: "local_bash",
-						description: "Codex review of fix commit",
-						firstSeenAt,
-					},
-					{
-						id: "t3",
-						type: "local_bash",
-						description: "Wait for review or gate",
-						firstSeenAt,
-					},
-				],
 			},
+		]);
+		setSessionTasksForSetup(mockSession.id, [
+			taskForSetup("t1", "Run full gate with baseline orphan check", {
+				openedAt,
+			}),
+			taskForSetup("t2", "Codex review of fix commit", { openedAt }),
+			taskForSetup("t3", "Wait for review or gate", { openedAt }),
 		]);
 	},
 	play: async ({ canvasElement }) => {
@@ -2165,15 +2142,12 @@ export const BackgroundTasks: Story = {
 		seedSessions([
 			{
 				...mockSession,
-				backgroundTasks: [
-					{
-						id: "t1",
-						type: "local_bash",
-						description: "Run full gate with baseline orphan check",
-						firstSeenAt: Date.now() - 6 * 60_000,
-					},
-				],
 			},
+		]);
+		setSessionTasksForSetup(mockSession.id, [
+			taskForSetup("t1", "Run full gate with baseline orphan check", {
+				openedAt: Date.now() - 6 * 60_000,
+			}),
 		]);
 	},
 	play: async ({ canvasElement }) => {
@@ -3068,23 +3042,17 @@ export const DesktopTaskControls: Story = {
 			{
 				...mockSession,
 				accountId: "claude-work",
-				backgroundTasks: [
-					{
-						id: "t1",
-						type: "local_bash",
-						description: "Run tests",
-						detail: "pnpm test:e2e",
-						firstSeenAt: desktopNow,
-					},
-					{
-						id: "t2",
-						type: "local_bash",
-						description: "Watch build",
-						detail: "vite build --watch",
-						firstSeenAt: desktopNow,
-					},
-				],
 			},
+		]);
+		setSessionTasksForSetup(mockSession.id, [
+			taskForSetup("t1", "Run tests", {
+				detail: "pnpm test:e2e",
+				openedAt: desktopNow,
+			}),
+			taskForSetup("t2", "Watch build", {
+				detail: "vite build --watch",
+				openedAt: desktopNow,
+			}),
 		]);
 		stopDesktopTask.mockClear();
 		const restoreSocket = connectedSocket();
@@ -3417,7 +3385,7 @@ function goalSummaryStory(state: GoalSummaryState, desktop = false): Story {
 					goalState: facts,
 					title: "Finish 16c8 and tidy up",
 					...(state === "Pursuing" || state === "NoChecksYet"
-						? { status: "busy", activity: WORKING_ACTIVITY }
+						? { status: "busy" }
 						: { status: "idle" }),
 					...(stuck
 						? {

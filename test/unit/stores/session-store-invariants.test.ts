@@ -58,10 +58,7 @@ import {
 	getFilteredSessions,
 	sessionState,
 } from "../../../src/lib/frontend/stores/session.svelte.js";
-import {
-	openSessionForSetup,
-	WORKING_ACTIVITY,
-} from "../../../src/lib/frontend/stories/session-setup.js";
+import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
 import type { SessionInfo } from "../../../src/lib/frontend/types.js";
 
 const decodeSessionInfo = Schema.decodeUnknownSync(SessionInfoSchema);
@@ -395,7 +392,7 @@ describe("deleting the session being viewed", () => {
 
 			// An event that was already in flight when it went.
 			// A working row's end would finalize the turn.
-			followSessionTurn("ses_doomed", {}, { activity: WORKING_ACTIVITY });
+			followSessionTurn("ses_doomed", { status: "idle" }, { status: "busy" });
 			await vi.advanceTimersByTimeAsync(200);
 
 			expect(sessionActivity.has("ses_doomed")).toBe(false);

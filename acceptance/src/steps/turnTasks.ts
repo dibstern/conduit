@@ -6,7 +6,6 @@ import {
 	recheckLaunches,
 	sessionIdOf,
 } from "./launchingRows.js";
-import { requireRpcControl } from "./shared.js";
 
 const turn = (page: Page) => page.locator("#messages .turn-activity").last();
 const tab = (page: Page) => turn(page).getByTestId("turn-tasks");
@@ -26,51 +25,17 @@ const fold = (page: Page) => prompt(page).getByTestId("task-prompt-fold");
 const promptText = (page: Page) => prompt(page).getByTestId("task-prompt-text");
 const chips = (page: Page) => turn(page).getByTestId("turn-task-chip");
 
-/** Replace the session row's fields, keeping the rest. */
-function patchRow(
-	page: Page,
-	patch: (row: Record<string, unknown>) => Record<string, unknown>,
-) {
-	const rpc = requireRpcControl(page);
-	const id = sessionIdOf(page);
-	const row = (rpc.shellRows?.find(
-		(candidate) => (candidate as { id?: string }).id === id,
-	) ?? { id }) as Record<string, unknown>;
-	rpc.setShellRows([
-		...(rpc.shellRows ?? []).filter((candidate) => candidate !== row),
-		patch(row),
-	]);
-}
-
 export const turnTasksHandlers: StepHandler[] = [
 	{
 		name: "name a live task's command",
 		match: /^the live "([^"]+)" task runs "([^"]+)"$/,
-		run: ({ world, match }) => {
-			nameTaskCommand(world.page, match[1] ?? "", match[2] ?? "");
-			patchRow(world.page, (row) => ({
-				...row,
-				backgroundTasks: (
-					row["backgroundTasks"] as { description: string }[]
-				).map((task) =>
-					task.description === match[1] ? { ...task, detail: match[2] } : task,
-				),
-			}));
-		},
+		run: ({ world, match }) =>
+			nameTaskCommand(world.page, match[1] ?? "", match[2] ?? ""),
 	},
 	{
 		name: "re-check the session's tasks",
 		match: /^the server re-checks the session's tasks$/,
-		// While it re-checks, the server keeps the last known tasks as stale.
-		run: ({ world }) => {
-			recheckLaunches(world.page);
-			patchRow(world.page, (row) => ({
-				...row,
-				tasksChecking: true,
-				staleTasks: row["backgroundTasks"],
-				backgroundTasks: undefined,
-			}));
-		},
+		run: ({ world }) => recheckLaunches(world.page),
 	},
 	{
 		name: "select the turn Tasks tab",

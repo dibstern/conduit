@@ -670,7 +670,11 @@ export const SessionOrchestrationLive = Layer.effect(
 							(row): OrchestratedSession => ({
 								id: row.id,
 								title: row.title,
-								state: sessionStateOf(row.activity),
+								state: sessionStateOf(
+									row.pendingPermissionCount ?? 0,
+									row.pendingQuestionCount ?? 0,
+									row.status !== "idle",
+								),
 								provider: row.accountId,
 								model: row.model?.model ?? null,
 								launchedBy: row.launchedBy ?? null,

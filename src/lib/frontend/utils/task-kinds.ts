@@ -50,16 +50,16 @@ const KINDS: Readonly<Record<string, Omit<TaskKind, "group">>> = {
 
 /** How a task of this SDK task_type shows; a type conduit does not know is Other. */
 export function taskKind(task: {
-	readonly type?: string | undefined;
+	readonly taskType?: string | undefined;
 	readonly kind?: string | undefined;
 }): TaskKind {
 	return {
 		// 8.2 (CONTRACT.md 2778-2779): a kind conduit does not know is its raw task_type.
 		icon: "zap",
-		label: task.kind ?? task.type ?? "task",
+		label: task.kind ?? task.taskType ?? "task",
 		hue: "var(--color-text-dimmer)",
-		...KINDS[task.type ?? ""],
-		group: taskGroup(task.type),
+		...KINDS[task.taskType ?? ""],
+		group: taskGroup(task.taskType),
 	};
 }
 
@@ -67,8 +67,11 @@ export function taskKind(task: {
 export const TASK_GROUP_LOOKS: Readonly<
 	Record<TaskGroup, { readonly name: string; readonly icon: TaskKind }>
 > = {
-	subagent: { name: "Subagents", icon: taskKind({ type: "local_agent" }) },
-	shell: { name: "Shells", icon: taskKind({ type: "local_bash" }) },
-	workflow: { name: "Workflows", icon: taskKind({ type: "local_workflow" }) },
+	subagent: { name: "Subagents", icon: taskKind({ taskType: "local_agent" }) },
+	shell: { name: "Shells", icon: taskKind({ taskType: "local_bash" }) },
+	workflow: {
+		name: "Workflows",
+		icon: taskKind({ taskType: "local_workflow" }),
+	},
 	other: { name: "Other", icon: taskKind({}) },
 };

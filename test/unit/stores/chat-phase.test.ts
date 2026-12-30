@@ -15,7 +15,6 @@ import {
 	openSessionForSetup,
 	setSessionWorkingForSetup,
 } from "../../../src/lib/frontend/stories/session-setup.js";
-import { applySessionUpsert } from "./session-fixtures.js";
 
 beforeEach(() => {
 	openSessionForSetup("phase-test", "project-a");
@@ -34,15 +33,9 @@ describe("chat phase and transcript lifecycle", () => {
 		expect(isReplaying()).toBe(false);
 	});
 
-	it("the active session's row activity, not its status, makes it processing", () => {
+	it("the active session's own Run makes it processing, and no other session's", () => {
 		const { messages } = getOrCreateSessionSlot("phase-test");
 		messages.loadLifecycle = "ready";
-		applySessionUpsert({
-			id: "phase-test",
-			title: "phase-test",
-			status: "busy",
-		});
-		expect(isProcessing()).toBe(false);
 		setSessionWorkingForSetup("other", true);
 		expect(isProcessing()).toBe(false);
 		setSessionWorkingForSetup("phase-test", true);

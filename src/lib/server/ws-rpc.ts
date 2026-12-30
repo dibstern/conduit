@@ -209,7 +209,11 @@ const streamHandlers = {
 					? {}
 					: { resumeFromSequence: request.resumeFromSequence }),
 			}),
-		).pipe(Stream.filter((envelope) => envelope._tag !== "projects")),
+		).pipe(
+			Stream.filter(
+				(envelope) => envelope._tag !== "projects" && envelope._tag !== "roots",
+			),
+		),
 	SubscribeRootTasks: ({ sessionId }) => subscribeRootTasks(sessionId),
 	SubscribeSessionDiff: subscribeSessionDiff,
 	SubscribePtys: () => deliverPtyRows(subscribePtys(), undefined),

@@ -32,7 +32,7 @@
 //  9. Backfill on an existing store is wrong, or slow: it reads families one
 //     at a time, or does more than write one row per root (10k sessions).
 // 10. A family re-created after removal does not come back.
-// 11. Background work is stored (it is in-memory liveness), or announcing it
+// 11. A wake Run is stored (it is in-memory liveness), or announcing it
 //     does not move the row so no device re-reads it.
 // 12. A delta read costs more than 5 ms on the 10k-session fixture.
 // 13. Last-activity time moves without a visible change (reorders the sidebar
@@ -116,10 +116,8 @@ import {
 	rerootSession,
 } from "../../../src/lib/persistence/effect/sidebar-projection.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
-import type { ActivityOf } from "../../../src/lib/session/session-activity-view.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { seedSessionLoadFixture } from "../../fixtures/session-load.js";
-import { activityFrom } from "../../helpers/ledger-tasks.js";
 
 const openStore = (filename: string, projects?: Ref.Ref<readonly string[]>) =>
 	ManagedRuntime.make(
@@ -189,16 +187,16 @@ type Command =
 			readonly projects: readonly string[];
 	  }
 	| {
-			readonly kind: "background";
+			readonly kind: "wake";
 			readonly id: string;
-			readonly work?: SessionBackground["work"] | undefined;
+			readonly over?: true | undefined;
 	  };
 
 // Commands that change rows only through what the sidebar shows, so an
-// unchanged item must keep its version. Lineage, background and status
+// unchanged item must keep its version. Lineage, wake and status
 // commands can also move a row for what it holds but does not show (its
 // members): a Run starting or ending reaches the sidebar through the same
-// announcement as background work.
+// announcement as a wake Run.
 const QUIET = new Set<Command["kind"]>([
 	"chunk",
 	"turn",
@@ -212,7 +210,7 @@ const QUIET = new Set<Command["kind"]>([
 type Item = Omit<SessionInfo, "updatedAt" | "projectSlug" | "accountId">;
 interface Shown {
 	readonly item: Item;
-	/** The item without background work, which can hide a stored change. */
+	/** The item as stored, without what a read adds to it. */
 	readonly stored: string;
 	readonly updatedAt: SessionInfo["updatedAt"];
 	readonly version: number;
@@ -305,17 +303,8 @@ const scenario = (store: Store) => {
 	const pending: { id: string; sessionId: string; question: boolean }[] = [];
 	const background = new Map<string, SessionBackground>();
 	const backgroundOf = (id: string) => background.get(id);
-	/** Sessions with an active Run, as the ledger would hand them to SessionActivity. */
+	/** Sessions with an active Run, as the ledger holds them. */
 	const running = new Set<string>();
-	const activityOf: ActivityOf = (id, prompts) => {
-		const work = background.get(id)?.work;
-		return activityFrom({
-			running: [...running],
-			...(work
-				? { background: { [id]: work === "working" ? "work" : work } }
-				: {}),
-		})(id, prompts);
-	};
 	let shown = new Map<string, Shown>();
 	let readVersion = -1;
 	/** What a device held after each check, to resume from. */
@@ -377,7 +366,7 @@ const scenario = (store: Store) => {
 			overlaid = true;
 			const query = yield* ReadQueryEffectTag;
 			const scope = readScope();
-			const options = { backgroundOf, activityOf };
+			const options = { backgroundOf, openRuns: running };
 			const before = yield* query.readSessionList(scope, options);
 			const start = advances.length;
 			const commit = yield* makeUnboundCommitAndSignal;
@@ -763,21 +752,10 @@ const scenario = (store: Store) => {
 					expect(yield* read, "F6 shell feed unchanged").toEqual(before);
 					expect([...parents], "F6 model unchanged").toEqual(beforeModel);
 				});
-			case "background":
+			case "wake":
 				if (!exists) return undefined;
-				if (command.work === undefined) background.delete(command.id);
-				else
-					background.set(command.id, {
-						work: command.work,
-						tasks: [
-							{
-								id: `${command.id}-task`,
-								type: "local_bash",
-								description: "watch",
-								firstSeenAt: 1,
-							},
-						],
-					});
+				if (command.over) background.delete(command.id);
+				else background.set(command.id, { wakeRun: { task: "watch" } });
 				return run(overlay(command.id));
 		}
 	};
@@ -786,19 +764,19 @@ const scenario = (store: Store) => {
 		const readQuery = yield* ReadQueryEffectTag;
 		const sidebar = yield* readQuery.readSessionList(readScope(), {
 			backgroundOf,
-			activityOf,
+			openRuns: running,
 		});
 		const oracle = yield* readQuery.listSessionInfos(readScope(), {
 			roots: true,
 			backgroundOf,
-			activityOf,
+			openRuns: running,
 		});
 		// The range interface: a delta from the last read names exactly the
 		// rows whose version moved past it.
 		const delta = yield* readQuery.readSessionList(readScope(), {
 			after: readVersion,
 			backgroundOf,
-			activityOf,
+			openRuns: running,
 		});
 		const stored = yield* readQuery.readSessionList(readScope());
 		return { sidebar, oracle, delta, stored };
@@ -819,7 +797,7 @@ const scenario = (store: Store) => {
 			const caught = yield* readQuery.readSessionList(readScope(), {
 				after: from.version,
 				backgroundOf,
-				activityOf,
+				openRuns: running,
 			});
 			const exists = yield* storedIds;
 			expect(caught.removedSince, "tombstones cover it").toBeLessThanOrEqual(
@@ -890,8 +868,6 @@ const scenario = (store: Store) => {
 					expect(now.version).toBeGreaterThan(readVersion);
 					continue;
 				}
-				// Background work shown as attention can hide a change underneath
-				// (an unread child), which still moves the row.
 				const changed =
 					JSON.stringify(byId([before.item])) !==
 						JSON.stringify(byId([now.item])) || before.stored !== now.stored;
@@ -1121,11 +1097,9 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 		projects: fc.subarray(["test-project", "other-project"]),
 	}),
 	fc.record({
-		kind: fc.constant("background" as const),
+		kind: fc.constant("wake" as const),
 		id,
-		work: fc.option(fc.constantFrom("working", "monitoring"), {
-			nil: undefined,
-		}),
+		over: fc.option(fc.constant(true as const), { nil: undefined }),
 	}),
 );
 
@@ -1287,17 +1261,6 @@ describe("sidebar table against the full computation", () => {
 		expect([...shown.keys()]).toEqual(["a"]);
 	});
 
-	it("moves a row whose stored change background work hides", async () => {
-		// Found by 36,000 property runs: the root's attention shows "working",
-		// so its child turning unread changes the stored row and nothing seen.
-		await run([
-			root("c"),
-			child("b", "c", { fork: true }),
-			{ kind: "background", id: "c", work: "working" },
-			{ kind: "unread", id: "b" },
-		]);
-	});
-
 	it("moves no root row for an overlay on a member outside the registered projects", async () => {
 		// Found by the property under load: the member's project is unregistered, so its advance
 		// names only that project and never wakes the root's reader.
@@ -1312,7 +1275,7 @@ describe("sidebar table against the full computation", () => {
 				side: false,
 				fork: false,
 			},
-			{ kind: "background", id: "b" },
+			{ kind: "wake", id: "b", over: true },
 		]);
 	});
 
@@ -1334,7 +1297,7 @@ describe("sidebar table against the full computation", () => {
 		// The shrunk sequences that failed the foreign key on the re-create.
 		await run([
 			root("a"),
-			{ kind: "background", id: "a" },
+			{ kind: "wake", id: "a", over: true },
 			{ kind: "orphan", id: "a", parent: "a" },
 			{ kind: "orphan", id: "a", parent: "e" },
 			root("a"),
@@ -1417,12 +1380,12 @@ describe("sidebar table against the full computation", () => {
 			root("a"),
 			root("b"),
 			child("c", "a"),
-			{ kind: "status", id: "c", status: "busy" },
+			{ kind: "ask", id: "c", question: true },
 			{ kind: "reparent", id: "c", parent: "b" },
 			{ kind: "reparent", id: "b", parent: "a" },
 		]);
 		expect([...shown.keys()]).toEqual(["a"]);
-		expect(shown.get("a")?.item.processing).toBe(true);
+		expect(shown.get("a")?.item.pendingQuestionCount).toBe(1);
 	});
 
 	it("drops a deleted member from the roll-up and a deleted root from the table", async () => {
@@ -1438,15 +1401,15 @@ describe("sidebar table against the full computation", () => {
 		expect(shown.get("a")?.item.pendingQuestionCount).toBeUndefined();
 	});
 
-	it("keeps side-thread activity off the root but lets its prompts through", async () => {
+	it("keeps a side thread's unread state off the root but lets its prompts through", async () => {
 		const shown = await run([
 			root("a"),
 			child("s", "a", { side: true, fork: true }),
 			child("t", "s"),
-			{ kind: "status", id: "t", status: "busy" },
+			{ kind: "turn", id: "t", error: false },
 			{ kind: "ask", id: "t", question: false },
 		]);
-		expect(shown.get("a")?.item.processing).toBeUndefined();
+		expect(shown.get("a")?.item.unread).toBeUndefined();
 		expect(shown.get("a")?.item.pendingPermissionCount).toBe(1);
 		expect(shown.has("s")).toBe(false);
 	});
@@ -1499,9 +1462,9 @@ describe("sidebar table against the full computation", () => {
 			child("b", "a"),
 			child("c", "b"),
 			child("d", "c"),
-			{ kind: "status", id: "d", status: "retry" },
+			{ kind: "ask", id: "d", question: true },
 		]);
-		expect(shown.get("a")?.item.attention).toBe("working");
+		expect(shown.get("a")?.item.attention).toBe("needs-reply");
 	});
 
 	it("keeps the version for a chunk and moves it for a status change or turn end", async () => {
@@ -1517,14 +1480,10 @@ describe("sidebar table against the full computation", () => {
 		]);
 	});
 
-	it("applies background work at read time and moves the row when it is announced", async () => {
-		const shown = await run([
-			root("a"),
-			child("b", "a"),
-			{ kind: "background", id: "b", work: "monitoring" },
-		]);
-		expect(shown.get("a")?.item.attention).toBe("monitoring");
-		expect(shown.get("a")?.item.backgroundWork).toBeUndefined();
+	it("applies a wake Run at read time and moves the row when it is announced", async () => {
+		const shown = await run([root("a"), { kind: "wake", id: "a" }]);
+		expect(shown.get("a")?.item.wakeRun).toEqual({ task: "watch" });
+		expect(shown.get("a")?.stored).not.toContain("wakeRun");
 	});
 
 	it("brings a family back when it is re-created after removal", async () => {

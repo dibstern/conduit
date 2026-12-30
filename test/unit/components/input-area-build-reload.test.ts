@@ -12,7 +12,6 @@ import {
 import {
 	openSessionForSetup,
 	setSessionWorkingForSetup,
-	WORKING_ACTIVITY,
 } from "../../../src/lib/frontend/stories/session-setup.js";
 import { connectionState } from "../../../src/lib/frontend/transport/connection-status.svelte.js";
 import { rpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
@@ -171,7 +170,6 @@ describe("InputArea build reload recovery", () => {
 				title: "Foreign session",
 				projectSlug: "dotfiles",
 				status: "busy",
-				activity: WORKING_ACTIVITY,
 			},
 		]);
 		const { getByRole } = render(InputArea);

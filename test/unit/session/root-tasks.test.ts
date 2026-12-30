@@ -10,11 +10,17 @@ import type {
 } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import {
 	activeRuns,
+	activeTasks,
 	applyRootEnvelope,
 	applyRootMessage,
+	type BusyRow,
+	busyReasons,
 	type HeldRoot,
 	runKey,
 	runsOf,
+	sessionIndicator,
+	stopTaskIds,
+	tasksClosingEnds,
 	turnRows,
 	turnTaskRows,
 } from "../../../src/lib/root-tasks.js";
@@ -378,6 +384,351 @@ describe("[hyx7k.5] the task rows of a turn", () => {
 	});
 });
 
+/**
+ * hyx7k.6: one count, one indicator and one list of reasons for every surface, from the session row
+ * and its root message. What can go wrong: a nested run is counted on one surface and not another
+ * (F14); a paused or ambient run, or a shell its agent waits on, is counted; a checking run is not;
+ * a session with a paused, serving or watched task spins (F11); the row's own Run is lost while its
+ * root's message is late, or keeps a paused agent spinning; a prompt or an error is hidden by work;
+ * an unread end hides work or is hidden by a paused task; the view opens beside a calm glyph or has
+ * no reason beside a busy one; a server no run is linked to is not named.
+ */
+describe("[hyx7k.6] the one count", () => {
+	const shell = { taskType: "local_bash", kind: "shell" };
+	const under = { parent: { taskId: "a", runId: "r1" } };
+	const all = held(
+		message({
+			ended: [ended("done", "r0")],
+			open: [
+				run("a", "r1", { openedAt: 1 }),
+				uncalled(run("b", "r2", { ...under, openedAt: 2, checking: true })),
+				uncalled(run("c", "r3", { ...under, openedAt: 3, paused: true })),
+				uncalled(run("d", "r4", { ...under, openedAt: 4, ambient: true })),
+				uncalled(
+					run("e", "r5", {
+						...under,
+						...shell,
+						openedAt: 5,
+						backgrounded: false,
+					}),
+				),
+				uncalled(
+					run("f", "r6", {
+						...shell,
+						openedAt: 6,
+						parent: { taskId: "b", runId: "r2" },
+					}),
+				),
+			],
+		}),
+	);
+
+	it("counts nested and checking runs, and no paused, ambient, ended or waited-on one", () => {
+		expect(ids(activeTasks(runsOf(all, root)))).toEqual(["r1", "r2", "r6"]);
+	});
+
+	it("a turn counts what it launched and all beneath it, as its session does", () => {
+		const { running } = turnTaskRows(runsOf(all, root), turn(["call-r1"]));
+		expect(ids(running)).toEqual(["r1", "r2", "r6"]);
+	});
+
+	it("a turn counts once a run it launched beneath another it launched", () => {
+		const nested = run("n", "r2", {
+			openedAt: 2,
+			parent: { taskId: "a", runId: "r1" },
+		});
+		const { running } = turnTaskRows(
+			[run("a", "r1"), nested],
+			turn(["call-r1", "call-r2"]),
+		);
+		expect(ids(running)).toEqual(["r1", "r2"]);
+	});
+});
+
+describe("[hyx7k.6] what a Stop names and what closing ends", () => {
+	const beneath = (taskId: string, parent: string, openedAt: number) =>
+		run(taskId, taskId, {
+			openedAt,
+			parent: { taskId: parent, runId: parent },
+		});
+	const agent = run("agent", "agent");
+	const nested = beneath("nested", "agent", 2);
+	const deep = beneath("deep", "nested", 3);
+	const shell = run("shell", "shell", { taskType: "local_bash", openedAt: 4 });
+	const runs = [agent, nested, deep, shell];
+
+	it("names a task alone, or its subtree with the deepest first", () => {
+		expect(stopTaskIds(runs, "shell")).toEqual(["shell"]);
+		expect(stopTaskIds(runs, "agent")).toEqual(["deep", "nested", "agent"]);
+	});
+
+	it("names a task the root no longer holds open, so the server says it has finished", () => {
+		expect(stopTaskIds(runs, "gone")).toEqual(["gone"]);
+		expect(stopTaskIds([ended("done", "r1")], "done")).toEqual(["done"]);
+	});
+
+	it("reaches past a parent that ended, and names a resumed task once", () => {
+		expect(
+			stopTaskIds([agent, { ...nested, state: "ended" }, deep], "agent"),
+		).toEqual(["deep", "agent"]);
+		expect(
+			stopTaskIds([ended("agent", "r0", { openedAt: 0 }), agent], "agent"),
+		).toEqual(["agent"]);
+	});
+
+	const closing = (
+		status: RootMessage["statuses"][string],
+		...open: RootTaskRun[]
+	) => {
+		const tasks = tasksClosingEnds(
+			held(message({ open, statuses: { [root]: status } })),
+			root,
+		);
+		return tasks && ids(tasks);
+	};
+
+	it("closing ends every open task, a paused or ambient one too", () => {
+		expect(
+			closing(
+				"working",
+				run("a", "live"),
+				run("b", "paused", { paused: true }),
+				run("c", "ambient", { ambient: true }),
+				run("d", "step", { taskType: "local_bash", backgrounded: false }),
+			),
+		).toEqual(["ambient", "live", "paused"]);
+		expect(closing("paused", run("b", "paused", { paused: true }))).toEqual([
+			"paused",
+		]);
+	});
+
+	it("what closing ends is unknown while tasks are checked, and with none held", () => {
+		expect(closing("unknown", run("a", "live"))).toBeUndefined();
+		expect(
+			closing("working", run("a", "live"), run("b", "x", { checking: true })),
+		).toBeUndefined();
+		expect(closing("idle")).toBeUndefined();
+		expect(tasksClosingEnds(undefined, root)).toBeUndefined();
+	});
+});
+
+describe("[hyx7k.6] a session row's indicator and why it is busy", () => {
+	const row = (more: Partial<BusyRow> = {}): BusyRow => ({
+		id: root,
+		status: "idle",
+		attention: "idle",
+		...more,
+	});
+	const says = (
+		status: RootMessage["statuses"][string],
+		...open: RootTaskRun[]
+	) => held(message({ open, statuses: { [root]: status, child: status } }));
+	const server = {
+		port: 5173,
+		pid: 42,
+		startedAt: 9,
+		command: "vite",
+		cwd: "/tmp",
+		source: "detected",
+		role: "serving",
+	} as const;
+
+	it.each([
+		["idle", "idle", "idle"],
+		["working", "idle", "working"],
+		["unknown", "idle", "monitoring"],
+		["serving", "idle", "monitoring"],
+		["monitoring", "idle", "monitoring"],
+		["paused", "idle", "idle"],
+		["paused", "done-unread", "done-unread"],
+		["working", "done-unread", "working"],
+		["working", "error", "error"],
+		["working", "needs-reply", "needs-reply"],
+		["monitoring", "needs-approval", "needs-approval"],
+	] as const)("tasks that read %s beside a row that reads %s show %s", (status, attention, shown) => {
+		expect(sessionIndicator(row({ attention }), says(status))).toBe(shown);
+	});
+
+	it("a row's own Run works before its root's message says so, and with none at all", () => {
+		for (const status of ["busy", "retry"] as const)
+			for (const root1 of [undefined, says("idle"), says("paused")])
+				expect(sessionIndicator(row({ status }), root1)).toBe("working");
+	});
+
+	it("a paused agent's session is not working, though its own turn is open", () => {
+		expect(
+			sessionIndicator(row({ id: "child", status: "busy" }), says("paused")),
+		).toBe("idle");
+	});
+
+	it("a session its root's message does not name shows its own row", () => {
+		expect(sessionIndicator(row({ id: "other" }), says("working"))).toBe(
+			"idle",
+		);
+	});
+
+	it("gives no reason while the indicator is calm", () => {
+		expect(busyReasons(row(), undefined, 1)).toBeUndefined();
+		expect(
+			busyReasons(row(), says("paused", run("a", "r1", { paused: true })), 0),
+		).toBeUndefined();
+		expect(
+			busyReasons(
+				row({ attention: "error" }),
+				says("working", run("a", "r1")),
+				0,
+			),
+		).toBeUndefined();
+	});
+
+	it("names the prompts, then the Run with what queues behind it", () => {
+		expect(
+			busyReasons(
+				row({
+					status: "busy",
+					attention: "needs-approval",
+					pendingPermissionCount: 1,
+					pendingQuestionCount: 2,
+				}),
+				says("working"),
+				3,
+			),
+		).toEqual([
+			{ kind: "needs-you", approvals: 1, questions: 2 },
+			{ kind: "run", origin: "input", queued: 3 },
+		]);
+	});
+
+	it("names a wake Run's task from the row, which its root's open runs no longer hold", () => {
+		expect(
+			busyReasons(
+				row({ status: "busy", wakeRun: { task: "Watch CI" } }),
+				says("working"),
+				0,
+			),
+		).toEqual([{ kind: "run", origin: "wake", task: "Watch CI", queued: 0 }]);
+	});
+
+	it("lists every counted task and every live server, one no run is linked to included", () => {
+		const open = [
+			run("w", "r1", {
+				taskType: "local_workflow",
+				kind: "workflow",
+				class: "serving",
+				description: "Dev server",
+				openedAt: 7,
+			}),
+			run("n", "r2", {
+				description: "Audit",
+				class: "monitoring",
+				openedAt: 8,
+				parent: { taskId: "w", runId: "r1" },
+			}),
+			run("p", "r3", { paused: true, openedAt: 9 }),
+		];
+		const tasks = [
+			{ label: "(workflow): Dev server", since: 7 },
+			{ label: "(subagent): Audit", since: 8 },
+		];
+		const servers = [{ label: "vite :5173", since: 9 }];
+		expect(
+			busyReasons(row({ servers: [server] }), says("serving", ...open), 0),
+		).toEqual([{ kind: "background", activity: "serving", tasks, servers }]);
+		expect(
+			busyReasons(
+				row({ servers: [{ ...server, role: "awaited" }] }),
+				says("working"),
+				0,
+			),
+		).toEqual([{ kind: "background", activity: "work", tasks: [], servers }]);
+		expect(busyReasons(row(), says("monitoring", ...open.slice(1)), 0)).toEqual(
+			[
+				{
+					kind: "background",
+					activity: "monitoring",
+					tasks: tasks.slice(1),
+					servers: [],
+				},
+			],
+		);
+	});
+
+	it("says its tasks are being checked, with the last known ones or none", () => {
+		const stale = [{ label: "(subagent): a r1", since: 1 }];
+		const checking = run("a", "r1", { checking: true });
+		expect(busyReasons(row(), says("unknown"), 0)).toEqual([
+			{ kind: "checking", stale: [] },
+		]);
+		expect(busyReasons(row(), says("working", checking), 0)).toEqual([
+			{ kind: "checking", stale },
+		]);
+		expect(
+			busyReasons(row(), says("working", checking, run("b", "r2")), 0),
+		).toEqual([
+			{
+				kind: "background",
+				activity: "work",
+				tasks: [{ label: "(subagent): b r2", since: 1 }],
+				servers: [],
+			},
+			{ kind: "checking", stale },
+		]);
+	});
+
+	it("names its members when nothing of its own explains the work", () => {
+		expect(busyReasons(row(), says("working"), 0)).toEqual([
+			{ kind: "members" },
+		]);
+	});
+
+	it("every busy indicator has a reason and every calm one has none", () => {
+		const flags = fc.record({
+			checking: fc.boolean(),
+			paused: fc.boolean(),
+			ambient: fc.boolean(),
+			backgrounded: fc.boolean(),
+			kind: fc.constantFrom("subagent", "shell", "monitor"),
+		});
+		fc.assert(
+			fc.property(
+				fc.array(flags, { maxLength: 4 }),
+				fc.array(fc.boolean(), { maxLength: 2 }),
+				fc.boolean(),
+				fc.boolean(),
+				fc.constantFrom("idle", "done-unread", "error", "needs-reply"),
+				(runs, childRuns, listUnknown, serving, attention) => {
+					const servers = serving ? [server] : [];
+					const root1 = held(
+						deriveRootMessage({
+							rootId: root,
+							runs: runs.map(({ kind, ...more }, i) =>
+								ledgerRun(`t${i}`, {
+									kind,
+									taskType: kind === "subagent" ? "local_agent" : kind,
+									...more,
+								}),
+							),
+							servers,
+							children: childRuns.map((running, i) => ({
+								id: `c${i}`,
+								running,
+							})),
+							...(listUnknown ? { listUnknown } : {}),
+						}),
+					);
+					const subject = row({ attention, servers });
+					const shown = sessionIndicator(subject, root1);
+					const reasons = busyReasons(subject, root1, 0);
+					if (["idle", "done-unread", "error"].includes(shown))
+						expect(reasons).toBeUndefined();
+					else expect(reasons?.length).toBeGreaterThan(0);
+				},
+			),
+			{ numRuns: 300 },
+		);
+	});
+});
+
 const facts = (more: Partial<RootFacts> = {}): RootFacts => ({
 	rootId: root,
 	runs: [],
@@ -467,6 +818,13 @@ describe("[hyx7k.5] the status of every session row in a root", () => {
 				],
 			}),
 		).toEqual({ [root]: "working", one: "paused", two: "working" });
+	});
+
+	it("a running child session that is no Task Run makes its root work (hyx7k.6)", () => {
+		expect(statusesOf({ children: [{ id: "one", running: true }] })).toEqual({
+			[root]: "working",
+			one: "working",
+		});
 	});
 
 	it("work nested under a paused run still reads working on the child and the root", () => {

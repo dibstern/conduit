@@ -208,6 +208,7 @@ describe("subscription RPC handlers", () => {
 				const client = yield* RpcTest.makeClient(WsRpcGroup);
 				const envelopes = yield* Queue.unbounded<unknown>();
 				yield* client.SubscribeShell({}).pipe(
+					Stream.filter(({ _tag }) => _tag !== "roots"),
 					Stream.runForEach((envelope) => Queue.offer(envelopes, envelope)),
 					Effect.forkScoped,
 				);
@@ -337,7 +338,9 @@ describe("subscription RPC handlers", () => {
 								: { resumeFromSequence }),
 						};
 						return member === "SubscribeShell"
-							? client.SubscribeShell(request)
+							? client
+									.SubscribeShell(request)
+									.pipe(Stream.filter(({ _tag }) => _tag !== "roots"))
 							: client.SubscribeSessionDetail(request).pipe(
 									Stream.tap((envelope) =>
 										wire ? Queue.offer(wire, envelope) : Effect.void,

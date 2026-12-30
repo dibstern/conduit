@@ -938,24 +938,23 @@ Other hovered Steps get a Step popover at the pointer. Both overlays flip
 above the Strip when space below is short, and Escape dismisses them.
 
 A **Turn task** is a provider task one of the Turn's Steps launched: a Claude
-background shell, subagent, workflow or monitor, or a foreground subagent. Its
-launching Step's outcome decides first; otherwise the root session's lists do:
-running while on the live list or inside its Settle window, unknown while the
-server re-checks tasks, gone after. Tasks it started nest under it.
+background shell, subagent, workflow or monitor, or a foreground subagent. The
+root message's Task Run says what it is doing: running, being checked, paused
+or ended, with how it ended. Tasks it started nest under it.
 
-The **Settle window** is the 3 seconds a task still counts as running after it
-leaves its root session's live list, because the SDK drops a task just before
-its outcome arrives on another feed. The session store owns it; a switch to
-checking is not a task leaving.
+_Avoid_: Settle window, the deleted 3-second hold on a task that had left the
+live list. The Run Ledger ends a Task Run and gives its outcome in one message,
+so no surface waits for either.
 
 The **Tasks tab** lists a Turn's Turn tasks, grouped by kind, with the
 finished ones under a collapsed **Finished**. Its badge counts the tasks still
-running or unknown and is gone at none. Picking Tasks saves both the live and
+running or being checked, those nested under them included, and is gone at
+none; the header counts by the same rule. Picking Tasks saves both the live and
 the settled pick, so a Tasks pick made while Live is still there after the Turn
 settles. Finished's expansion is stored with the pick.
 
 A **Head chip** is a count in the Turn heading, either of one kind's running
-or unknown tasks or of finished ones ("2 done"). Head chips show only while a
+or checked tasks or of finished ones ("2 done"). Head chips show only while a
 task runs or is being checked. Tapping one picks the Tasks tab at its group,
 or with Finished open, straight from the panel rather than through a reveal.
 

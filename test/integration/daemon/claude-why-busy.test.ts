@@ -22,13 +22,14 @@ import {
 import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BusyRow } from "../../../src/lib/session/session-activity-view.js";
+import type { BusyRow } from "../../../src/lib/root-tasks.js";
 import { whyBusy } from "../../../src/lib/session/why-busy.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { listedRoot } from "../../helpers/shown-sessions.js";
 
 const PROOF = "test-results/82tn-56-why-busy.json";
 
@@ -122,18 +123,20 @@ describe("Why busy over a Claude background shell and its wake", () => {
 				timeout: 10_000,
 			});
 		};
-		/** What the view reads on each feed, beside the row's own Session Activity. */
+		/** What the view reads on each feed's row, joined with the root the list sent. */
 		const read = async () => {
 			const rows = latest(browser, sessionId);
 			const detail = {
 				pending: pendingInputs(browser, sessionId),
 				messages: (await browser.history(sessionId)) as HistoryMessage[],
 			};
+			const held = listedRoot(browser.frames, sessionId);
+			const read = (row: unknown = { id: sessionId }) =>
+				whyBusy(row as BusyRow, held, detail) ?? null;
 			return {
-				activity: rows["family"]?.["activity"] ?? null,
-				attention: rows["family"]?.["attention"] ?? null,
-				shell: whyBusy((rows["shell"] ?? {}) as BusyRow, detail) ?? null,
-				family: whyBusy((rows["family"] ?? {}) as BusyRow, detail) ?? null,
+				status: held?.statuses[sessionId] ?? null,
+				shell: read(rows["shell"]),
+				family: read(rows["family"]),
 			};
 		};
 		/** Records what the view reads once both feeds settle on `expected`. */

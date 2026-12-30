@@ -515,33 +515,32 @@ it("a server a Claude background task started is linked to that task, which read
 	const { pid, port }: { pid: number; port: number } = JSON.parse(line);
 
 	const row = (frame: Record<string, unknown>) =>
-		frame["type"] === "session_row" && frame["id"] === sessionId
+		frame["type"] === "session_shown" && frame["id"] === sessionId
 			? (frame as {
 					servers?: readonly Record<string, unknown>[];
-					backgroundWork?: string;
-					backgroundTasks?: readonly { id: string }[];
+					background?: string;
+					tasks: readonly { id: string }[];
 				})
 			: undefined;
 	const serving = await browser.waitFor(
-		(frame) => row(frame)?.servers?.some((s) => s["port"] === port) ?? false,
+		(frame) =>
+			row(frame)?.background === "serving" &&
+			row(frame)?.servers?.some((s) => s["port"] === port) === true,
 	);
 	expect(row(serving)).toMatchObject({
 		servers: [{ port, pid, taskId, source: "detected", role: "serving" }],
-		backgroundWork: "monitoring",
-		backgroundTasks: [{ id: taskId }],
+		tasks: [{ id: taskId }],
 	});
 
 	const cursor = browser.frames.length;
 	process.kill(pid, "SIGTERM");
 	const gone = await browser.waitFor(
-		(frame) => row(frame) !== undefined && row(frame)?.servers === undefined,
+		// 8.2 (CONTRACT.md 2778-2781): without its server the shell is work again.
+		(frame) =>
+			row(frame)?.background === "working" && row(frame)?.servers === undefined,
 		cursor,
 	);
-	// 8.2 (CONTRACT.md 2778-2781): without its server the shell is work again.
-	expect(row(gone)).toMatchObject({
-		backgroundWork: "working",
-		backgroundTasks: [{ id: taskId }],
-	});
+	expect(row(gone)).toMatchObject({ tasks: [{ id: taskId }] });
 
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	const evidence = db
@@ -716,10 +715,12 @@ it("conduit server mark rejects a dead port, another session's port and a caller
 	const mark = (marker: string | undefined, ...args: string[]) =>
 		cliMark(configDir, marker, ...args);
 	const row = (frame: Record<string, unknown>) =>
-		frame["type"] === "session_row" && frame["id"] === sessionId
+		frame["type"] === "session_shown" && frame["id"] === sessionId
 			? (frame as {
 					servers?: readonly Record<string, unknown>[];
 					attention?: string;
+					status?: string;
+					background?: string;
 				})
 			: undefined;
 	const evidence = () => {
@@ -793,14 +794,14 @@ it("conduit server mark rejects a dead port, another session's port and a caller
 	expect(awaited.stdout).toContain(`Marked port ${first.port} as awaited`);
 	const working = await browser.waitFor(
 		(frame) =>
-			row(frame)?.servers?.some((s) => s["port"] === first.port) ?? false,
+			row(frame)?.attention === "working" &&
+			row(frame)?.servers?.some((s) => s["port"] === first.port) === true,
 	);
 	expect(performance.now() - started).toBeLessThan(hold);
 	expect(row(working)).toMatchObject({
 		servers: [
 			{ port: first.port, pid: first.pid, source: "declared", role: "awaited" },
 		],
-		attention: "working",
 	});
 
 	// Scans past the hold see the same ServerKey and leave the declaration alone.
@@ -826,16 +827,14 @@ it("conduit server mark rejects a dead port, another session's port and a caller
 		code: 0,
 	});
 	const calm = await browser.waitFor(
-		(frame) => row(frame)?.servers?.[0]?.["role"] === "serving",
+		(frame) =>
+			row(frame)?.background === "serving" &&
+			row(frame)?.servers?.[0]?.["role"] === "serving",
 		cursor,
 	);
 	expect(row(calm)).toMatchObject({
 		servers: [{ port: first.port, source: "declared", role: "serving" }],
-		activity: {
-			foreground: "idle",
-			background: "serving",
-			label: "background",
-		},
+		status: "idle",
 		attention: "monitoring",
 	});
 

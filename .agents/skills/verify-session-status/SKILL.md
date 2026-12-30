@@ -60,7 +60,7 @@ Covered files: `src/lib/frontend/stores/turn.svelte.ts`, `src/lib/frontend/trans
 | `RunEnds` | `projectors-effect.ts` run terminal branch (~L2428-2440); the Run Ledger arm ends the active Run |
 | `ProviderDies`, `ConduitSettlesDeadRuns` | `session-run-settlement.ts` `settleSessionRuns` (one `turn.interrupted`/`turn.error` per open run, no `session.status` since 5dwwx.37), `settleToolChildRuns` |
 | `ChildStarts`, `ChildEnds` | the child's own `provider_runs` record under the parent's run; `session-activity.ts` `openRuns` (~L360) reads it as the child's busy |
-| `RowArrives` | `session-rows.ts` `makeSessionRows` (`rowStatus`, `overlayFacts` `retrying`), `session-activity.ts` `activityOf` (~L288: ledger hand-over, or `openRuns`), `session-activity-view.ts` `deriveSessionActivity`, `session-subscription.svelte.ts` upsert; `turn.svelte.ts` `turn().working` reads `getSessionPhase` |
+| `RowArrives` | `session-rows.ts` `makeSessionRows` (`rowStatus`, `overlayFacts` `retrying`), `openRuns` alone says the session's own Run is active; its tasks travel in the root message, unmodelled), `session-subscription.svelte.ts` upsert; `turn.svelte.ts` `turn().working` reads `getSessionPhase`, the row's own Run |
 | `YouReconnect` | `session-subscription.svelte.ts` snapshot path |
 | `ParentBusy` | `session-busy.ts` `busySessionIds`, fed by `status-poller-layer.ts` `readProjectedStatuses` (~L124: `activityOf(...).foreground`) |
 
@@ -81,7 +81,7 @@ When you change covered code, change the matching action in the same commit and 
 - A draft before its CreateSession returns (`turn.svelte.ts` `creatingDrafts`): it has no row yet. Nor a launch's first input, admitted in the create commit (`session-inbox.ts` `admit`), or the `preparing` fence that holds it until the ready commit.
 - A wake Run (`origin: "wake"`, 5dwwx.11): a background task opening a Run with no send. Every view derives from the same ledger Run, so it is the same agreement, unchecked.
 - The status poller reads only the ledger hand-over (`activityOf` without `openRuns`), so a child busy only through its `provider_runs` record does not propagate to the parent through `busySessionIds`; the model's `ParentBusy` counts it anyway.
-- A row read between the ledger commit and its in-memory hand-over.
+- The status word a row shows for its tasks (`root-tasks.ts` `sessionIndicator`, joined from the root message), which can land before or after the row; `listed-roots.test.ts` checks it.
 - Ledger vs `provider_runs` divergence while awaiting a permission or question.
 - The 1s activity throttle, several sessions per client, and `canStop` on retained steers.
 - A provider that dies and is never settled by conduit (the retry overlay would then stay).

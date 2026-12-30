@@ -2,7 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { Effect } from "effect";
+import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
+import { activeTasks, runsOf } from "../../../src/lib/root-tasks.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
+import { readRoot } from "../../helpers/shown-sessions.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
@@ -53,14 +56,10 @@ async function exercise(
 		requestId: string;
 		payload: unknown;
 	}[] = [];
-	const shellUpserts: {
+	const listedRoots: {
 		socket: number;
 		requestId: string;
-		sessionId: string;
-		owner: string;
-		version: number;
-		attention: unknown;
-		backgroundWork: unknown;
+		root: RootMessage;
 	}[] = [];
 	let browseRefetchCount = 0;
 	let existingShell: (typeof shellRequests)[number] | undefined;
@@ -104,27 +103,12 @@ async function exercise(
 					if (
 						typeof value !== "object" ||
 						value === null ||
-						value._tag !== "upsert"
+						value._tag !== "roots" ||
+						!Array.isArray(value.roots)
 					)
 						continue;
-					const item: unknown = value.item;
-					if (
-						typeof item !== "object" ||
-						item === null ||
-						!("id" in item) ||
-						!("projectSlug" in item)
-					)
-						continue;
-					shellUpserts.push({
-						socket: identity,
-						requestId,
-						sessionId: String(item.id),
-						owner: String(item.projectSlug),
-						version: Number(value.sequence),
-						attention: "attention" in item ? item.attention : undefined,
-						backgroundWork:
-							"backgroundWork" in item ? item.backgroundWork : undefined,
-					});
+					for (const root of value.roots)
+						listedRoots.push({ socket: identity, requestId, root });
 				}
 			}
 		});
@@ -183,19 +167,17 @@ async function exercise(
 		});
 		expect(page.url()).toBe(projectAUrl);
 		await expect
-			.poll(() =>
-				shellUpserts.some(
-					(upsert) =>
-						upsert.sessionId === sessionB &&
-						upsert.owner === slugB &&
-						upsert.attention === "working" &&
-						upsert.backgroundWork === "working" &&
-						upsert.socket === existingShell?.socket &&
-						upsert.requestId === existingShell?.requestId &&
-						upsert.version > 0,
-				),
-			)
-			.toBe(true);
+			.poll(() => listedRoots.at(-1))
+			.toMatchObject({
+				socket: existingShell?.socket,
+				requestId: existingShell?.requestId,
+				root: {
+					rootId: sessionB,
+					open: [{ taskType: "local_bash" }],
+					ended: [],
+					statuses: { [sessionB]: "working" },
+				},
+			});
 		expect(shellRequests).toHaveLength(1);
 		expect(browseRefetchCount).toBe(0);
 		await record();
@@ -208,15 +190,16 @@ async function exercise(
 				const session = response.sessions.find((item) => item.id === sessionB);
 				if (!session)
 					throw new Error("Daemon list omitted Project B's session");
-				return session;
+				const held = await readRoot(control, sessionB);
+				return {
+					status: session.status,
+					background: held?.statuses[sessionB],
+					tasks: activeTasks(runsOf(held, sessionB)),
+				};
 			};
 			const before = await readB();
-			expect(before).toMatchObject({
-				attention: "working",
-				backgroundWork: "working",
-				status: "idle",
-			});
-			expect(before.backgroundTasks).toHaveLength(1);
+			expect(before).toMatchObject({ background: "working", status: "idle" });
+			expect(before.tasks).toHaveLength(1);
 			const extra = join(harness.root, "project-b-extra");
 			mkdirSync(extra);
 			// Changing the folder set enters projectRegistry.reopenProject.
@@ -232,18 +215,15 @@ async function exercise(
 			const rebuilt = await harness.connect(undefined, undefined, slugB);
 			const shell = await rebuilt.waitFor(
 				(message) =>
-					message["type"] === "session_row" && message["id"] === sessionB,
+					message["type"] === "session_shown" &&
+					message["id"] === sessionB &&
+					message["attention"] === "working",
 			);
 			expect(shell).toMatchObject({
-				attention: "working",
-				backgroundWork: "working",
-				backgroundTasks: before.backgroundTasks,
+				background: "working",
+				tasks: before.tasks,
 			});
-			expect(await readB()).toMatchObject({
-				attention: "working",
-				backgroundWork: "working",
-				backgroundTasks: before.backgroundTasks,
-			});
+			expect(await readB()).toEqual(before);
 			await expect(row).toHaveAttribute("aria-label", /^Working,/);
 			expect(page.url()).toBe(projectAUrl);
 			await record();
@@ -274,8 +254,8 @@ async function exercise(
 						id: backgroundSessionId,
 						owner: backgroundOwner,
 					},
-					backgroundUpserts: shellUpserts.filter(
-						(upsert) => upsert.sessionId === backgroundSessionId,
+					backgroundRoots: listedRoots.filter(
+						({ root }) => root.rootId === backgroundSessionId,
 					),
 					browseRefetchCount,
 					shellRequestCount: shellRequests.length,

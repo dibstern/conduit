@@ -6,6 +6,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	requireDaemonControl,
 	requireRpcControl,
+	setRootRuns,
 	setSessionRowStatus,
 } from "./shared.js";
 
@@ -178,33 +179,47 @@ const NESTED = openRun("task-nested", {
 	openedAt: PINNED_CLOCK_MS - 20_000,
 });
 
+/** The run a launch opened. */
+const launchRun = (
+	page: Page,
+	{
+		description,
+		tool,
+		background,
+		taskId,
+		openedAt,
+	}: (typeof LAUNCHES)[number],
+	index: number,
+): RootTaskRun =>
+	openRun(taskId, {
+		tool,
+		toolCallId: `call-launch-${index}`,
+		description,
+		detail:
+			tool === "Task"
+				? "general-purpose"
+				: (commands.get(page)?.get(description) ?? description),
+		backgrounded: background === true,
+		openedAt,
+		...(description === "Fix the flaky test" && {
+			childSessionId: FLAKY_TEST_SESSION,
+		}),
+	});
+
 /** What the Run Ledger holds for the launch turn: one run per launch, and `more`. */
 const launchRuns = (page: Page): RootTaskRun[] => {
 	const { launches, ends, paused, checking, more } = launchTurnOf(page);
-	const runs = launches.map(
-		({ description, tool, background, taskId, openedAt }, index) => {
-			const end = ends.get(description);
-			return openRun(taskId, {
-				tool,
-				toolCallId: `call-launch-${index}`,
-				description,
-				detail:
-					tool === "Task"
-						? "general-purpose"
-						: (commands.get(page)?.get(description) ?? description),
-				backgrounded: background === true,
-				openedAt,
-				...(description === "Fix the flaky test" && {
-					childSessionId: FLAKY_TEST_SESSION,
-				}),
-				...(paused.has(description) && {
-					paused: true,
-					pausedAt: PINNED_CLOCK_MS - 12_000,
-				}),
-				...(end && { state: "ended", ...end }),
-			});
-		},
-	);
+	const runs = launches.map((launch, index): RootTaskRun => {
+		const end = ends.get(launch.description);
+		return {
+			...launchRun(page, launch, index),
+			...(paused.has(launch.description) && {
+				paused: true,
+				pausedAt: PINNED_CLOCK_MS - 12_000,
+			}),
+			...(end && { state: "ended", ...end }),
+		};
+	});
 	return [...runs, ...more.values()].map((run) =>
 		run.state === "ended" ? run : { ...run, checking },
 	);
@@ -218,7 +233,14 @@ const publishLaunchRuns = (page: Page) => {
 		rootId: turn.sessionId,
 		open,
 		ended: runs.filter((run) => run.state === "ended"),
-		statuses: { [turn.sessionId]: open.length > 0 ? "working" : "idle" },
+		statuses: {
+			[turn.sessionId]: open.length > 0 ? "working" : "idle",
+			[FLAKY_TEST_SESSION]: open.some(
+				({ childSessionId }) => childSessionId === FLAKY_TEST_SESSION,
+			)
+				? "working"
+				: "idle",
+		},
 	});
 };
 
@@ -372,69 +394,19 @@ export const launchingRowsHandlers: StepHandler[] = [
 		name: "seed the root session's live background tasks",
 		match:
 			/^the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell$/,
-		run: ({ world }) => {
-			const rpc = requireRpcControl(world.page);
-			const id = sessionIdOf(world.page);
-			const row = rpc.shellRows?.find(
-				(candidate) => (candidate as { id?: string }).id === id,
-			);
-			rpc.setShellRows([
-				{
-					...(row as object | undefined),
-					id,
-					status: "idle",
-					updatedAt: PINNED_CLOCK_MS,
-					backgroundWork: "working",
-					// The server rolls working background work into attention.
-					attention: "working",
-					backgroundTasks: [
-						{
-							id: "task-shell",
-							type: "local_bash",
-							description: "Run the dev server",
-							firstSeenAt: PINNED_CLOCK_MS - 95_000,
-						},
-						{
-							id: "task-agent",
-							type: "local_agent",
-							description: "Fix the flaky test",
-							firstSeenAt: PINNED_CLOCK_MS - 42_000,
-							childSessionId: FLAKY_TEST_SESSION,
-						},
-						{
-							id: "task-nested",
-							type: "local_bash",
-							description: "pnpm test --watch",
-							firstSeenAt: PINNED_CLOCK_MS - 20_000,
-							parentTaskId: "task-agent",
-						},
-					],
-				},
-			]);
-		},
+		// The runs the launch turn opens, before its transcript shows them.
+		run: ({ world }) =>
+			setRootRuns(world.page, sessionIdOf(world.page), [
+				...LAUNCHES.flatMap((launch, index) =>
+					launch.end ? [] : [launchRun(world.page, launch, index)],
+				),
+				NESTED,
+			]),
 	},
 	{
 		name: "end every live background task",
 		match: /^the session's live background tasks all finish$/,
-		run: ({ world }) => {
-			const rpc = requireRpcControl(world.page);
-			const id = sessionIdOf(world.page);
-			const row = rpc.shellRows?.find(
-				(candidate) => (candidate as { id?: string }).id === id,
-			);
-			// undefined drops out of the JSON snapshot, clearing the tasks.
-			rpc.setShellRows([
-				...(rpc.shellRows ?? []).filter((candidate) => candidate !== row),
-				{
-					...(row as object | undefined),
-					id,
-					backgroundWork: undefined,
-					attention: undefined,
-					backgroundTasks: undefined,
-				},
-			]);
-			finishRunningLaunches(world.page);
-		},
+		run: ({ world }) => finishRunningLaunches(world.page),
 	},
 	{
 		name: "end a launched run on the server",

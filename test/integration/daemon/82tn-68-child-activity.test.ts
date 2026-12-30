@@ -21,28 +21,19 @@ import {
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type BusyRow, sessionIndicator } from "../../../src/lib/root-tasks.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { listedRoot } from "../../helpers/shown-sessions.js";
 
 type Row = Record<string, unknown>;
-type Activity = { foreground?: string; label?: string } | undefined;
 
 const PROOF = "test-results/82tn-68-child-activity.json";
 
 /** What a session view shows for a session: its own answer. */
-const shown = (row: Row | undefined) => ({
-	foreground: (row?.["activity"] as Activity)?.foreground ?? null,
-	label: (row?.["activity"] as Activity)?.label ?? null,
-});
-
-/** What the tab's sidebar shows for a root: its roll-up and own label. */
-const sidebar = (row: Row | undefined) => ({
-	attention: row?.["attention"] ?? null,
-	processing: row?.["processing"] ?? false,
-	label: (row?.["activity"] as Activity)?.label ?? null,
-});
+const shown = (row: Row | undefined) => ({ status: row?.["status"] ?? null });
 
 /** Every family-feed frame a browser received for `id`, in order, with the feed's tag. */
 const familyFrames = (browser: ProcessBrowser, id: string) => {
@@ -74,8 +65,28 @@ const shellFrames = (browser: ProcessBrowser, id: string) =>
 					: [];
 		return rows
 			.filter((row) => row["id"] === id)
-			.map((row) => ({ tag, sequence: message["sequence"], ...sidebar(row) }));
+			.map((row) => ({
+				tag,
+				sequence: message["sequence"],
+				id,
+				status: row["status"],
+				attention: row["attention"],
+			}));
 	});
+
+/** What the tab's sidebar shows for a root: its latest row joined with its root's message. */
+const latestShell = (browser: ProcessBrowser, id: string) => {
+	const row = shellFrames(browser, id).at(-1);
+	return (
+		row && {
+			attention: sessionIndicator(
+				row as unknown as BusyRow,
+				listedRoot(browser.frames, id),
+			),
+			status: row.status,
+		}
+	);
+};
 
 const childOf = (browser: ProcessBrowser, rootId: string) => {
 	for (const { message } of browser.frames)
@@ -97,13 +108,9 @@ const runsOf = (fixture: ProcessHarness, sessionId: string) => {
 	}
 };
 
-const WORKING = { foreground: "working", label: "working" };
-const IDLE = { foreground: "idle", label: "idle" };
-const ROOT_WORKING = {
-	attention: "working",
-	processing: true,
-	label: "working",
-};
+const WORKING = { status: "busy" };
+const IDLE = { status: "idle" };
+const ROOT_WORKING = { attention: "working", status: "busy" };
 
 describe("a Claude subagent child's session view reads its own Run (82tn.68)", () => {
 	let harness: ProcessHarness | undefined;
@@ -192,7 +199,7 @@ describe("a Claude subagent child's session view reads its own Run (82tn.68)", (
 							familyFrames(viewer, child).at(-1) ?? null;
 						record["childListed"] = await listed(child);
 						record["childRuns"] = runsOf(fixture, child);
-						record["tab"] = shellFrames(tab, root).at(-1) ?? null;
+						record["tab"] = latestShell(tab, root) ?? null;
 						record["tabChildRows"] = shellFrames(tab, child).length;
 						record["rootInSession"] = familyFrames(viewer, root).at(-1) ?? null;
 						expect(record["childRuns"]).toEqual(expected.childRuns);
@@ -202,12 +209,7 @@ describe("a Claude subagent child's session view reads its own Run (82tn.68)", (
 							familyFrames(viewer, child).at(-1) ?? {};
 						expect(inRoot).toEqual(expected.child);
 						expect(record["childListed"]).toEqual(expected.child);
-						const {
-							tag: _t,
-							sequence: _s,
-							...tabRow
-						} = (record["tab"] as Row | null) ?? {};
-						expect(tabRow).toEqual(expected.root);
+						expect(record["tab"]).toEqual(expected.root);
 						expect(record["tabChildRows"]).toBe(0);
 						const { tag: _r, ...rootInSession } =
 							(record["rootInSession"] as Row | null) ?? {};
@@ -270,8 +272,7 @@ describe("a Claude subagent child's session view reads its own Run (82tn.68)", (
 			childRuns: [{ status: "completed" }],
 			root: {
 				attention: expect.stringMatching(/^(idle|done-unread)$/),
-				processing: false,
-				label: "idle",
+				status: "idle",
 			},
 			rootInSession: IDLE,
 		});
@@ -299,7 +300,7 @@ describe("a Claude subagent child's session view reads its own Run (82tn.68)", (
 		expect(childFrames[0]).toMatchObject({ tag: "snapshot", ...IDLE });
 		expect(
 			childFrames.some(
-				({ tag, foreground }) => tag === "upsert" && foreground === "working",
+				({ tag, status }) => tag === "upsert" && status === "busy",
 			),
 		).toBe(true);
 		expect(childFrames.at(-1)).toMatchObject({ tag: "upsert", ...IDLE });

@@ -359,7 +359,7 @@ export const SnoozedShelfCollapsed: Story = {
 				accountId: null,
 				id: "working",
 				title: "Prepare release",
-				attention: "working",
+				status: "busy",
 				projectSlug: "conduit",
 			},
 		]);
@@ -832,7 +832,7 @@ export const GroupedByProject: Story = {
 				accountId: null,
 				id: "local",
 				title: "Build sidebar",
-				attention: "working",
+				status: "busy",
 				projectSlug: "conduit",
 			},
 		]);
@@ -1036,7 +1036,7 @@ function seedCheckoutScope(projectOnly: boolean) {
 			accountId: null,
 			id: "scope-main",
 			title: "Implement project scope",
-			attention: "working",
+			status: "busy",
 		},
 	]);
 	seedDaemonSessions([

@@ -39,7 +39,6 @@ import {
 import { projectStorageDir } from "../../../src/lib/persistence/project-storage.js";
 import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
-import { publishRun } from "../../helpers/ledger-tasks.js";
 import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 import { writeEventStore } from "../../helpers/persistence-factories.js";
 
@@ -567,7 +566,8 @@ describe("listDaemonSessions", () => {
 	});
 
 	// A page reads only its own rows' families, so a root must still roll up
-	// work and questions from descendants that are not on the page.
+	// questions from descendants that are not on the page. A descendant's Run is
+	// the root message's to tell, never the row's.
 	it.effect("rolls each paged root's descendants up into it", () => {
 		const root = makeTemporaryRoot();
 		const project = join(root, "project");
@@ -601,15 +601,11 @@ describe("listDaemonSessions", () => {
 		]);
 
 		return Effect.gen(function* () {
-			// What runs comes from the ledger's hand-over, never row status (82tn.32.30).
-			const activity = yield* SessionActivityTag;
-			for (const id of ["grandchild-a", "child-c"])
-				publishRun(activity.background, id);
 			const first = yield* listDaemonSessions({ roots: true, limit: 1 });
 			expect(first.sessions).toEqual([
 				expect.objectContaining({
 					id: "root-a",
-					processing: true,
+					attention: "needs-reply",
 					pendingQuestionCount: 1,
 				}),
 			]);
@@ -619,8 +615,7 @@ describe("listDaemonSessions", () => {
 			});
 			const [rootB, rootC] = rest.sessions;
 			expect(rootB?.id).toBe("root-b");
-			expect(rootB).not.toHaveProperty("processing");
-			expect(rootC).toMatchObject({ id: "root-c", processing: true });
+			expect(rootC).toMatchObject({ id: "root-c", attention: "idle" });
 		}).pipe(
 			Effect.provide(
 				makeDaemonSharedStoreLayer(root, {
@@ -793,7 +788,6 @@ describe("listDaemonSessions", () => {
 						messageCount: 0,
 						projectSlug: "project-a",
 						attention: "idle",
-						activity: { foreground: "idle", background: "none", label: "idle" },
 						limitRecovery: null,
 						resumes: [],
 						worktreeMarkers: [],
@@ -809,7 +803,6 @@ describe("listDaemonSessions", () => {
 						messageCount: 0,
 						projectSlug: "project-b",
 						attention: "idle",
-						activity: { foreground: "idle", background: "none", label: "idle" },
 						limitRecovery: null,
 						resumes: [],
 						worktreeMarkers: [],

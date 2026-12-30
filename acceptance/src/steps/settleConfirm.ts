@@ -2,7 +2,6 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
-import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { longPressSessionRow } from "./sessionSheets.js";
@@ -80,7 +79,6 @@ export const settleConfirmHandlers: StepHandler[] = [
 							][index] ?? "Session"),
 				status: "idle",
 				attention: "idle",
-				activity: rowActivity(false),
 				updatedAt: PINNED_CLOCK_MS - index * 60_000,
 				...(kind === "settled" && index === 0
 					? { settledAt: PINNED_CLOCK_MS }

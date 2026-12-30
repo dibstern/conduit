@@ -2,10 +2,6 @@ import type { SessionActivity } from "../../src/lib/domain/daemon/Services/sessi
 import { canonicalEvent } from "../../src/lib/persistence/events.js";
 import type { BackgroundTaskTransition } from "../../src/lib/provider/claude/claude-event-translator.js";
 import { ledgerTask } from "../../src/lib/provider/run-ledger/run-ledger-model.js";
-import {
-	type ActivityOf,
-	deriveSessionActivity,
-} from "../../src/lib/session/session-activity-view.js";
 
 type Snapshot = Extract<BackgroundTaskTransition, { kind: "snapshot" }>;
 /** `firstSeenAt` is when the task's run opened; without one, when it is published. */
@@ -76,44 +72,6 @@ export const publishRun = (
 			},
 		},
 	);
-
-/**
- * What SessionActivity answers (82tn.32.30) when `running` sessions have an active Run and each
- * `background` session has live tasks of that class: rows and roll-ups read this, never row status.
- */
-export const activityFrom =
-	({
-		running = [],
-		background = {},
-	}: {
-		readonly running?: readonly string[];
-		readonly background?: Readonly<Record<string, "work" | "monitoring">>;
-	}): ActivityOf =>
-	(sessionId, prompts) => {
-		const cls = background[sessionId];
-		return deriveSessionActivity({
-			...(running.includes(sessionId) ? { run: { origin: "input" } } : {}),
-			runs: cls
-				? [
-						{
-							key: { taskId: `${sessionId}-task` },
-							taskType: cls === "monitoring" ? "monitor" : "local_bash",
-							kind: cls === "monitoring" ? "monitor" : "shell",
-							description: "task",
-							state: "open",
-							checking: false,
-							paused: false,
-							pausedMs: 0,
-							backgrounded: true,
-							ambient: false,
-							openedAt: 0,
-						},
-					]
-				: [],
-			servers: [],
-			prompts,
-		});
-	};
 
 /**
  * The events that leave the Run Ledger holding an active Run for `sessionId` once committed

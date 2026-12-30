@@ -1,8 +1,8 @@
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BackgroundTask } from "../../../src/lib/shared-types.js";
+import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
+import { rootTaskRun } from "../../helpers/root-task-run.js";
 
-const navigation = vi.hoisted(() => ({ tasks: [] as BackgroundTask[] }));
 const revealStep = vi.hoisted(() =>
 	vi.fn(
 		async (_anchor: { messageId: string; partId?: string | undefined }) =>
@@ -12,19 +12,6 @@ const revealStep = vi.hoisted(() =>
 vi.mock("../../../src/lib/frontend/stores/reveal.svelte.js", () => ({
 	reveal: revealStep,
 }));
-vi.mock(
-	"../../../src/lib/frontend/stores/session.svelte.js",
-	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import("../../../src/lib/frontend/stores/session.svelte.js")
-			>();
-		return {
-			...actual,
-			rootBackgroundTasks: () => navigation.tasks,
-		};
-	},
-);
 
 import {
 	openTask,
@@ -34,6 +21,18 @@ import {
 import { sessionState } from "../../../src/lib/frontend/stores/session.svelte.js";
 import { sessionViewState } from "../../../src/lib/frontend/stores/session-view.svelte.js";
 import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
+import {
+	applySessionChange,
+	resetSessionSubscription,
+} from "../../../src/lib/frontend/transport/session-subscription.svelte.js";
+
+const holds = (...open: RootTaskRun[]) =>
+	applySessionChange({
+		_tag: "roots",
+		roots: [
+			{ rootId: "parent", open, ended: [], statuses: { parent: "working" } },
+		],
+	});
 
 beforeEach(() => {
 	openSessionForSetup(null);
@@ -41,9 +40,7 @@ beforeEach(() => {
 	openSessionForSetup("parent", "project-a");
 	sessionViewState.compact = true;
 	tasksPanel.open = true;
-	navigation.tasks = [
-		{ id: "agent", type: "local_agent", description: "Agent", firstSeenAt: 0 },
-	];
+	holds(rootTaskRun("agent", "run"));
 	vi.clearAllMocks();
 });
 
@@ -52,6 +49,7 @@ afterEach(() => {
 	returnFromTask();
 	sessionViewState.compact = false;
 	tasksPanel.open = false;
+	resetSessionSubscription();
 });
 
 describe("Phone task origins", () => {
@@ -76,7 +74,7 @@ describe("Phone task origins", () => {
 
 	it("leaves the pull-down closed if the last task ended while its child was open", async () => {
 		openTask({ id: "agent", sessionId: "child-a", description: "Agent A" });
-		navigation.tasks = [];
+		holds();
 		expect(returnFromTask()).toBe(true);
 		await tick();
 		expect(sessionState.currentId).toBe("parent");

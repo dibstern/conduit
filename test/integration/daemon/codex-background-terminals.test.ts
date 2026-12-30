@@ -507,19 +507,18 @@ describe("Codex background terminals", () => {
 		);
 		expect(result.ok).toBe(true);
 	};
-	// The sidebar's row carries the ledger's tasks (claude-stop-tasks.test.ts).
+	// The session's root message carries the ledger's tasks (claude-stop-tasks.test.ts).
 	const rowTasks = (
 		browser: ProcessBrowser,
 		sessionId: string,
-		predicate: (tasks: unknown) => boolean,
+		predicate: (tasks: readonly { description: string }[]) => boolean,
 		cursor = 0,
 	) =>
 		browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				"workspaceHint" in message &&
-				predicate(message["backgroundTasks"]),
+				predicate(message["tasks"] as { description: string }[]),
 			cursor,
 		);
 	const runEnded = (fixture: ProcessHarness, sessionId: string) =>
@@ -546,13 +545,13 @@ describe("Codex background terminals", () => {
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks[0]?.description === "sleep 300",
+			(tasks) => tasks[0]?.description === "sleep 300",
 		);
 		const ledger = await runEnded(fixture, sessionId);
-		expect(row["backgroundTasks"]).toEqual([
+		expect(row["tasks"]).toEqual([
 			expect.objectContaining({
 				id: PROCESS,
-				type: "local_bash",
+				taskType: "local_bash",
 				kind: "shell",
 				description: "sleep 300",
 			}),
@@ -565,7 +564,7 @@ describe("Codex background terminals", () => {
 		expect(captured(LIST).length).toBeGreaterThanOrEqual(2);
 		proofs.push({
 			case: "listed",
-			row: row["backgroundTasks"],
+			row: row["tasks"],
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
 			listCalls: captured(LIST).length,
@@ -586,13 +585,13 @@ describe("Codex background terminals", () => {
 		);
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
-		const named = (tasks: unknown) =>
-			Array.isArray(tasks) && tasks[0]?.description === "sleep 300";
+		const named = (tasks: readonly { description: string }[]) =>
+			tasks[0]?.description === "sleep 300";
 		await rowTasks(browser, sessionId, named);
 		await runEnded(fixture, sessionId);
 		const before = read(fixture, sessionId);
 		const again = await restart();
-		// Live, not greyed: a checking run is in `staleTasks` instead.
+		// Live, not greyed: a checking run is in `checkingTasks` instead.
 		const row = await rowTasks(again, sessionId, named);
 		const reattached = read(fixture, sessionId);
 		expect(reattached.confirmations).toBe(before.confirmations + 1);
@@ -600,7 +599,7 @@ describe("Codex background terminals", () => {
 		expect(reattached.taskFacts).toEqual([`started ${PROCESS} call_fixture`]);
 		const cursor = again.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
-		await rowTasks(again, sessionId, (tasks) => tasks === undefined, cursor);
+		await rowTasks(again, sessionId, (tasks) => tasks.length === 0, cursor);
 		const ledger = read(fixture, sessionId);
 		expect(ledger.taskFacts).toEqual([
 			`started ${PROCESS} call_fixture`,
@@ -609,7 +608,7 @@ describe("Codex background terminals", () => {
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
 			case: "reattach",
-			row: row["backgroundTasks"],
+			row: row["tasks"],
 			taskFacts: ledger.taskFacts,
 			snapshots: ledger.snapshots,
 		});
@@ -625,11 +624,7 @@ describe("Codex background terminals", () => {
 			]),
 		);
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
 		const lists = captured(LIST).length;
 		const cursor = browser.frames.length;
@@ -643,29 +638,31 @@ describe("Codex background terminals", () => {
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => tasks === undefined,
+			(tasks) => tasks.length === 0,
 			cursor,
 		);
-		// Re-read after the stop and at the late finish (8.2).
-		// test-waits-allow polling: the runner's list calls reach only the app-server capture.
-		await vi.waitFor(() =>
-			expect(captured(LIST).length).toBeGreaterThanOrEqual(lists + 2),
-		);
+		// Re-read after the stop and at the late finish (8.2). The stop's answer and the run's end land
+		// in either order, and a run the list no longer names is already gone from the row's tasks.
+		// test-waits-allow polling: list calls and stop replies reach only the capture and the outbox.
+		await vi.waitFor(() => {
+			expect(captured(LIST).length).toBeGreaterThanOrEqual(lists + 2);
+			const { outbox, taskFacts } = read(fixture, sessionId);
+			expect(outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
+			// The provider says failed; naming it stopped is hyx7k.7's.
+			expect(taskFacts).toEqual([
+				`started ${PROCESS} call_fixture`,
+				`ended ${PROCESS} call_fixture failed`,
+			]);
+		});
 		const ledger = await runEnded(fixture, sessionId);
 		expect(captured(TERMINATE).map((row) => row.message?.params)).toEqual([
 			{ threadId: expect.any(String), processId: PROCESS },
 		]);
-		expect(ledger.outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
 		expect(ledger.snapshots.at(-1)).toEqual([]);
-		// The provider says failed; naming it stopped is hyx7k.7's.
-		expect(ledger.taskFacts).toEqual([
-			`started ${PROCESS} call_fixture`,
-			`ended ${PROCESS} call_fixture failed`,
-		]);
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
 			case: "stopped",
-			row: row["backgroundTasks"] ?? null,
+			row: row["tasks"],
 			terminate: captured(TERMINATE).map((row) => row.message?.params),
 			outbox: ledger.outbox,
 			snapshots: ledger.snapshots,
@@ -680,11 +677,7 @@ describe("Codex background terminals", () => {
 			terminalTrace((turn) => terminate(turn.at, turn.threadId, false)),
 		);
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
 		expect(
 			await Effect.runPromise(
@@ -731,18 +724,14 @@ describe("Codex background terminals", () => {
 		// The late events wait until the turn has ended (probe P6).
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		const ended = await runEnded(fixture, sessionId);
 		const cursor = browser.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => tasks === undefined,
+			(tasks) => tasks.length === 0,
 			cursor,
 		);
 		// test-waits-allow polling: the runner's list calls reach only the app-server capture.
@@ -760,7 +749,7 @@ describe("Codex background terminals", () => {
 		expect(ledger.errors).toEqual([]);
 		proofs.push({
 			case: "late",
-			row: row["backgroundTasks"] ?? null,
+			row: row["tasks"],
 			snapshots: ledger.snapshots,
 			runs: ledger.runs,
 			ends: ledger.ends,
@@ -787,11 +776,7 @@ describe("Codex background terminals", () => {
 		// The app-server exits only once its terminal is listed and its turn has ended.
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		// test-waits-allow polling: the app-server's exit reaches only its capture.
@@ -809,12 +794,12 @@ describe("Codex background terminals", () => {
 		// it with the app-server's own).
 		const row = await browser.waitFor(
 			(message) =>
-				message["type"] === "session_row" &&
+				message["type"] === "session_shown" &&
 				message["id"] === sessionId &&
-				Array.isArray(message["staleTasks"]),
+				(message["checkingTasks"] as unknown[]).length > 0,
 			cursor,
 		);
-		expect(row["staleTasks"]).toEqual([
+		expect(row["checkingTasks"]).toEqual([
 			expect.objectContaining({ id: PROCESS, description: "sleep 300" }),
 		]);
 		const reconnected = read(fixture, sessionId);
@@ -869,7 +854,7 @@ describe("Codex background terminals", () => {
 		]);
 		followUps.push({
 			case: `reconnect; first list ${list}`,
-			rowWhileHeld: row["staleTasks"],
+			rowWhileHeld: row["checkingTasks"],
 			endsWhileHeld: reconnected.ends,
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
@@ -912,10 +897,10 @@ describe("Codex background terminals", () => {
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 2,
+			(tasks) => tasks.length === 2,
 		);
 		const ledger = await runEnded(fixture, sessionId);
-		expect(row["backgroundTasks"]).toEqual(
+		expect(row["tasks"]).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ id: PROCESS }),
 				expect.objectContaining({ id: "33819" }),
@@ -938,7 +923,7 @@ describe("Codex background terminals", () => {
 		expect(ledger.errors).toEqual([]);
 		followUps.push({
 			case: "paged",
-			row: row["backgroundTasks"],
+			row: row["tasks"],
 			snapshots: ledger.snapshots,
 			listCalls: captured(LIST).map((row) => row.message?.params ?? null),
 		});
@@ -978,11 +963,7 @@ describe("Codex background terminals", () => {
 		);
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		const ended = await runEnded(fixture, sessionId);
 		const snapshotted = ended.snapshotTools.filter(
 			({ callID }) => callID === "call_fixture",
@@ -1071,11 +1052,7 @@ describe("Codex background terminals", () => {
 			{ timeout: TIMEOUT },
 		);
 		writeFileSync(gatePath, String(held));
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		const ended = await runEnded(fixture, sessionId);
 		// test-waits-allow polling: the failed list's reply reaches only the app-server capture.
 		await vi.waitFor(() => expect(failed()).toHaveLength(1));
@@ -1087,7 +1064,7 @@ describe("Codex background terminals", () => {
 		// The command's late finish ends its run, whatever the next list says.
 		const cursor = browser.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
-		await rowTasks(browser, sessionId, (tasks) => tasks === undefined, cursor);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 0, cursor);
 		const ledger = await runEnded(fixture, sessionId);
 		expect(ledger.ends).toEqual(ended.ends);
 		expect(ledger.snapshots).toEqual([[]]);
@@ -1112,11 +1089,7 @@ describe("Codex background terminals", () => {
 		);
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		// test-waits-allow polling: the app-server's exit reaches only its capture.
@@ -1164,11 +1137,7 @@ describe("Codex background terminals", () => {
 			]),
 		);
 		await submit(browser, sessionId);
-		await rowTasks(
-			browser,
-			sessionId,
-			(tasks) => Array.isArray(tasks) && tasks.length === 1,
-		);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
 		const cursor = browser.frames.length;
 		// The reply comes from the runner's own post-stop list, not from whether that list's
@@ -1181,7 +1150,7 @@ describe("Codex background terminals", () => {
 		const row = await rowTasks(
 			browser,
 			sessionId,
-			(tasks) => tasks === undefined,
+			(tasks) => tasks.length === 0,
 			cursor,
 		);
 		const ledger = read(fixture, sessionId);
@@ -1191,7 +1160,7 @@ describe("Codex background terminals", () => {
 		expect(ledger.errors).toEqual([]);
 		followUps.push({
 			case: "already gone",
-			row: row["backgroundTasks"] ?? null,
+			row: row["tasks"],
 			outbox: ledger.outbox,
 			snapshots: ledger.snapshots,
 		});
@@ -1288,19 +1257,21 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 				moved: await serve("node moved.cjs; true"),
 			};
 			const row = (frame: Record<string, unknown>) =>
-				frame["type"] === "session_row" && frame["id"] === sessionId
+				frame["type"] === "session_shown" && frame["id"] === sessionId
 					? (frame as {
 							servers?: readonly { port: number }[];
-							activity?: { background?: string };
-							backgroundTasks?: readonly { id: string }[];
-							tasksChecking?: true;
+							background?: string;
+							tasks: readonly { id: string }[];
+							checkingTasks: readonly unknown[];
 						})
 					: undefined;
 			const working = await browser.waitFor(
-				(frame) => row(frame)?.servers?.length === 3,
+				(frame) =>
+					row(frame)?.servers?.length === 3 &&
+					row(frame)?.background !== undefined,
 			);
 			// The unlinked terminals are still work.
-			expect(row(working)?.activity?.background).toBe("work");
+			expect(row(working)?.background).toBe("working");
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			const seen = (
 				db
@@ -1334,13 +1305,15 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pi
 			writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 			const calm = await browser.waitFor(
 				(frame) =>
-					row(frame)?.backgroundTasks?.length === 1 &&
-					!row(frame)?.tasksChecking,
+					row(frame)?.tasks.length === 1 &&
+					row(frame)?.checkingTasks.length === 0 &&
+					row(frame)?.background === "serving",
 				cursor,
 			);
 			expect(row(calm)).toMatchObject({
-				backgroundTasks: [{ id: "701" }],
-				activity: { background: "serving", label: "background" },
+				tasks: [{ id: "701" }],
+				status: "idle",
+				attention: "monitoring",
 			});
 			mkdirSync("test-results", { recursive: true });
 			writeFileSync(

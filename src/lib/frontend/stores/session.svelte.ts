@@ -2,7 +2,7 @@
 // the other. The two halves never write each other.
 
 import { SvelteMap } from "svelte/reactivity";
-import type { BackgroundTask } from "../../shared-types.js";
+import { sessionIndicator } from "../../root-tasks.js";
 import {
 	resetSessionSubscription,
 	sessionSubscription,
@@ -40,13 +40,13 @@ import {
 } from "./discovery.svelte.js";
 import { sidebarSearch } from "./environment-search.svelte.js";
 import {
-	localId,
 	machineFor,
 	machines,
 	ownedKeys,
 	sessionRef,
 } from "./environment-session.svelte.js";
 import { goalDetails } from "./goal.svelte.js";
+import { heldRoot } from "./root-tasks.svelte.js";
 import { markSessionDeleted, selection } from "./selection.svelte.js";
 import type { SessionGrouping, SessionStatusFilter } from "./session-scope.js";
 import { getSessionScope, getSessionStatusFilter } from "./session-scope.js";
@@ -81,38 +81,12 @@ export function parentOf(id: string): string | null {
 	);
 }
 
-/**
- * The row of id's Claude runtime. Only SDK subagent Child Sessions share their
- * parent's runtime; forks and Side Threads own theirs.
- */
-export function runtimeRoot(id: string): {
-	id: string;
-	row: SessionInfo | undefined;
-} {
-	const seen = new Set([id]);
-	let root = id;
-	for (
-		let up = parentOf(root);
-		localId(root).startsWith("claude-subagent-") && up && !seen.has(up);
-		up = parentOf(root)
-	) {
-		seen.add(up);
-		root = up;
-	}
-	return { id: root, row: knownRow(root) };
-}
-
 function knownRow(id: string): SessionInfo | undefined {
 	const ref = sessionRef(id);
 	return (
 		(ref ? machineFor(ref)?.onlineRow(ref.id) : serverSessions.get(id)) ??
 		familyApplied.rows.get(id)
 	);
-}
-
-/** The live background tasks of id's Claude runtime. */
-export function rootBackgroundTasks(id: string): readonly BackgroundTask[] {
-	return runtimeRoot(id).row?.backgroundTasks ?? [];
 }
 
 // What this tab is looking at. Applying server rows never touches it.
@@ -223,14 +197,9 @@ export function leaveDeletedSession(
 	);
 }
 
-/**
- * The row's attention tier. The server derives it in one place and sends it on
- * every row, so the client only has to read it; a row arriving without one is
- * from a daemon that predates the field, and idle is the honest reading of no
- * signal rather than a guess assembled from processing flags and counts.
- */
+/** The row's attention tier: its own facts beside what its root message says of its tasks. */
 export function sessionAttention(session: SessionInfo): SessionAttention {
-	return session.attention ?? "idle";
+	return sessionIndicator(session, heldRoot(session.id));
 }
 
 // Read marks this tab sent that the server has not sent back yet, so a tap
@@ -280,17 +249,14 @@ export function withReadMark<T extends SessionInfo>(row: T): T {
 		mark.unread === (row.unread === true)
 	)
 		return row;
-	const attention = sessionAttention(row);
+	const { attention = "idle" } = row;
+	const [from, to] = mark.unread
+		? (["idle", "done-unread"] as const)
+		: (["done-unread", "idle"] as const);
 	return {
 		...row,
 		unread: mark.unread,
-		attention: mark.unread
-			? attention === "idle"
-				? "done-unread"
-				: attention
-			: attention === "done-unread"
-				? "idle"
-				: attention,
+		attention: attention === from ? to : attention,
 	};
 }
 

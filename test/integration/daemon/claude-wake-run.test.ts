@@ -163,15 +163,28 @@ describe("Claude wake Runs", () => {
 			wakeEnds,
 			rows: seen.map((row) => ({
 				wakeRun: row["wakeRun"] ?? null,
-				backgroundTasks: row["backgroundTasks"] ?? null,
-				processing: row["processing"] ?? null,
+				status: row["status"] ?? null,
 				attention: row["attention"] ?? null,
 				feed: row["feed"],
 				updatedAt: row["updatedAt"] ?? null,
 			})),
 		};
+		// The user Run listed the shell before its wake began.
+		const shown = browser.frames.flatMap(({ message }) =>
+			message["type"] === "session_shown" && message["id"] === sessionId
+				? [message]
+				: [],
+		);
+		expect(
+			shown
+				.slice(
+					0,
+					shown.findIndex((session) => session["wakeRun"] !== undefined),
+				)
+				.some((session) => (session["tasks"] as unknown[]).length > 0),
+		).toBe(true);
 		// Per feed (the sidebar's shell feed and the session's family feed each send rows in order):
-		// the rows before the wake (the user Run listing the shell) never name one, every row while
+		// the rows before the wake never name one, every row while
 		// it runs names it the same, and none after.
 		for (const feed of ["shell", "family"]) {
 			const fed = seen.filter((row) => row["feed"] === feed);
@@ -182,12 +195,7 @@ describe("Claude wake Runs", () => {
 			const last = woken.at(-1) ?? -1;
 			expect(woken.length, feed).toBeGreaterThan(0);
 			expect(last - first + 1, feed).toBe(woken.length);
-			expect(
-				fed
-					.slice(0, first)
-					.some((row) => Array.isArray(row["backgroundTasks"])),
-				feed,
-			).toBe(true);
+			expect(first, feed).toBeGreaterThan(0);
 			for (const index of woken)
 				expect(fed[index]?.["wakeRun"], feed).toEqual({ task: "sleep 8" });
 			expect(fed.length, feed).toBeGreaterThan(last + 1);

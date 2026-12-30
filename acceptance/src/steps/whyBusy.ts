@@ -1,7 +1,12 @@
 import { expect, type Page } from "@playwright/test";
+import { rootTaskRun } from "../../../test/helpers/root-task-run.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
+import {
+	requireDaemonControl,
+	setRootRuns,
+	setSessionRowStatus,
+} from "./shared.js";
 
 const openSession = (page: Page): string => {
 	const sessionId = new URL(page.url()).pathname.split("/")[2];
@@ -11,22 +16,6 @@ const openSession = (page: Page): string => {
 
 const view = (page: Page) => page.getByTestId("why-busy");
 const trigger = (page: Page) => page.getByTestId("why-busy-trigger");
-
-/** What the server sends a row for each state (82tn.56): the indicator tier and Session Activity. */
-const STATES: Record<string, Record<string, unknown>> = {
-	"answers a message beside background work": {
-		attention: "working",
-		processing: true,
-		activity: { foreground: "working", background: "work", label: "working" },
-		backgroundWork: "working",
-	},
-	"failed beside background work": {
-		attention: "error",
-		processing: true,
-		activity: { foreground: "idle", background: "work", label: "working" },
-		backgroundWork: "working",
-	},
-};
 
 export const whyBusyHandlers: StepHandler[] = [
 	{
@@ -99,18 +88,18 @@ export const whyBusyHandlers: StepHandler[] = [
 			/^the session (answers a message beside background work|failed beside background work) (.+)$/,
 		run: async ({ world, match }) => {
 			const sessionId = openSession(world.page);
-			setSessionRowStatus(world.page, sessionId, "busy", {
-				...STATES[match[1] ?? ""],
-				backgroundTasks: [
-					{
-						id: "task-busy",
-						type: "local_bash",
-						kind: "shell",
-						description: match[2] ?? "",
-						firstSeenAt: PINNED_CLOCK_MS - 120_000,
-					},
-				],
+			const failed = match[1] === "failed beside background work";
+			setSessionRowStatus(world.page, sessionId, failed ? "idle" : "busy", {
+				attention: failed ? "error" : "idle",
 			});
+			setRootRuns(world.page, sessionId, [
+				rootTaskRun("task-busy", "task-busy-1", {
+					taskType: "local_bash",
+					kind: "shell",
+					description: match[2] ?? "",
+					openedAt: PINNED_CLOCK_MS - 120_000,
+				}),
+			]);
 		},
 	},
 	{

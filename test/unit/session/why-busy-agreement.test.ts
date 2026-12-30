@@ -1,8 +1,8 @@
 // Why busy (82tn.56): the view and the busy indicator read the same. Each reason is driven on and
-// off through the real Session Activity service and read model; at every step the view opens
-// exactly when the row's indicator reads busy, with exactly the reasons Session Activity holds.
+// off by committed events; at every step the view a browser makes from the row and its root's
+// message opens exactly when the indicator made from them reads busy, with exactly those reasons.
 // How it could fail (lane-56 audit):
-// 1. a reason Session Activity does not hold; 2. a reason it holds is missing;
+// 1. a reason nothing holds; 2. a reason that holds is missing;
 // 3. open tool rows on a calm session open the view; 4, 5. an ended-by-run or finished tool lists;
 // 7. the indicator reads busy (a member's Run) and the view has no reason;
 // 8. the view opens beside a calm indicator (error tier, done-unread);
@@ -20,17 +20,38 @@ import {
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { makeSessionRows } from "../../../src/lib/domain/daemon/Services/session-rows.js";
-import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { loadRoots } from "../../../src/lib/persistence/effect/root-tasks-store.js";
 import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import {
+	activeTasks,
+	applyRootMessage,
+	type HeldRoot,
+	runsOf,
+	sessionIndicator,
+} from "../../../src/lib/root-tasks.js";
+import { deriveRootMessage } from "../../../src/lib/session/session-activity-view.js";
 import { whyBusy } from "../../../src/lib/session/why-busy.js";
 import type {
 	HistoryMessage,
 	SessionAttention,
 } from "../../../src/lib/shared-types.js";
-import { publishLedgerTasks, publishRun } from "../../helpers/ledger-tasks.js";
+import { activeRunEvents } from "../../helpers/ledger-tasks.js";
 import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
+import {
+	at,
+	commit,
+	end,
+	key,
+	LABEL,
+	ROOT,
+	seed,
+	serverGone,
+	serves,
+	start,
+	task,
+} from "../../helpers/root-task-events.js";
 
 /** The indicator's busy tiers: the glyph that spins or asks (SessionStatusGlyph). */
 const BUSY_TIERS: readonly SessionAttention[] = [
@@ -76,279 +97,218 @@ const storeWithActivity = () =>
 		Layer.effect(SessionActivityTag, makeSessionActivity),
 	);
 
+/** The root's row and its root's message, read together as a browser holds them. */
+const reader = Effect.gen(function* () {
+	const { background } = yield* SessionActivityTag;
+	ledgerTasksWakes.set(
+		yield* SqlClient.SqlClient,
+		new Set([(...view) => void background.publish(...view)]),
+	);
+	const rows = yield* makeSessionRows({ slug: "project", folders: ["/tmp"] });
+	return (messages: HistoryMessage[] = []) =>
+		Effect.gen(function* () {
+			const row = (yield* rows.list()).find(({ id }) => id === ROOT);
+			const [root] = (yield* loadRoots([ROOT])).roots;
+			if (!row || !root) throw new Error("Expected the root");
+			const held = applyRootMessage(undefined, deriveRootMessage(root));
+			return {
+				held,
+				indicator: sessionIndicator(row, held),
+				view: whyBusy(row, held, { pending: [], messages }),
+			};
+		});
+});
+
+/** A session's own Run, from its input to `ends`. */
+const runs = (sessionId: string, inputId: string) => {
+	const metadata = { runId: `${inputId}-run` };
+	return [
+		...activeRunEvents(sessionId, inputId),
+		canonicalEvent(
+			"message.created",
+			sessionId,
+			{ sessionId, messageId: inputId, inputId, role: "user" },
+			at(metadata),
+		),
+		canonicalEvent(
+			"run.started",
+			sessionId,
+			{ inputId, requestedRunId: metadata.runId },
+			at(metadata),
+		),
+	];
+};
+const ends = (sessionId: string, inputId: string) =>
+	canonicalEvent(
+		"turn.completed",
+		sessionId,
+		{ messageId: `${inputId}-reply` },
+		at({ runId: `${inputId}-run` }),
+	);
+const snapshot = (
+	...tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"]
+) =>
+	canonicalEvent(
+		"evidence.tasks_snapshot",
+		ROOT,
+		{ label: LABEL, tasks },
+		at(),
+	);
+const shell = { taskType: "local_bash" } as const;
+
 describe("Why busy agrees with the busy indicator", () => {
-	it.effect("for every Session Activity reason, on and off", () =>
+	it.effect("for every reason, on and off", () =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
-			const commit = yield* makeCommitAndSignal;
-			const { background } = yield* SessionActivityTag;
-			const rows = yield* makeSessionRows({
-				slug: "project",
-				folders: ["/tmp"],
-			});
-			yield* commit([
-				canonicalEvent("session.created", "root", {
-					sessionId: "root",
-					title: "Root",
-					provider: "claude",
-				}),
-				canonicalEvent("session.created", "child", {
-					sessionId: "child",
-					title: "Subagent",
-					provider: "claude",
-					parentId: "root",
-				}),
-			]);
-			const seen: unknown[] = [];
-			/** Reads the root row; the view must open exactly when its indicator reads busy. */
+			const read = yield* reader;
+			/** The view must open exactly when the indicator reads busy. */
 			const expectView = (
 				label: string,
 				kinds: readonly string[] | null,
-				options: { readonly messages?: HistoryMessage[] } = {},
+				messages?: HistoryMessage[],
 			) =>
 				Effect.gen(function* () {
-					const row = (yield* rows.list()).find(({ id }) => id === "root");
-					if (!row) throw new Error("Expected the root row");
-					const view = whyBusy(row, {
-						pending: [],
-						messages: options.messages ?? [],
-					});
-					seen.push({ label, attention: row.attention, view });
-					const busy = BUSY_TIERS.includes(row.attention ?? "idle");
-					expect({ label, open: view !== undefined }).toEqual({
+					const { view, indicator } = yield* read(messages);
+					expect({
 						label,
-						open: busy,
-					});
-					expect(
-						{ label, kinds: view?.reasons.map(({ kind }) => kind) ?? null },
-						JSON.stringify(seen.at(-1)),
-					).toEqual({ label, kinds });
-					if (view) expect(view.reasons.length, label).toBeGreaterThan(0);
-					return view;
+						kinds: view?.reasons.map(({ kind }) => kind) ?? null,
+						busy: BUSY_TIERS.includes(indicator),
+					}).toEqual({ label, kinds, busy: kinds !== null });
+					return { reasons: view?.reasons, tools: view?.tools, indicator };
 				});
-			const none = () => background.publish("root", { tag: "none" });
-
+			yield* seed;
 			yield* expectView("idle", null);
-			yield* expectView("open tool rows on a calm session", null, {
-				messages: transcript,
-			});
+			yield* expectView("open tool rows on a calm session", null, transcript);
 
-			publishRun(background, "root");
-			const run = yield* expectView("an input Run", ["run"], {
-				messages: transcript,
-			});
-			expect(run?.tools).toEqual([
+			yield* commit(...runs(ROOT, "u1"));
+			const run = yield* expectView("an input Run", ["run"], transcript);
+			expect(run.tools).toEqual([
 				{ callId: "open", tool: "Bash", since: 1_000 },
 			]);
-			expect(run?.reasons[0]).toEqual({
-				kind: "run",
-				origin: "input",
-				queued: 0,
-			});
-			none();
+			expect(run.reasons).toEqual([
+				{ kind: "run", origin: "input", queued: 0 },
+			]);
+			yield* commit(ends(ROOT, "u1"));
+			yield* sql`UPDATE sessions SET seen_version = last_turn_end_version`;
 			yield* expectView("the input Run over", null);
 
-			publishLedgerTasks(background, {
-				sessionId: "root",
-				kind: "snapshot",
-				tasks: [
-					{
-						id: "shell",
-						type: "local_bash",
-						description: "sleep 8",
-						firstSeenAt: 2_000,
-					},
-				],
-			});
+			yield* commit(start("sleep", { ...shell, description: "sleep 8" }));
 			const work = yield* expectView("background work", ["background"]);
-			expect(work?.reasons[0]).toMatchObject({
-				activity: "work",
-				tasks: [{ label: expect.stringContaining("sleep 8"), since: 2_000 }],
-			});
-			background.publish(
-				"root",
-				{ tag: "none" },
+			expect(work.reasons).toMatchObject([
 				{
-					active: {
-						runId: "wake",
-						inputs: [],
-						origin: "wake",
-						wakeTask: { taskId: "shell" },
-						tag: "Running",
-					},
-					taskRuns: [
-						{
-							key: { taskId: "shell", runId: "shell-run" },
-							taskType: "local_bash",
-							kind: "shell",
-							description: "sleep 8",
-							state: "ended",
-							outcome: "completed",
-							checking: false,
-							paused: false,
-							pausedMs: 0,
-							backgrounded: true,
-							ambient: false,
-							openedAt: 2_000,
-						},
-					],
+					activity: "work",
+					tasks: [{ label: expect.stringContaining("sleep 8") }],
 				},
+			]);
+			yield* commit(
+				end("sleep"),
+				canonicalEvent(
+					"evidence.turn_started",
+					ROOT,
+					{ label: LABEL, wakeTask: key("sleep") },
+					at(),
+				),
 			);
 			const wake = yield* expectView("a wake Run", ["run"]);
-			expect(wake?.reasons[0]).toEqual({
-				kind: "run",
-				origin: "wake",
-				task: "sleep 8",
-				queued: 0,
-			});
-			none();
+			expect(wake.reasons).toEqual([
+				{ kind: "run", origin: "wake", task: "sleep 8", queued: 0 },
+			]);
+			yield* commit(
+				canonicalEvent("evidence.turn_ended", ROOT, { label: LABEL }, at()),
+			);
+			yield* sql`UPDATE sessions SET seen_version = last_turn_end_version`;
 			yield* expectView("the wake Run over", null);
 
-			publishLedgerTasks(background, {
-				sessionId: "root",
-				kind: "snapshot",
-				tasks: [
-					{
-						id: "watch",
-						type: "monitor",
-						description: "tail the log",
-						firstSeenAt: 3_000,
-					},
-				],
-			});
-			const monitoring = yield* expectView("monitoring", ["background"]);
-			expect(monitoring?.reasons[0]).toMatchObject({ activity: "monitoring" });
-			background.publish(
-				"root",
-				{ tag: "unknown", label: "root-runner:2" },
-				{
-					taskRuns: [
-						{
-							key: { taskId: "watch", runId: "watch-run" },
-							taskType: "monitor",
-							kind: "monitor",
-							description: "tail the log",
-							state: "open",
-							checking: true,
-							paused: false,
-							pausedMs: 0,
-							backgrounded: true,
-							ambient: false,
-							openedAt: 3_000,
-						},
-					],
-				},
+			yield* commit(
+				start("watch", { taskType: "monitor", description: "tail the log" }),
 			);
+			const monitoring = yield* expectView("monitoring", ["background"]);
+			expect(monitoring.reasons).toMatchObject([{ activity: "monitoring" }]);
+			yield* commit(snapshot());
 			const checking = yield* expectView("checking", ["checking"]);
-			expect(checking?.reasons[0]).toMatchObject({
-				stale: [{ label: expect.stringContaining("tail the log") }],
-			});
-			none();
+			expect(checking.reasons).toMatchObject([
+				{ stale: [{ label: expect.stringContaining("tail the log") }] },
+			]);
+			yield* commit(end("watch"));
 			yield* expectView("checking over", null);
 
-			const server = {
-				key: { pid: 42, startedAt: 4_000, port: 5173 },
-				command: "vite",
-				cwd: "/tmp",
-				source: "detected" as const,
-				role: "serving" as const,
-			};
-			background.publish(
-				"root",
-				{ tag: "none" },
-				{
-					servers: new Map([[5173, server]]),
-				},
-			);
+			yield* commit(start("dev", shell), serves("dev"), end("dev"));
 			const serving = yield* expectView("serving", ["background"]);
-			expect(serving?.reasons[0]).toEqual({
-				kind: "background",
-				activity: "serving",
-				tasks: [],
-				servers: [{ label: "vite :5173", since: 4_000 }],
-			});
-			none();
+			expect(serving.reasons).toMatchObject([
+				{
+					activity: "serving",
+					tasks: [],
+					servers: [{ label: "pnpm dev :3000" }],
+				},
+			]);
+			yield* commit(serverGone());
 			yield* expectView("serving over", null);
 
-			yield* commit([
-				canonicalEvent("permission.asked", "root", {
+			yield* commit(
+				canonicalEvent("permission.asked", ROOT, {
 					id: "approval",
-					sessionId: "root",
+					sessionId: ROOT,
 					toolName: "Bash",
 					input: {},
 				}),
-			]);
+			);
 			const approval = yield* expectView("an approval", ["needs-you"]);
-			expect(approval?.reasons[0]).toEqual({
-				kind: "needs-you",
-				approvals: 1,
-				questions: 0,
-			});
-			publishRun(background, "root");
+			expect(approval.reasons).toEqual([
+				{ kind: "needs-you", approvals: 1, questions: 0 },
+			]);
+			yield* commit(...runs(ROOT, "u2"));
 			yield* expectView("an approval during a Run", ["needs-you", "run"]);
-			none();
-			yield* commit([
-				canonicalEvent("permission.resolved", "root", {
+			yield* commit(
+				canonicalEvent("permission.resolved", ROOT, {
 					id: "approval",
 					decision: "once",
 				}),
-			]);
+				ends(ROOT, "u2"),
+			);
+			yield* sql`UPDATE sessions SET seen_version = last_turn_end_version`;
 			yield* expectView("the approval answered", null);
 
-			yield* commit([
-				canonicalEvent("question.asked", "child", {
+			yield* commit(
+				canonicalEvent("question.asked", "c1", {
 					id: "question",
-					sessionId: "child",
+					sessionId: "c1",
 					questions: [],
 				}),
-			]);
+			);
 			const reply = yield* expectView("a subagent's question", ["needs-you"]);
-			expect(reply?.reasons[0]).toEqual({
-				kind: "needs-you",
-				approvals: 0,
-				questions: 1,
-			});
-			yield* commit([
-				canonicalEvent("question.resolved", "child", {
+			expect(reply.reasons).toEqual([
+				{ kind: "needs-you", approvals: 0, questions: 1 },
+			]);
+			yield* commit(
+				canonicalEvent("question.resolved", "c1", {
 					id: "question",
 					answers: {},
 				}),
-			]);
+			);
 			yield* expectView("the question answered", null);
 
-			publishRun(background, "child");
+			yield* commit(...runs("c1", "c1-u1"));
 			yield* expectView("a subagent's Run", ["members"]);
-			publishRun(background, "root");
+			yield* commit(...runs(ROOT, "u3"));
 			yield* expectView("a subagent's Run beside the root's", ["run"]);
-			none();
-			background.publish("child", { tag: "none" });
-			yield* expectView("the subagent's Run over", null);
 
-			// The indicator's calm tiers mask Session Activity; the view follows the indicator.
-			publishRun(background, "root");
-			yield* sql`UPDATE sessions SET last_turn_error_at = 1 WHERE id = 'root'`;
-			yield* expectView("a Run beside an error", null);
-			expect(seen.at(-1)).toMatchObject({ attention: "error" });
-			none();
-			publishLedgerTasks(background, {
-				sessionId: "root",
-				kind: "snapshot",
-				tasks: [
-					{
-						id: "shell",
-						type: "local_bash",
-						description: "sleep 8",
-						firstSeenAt: 2_000,
-					},
-				],
-			});
-			yield* expectView("background work beside an error", null);
-			expect(seen.at(-1)).toMatchObject({ attention: "error" });
-			yield* sql`UPDATE sessions SET last_turn_error_at = NULL, last_turn_end_version = 1, seen_version = 0 WHERE id = 'root'`;
+			// The indicator's calm tiers mask the work; the view follows the indicator.
+			yield* sql`UPDATE sessions SET last_turn_error_at = 1 WHERE id = ${ROOT}`;
+			const failed = yield* expectView("a Run beside an error", null);
+			expect(failed.indicator).toBe("error");
+			yield* commit(
+				ends("c1", "c1-u1"),
+				ends(ROOT, "u3"),
+				start("late", shell),
+			);
+			yield* sql`UPDATE sessions SET last_turn_error_at = 1 WHERE id = ${ROOT}`;
+			const beside = yield* expectView("background work beside an error", null);
+			expect(beside.indicator).toBe("error");
+			yield* sql`UPDATE sessions SET last_turn_error_at = NULL, last_turn_end_version = 1, seen_version = 0 WHERE id = ${ROOT}`;
 			yield* expectView("background work, unread", ["background"]);
-			none();
-			yield* expectView("done, unread", null);
-			expect(seen.at(-1)).toMatchObject({ attention: "done-unread" });
+			yield* commit(end("late"));
+			const unread = yield* expectView("done, unread", null);
+			expect(unread.indicator).toBe("done-unread");
 		}).pipe(Effect.provide(storeWithActivity())),
 	);
 
@@ -359,201 +319,78 @@ describe("Why busy agrees with the busy indicator", () => {
 	// a run counts twice, once from Task Runs and once from the list; a paused run reads as work.
 	it.effect("counts a resumed Task Run in the header and why-busy", () =>
 		Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
-			const commit = yield* makeCommitAndSignal;
-			const { background } = yield* SessionActivityTag;
-			const rows = yield* makeSessionRows({
-				slug: "project",
-				folders: ["/tmp"],
-			});
-			ledgerTasksWakes.set(
-				sql,
-				new Set([
-					(sessionId, tasks, ledger) =>
-						void background.publish(sessionId, tasks, ledger),
-				]),
-			);
-			const claude = (createdAt: number) => ({
-				createdAt,
-				metadata: {},
-				provider: "claude",
-			});
-			const task = (
-				createdAt: number,
-				taskId: string,
-				runId: string,
-				event: EventPayloadMap["evidence.task_event"]["event"],
-			) =>
-				canonicalEvent(
-					"evidence.task_event",
-					"root",
-					{ label: "rn:1", key: { taskId, runId }, event },
-					claude(createdAt),
-				);
-			const agent = (description: string, toolCallId: string) =>
-				({
+			const read = yield* reader;
+			const agents = ["audit", "lexer", "parser", "docs"];
+			const resumed = { taskId: "docs", runId: "s-docs" };
+			yield* seed;
+			yield* commit(...agents.map((name) => start(name)));
+			yield* commit(end("docs"));
+			yield* commit(
+				task(resumed, {
 					tag: "started",
 					taskType: "local_agent",
-					subagentType: "general-purpose",
-					description,
+					description: "Run docs",
 					backgrounded: true,
 					ambient: false,
-					toolCallId,
-				}) as const;
-			const agents = ["audit", "lexer", "parser", "docs"];
-			yield* commit([
-				canonicalEvent(
-					"session.created",
-					"root",
-					{ sessionId: "root", title: "Root", provider: "claude" },
-					claude(1_000),
-				),
-				canonicalEvent(
-					"evidence.process_started",
-					"root",
-					{ runnerId: "rn", label: "rn:1", reattached: false },
-					claude(1_001),
-				),
-				...agents.map((name, index) =>
-					task(2_000 + index, name, "r01", agent(name, `toolu_${name}`)),
-				),
-				task(3_000, "docs", "r01", { tag: "ended", outcome: "completed" }),
-				task(4_000, "docs", "r02", agent("docs", "toolu_SendMessage")),
+					toolCallId: "toolu_SendMessage",
+				}),
 				// The list names every run too; it must not count them again.
-				canonicalEvent(
-					"evidence.tasks_snapshot",
-					"root",
-					{
-						label: "rn:1",
-						tasks: agents.map((name) => ({
-							key: { taskId: name, runId: name === "docs" ? "r02" : "r01" },
-							taskType: "local_agent",
-							description: name,
-							ambient: false,
-						})),
-					},
-					claude(4_001),
+				snapshot(
+					...agents.map((name) => ({
+						key: name === "docs" ? resumed : key(name),
+						taskType: "local_agent",
+						description: `Run ${name}`,
+						ambient: false,
+					})),
 				),
-			]);
-			const header = () =>
-				background.backgroundOf("root")?.tasks.map(({ id }) => id) ?? [];
-			const reasons = () =>
-				Effect.gen(function* () {
-					const row = (yield* rows.list()).find(({ id }) => id === "root");
-					if (!row) throw new Error("Expected the root row");
-					return whyBusy(row, { pending: [], messages: [] })?.reasons;
-				});
-			expect(header()).toEqual(agents);
-			const busy = yield* reasons();
-			expect(busy).toMatchObject([
+			);
+			const counted = (held: HeldRoot) =>
+				activeTasks(runsOf(held, ROOT)).map((run) => run.key.taskId);
+			const busy = yield* read();
+			expect(counted(busy.held)).toEqual(agents);
+			expect(busy.view?.reasons).toEqual([
 				{
 					kind: "background",
 					activity: "work",
+					servers: [],
 					tasks: agents.map((name) => ({
-						label: expect.stringContaining(name),
+						label: `(subagent): Run ${name}`,
+						since: expect.any(Number),
 					})),
 				},
 			]);
-			expect(busy?.[0]).toMatchObject({ tasks: { length: 4 } });
 
 			// The other three finish and the resumed run pauses: neither counted nor busy (F11).
-			yield* commit([
-				...agents.slice(0, 3).map((name, index) =>
-					task(5_000 + index, name, "r01", {
-						tag: "ended",
-						outcome: "completed",
-					}),
-				),
-				task(5_100, "docs", "r02", { tag: "updated", paused: true }),
-			]);
-			expect(header()).toEqual([]);
-			expect(yield* reasons()).toBeUndefined();
+			yield* commit(
+				...agents.slice(0, 3).map((name) => end(name)),
+				task(resumed, { tag: "updated", paused: true }),
+			);
+			const paused = yield* read();
+			expect(counted(paused.held)).toEqual([]);
+			expect(paused.view).toBeUndefined();
 		}).pipe(Effect.provide(storeWithActivity())),
 	);
 
 	it.effect(
-		"shows a Task Run off its list as checking, as the ledger does (8.3)",
+		"counts a Task Run off its list as open work being checked, as the ledger does (8.3)",
 		() =>
 			Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const commit = yield* makeCommitAndSignal;
 				const { background } = yield* SessionActivityTag;
-				ledgerTasksWakes.set(
-					sql,
-					new Set([
-						(sessionId, tasks, ledger) =>
-							void background.publish(sessionId, tasks, ledger),
-					]),
-				);
-				const claude = (createdAt: number) => ({
-					createdAt,
-					metadata: {},
-					provider: "claude",
-				});
-				const snapshot = (
-					createdAt: number,
-					tasks: EventPayloadMap["evidence.tasks_snapshot"]["tasks"],
-				) =>
-					canonicalEvent(
-						"evidence.tasks_snapshot",
-						"root",
-						{ label: "rn:1", tasks },
-						claude(createdAt),
-					);
-				const key = { taskId: "audit", runId: "r01" };
-				yield* commit([
-					canonicalEvent(
-						"session.created",
-						"root",
-						{ sessionId: "root", title: "Root", provider: "claude" },
-						claude(1_000),
-					),
-					canonicalEvent(
-						"evidence.process_started",
-						"root",
-						{ runnerId: "rn", label: "rn:1", reattached: false },
-						claude(1_001),
-					),
-					canonicalEvent(
-						"evidence.task_event",
-						"root",
-						{
-							label: "rn:1",
-							key,
-							event: {
-								tag: "started",
-								taskType: "local_agent",
-								description: "audit",
-								backgrounded: true,
-								ambient: false,
-								toolCallId: "toolu_audit",
-							},
-						},
-						claude(2_000),
-					),
-					snapshot(2_001, [
-						{
-							key,
-							taskType: "local_agent",
-							description: "audit",
-							ambient: false,
-						},
-					]),
+				const read = yield* reader;
+				yield* seed;
+				yield* commit(start("audit"));
+				yield* commit(snapshot());
+				const { held, view, indicator } = yield* read();
+				expect(activeTasks(runsOf(held, ROOT))).toMatchObject([
+					{ key: key("audit"), checking: true },
 				]);
-				expect(background.backgroundOf("root")).toMatchObject({
-					work: "working",
-					tasks: [{ id: "audit" }],
-				});
-				yield* commit([snapshot(3_000, [])]);
-				expect(background.backgroundOf("root")).toMatchObject({
-					checking: true,
-					tasks: [],
-					stale: [{ id: "audit" }],
-				});
-				expect(background.backgroundOf("root")?.work).toBeUndefined();
-				// Greyed, but still open work: the session reads working (F11).
+				expect(view?.reasons).toMatchObject([
+					{ kind: "checking", stale: [{ label: "(subagent): Run audit" }] },
+				]);
+				// Greyed, but still open work: the session reads working, on the server too (F11).
+				expect(indicator).toBe("working");
 				expect(
-					background.activityOf("root", { approvals: 0, questions: 0 }),
+					background.activityOf(ROOT, { approvals: 0, questions: 0 }),
 				).toMatchObject({ background: "work", label: "working" });
 			}).pipe(Effect.provide(storeWithActivity())),
 	);

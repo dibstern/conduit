@@ -6,7 +6,7 @@
   queued messages keep running. Rows leave only after SDK confirmation.
 -->
 <script lang="ts">
-	import type { BackgroundTask } from "../../../shared-types.js";
+	import type { RootTaskRun } from "../../../contracts/root-tasks.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Popover from "../ui/Popover.svelte";
@@ -15,7 +15,7 @@
 	import BackgroundTaskList from "./BackgroundTaskList.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 
-	let { tasks, compact, onstop, onstopall }: { tasks: readonly BackgroundTask[]; compact: boolean; onstop?: ((taskId: string) => void) | undefined; onstopall?: (() => void) | undefined } = $props();
+	let { tasks, compact, onstop, onstopall }: { tasks: readonly RootTaskRun[]; compact: boolean; onstop?: ((taskId: string) => void) | undefined; onstopall?: (() => void) | undefined } = $props();
 	let openedForSession: string | null = null;
 </script>
 
@@ -27,7 +27,7 @@
 	<BackgroundTaskList {tasks} {onstop} />
 	<p class="m-0 mt-1.5 text-[11px] leading-[1.45] text-text-muted">Claude started these and moved on. They keep running between turns.</p>
 	{#if onstopall}
-		{@const stopping = tasks.every((task) => stoppingTasks.has(task.id))}
+		{@const stopping = tasks.every((task) => !task.backgrounded || stoppingTasks.has(task.key.taskId))}
 		<div class="mt-2.5 flex">
 			<Button variant="task-stop-all" size="content" icon="square" iconSize={9} loading={stopping} class="ml-auto" data-testid="background-tasks-stop-all" title="Stops all background tasks; the current turn keeps running" onclick={onstopall}>{stopping ? "Stopping…" : "Stop all"}</Button>
 		</div>

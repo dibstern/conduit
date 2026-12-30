@@ -5,6 +5,7 @@ import {
 	Effect,
 	Exit,
 	Fiber,
+	FiberSet,
 	HashMap,
 	Layer,
 	Option,
@@ -92,6 +93,7 @@ import {
 } from "../Services/provider-adapters.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import type { SessionOrchestrationService } from "../Services/session-orchestration.js";
+import { requestWorktreeCleanup } from "../Services/worktree-cleanup-service.js";
 
 /** Adapter lifetime belongs to the daemon; project services are scoped borrows. */
 // Daemons built without Browser Tabs (some tests) offer no browser tools.
@@ -133,6 +135,40 @@ const announceRow = <A, E>(
 		for (const { id } of resends) unopened.drop(sessionId, id);
 		yield* unopened.redraw;
 	});
+
+type Background = Context.Service.Shape<
+	typeof SessionActivityTag
+>["background"];
+
+/**
+ * `background.publish`, asking for a worktree cleanup as a settled session's last work ends: its
+ * tasks move no row, so nothing else would.
+ */
+const publishTasks = (sql: SqlClient.SqlClient, background: Background) =>
+	Effect.map(
+		FiberSet.makeRuntime<never>(),
+		(run): Background["publish"] =>
+			(sessionId, tasks, ledger) => {
+				const live = background.hasLiveWork(sessionId);
+				const moved = background.publish(sessionId, tasks, ledger);
+				if ((moved || live) && !background.hasLiveWork(sessionId))
+					run(
+						sql<{ project_id: string }>`
+							SELECT project_id FROM sessions
+							WHERE id = ${sessionId} AND settled_at IS NOT NULL`.pipe(
+							Effect.flatMap((rows) =>
+								Effect.forEach(rows, ({ project_id }) =>
+									requestWorktreeCleanup(project_id),
+								),
+							),
+							Effect.catch((cause) =>
+								Effect.logWarning("Could not ask for worktree cleanup", cause),
+							),
+						),
+					);
+				return moved;
+			},
+	);
 
 export const makeProviderAdaptersLive = (
 	configDir: string,
@@ -400,13 +436,13 @@ export const makeProviderAdaptersLive = (
 				orchestration: Ref.get(orchestration),
 			};
 			const runBackground = Effect.runForkWith(Context.empty());
+			const publish = yield* publishTasks(sql, activity.background);
 			// 8.1, 8.3: SessionActivity reads the Run Ledger's tasks view, active Run and Servers, which
 			// the arm hands over after each commit that moves them.
 			const onLedgerTasks: Parameters<
 				NonNullable<ReturnType<typeof ledgerTasksWakes.get>>["add"]
 			>[0] = (sessionId, tasks, ledger) => {
-				if (activity.background.publish(sessionId, tasks, ledger))
-					announce(sessionId);
+				if (publish(sessionId, tasks, ledger)) announce(sessionId);
 			};
 			// 8.5: the goal tracker reads each goal action's send from the same hand-over.
 			const onLedgerNativeCommands: Parameters<

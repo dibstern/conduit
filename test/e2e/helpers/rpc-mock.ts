@@ -74,13 +74,6 @@ type DraftKey = { readonly session: string } | { readonly draft: string };
 const draftKeyId = (key: DraftKey): string =>
 	"session" in key ? `session:${key.session}` : `draft:${key.draft}`;
 
-/** What the server's SessionActivity answers for a row with no tasks: a working
- *  foreground while a turn runs (CONTRACT.md 8.1). */
-export const rowActivity = (working: boolean) =>
-	working
-		? ({ foreground: "working", background: "none", label: "working" } as const)
-		: ({ foreground: "idle", background: "none", label: "idle" } as const);
-
 export const MOCK_SERVER_STATUS: GetStatusResponse = {
 	uptime: 273_600,
 	version: "0.42.1",
@@ -207,7 +200,10 @@ export class RpcMockControl {
 	shellRows: readonly unknown[] | null = null;
 	familyRows: readonly unknown[] | null = null;
 	private familySequence = 0;
-	private rootTasks: RootMessage | null = null;
+	/** What the server last said of each root, by root id. */
+	private readonly rootTasks = new Map<string, RootMessage>();
+	/** The session whose root the open SubscribeRootTasks stream follows. */
+	private rootTasksOf: string | null = null;
 	catalog: MockCatalog = {};
 	terminalKeys = DEFAULT_TERMINAL_KEYS;
 	textGeneration: Record<TextGenerationSetting, TextGenerationState> = {
@@ -407,14 +403,7 @@ export class RpcMockControl {
 		this.shellRows = rows;
 		this.shellSequence++;
 		if (this.streams.has("SubscribeShell")) {
-			this.sendChunk("SubscribeShell", [
-				{
-					_tag: "snapshot",
-					sequence: this.shellSequence,
-					rows: this.visibleShellRows(rows),
-				},
-				{ _tag: "synchronized" },
-			]);
+			this.sendChunk("SubscribeShell", this.shellSnapshot(rows));
 		}
 	}
 
@@ -426,15 +415,56 @@ export class RpcMockControl {
 			this.sendChunk("SubscribeSessionFamily", this.initialFamilyFrames());
 	}
 
-	/** Replace the viewed root's Task Runs on the open SubscribeRootTasks stream. */
+	/** Replace one root's Task Runs, on its own stream while that is open and
+	 *  with the session list, which carries no ended run. */
 	setRootTasks(message: RootMessage): void {
-		this.rootTasks = message;
-		if (this.streams.has("SubscribeRootTasks"))
-			this.sendChunk("SubscribeRootTasks", this.initialRootTasksFrames());
+		this.rootTasks.set(message.rootId, message);
+		if (
+			this.streams.has("SubscribeRootTasks") &&
+			this.rootTasksOf !== null &&
+			this.rootOf(this.rootTasksOf) === message
+		)
+			this.sendChunk(
+				"SubscribeRootTasks",
+				this.initialRootTasksFrames(this.rootTasksOf),
+			);
+		if (this.streams.has("SubscribeShell"))
+			this.sendChunk("SubscribeShell", this.listedRoots([message]));
 	}
 
-	initialRootTasksFrames(): readonly unknown[] {
-		const message = this.rootTasks;
+	/** The root message that names a session. */
+	private rootOf(sessionId: string): RootMessage | undefined {
+		return [...this.rootTasks.values()].find(
+			({ rootId, statuses }) => rootId === sessionId || sessionId in statuses,
+		);
+	}
+
+	private listedRoots(messages: readonly RootMessage[]): readonly unknown[] {
+		return messages.length === 0
+			? []
+			: [
+					{
+						_tag: "roots",
+						roots: messages.map((message) => ({ ...message, ended: [] })),
+					},
+				];
+	}
+
+	private shellSnapshot(all: readonly unknown[]): readonly unknown[] {
+		const rows = this.visibleShellRows(all);
+		const listed = new Set(rows.map((row) => (row as { id?: string }).id));
+		return [
+			{ _tag: "snapshot", sequence: this.shellSequence, rows },
+			...this.listedRoots(
+				[...this.rootTasks.values()].filter(({ rootId }) => listed.has(rootId)),
+			),
+			{ _tag: "synchronized" },
+		];
+	}
+
+	initialRootTasksFrames(sessionId: string): readonly unknown[] {
+		this.rootTasksOf = sessionId;
+		const message = this.rootOf(sessionId);
 		return [
 			{
 				_tag: "snapshot",
@@ -821,16 +851,7 @@ export class RpcMockControl {
 	initialShellFrames(): readonly unknown[] {
 		return [
 			...this.initialProjectsFrames(),
-			...(this.shellRows === null
-				? []
-				: [
-						{
-							_tag: "snapshot",
-							sequence: this.shellSequence,
-							rows: this.visibleShellRows(this.shellRows),
-						},
-						{ _tag: "synchronized" },
-					]),
+			...(this.shellRows === null ? [] : this.shellSnapshot(this.shellRows)),
 		];
 	}
 
@@ -1285,7 +1306,7 @@ function initialStream(
 		case "SubscribeSessionFamily":
 			return control.initialFamilyFrames();
 		case "SubscribeRootTasks":
-			return control.initialRootTasksFrames();
+			return control.initialRootTasksFrames(String(payload["sessionId"] ?? ""));
 		case "SubscribeProjectSettings":
 			return control.initialProjectSettingsFrames();
 		case "SubscribeInstances":

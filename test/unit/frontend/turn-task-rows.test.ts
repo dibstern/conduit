@@ -156,3 +156,40 @@ it("a turn with no prompt that only replied starts at its reply", () => {
 		expect.stringContaining("main"),
 	]);
 });
+
+it("each group counts its kind at every depth, and lists what the turn started", () => {
+	const shell = { taskType: "local_bash" };
+	const under = (taskId: string) => ({ parent: { taskId, runId: "run" } });
+	const tasks = turnTasks(
+		{
+			id: "turn",
+			user: {
+				type: "user",
+				uuid: "user",
+				text: "Go",
+				createdAt: T,
+			},
+			segments: [],
+			preface: [],
+			notices: [],
+			live: true,
+		},
+		[
+			rootTaskRun("agent", "run", { openedAt: T }),
+			rootTaskRun("tests", "run", { ...shell, ...under("agent"), openedAt: T }),
+			rootTaskRun("helper", "run", { ...under("agent"), openedAt: T }),
+			rootTaskRun("idle", "run", { paused: true, openedAt: T }),
+		].map(({ toolCallId: _, ...run }) => run),
+		Number.POSITIVE_INFINITY,
+	);
+	expect(
+		tasks.groups.map(({ kind, tasks, running }) => [
+			kind,
+			tasks.map(({ taskId }) => taskId),
+			running,
+		]),
+	).toEqual([
+		["subagent", ["agent", "idle"], 2],
+		["shell", [], 1],
+	]);
+});

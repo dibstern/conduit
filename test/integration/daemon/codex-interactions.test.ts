@@ -627,7 +627,7 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 				0,
 				TIMEOUT,
 			);
-			expect(busy["attention"]).toBe("working");
+			expect(busy["attention"]).toBe("idle");
 			expect(busy["pendingQuestionCount"] ?? 0).toBe(0);
 			expect(
 				await observer.waitFor(

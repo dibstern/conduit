@@ -56,20 +56,20 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude wake Run (real SDK)", () => {
 				const row = (predicate: (row: Record<string, unknown>) => boolean) =>
 					browser.waitFor(
 						(message) =>
-							message["type"] === "session_row" &&
+							message["type"] === "session_shown" &&
 							message["id"] === sessionId &&
 							predicate(message),
 						browser.frames.length,
 						240_000,
 					);
-				const listed = row((message) =>
-					Array.isArray(message["backgroundTasks"]),
+				const listed = row(
+					(message) => (message["tasks"] as unknown[]).length > 0,
 				);
 				const named = row((message) => message["wakeRun"] !== undefined);
 				evidence["launchText"] = (
 					await browser.send(sessionId, PROMPT, 180_000)
 				).chunks.join("");
-				evidence["listed"] = (await listed)["backgroundTasks"];
+				evidence["listed"] = (await listed)["tasks"];
 				const woken = await named;
 				evidence["wakeRun"] = woken["wakeRun"];
 				const after = browser.frames.length;
@@ -80,13 +80,15 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude wake Run (real SDK)", () => {
 				});
 				const cleared = await browser.waitFor(
 					(message) =>
-						message["type"] === "session_row" &&
+						message["type"] === "session_shown" &&
 						message["id"] === sessionId &&
 						message["wakeRun"] === undefined,
 					after,
 					120_000,
 				);
-				evidence["clearedAfterStop"] = { processing: cleared["processing"] };
+				evidence["clearedAfterStop"] = {
+					processing: cleared["status"] !== "idle",
+				};
 				const db = new Database(harness.daemonStorePath(), { readonly: true });
 				try {
 					evidence["turns"] = db

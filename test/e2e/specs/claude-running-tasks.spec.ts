@@ -208,7 +208,7 @@ test.describe("Claude running tasks", () => {
 			sessionId,
 			harness.daemonStorePath(),
 		);
-		// The Tasks badge counts the turn's own tasks; nested ones run under their agent.
+		// One rule for every count (F14): the turn's own tasks and those running under its agents.
 		const badge = page.getByTestId("turn-tasks-badge");
 		const tasksRow = page.getByRole("button", {
 			name: /^\d+ background tasks?(:|$)/,
@@ -230,7 +230,7 @@ test.describe("Claude running tasks", () => {
 			// Agent A's row opens in the Tasks tab with that shell under it.
 			const launchingTurn = page.locator(".turn-activity").first();
 			const agentA = agentARow(launchingTurn);
-			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
+			await expect(badge).toHaveText(/^\s*4\s+running\s*$/);
 			await expect(tasksRow).toHaveAccessibleName(/^4 background tasks: /);
 			await expect(
 				page.getByRole("button", { name: /^4 background tasks(:|$)/ }),
@@ -240,8 +240,8 @@ test.describe("Claude running tasks", () => {
 			await expect(agentA).toHaveAttribute("data-open", "true");
 			await page.mouse.move(0, 0);
 			await expectTurnTasks(launchingTurn, {
-				chips: ["2 subagents", "1 shell"],
-				groups: ["Subagents 2 running", "Shells 1 running"],
+				chips: ["2 subagents", "2 shells"],
+				groups: ["Subagents 2 running", "Shells 2 running"],
 				nested: 1,
 				finished: null,
 			});
@@ -252,12 +252,12 @@ test.describe("Claude running tasks", () => {
 			await replayer.held();
 			await chat.waitForStreamingComplete();
 
-			// Both of agent A's nested shells are live: the header counts each;
-			// the badge and chips count its agent, its row lists both.
-			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
+			// Both of agent A's nested shells are live: the header, the badge and
+			// the chips count each, and the agent's row lists both.
+			await expect(badge).toHaveText(/^\s*5\s+running\s*$/);
 			await expectTurnTasks(launchingTurn, {
-				chips: ["2 subagents", "1 shell"],
-				groups: ["Subagents 2 running", "Shells 1 running"],
+				chips: ["2 subagents", "3 shells"],
+				groups: ["Subagents 2 running", "Shells 3 running"],
 				nested: 2,
 				finished: null,
 			});
@@ -334,7 +334,7 @@ test.describe("Claude running tasks", () => {
 			await steps.record("child-session");
 			await gotoApp(page, appUrl);
 			await openStepLogs(page);
-			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
+			await expect(badge).toHaveText(/^\s*5\s+running\s*$/);
 
 			// Every task finishes: the badge goes, the strip settles, the session
 			// stops working.

@@ -11,7 +11,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { advanceTouchesScope } from "../../../contracts/read-model-advance.js";
 import type { RootMessage } from "../../../contracts/root-tasks.js";
 import {
-	loadRootFacts,
+	loadRoots,
 	runtimeRootOf,
 } from "../../../persistence/effect/root-tasks-store.js";
 import {
@@ -66,12 +66,13 @@ export const subscribeRootTasks = (
 							collections: ["sessions", "messages"],
 							shareReads: true,
 							read: () =>
-								loadRootFacts(rootId).pipe(
-									Effect.map(({ version, root }) => ({
+								loadRoots([rootId]).pipe(
+									Effect.map(({ version, roots }) => ({
 										version,
-										rows: root
-											? [{ item: deriveRootMessage(root), version }]
-											: [],
+										rows: roots.map((root) => ({
+											item: deriveRootMessage(root),
+											version,
+										})),
 									})),
 									Effect.provide(context),
 								),

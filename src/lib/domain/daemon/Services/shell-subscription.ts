@@ -27,10 +27,12 @@ import {
 	type ReadQueryEffectError,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
+import { loadListedIds } from "../../../persistence/effect/root-tasks-store.js";
 import type { SessionInfo } from "../../../shared-types.js";
 import { stream } from "../../project-services/Services/read-model-subscription.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import type { AccountDirectory } from "./account-directory.js";
+import { withListedRoots } from "./listed-roots.js";
 import type { SessionActivityTag } from "./session-activity.js";
 import { makeSessionRows, type SessionRowsScope } from "./session-rows.js";
 
@@ -176,7 +178,7 @@ export const subscribeShellProjects = <E>(
 											resumeFromSequence: options.resumeFromSequence,
 											resumeBase: { sequence: point.sequence },
 										};
-						live = yield* stream<SessionInfo, ShellSubscriptionError>({
+						const listed = stream<SessionInfo, ShellSubscriptionError>({
 							bus,
 							source: {
 								name: "shell",
@@ -213,7 +215,11 @@ export const subscribeShellProjects = <E>(
 							...(resume.resumeBase === undefined
 								? {}
 								: { resumeBase: resume.resumeBase }),
-						}).pipe(
+						});
+						live = yield* withListedRoots(
+							listed,
+							loadListedIds(scopes.map(({ slug }) => slug)),
+						).pipe(
 							Stream.map(
 								(envelope): ShellEnvelope =>
 									envelope._tag === "snapshot" && store !== undefined

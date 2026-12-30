@@ -241,7 +241,7 @@ it("a Codex agent marks its server through the conduit_server_mark tool, refused
 	// Awaited: recorded at once, skipping the hold, and the row reads working after the turn.
 	const row = await browser.waitFor(
 		(frame) =>
-			frame["type"] === "session_row" &&
+			frame["type"] === "session_shown" &&
 			frame["id"] === sessionId &&
 			Array.isArray(frame["servers"]) &&
 			frame["servers"].length > 0 &&

@@ -515,7 +515,7 @@ describe("RpcTest subscription stream semantics", () => {
 									(exit) =>
 										Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause),
 								),
-							).toEqual([true]);
+							).toEqual(member === "SubscribeShell" ? [true, true] : [true]);
 						}).pipe(
 							Effect.provide(makeLayer({ member, advances }), { local: true }),
 						);

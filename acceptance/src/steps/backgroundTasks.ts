@@ -1,10 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import { PROVIDER_SESSION_CAPABILITIES } from "../../../src/lib/contracts/provider-instance.js";
+import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
+import { rootTaskRun } from "../../../test/helpers/root-task-run.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
 	requireRpcControl,
+	setRootRuns,
 	setSessionRowStatus,
 	settleTransitions,
 } from "./shared.js";
@@ -108,11 +111,17 @@ const sessionIdOf = (url: string): string => {
 	return sessionId;
 };
 
+const KIND_OF: Readonly<Record<string, string>> = {
+	local_bash: "shell",
+	local_agent: "subagent",
+	local_workflow: "workflow",
+};
+
 export async function setLiveTasks(
 	page: import("@playwright/test").Page,
 	tasks: readonly LiveTask[],
-	// A reattached runner's tasks before its catch-up list (CONTRACT.md 8.3): no list, no work,
-	// and the last known list shown greyed.
+	// A reattached runner's tasks before its catch-up list (CONTRACT.md 8.3): the last known
+	// list, each run unconfirmed.
 	checking?: { readonly stale: readonly LiveTask[] },
 ): Promise<void> {
 	const now = await page.evaluate(() => Date.now());
@@ -122,7 +131,7 @@ export async function setLiveTasks(
 		providerCapabilities: PROVIDER_SESSION_CAPABILITIES,
 	});
 	const id = sessionIdOf(page.url());
-	const wire = ({
+	const run = ({
 		id,
 		type,
 		description,
@@ -130,15 +139,19 @@ export async function setLiveTasks(
 		parentTaskId,
 		childSessionId,
 		detail,
-	}: LiveTask) => ({
-		id,
-		type,
-		description,
-		firstSeenAt: now - age * 1000,
-		...(parentTaskId ? { parentTaskId } : {}),
-		...(childSessionId ? { childSessionId } : {}),
-		...(detail ? { detail } : {}),
-	});
+	}: LiveTask): RootTaskRun =>
+		rootTaskRun(id, `${id}-1`, {
+			taskType: type,
+			// The ledger's rule: a type it does not know is its own kind.
+			kind: KIND_OF[type] ?? type,
+			class: type === "monitor" ? "monitoring" : "work",
+			description,
+			openedAt: now - age * 1000,
+			checking: checking !== undefined,
+			...(parentTaskId ? { parent: { taskId: parentTaskId } } : {}),
+			...(childSessionId ? { childSessionId } : {}),
+			...(detail ? { detail } : {}),
+		});
 	// Merge into the existing row: a row replaces the session's goal state too.
 	const row = rpc.shellRows?.find(
 		(candidate) => (candidate as { id?: string }).id === id,
@@ -151,17 +164,22 @@ export async function setLiveTasks(
 			messageCount: 6,
 			...(row as object | undefined),
 			updatedAt: now,
-			// undefined drops out of the JSON snapshot, clearing earlier tasks.
-			backgroundWork: tasks.length > 0 ? "working" : undefined,
-			// The server rolls working background work into attention.
-			attention: tasks.length > 0 ? "working" : undefined,
-			tasksChecking: checking ? true : undefined,
-			backgroundTasks: tasks.length > 0 ? tasks.map(wire) : undefined,
-			staleTasks: checking?.stale.length ? checking.stale.map(wire) : undefined,
 		},
 	]);
-	// Working attention moves the sidebar row from Idle to Running a beat after
-	// the rows land; wait so a screenshot cannot catch it still under Idle.
+	setRootRuns(
+		page,
+		id,
+		(checking?.stale ?? tasks).map(run),
+		checking?.stale.length === 0
+			? "unknown"
+			: tasks.some(({ type }) => type !== "monitor") || checking
+				? "working"
+				: tasks.length > 0
+					? "monitoring"
+					: "idle",
+	);
+	// Its tasks move the sidebar row from Idle to Running a beat after the
+	// root message lands; wait so a screenshot cannot catch it still under Idle.
 	const sidebarShown = await page
 		.locator('[data-testid$="-shelf-toggle"]')
 		.first()

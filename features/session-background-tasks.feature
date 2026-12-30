@@ -322,7 +322,7 @@ Scenario: A turn's end leaves its background cards running
   And the transcript has a live turn that launched a task in every state
   When I open the turn's steps
   And the launching turn settles
-  Then the Tasks badge reads "2 running"
+  Then the Tasks badge reads "3 running"
   And 2 launching steps breathe on the activity strip
   And the "Run the dev server" launching row is running and reads "1m 35s"
   And the "Fix the flaky test" launching row is running and reads "42s · 12k tokens · 3 tools"

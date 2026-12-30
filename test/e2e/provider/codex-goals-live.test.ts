@@ -48,7 +48,7 @@ type Row = Record<string, unknown> & {
 		limit?: string;
 		turnFinishing?: boolean;
 	};
-	processing?: boolean;
+	status?: string;
 };
 
 const item = (n: number, text: string) => ({
@@ -299,7 +299,7 @@ supports_websockets = false
 							.filter(isRow)
 							.map((message) => ({
 								shown: shown(message),
-								processing: message.processing === true,
+								processing: message.status !== "idle",
 							}))
 							.filter(
 								(step, index, all) =>
@@ -363,14 +363,14 @@ supports_websockets = false
 					await row(
 						(message) =>
 							shown(message) === "Paused, finishing turn" &&
-							message.processing === true,
+							message.status !== "idle",
 						pauseAt,
 					);
 					a.release();
 					await a.sent;
 					await row(
 						(message) =>
-							shown(message) === "Paused" && message.processing !== true,
+							shown(message) === "Paused" && message.status === "idle",
 						pauseAt,
 					);
 					const afterPause = await quiet(5_000);
@@ -393,8 +393,7 @@ supports_websockets = false
 						),
 					).toEqual({ ok: true });
 					await row(
-						(message) =>
-							shown(message) === "Met" && message.processing !== true,
+						(message) => shown(message) === "Met" && message.status === "idle",
 						resumeAt,
 					);
 					const resumeSent = sentFrom(resumeCapture);
@@ -423,14 +422,14 @@ supports_websockets = false
 					await row(
 						(message) =>
 							shown(message) === "Cleared, finishing turn" &&
-							message.processing === true,
+							message.status !== "idle",
 						clearAt,
 					);
 					b.release();
 					await b.sent;
 					await row(
 						(message) =>
-							shown(message) === "Cleared" && message.processing !== true,
+							shown(message) === "Cleared" && message.status === "idle",
 						clearAt,
 					);
 					const afterClear = await quiet(5_000);
@@ -456,7 +455,7 @@ supports_websockets = false
 					await c.sent?.catch(() => undefined);
 					await row(
 						(message) =>
-							shown(message) === "Active" && message.processing !== true,
+							shown(message) === "Active" && message.status === "idle",
 						stopAt,
 					);
 					const afterStop = await quiet(5_000);
