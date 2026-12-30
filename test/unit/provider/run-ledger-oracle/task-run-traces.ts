@@ -61,6 +61,12 @@ export function pair(provider: TaskProvider = "claude") {
 			publicStep(want, expected.view()),
 			`${JSON.stringify(command)} at ${now}`,
 		);
+		for (const { key } of actual.view().taskRuns ?? [])
+			assert.equal(
+				actual.stopWanted(key),
+				expected.stopWanted(key),
+				`K12, K13: a Stop of ${id(key)} is still wanted, after ${JSON.stringify(command)}`,
+			);
 		if (got.tag === "Accepted") endedRuns.push(...got.ended);
 		return got;
 	};
@@ -112,6 +118,8 @@ export function pair(provider: TaskProvider = "claude") {
 			return written;
 		},
 		view: () => actual.view(),
+		/** Whether a Stop of this run not yet sent would go. */
+		stopWanted: (key: TaskKey) => actual.stopWanted(key),
 		get events() {
 			return actual.lastEventCount;
 		},
@@ -269,6 +277,37 @@ export const sessionOver = (p: Pair) =>
 		verb: "settle",
 		settlement: { kind: "session_ended", cause: "native_session_vanished" },
 	});
+/** A person ends the session, whatever still runs in it: its end_session goes to the provider. */
+export const endSession = (
+	p: Pick<Pair, "step" | "view">,
+	commandId = "end",
+) => {
+	p.step({
+		verb: "control",
+		control: { kind: "end", commandId, deadlineAt: null },
+	});
+	const gate = p.view().pendingConfirm;
+	if (gate?.step === "end_session")
+		p.step({
+			verb: "control",
+			control: {
+				kind: "confirm_escalation",
+				snapshotEntry: gate.snapshotEntry,
+			},
+		});
+};
+/** The provider says the session it was asked to end is over. */
+export const sessionEnded = (p: Pick<Pair, "step">, commandId = "end") =>
+	p.step({
+		verb: "observe",
+		observation: {
+			tag: "Answer",
+			token: `${commandId}:1` as SendToken,
+			kind: "effect_outcome",
+			outcome: { tag: "succeeded" },
+			transmission: { commandId, transmission: 1 },
+		},
+	});
 export const shown = (view: LedgerView) => {
 	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
 	return view.tasks.tag === "live"
@@ -316,7 +355,8 @@ export type Frame =
 	  };
 export type Action =
 	| Frame
-	| { readonly t: "older"; readonly frame: Frame }
+	/** Said at an earlier query; `replaced`: by the process a fresh one replaced, once there is one. */
+	| { readonly t: "older"; readonly frame: Frame; readonly replaced: boolean }
 	| {
 			readonly t: "raise" | "reattach" | "reconnect" | "fresh" | "restart";
 	  }
@@ -333,6 +373,8 @@ export type Action =
 			readonly late: number;
 	  }
 	| { readonly t: "sessionOver" }
+	/** An end_session goes to the provider, and later the provider's success for the oldest one. */
+	| { readonly t: "endSession" | "sessionEnded" }
 	| { readonly t: "turnEnd"; readonly outcome: TurnOutcome }
 	/** The main thread waits for nothing more, said at the current query or an earlier one. */
 	| {
@@ -426,7 +468,11 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 	{ weight: 12, arbitrary: frameArb },
 	{
 		weight: 2,
-		arbitrary: frameArb.map((frame) => ({ t: "older" as const, frame })),
+		arbitrary: fc.record({
+			t: fc.constant("older" as const),
+			frame: frameArb,
+			replaced: fc.boolean(),
+		}),
 	},
 	{
 		weight: 3,
@@ -457,6 +503,13 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		}),
 	},
 	{ weight: 1, arbitrary: fc.constant({ t: "sessionOver" as const }) },
+	{
+		weight: 3,
+		arbitrary: fc.constantFrom(
+			{ t: "endSession" as const },
+			{ t: "sessionEnded" as const },
+		),
+	},
 	{
 		weight: 4,
 		arbitrary: fc.constantFrom(
@@ -511,11 +564,68 @@ export const turnArb: fc.Arbitrary<Action[]> = fc
 		{ t: "idle", interrupted: outcome === "interrupted", older: false },
 		{ t: "turnEnd", outcome },
 	]);
+/**
+ * K12, K13: a process with a stopped run is replaced by one that uses the task id again and has its
+ * run stopped too, while the first still reports. Any step may be missing.
+ */
+export const replacedArb: fc.Arbitrary<Action[]> = fc
+	.record({
+		task: taskArb,
+		first: fc.constantFrom(...runIds),
+		again: fc.constantFrom(...runIds),
+		late: fc.oneof(
+			{
+				weight: 3,
+				arbitrary: fc.record({
+					t: fc.constant("end" as const),
+					task: taskArb,
+					run: fc.constantFrom(...runIds),
+					outcome: fc.constantFrom("completed", "stopped" as const),
+				}),
+			},
+			{ weight: 1, arbitrary: frameArb },
+		),
+	})
+	.chain(({ task, first, again, late }) => {
+		const starts = (run: string): Action => ({
+			t: "start",
+			task,
+			run,
+			bg: true,
+		});
+		const stops = (run: string): Action => ({
+			t: "stopTasks",
+			named: [keyOf(task, run)],
+			late: 0,
+		});
+		const reports: Action = {
+			t: "older",
+			frame: late.t === "list" ? late : { ...late, task },
+			replaced: true,
+		};
+		const passes: Action = { t: "wait", ms: stopWait };
+		return fc.subarray(
+			[
+				starts(first),
+				stops(first),
+				passes,
+				{ t: "fresh" },
+				reports,
+				starts(again),
+				reports,
+				stops(again),
+				reports,
+				passes,
+			],
+			{ minLength: 5 },
+		);
+	});
 export const traceArb = fc
 	.array(
 		fc.oneof(
 			{ weight: 6, arbitrary: actionArb.map((action) => [action]) },
 			{ weight: 1, arbitrary: turnArb },
+			{ weight: 1, arbitrary: replacedArb },
 		),
 		{ maxLength: 40 },
 	)
@@ -623,14 +733,29 @@ export function checkRunEnds(
 	}
 }
 
-/** K1-K9: what a step may do to each run a person had stopped, whose deadlines are `asked`. */
+/** K1-K9, K12, K13: what a step may do to each run a person had stopped, whose deadlines are `asked`. */
 export function checkStops(
 	before: ReadonlyMap<string, LedgerTaskRun>,
 	after: ReadonlyMap<string, LedgerTaskRun>,
 	asked: ReadonlyMap<string, number>,
 	alarmAt: number | undefined,
+	wanted: (key: TaskKey) => boolean | undefined,
 ) {
 	for (const [key, run] of after) {
+		assert(
+			run.state !== "stopping" || wanted(run.key),
+			`K12: the Stop of ${key} would never be sent`,
+		);
+		const reused = [...after.values()].some(
+			(other) =>
+				other !== run &&
+				other.state !== "ended" &&
+				other.key.taskId === run.key.taskId,
+		);
+		assert(
+			!reused || !wanted(run.key),
+			`K13: a Stop of ${key} would stop another run of its task`,
+		);
 		const was = before.get(key);
 		const deadline = asked.get(key);
 		const unconfirmed =
@@ -771,6 +896,9 @@ export function runTrace(
 	const waits = new Map<string, "main" | "parent">();
 	/** hyx7k.7: when each run a person stopped goes unconfirmed. */
 	const asked = new Map<string, number>();
+	/** Each end_session the provider has yet to answer, with the runs held when it was issued. */
+	const ending = new Map<string, ReadonlySet<string>>();
+	let ends = 0;
 	let inputs = 0;
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
@@ -796,9 +924,11 @@ export function runTrace(
 		"reconnect",
 		"stopTasks",
 		"sessionOver",
+		"endSession",
+		"sessionEnded",
 	]);
-	const olderLabel = () =>
-		querySeq > 1
+	const olderLabel = (replaced = false) =>
+		querySeq > 1 && !(replaced && runner > 1)
 			? `r${runner}:${querySeq - 1}`
 			: runner > 1
 				? "r1:1"
@@ -830,6 +960,7 @@ export function runTrace(
 		const endedBefore = p.endedRuns.length;
 		let frame: Frame | undefined;
 		let idled: { readonly interrupted: boolean } | undefined;
+		let retired = false;
 		switch (action.t) {
 			case "raise":
 				querySeq++;
@@ -853,8 +984,13 @@ export function runTrace(
 				marked = false;
 				detached = false;
 				p.started(labelNow());
-				for (const run of p.view().taskRuns ?? [])
+				for (const run of p.view().taskRuns ?? []) {
 					assert.equal(run.state, "ended", `N7: ${id(run.key)} stayed open`);
+					assert(
+						!p.stopWanted(run.key),
+						`K13: ${id(run.key)}'s runner is gone`,
+					);
+				}
 				break;
 			case "restart":
 				p.restart();
@@ -927,6 +1063,29 @@ export function runTrace(
 						assert.equal(run.outcome, "stopped", `K9: ${key}'s outcome`);
 					}
 				break;
+			case "endSession":
+				endSession(p, `end-${++ends}`);
+				break;
+			case "sessionEnded": {
+				const [oldest] = ending;
+				if (oldest === undefined) continue;
+				const [commandId, held] = oldest;
+				ending.delete(commandId);
+				sessionEnded(p, commandId);
+				for (const [key, run] of runs(p.view())) {
+					const was = before.get(key);
+					if (was === undefined || was.state === "ended") continue;
+					if (held.has(key))
+						assert.deepEqual(
+							[run.state, run.outcome, run.reason],
+							["ended", "stopped", undefined],
+							`K14: ${key} outlived the end_session issued after it`,
+						);
+					else if (run.reason !== "Run ended")
+						assert.deepEqual(run, was, `K15: ${key} opened after it`);
+				}
+				break;
+			}
 			case "turnEnd":
 				if (queued !== undefined && action.outcome === "error")
 					// E4: main refuses the waiting input; the running turn goes on.
@@ -968,8 +1127,9 @@ export function runTrace(
 				break;
 			}
 			case "older": {
-				const label = olderLabel();
+				const label = olderLabel(action.replaced);
 				if (label === undefined) continue;
+				retired = !label.startsWith(`r${runner}:`);
 				frame = action.frame;
 				p.observe(label, evidenceOf(frame, p.now));
 				said.push(frame);
@@ -983,19 +1143,24 @@ export function runTrace(
 		const ended = p.endedRuns.slice(endedBefore);
 		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
 		// The first start to say so stands; a retired runner's says nothing.
-		if (
-			frame?.t === "start" &&
-			frame.awaitedBy !== undefined &&
-			(action.t !== "older" || querySeq > 1)
-		) {
+		if (frame?.t === "start" && frame.awaitedBy !== undefined && !retired) {
 			const key = id(keyOf(frame.task, frame.run));
 			if (!waits.has(key)) waits.set(key, frame.awaitedBy);
 		}
+		// One may wait for its confirm and go later, as its tasks end.
+		for (const issued of p.view().live)
+			if (
+				issued.tag === "Main" &&
+				issued.effect.kind === "end_session" &&
+				!ending.has(issued.commandId)
+			)
+				ending.set(issued.commandId, new Set(runs(p.view()).keys()));
 		checkStops(
 			before,
 			runs(p.view()),
 			asked,
 			action.t === "wait" || action.t === "down" ? p.now : undefined,
+			p.stopWanted,
 		);
 		checkStep(before, p.view(), {
 			provider,

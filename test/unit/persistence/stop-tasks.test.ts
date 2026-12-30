@@ -46,7 +46,10 @@ import {
 // 8. a task resumed after the click is refused, or its ended run is the one asked to stop;
 // 9. "all" with one task stopping already is refused, or asks for that one again;
 // 10. a Stop not yet sent reaches a later run under the same task id, as when Codex uses a process id
-//     again, or a conduit that was down past the deadline never sends it.
+//     again, or a conduit that was down past the deadline never sends it;
+// 11. a runner already replaced reports a run nobody saw under the task id, and the Stop of the current
+//     runner's own run is never sent;
+// 12. a Stop left over from a replaced runner is sent to the one that replaced it.
 
 const inStore = <A, E>(effect: Effect.Effect<A, E, PersistenceEffectContext>) =>
 	Effect.acquireUseRelease(
@@ -302,6 +305,26 @@ describe("[hyx7k.7] a Stop of a run that is or is not stopping", () => {
 			ambient: false,
 		}),
 	);
+	const runnerStarts = (runnerId: string) =>
+		canonicalEvent(
+			"evidence.process_started",
+			ROOT,
+			{ runnerId, label: `${runnerId}:1`, reattached: false },
+			at(),
+		);
+	/** The replaced runner's last word: a run the ledger never held, whose id sorts after the current one. */
+	const lateReport = commit(
+		canonicalEvent(
+			"evidence.task_event",
+			ROOT,
+			{
+				label: "old:1",
+				key: { taskId: "a", runId: "z-a" },
+				event: { tag: "ended", outcome: "completed" },
+			},
+			at(),
+		),
+	);
 	it.live.each([
 		{ when: "its run is still stopping", before: Effect.void, sent: ["a"] },
 		{ when: "its deadline has passed", before: deadline, sent: ["a"] },
@@ -312,12 +335,22 @@ describe("[hyx7k.7] a Stop of a run that is or is not stopping", () => {
 			before: Effect.andThen(deadline, reused),
 			sent: [],
 		},
+		{
+			when: "a replaced runner has reported a run nobody saw",
+			before: lateReport,
+			sent: ["a"],
+		},
+		{
+			when: "its deadline has passed and its runner was replaced",
+			before: Effect.andThen(deadline, commit(runnerStarts("new"))),
+			sent: [],
+		},
 	])("a Stop sent when $when reaches $sent", ({ before, sent }) =>
 		inStore(
 			Effect.scoped(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					yield* seed;
+					yield* commit(created(ROOT), runnerStarts("old"), process(ROOT));
 					yield* commit(start("a"), lists(key("a")));
 					yield* stopTasks(ROOT, ["a"]);
 					yield* before;

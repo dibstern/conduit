@@ -147,6 +147,15 @@
  * - K9  the end of a session leaves a run open or lost, or an earlier runner's end reaches a later one's.
  * - K10 a paused run cannot be stopped, or its paused time is lost or runs on.
  * - K11 a session with only a Stopping background run ends unasked, or a Stop makes a confirm stale.
+ * Review round 1 (also written before the code):
+ * - K12 a retired runner's late report of a run the ledger never saw reads as a task's latest run, so
+ *       the current runner's Stop is never sent: said before the Stop, before it is sent, or after.
+ * - K13 a Stop not yet sent when its runner was replaced goes to the runner that replaced it, which
+ *       has another run under the same task id: a Stop goes to whichever runner serves the session.
+ * - K14 an end_session that succeeds leaves open a run that opened before it was issued, just before
+ *       included, or one an earlier build recorded with no issue order.
+ * - K15 it ends a run that opened after it was issued, on the next query or on the old one; or nothing
+ *       ends the old query's run after that.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -161,10 +170,12 @@ import type {
 	TaskKey,
 	Unsolicited,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
+import { driver } from "./harness.js";
 import {
 	confirm,
 	dispatch,
 	end,
+	endSession,
 	evidenceOf,
 	type Frame,
 	id,
@@ -179,6 +190,7 @@ import {
 	runIds,
 	runs,
 	runTrace,
+	sessionEnded,
 	sessionOver,
 	shown,
 	snapshot,
@@ -1674,6 +1686,182 @@ describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
 		const asked = p.view().pendingConfirm?.snapshotEntry;
 		stopTasks(p, [a]);
 		expect(answer(p, asked).tag).toBe("Accepted");
+	});
+
+	it.each([
+		"before the Stop",
+		"before it is sent",
+		"after it is sent",
+	])("K12: a retired runner's late report of a run nobody saw, %s, leaves the current runner's Stop wanted", (when) => {
+		const p = pair("codex");
+		const current = keyOf("42", "current-item");
+		const late = () =>
+			task(p, "r1:1", keyOf("42", "old-item"), end("completed"));
+		p.started("r2:1");
+		task(p, "r2:1", ...start("42", "current-item"));
+		if (when === "before the Stop") late();
+		const stopped = stopTasks(p, [current]);
+		assert(stopped.tag === "Accepted");
+		if (when === "before it is sent") late();
+		expect(p.stopWanted(current)).toBe(true);
+		const [issued] = stopped.effects;
+		assert(issued?.tag === "Tokened");
+		p.step({
+			verb: "observe",
+			observation: {
+				tag: "Answer",
+				token: issued.token,
+				kind: "effect_outcome",
+				outcome: { tag: "succeeded" },
+			},
+		});
+		if (when === "after it is sent") late();
+		expect(runs(p.view()).get("42/current-item")?.state).toBe("stopping");
+		task(p, "r2:1", current, end("failed"));
+		expect(runs(p.view()).get("42/current-item")?.outcome).toBe("stopped");
+		expect(p.stopWanted(current)).toBe(false);
+	});
+
+	it("K13: a Stop never sent before its runner was replaced is not wanted, whether or not the task id is used again", () => {
+		for (const again of [false, true]) {
+			const p = one({}, pair("codex"));
+			stopTasks(p, [a]);
+			p.advance(stopWait);
+			expect(p.stopWanted(a)).toBe(true);
+			p.started("r2:1");
+			if (again) task(p, "r2:1", ...start("a", "r2"));
+			expect(runA(p)).toMatchObject(unconfirmed);
+			expect(p.stopWanted(a)).toBe(false);
+		}
+	});
+
+	/** r1:1's query is told to end; `opens` a task; then the provider says that session is over. */
+	const endedAround = (
+		provider: "claude" | "codex",
+		opens: (p: Pair) => void,
+	) => {
+		const p = one({}, pair(provider));
+		endSession(p);
+		opens(p);
+		sessionEnded(p);
+		// K14: opened with nothing issued between it and the end_session.
+		expect(runA(p)).toMatchObject({ state: "ended", outcome: "stopped" });
+		expect(runA(p)).not.toHaveProperty("reason");
+		return p;
+	};
+	const openAt = (label: string) => (p: Pair) => {
+		p.observe(label, { kind: "activity" });
+		task(p, label, ...start("b", "r1"));
+	};
+	const runB = (p: Pair) => runs(p.view()).get("b/r1");
+
+	it.each([
+		"claude",
+		"codex",
+	] as const)("K14, K15: a %s session's end stops what opened before it was asked for, and not what the next query opened", (provider) => {
+		const p = endedAround(provider, openAt("r1:2"));
+		expect(runB(p)?.state).toBe("open");
+		// The next one covers it.
+		endSession(p, "end-2");
+		sessionEnded(p, "end-2");
+		expect(runB(p)).toMatchObject({ state: "ended", outcome: "stopped" });
+	});
+
+	it.each<{ by: string; ends(p: Pair): void; reads: object }>([
+		{
+			by: "its own report",
+			ends: (p) => task(p, "r1:1", keyOf("b", "r1"), end("completed")),
+			reads: { outcome: "completed" },
+		},
+		{
+			by: "the next query's list, which omits it",
+			ends: (p) => {
+				list(p, "r1:2", []);
+				p.advance(offList);
+			},
+			reads: { outcome: "lost", reason: "off list" },
+		},
+		{
+			by: "its process",
+			ends: lose,
+			reads: { outcome: "lost", reason: "process ended" },
+		},
+	])("K15: a run the old query opened after the end was asked for stays open until $by ends it", ({
+		ends,
+		reads,
+	}) => {
+		const p = endedAround("claude", openAt("r1:1"));
+		expect(runB(p)?.state).toBe("open");
+		ends(p);
+		expect(runB(p)).toMatchObject({ state: "ended", ...reads });
+	});
+
+	it("K15: a foreground one ends with what waits for it", () => {
+		const p = endedAround("claude", (opening) => {
+			task(opening, "r1:1", ...start("b", "r1", byMain));
+			task(opening, "r1:1", ...start("c", "r1", under("a")));
+		});
+		// Its parent was stopped by the end itself.
+		expect(runs(p.view()).get("c/r1")).toMatchObject({
+			outcome: "stopped",
+			reason: "Run ended",
+		});
+		expect(runB(p)?.state).toBe("open");
+		idle(p, true);
+		expect(runB(p)).toMatchObject({ outcome: "stopped", reason: "Run ended" });
+	});
+
+	it("K14: a run an earlier build recorded, with no issue order, is one from before the end", () => {
+		const earlier = driver(
+			{
+				initialSessionLedgerState: decider.initialSessionLedgerState,
+				decide: decider.decide,
+				viewLedger: decider.viewLedger,
+				evolve: (
+					state: decider.SessionLedgerState,
+					event: decider.LedgerEvent,
+				) =>
+					decider.evolve(
+						state,
+						decider.recordsEvent(
+							decider.eventChanges(event).map((change) => {
+								if (change.kind !== "taskRun" || change.value === null)
+									return change;
+								const { seq: _seq, ...value } = change.value;
+								return { ...change, value };
+							}),
+						),
+					),
+			},
+			"claude",
+			"earlier",
+		);
+		const p = {
+			view: earlier.view,
+			step: (command: LedgerCommand) => earlier.step(command, 1_000),
+		};
+		p.step({
+			verb: "settle",
+			settlement: { kind: "process_started", label: "r1:1", reattached: false },
+		});
+		const [key, event] = start("a", "r1");
+		p.step({
+			verb: "observe",
+			observation: {
+				tag: "Unsolicited",
+				label: "r1:1",
+				eventId: "e1",
+				kind: "task_event",
+				key,
+				event,
+			},
+		});
+		endSession(p);
+		sessionEnded(p);
+		expect(runs(p.view()).get("a/r1")).toMatchObject({
+			state: "ended",
+			outcome: "stopped",
+		});
 	});
 });
 

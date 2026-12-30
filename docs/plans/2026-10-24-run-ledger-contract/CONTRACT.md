@@ -553,7 +553,8 @@ Only evidence and conduit's decisions, each once:
   1ba91324 or 6c9ff950, so unbuilt), or a rejected resume, 3.6, which shows the native session is
   gone) ends the native session at that fact. An `end_session` success covers the sends of it issued
   before that `end_session` was issued; `session_ended` and a rejected resume cover those issued
-  before the fact; probes included, with cause `session ended` (3.5). Unlike an idle probe it needs
+  before the fact; probes included, with cause `session ended` (3.5). A Task Run is held to the same
+  order by where it opened in it, its `seq` (8.4). Unlike an idle probe it needs
   no proof from the native policy: nothing acts in an ended native session. Admission does not wait
   for an `end_session` in flight: from its issue, and after any session end, it issues `fresh`
   (4.8), so no later send is in the native session being ended.
@@ -3156,11 +3157,17 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
     its process's end), stopped, with that rule's reason.
   - After "stop unconfirmed" a late stopped or failed outcome records stopped and a completed one
     completed. The reason says a person had stopped it, so no other record is kept.
-  - A provider stops a task by its id alone, so a `stop_task` is sent only while its run is its task's
-    latest and no report has ended it: a Codex process id can be another command's by then. One that
-    ended "stop unconfirmed" is still sent, by a daemon that was down past the deadline.
-  - A session's end, `session_ended` or its `end_session` succeeding, ends each run that has not ended
-    stopped, with no reason.
+  - A provider stops a task by its id alone, and a `stop_task` reaches whichever runner is current when
+    it is sent. So it is sent only while its run is the current runner's latest of its task and no
+    report has ended it: a Codex process id can be another command's by then, on that runner or on one
+    that replaced it. What a retired runner reports of its own runs changes nothing here. A run that
+    ended "stop unconfirmed" is still sent its stop, by a daemon that was down past the deadline.
+  - `session_ended` ends each run that has not ended stopped, with no reason. A succeeding
+    `end_session` does so for its runner's runs that opened before it was issued (3.4): a run records
+    the ledger's issue order when it opens, as a wake does, and one an earlier build recorded without
+    it counts as before. A run that opened after stays open, the next query's and the old query's
+    alike, until its own report, its runner's list, what waits for it, a later run of its task, its
+    process or a later session end ends it.
 - **Confirm gate (L3).** A destructive step (an ignored interrupt, restart, retirement, end-session, an
   ignored interrupt while paused) with tasks live or unknown waits with a pending confirm. The
   stop's deadline step never destroys on its own. A confirm must match the latest `snapshotEntry`; a

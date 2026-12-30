@@ -18,6 +18,7 @@ import type {
 	ScopeEnded,
 	SendToken,
 	Silence,
+	TaskKey,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { FakeProvider, type Send, splitLabel } from "./fake-provider.js";
 import * as oracleModule from "./reference.js";
@@ -35,6 +36,8 @@ export interface LedgerImplementation<State, Entry> {
 	/** evolve over a log in one pass; without it a refold reduces evolve, entry by entry. */
 	replay?(state: State, entries: readonly Entry[]): State;
 	viewLedger(state: State): LedgerView;
+	/** 8.4: whether a stop_task recorded for this run is still to be sent; a scripted ledger has none. */
+	stopStillWanted?(state: State, key: TaskKey): boolean;
 }
 
 function publicImplementation(
@@ -87,6 +90,7 @@ export interface CoverageReader {
 export interface PublicDriver {
 	step(command: LedgerCommand, now: number): Decision<unknown>;
 	view(): LedgerView;
+	stopWanted(key: TaskKey): boolean | undefined;
 	replay(): LedgerView;
 	/** A restart: the state becomes its entries' refold, and the alarm row survives (CONTRACT.md 815-816). */
 	restart(): void;
@@ -150,6 +154,7 @@ export function driver<State, Entry>(
 			return result;
 		},
 		view,
+		stopWanted: (key) => implementation.stopStillWanted?.(state, key),
 		replay,
 		restart() {
 			state = refold();

@@ -340,6 +340,8 @@ const TaskRun = Schema.Struct({
 	ambient: mutable(Schema.Boolean),
 	backgrounded: mutable(Schema.Boolean),
 	openedAt: Schema.Number,
+	/** 3.4: where it opened in the order of issues, as a wake's; an earlier build recorded none. */
+	seq: optional(Schema.Number),
 	pausedMs: optional(Schema.Number),
 	pausedAt: optional(Schema.Number),
 	checking: optional(At),

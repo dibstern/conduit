@@ -40,6 +40,8 @@ export interface TaskRunRec {
 	readonly key: TaskKey;
 	readonly runnerId: string;
 	readonly openedAt: number;
+	/** 3.4: how many issues came before it. */
+	readonly issued: number;
 	readonly facts: RunFact[];
 	checking?: { readonly at: number; readonly opened: number };
 	/** hyx7k.7: when its Stop goes unconfirmed. */

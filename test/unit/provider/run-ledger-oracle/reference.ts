@@ -556,12 +556,16 @@ function endLost(
 /** hyx7k.15: what waited for a foreground run stopped: by a Stop it is stopped, else it is lost. */
 const endWithWaiter = (run: TaskRunRec, stopped: boolean, now: number) =>
 	endLost(run, "Run ended", now, stopped || foldTaskRun(run).stopping);
-/** hyx7k.7: ending a session ends its runs stopped: all of them, or those of the runner it closed. */
-function endSessionRuns(world: World, now: number, runnerId?: string | null) {
+/**
+ * hyx7k.7: ending a session ends its runs stopped: all of them, or, for the end_session that closed
+ * it, its runner's that opened before it was issued (3.4): no more issues came before them.
+ */
+function endSessionRuns(world: World, now: number, closed?: Send) {
 	for (const run of world.taskRuns)
 		if (
 			foldTaskRun(run).open &&
-			(runnerId === undefined || run.runnerId === runnerId)
+			(closed === undefined ||
+				(run.runnerId === closed.runnerId && run.issued <= closed.seq))
 		)
 			endLost(run, undefined, now, true);
 }
@@ -1498,7 +1502,13 @@ function openRun(
 	key: TaskKey,
 	own = true,
 ): TaskRunRec {
-	const run: TaskRunRec = { key, runnerId, openedAt: step.now, facts: [] };
+	const run: TaskRunRec = {
+		key,
+		runnerId,
+		openedAt: step.now,
+		issued: world.seq,
+		facts: [],
+	};
 	world.taskRuns.push(run);
 	if (!own) return run;
 	const latestFirst = runsOf(world, key.taskId);
@@ -2313,7 +2323,7 @@ function effectOutcome(
 				seal(tx);
 				endWork(tx, "evidence");
 				sessionEnd(world, send.seq, "session_ended");
-				endSessionRuns(world, step.now, send.runnerId);
+				endSessionRuns(world, step.now, send);
 				return changed;
 			}
 			break;
@@ -3856,6 +3866,21 @@ function interactionViews(world: World): InteractionView[] {
 			},
 		];
 	});
+}
+
+/**
+ * hyx7k.7 (8.4): a Stop not yet sent reaches the session's process, which knows a task by its id. It
+ * goes if that process started the run, has not used the id again, and has not said the run is over.
+ */
+export function stopStillWanted(state: ReferenceState, key: TaskKey): boolean {
+	const world = worldOf(state);
+	const [named] = runsOf(world, key.taskId).filter(
+		(run) => run.runnerId === world.current,
+	);
+	if (named === undefined || !sameKey(named.key, key)) return false;
+	const { open, reason } = foldTaskRun(named);
+	// Lost unconfirmed says only that nobody heard: it may be running still.
+	return open || reason === "stop unconfirmed";
 }
 
 export function viewLedger(state: ReferenceState): LedgerView {

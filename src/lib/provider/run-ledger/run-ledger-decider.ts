@@ -435,6 +435,7 @@ function addRun(
 		ambient: false,
 		backgrounded: false,
 		openedAt: now,
+		seq: book.seq,
 		state: "Open",
 	};
 	for (const earlier of book.taskRuns)
@@ -1800,15 +1801,17 @@ function sessionEnd(
 			wake.ended = "session_ended";
 			moved = true;
 		}
-	return endSessionWork(book, now, runnerId) || moved;
+	return endSessionWork(book, before, now, runnerId) || moved;
 }
 
 /**
  * Session end resolves every interaction (3.10) and ends its Task Runs, or its one runner's,
- * stopped (8.4, hyx7k.7).
+ * stopped (8.4, hyx7k.7): those opened before what ends it was issued. A run holds the next issue's
+ * seq, so one at `before` opened just ahead of it; one with none is from an earlier build.
  */
 function endSessionWork(
 	book: Book,
+	before: number,
 	now: number,
 	runnerId?: string | null,
 ): boolean {
@@ -1817,6 +1820,7 @@ function endSessionWork(
 	const over = book.taskRuns.filter(
 		(run) =>
 			run.state !== "Ended" &&
+			(run.seq ?? 0) <= before &&
 			(runnerId === undefined || run.runnerId === runnerId),
 	);
 	for (const run of over) loseRun(run, undefined, now, true);
@@ -4311,31 +4315,34 @@ const taskRunsView = (book: Book) =>
 		? {}
 		: { taskRuns: book.taskRuns.map((run) => taskRunView(book, run)) };
 
-const latestRunOf = (state: SessionLedgerState, taskId: string) => {
-	const book = bookOf(state);
-	return latestOf(
-		book,
-		book.taskRuns.filter((run) => run.key.taskId === taskId),
-	);
-};
-
 /** 8.7: a task's latest run, which a server writing to its output file links to. */
 export const latestTaskRun = (
 	state: SessionLedgerState,
 	taskId: string,
-): TaskKey | undefined => latestRunOf(state, taskId)?.key;
+): TaskKey | undefined => {
+	const book = bookOf(state);
+	return latestOf(
+		book,
+		book.taskRuns.filter((run) => run.key.taskId === taskId),
+	)?.key;
+};
 
 /**
- * 8.4 (hyx7k.7): the provider stops a task by its id alone, and a later run can hold that id by the
- * time a Stop is sent (Codex names a command by its process id, which is used again). So it goes
- * only while its own run is the task's latest and has not ended by a report. One lost unconfirmed
- * may still be running: a daemon that starts after its deadline sends the Stop still.
+ * 8.4 (hyx7k.7): a stop_task names its task by id alone, to whichever runner serves the session when
+ * it is sent. So it goes only while that id names its run there: a runner that replaced the run's own
+ * may use the id for another (Codex's are process ids), as its own may later. Nor does it go once a
+ * report has ended the run. One lost unconfirmed may still be running: a daemon that starts after its
+ * deadline sends the Stop still.
  */
 export function stopStillWanted(
 	state: SessionLedgerState,
 	key: TaskKey,
 ): boolean {
-	const run = latestRunOf(state, key.taskId);
+	const book = bookOf(state);
+	const run =
+		book.current === null
+			? undefined
+			: namedRun(book, book.current, { taskId: key.taskId });
 	return (
 		run !== undefined &&
 		sameKey(run.key, key) &&
