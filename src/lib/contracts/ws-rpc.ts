@@ -4381,11 +4381,17 @@ export const ShellProjectsFrameSchema = Schema.Struct({
 });
 export type ShellProjectsFrame = typeof ShellProjectsFrameSchema.Type;
 
-/** hyx7k.6: each listed root whose open runs or statuses this connection has yet to be sent. */
+/**
+ * hyx7k.6: what this connection has yet to be sent of the roots that have a row or something open.
+ * One whose message names no session is followed no longer.
+ */
 const ListedRootsSchema = Schema.Struct({
 	_tag: Schema.Literal("roots"),
+	/** These are all of them, so any other the browser holds is stale. */
+	whole: Schema.optional(Schema.Boolean),
 	roots: Schema.Array(RootMessageSchema),
 });
+export type ListedRootsFrame = typeof ListedRootsSchema.Type;
 
 const ShellFrameSchema = Schema.Union([
 	ShellProjectsFrameSchema,

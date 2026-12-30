@@ -25,6 +25,7 @@ import { test as processTest } from "../helpers/process-harness-fixture.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
+import { SidebarPage } from "../page-objects/sidebar.page.js";
 
 // Claude runs in its runner process, as in production: the ledger takes task
 // snapshots only from a labelled runner (CONTRACT 6.1, 8.2).
@@ -194,6 +195,53 @@ processTest.describe("Claude background work", () => {
 					contentType: "application/json",
 				});
 			}
+		},
+	);
+
+	// conduit-test-hyx7k.6: an archived session has no row of its own, so what runs in it reaches a
+	// search result only through the session list's root messages.
+	processTest(
+		"an archived session found by search reads working until its background shell ends",
+		async ({ page, browser, harness }, testInfo) => {
+			const sessionId = await (await harness.connect()).createSession();
+			const app = new AppPage(page);
+			await app.goto(`${harness.baseUrl}/s/${sessionId}?p=process-test`);
+			await app.sendMessage("Run sleep 8 in the background");
+			await harness.claudeReplayer?.held();
+			await new ChatPage(page).waitForStreamingComplete();
+
+			// A window with no session open, which so has no stream of the session's own.
+			const other = await (
+				await browser.newContext({ viewport: page.viewportSize() })
+			).newPage();
+			await gotoApp(other, `${harness.baseUrl}/?p=process-test`);
+			const sidebar = new SidebarPage(other);
+			const row = other.locator(
+				`#session-list [data-session-id="${sessionId}"]`,
+			);
+			const title = (
+				await row.locator(".session-title-inner").innerText()
+			).trim();
+			await sidebar.openContextMenu(sessionId);
+			await other.getByTestId("session-ctx-archive").click();
+			await expect(row).toHaveCount(0);
+
+			await sidebar.searchSessions(title);
+			await other.getByTestId("search-include-archived").check();
+			await expect(row.getByTestId("session-archived-badge")).toBeVisible();
+			await expect(row).toHaveAttribute("aria-label", /^Working,/);
+			const shot = async (name: string) => {
+				const path = testInfo.outputPath(name);
+				await other.screenshot({ path, animations: "disabled" });
+				await testInfo.attach(name, { path, contentType: "image/png" });
+			};
+			await shot("archived-shell-running.png");
+
+			harness.claudeReplayer?.release();
+			await expect(row).toBeVisible();
+			await expect(row).not.toHaveAttribute("aria-label", /^Working,/);
+			await expect(row.getByTestId("session-archived-badge")).toBeVisible();
+			await shot("archived-shell-ended.png");
 		},
 	);
 

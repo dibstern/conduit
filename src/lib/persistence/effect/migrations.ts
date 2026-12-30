@@ -2766,6 +2766,12 @@ export const effectMigrationEntries = {
 			) WHERE kind = 'lostWork';
 		`);
 	}),
+	// hyx7k.6: a session list starts from what is open, and reads no ended Task Run to find it. The
+	// index's condition is root-tasks-store.ts's OPEN_RECORD.
+	"0131_run_ledger_open_records": executeSqlStatements(`
+		CREATE INDEX IF NOT EXISTS idx_run_ledger_records_open ON run_ledger_records (session_id)
+			WHERE (kind = 'server' OR kind = 'taskRun' AND json_extract(value_json, '$.state') <> 'Ended');
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

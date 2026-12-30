@@ -13,18 +13,13 @@ import type {
 	ServerStatus,
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
-import {
-	applyListedRoots,
-	keepListedRoots,
-	type ListedRoots,
-} from "../../root-tasks.js";
+import { applyListedRoots, type ListedRoots } from "../../root-tasks.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
 import { applyAlert } from "../stores/alerts.js";
 import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
 import { clock, HostClock, serverNow } from "../stores/clock.svelte.js";
 import { MachineSettings } from "../stores/daemon-settings.svelte.js";
 import {
-	localId,
 	machines,
 	scopedRoot,
 	scopedRow,
@@ -398,16 +393,11 @@ export class Machine {
 			this.projects = change.projects;
 			this.projectOrder = change.projectOrder ?? [];
 		} else if (change._tag === "roots")
-			this.roots = applyListedRoots(
-				this.roots,
-				change.roots.map((root) => scopedRoot(this.profile, root)),
-			);
-		else {
-			this.applied = reduce(this.applied, change, (row) => row.id);
-			this.roots = keepListedRoots(this.roots, (id) =>
-				this.rows.has(localId(id)),
-			);
-		}
+			this.roots = applyListedRoots(this.roots, {
+				...change,
+				roots: change.roots.map((root) => scopedRoot(this.profile, root)),
+			});
+		else this.applied = reduce(this.applied, change, (row) => row.id);
 		if (change._tag === "synchronized") this.synchronized = true;
 		this.ready();
 	}

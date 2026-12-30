@@ -9,7 +9,10 @@ import type {
 	RootSessionStatus,
 	RootTaskRun,
 } from "./contracts/root-tasks.js";
-import type { RootTasksEnvelope } from "./contracts/ws-rpc.js";
+import type {
+	ListedRootsFrame,
+	RootTasksEnvelope,
+} from "./contracts/ws-rpc.js";
 import {
 	backgroundTaskText,
 	type SessionAttention,
@@ -51,26 +54,17 @@ export function applyRootMessage(
 /** The session list's roots, by id. It sends a root's open runs whole and never an ended one. */
 export type ListedRoots = ReadonlyMap<string, HeldRoot>;
 
-export const applyListedRoots = (
+/** A whole frame replaces what is held; a message that names no session lets go of its root. */
+export function applyListedRoots(
 	held: ListedRoots,
-	messages: readonly RootMessage[],
-): ListedRoots =>
-	new Map([
-		...held,
-		...messages.map(
-			(message) =>
-				[message.rootId, applyRootMessage(undefined, message)] as const,
-		),
-	]);
-
-/** A root's copy goes when its row leaves the list. */
-export const keepListedRoots = (
-	held: ListedRoots,
-	isListed: (rootId: string) => boolean,
-): ListedRoots => {
-	const kept = [...held].filter(([rootId]) => isListed(rootId));
-	return kept.length === held.size ? held : new Map(kept);
-};
+	{ whole, roots }: Pick<ListedRootsFrame, "whole" | "roots">,
+): ListedRoots {
+	const next = new Map(whole ? [] : held);
+	for (const message of roots)
+		if (Object.keys(message.statuses).length === 0) next.delete(message.rootId);
+		else next.set(message.rootId, applyRootMessage(undefined, message));
+	return next;
+}
 
 /** What is held once `envelope` is read. A snapshot replaces it all; an empty one's root is gone. */
 export function applyRootEnvelope(

@@ -336,6 +336,10 @@ describe("RpcTest subscription stream semantics", () => {
 				...(member === "SubscribeSessionDetail" ? { hasMore: false } : {}),
 			},
 			{ _tag: "synchronized" },
+			// The connection's first roots message is the whole set, though it lists nothing.
+			...(member === "SubscribeShell"
+				? [{ _tag: "roots", whole: true, roots: [] }]
+				: []),
 		];
 		const handlerChunks = [
 			...(member === "SubscribeShell"
@@ -471,15 +475,7 @@ describe("RpcTest subscription stream semantics", () => {
 								Effect.provideService(Scope.Scope, consumerScope),
 							);
 							const opening: unknown[] = [];
-							while (
-								!opening.some(
-									(frame) =>
-										typeof frame === "object" &&
-										frame !== null &&
-										"_tag" in frame &&
-										frame._tag === "synchronized",
-								)
-							) {
+							while (opening.length < initial.length) {
 								const chunk = yield* Queue.clear(queue);
 								opening.push(...chunk);
 							}

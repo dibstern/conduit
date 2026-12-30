@@ -27,7 +27,6 @@ import {
 	type ReadQueryEffectError,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
-import { loadListedIds } from "../../../persistence/effect/root-tasks-store.js";
 import type { SessionInfo } from "../../../shared-types.js";
 import { stream } from "../../project-services/Services/read-model-subscription.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
@@ -218,7 +217,7 @@ export const subscribeShellProjects = <E>(
 						});
 						live = yield* withListedRoots(
 							listed,
-							loadListedIds(scopes.map(({ slug }) => slug)),
+							scopes.map(({ slug }) => slug),
 						).pipe(
 							Stream.map(
 								(envelope): ShellEnvelope =>

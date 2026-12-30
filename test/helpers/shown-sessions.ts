@@ -1,12 +1,13 @@
 import { Effect, Stream } from "effect";
-import type { RootMessage } from "../../src/lib/contracts/root-tasks.js";
-import type { ShellEnvelope } from "../../src/lib/contracts/ws-rpc.js";
+import type {
+	ListedRootsFrame,
+	ShellEnvelope,
+} from "../../src/lib/contracts/ws-rpc.js";
 import {
 	activeTasks,
 	applyListedRoots,
 	applyRootEnvelope,
 	type HeldRoot,
-	keepListedRoots,
 	type ListedRoots,
 	runsOf,
 	sessionIndicator,
@@ -22,7 +23,7 @@ export const listedRoot = (
 	const roots = frames.reduce<ListedRoots>(
 		(held, { message }) =>
 			message["type"] === "shell" && message["_tag"] === "roots"
-				? applyListedRoots(held, message["roots"] as RootMessage[])
+				? applyListedRoots(held, message as unknown as ListedRootsFrame)
 				: held,
 		new Map(),
 	);
@@ -80,10 +81,9 @@ export function shownSessions() {
 				break;
 			case "remove":
 				rows.delete(envelope.id);
-				roots = keepListedRoots(roots, (rootId) => rootId !== envelope.id);
 				break;
 			case "roots":
-				roots = applyListedRoots(roots, envelope.roots);
+				roots = applyListedRoots(roots, envelope);
 				break;
 			default:
 				return [];

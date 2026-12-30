@@ -28,17 +28,24 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
-import { loadRoots } from "../../../src/lib/persistence/effect/root-tasks-store.js";
+import {
+	loadRoots,
+	openSessionsQuery,
+	runtimeRootsOf,
+} from "../../../src/lib/persistence/effect/root-tasks-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
+	applyListedRoots,
 	applyRootMessage,
 	type HeldRoot,
+	type ListedRoots,
 	runKey,
 	runsOf,
 } from "../../../src/lib/root-tasks.js";
 import { deriveRootMessage } from "../../../src/lib/session/session-activity-view.js";
 import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 import {
+	archived,
 	bash,
 	type Cut,
 	childStarts,
@@ -49,27 +56,32 @@ import {
 	end,
 	key,
 	process,
+	serves,
 	start,
 	story,
 	type Told,
 	toolStarts,
+	unarchived,
 } from "../../helpers/root-task-events.js";
 
-// hyx7k.6: every listed root's open runs and statuses, sent with the session list on its own
-// connection, over the real store and commit seam. How it could fail:
+// hyx7k.6: the open runs and statuses of every root that has a row or has something open, sent with
+// the session list on its own connection, over the real store and commit seam. How it could fail:
 // 1. a connection, first or resumed, is not told of a listed root, one with no open runs included;
 // 2. a message carries an ended run, or leaves an open one out;
 // 3. a detail learned for an open run writes only a tool row, and the message never says it, or a
 //    session row is written so that it does;
-// 4. an advance about sessions no listed root has reads the store, or a repeat of what was sent is
-//    sent again;
+// 4. an advance reads roots it does not name, or a repeat of what was sent is sent again;
 // 5. a session that leaves a family, by a fork or a deletion, keeps its status in the old root;
 // 6. a list that fell behind, or whose projects changed on one connection, shows what was so before;
-// 7. a root that leaves the list goes on being read, or is not sent again when it comes back;
+// 7. a root that leaves the list while it runs is dropped, or one with nothing open is still held;
 // 8. a root listed for the first time while connected is never sent;
 // 9. the change that alters a root arrives between the list's read and the root's, and is missed;
 // 10. a run that ended while the browser was away stays open in the browser;
-// 11. a side thread's or a fork's runs count in the root it came from.
+// 11. a side thread's or a fork's runs count in the root it came from;
+// 12. a root with no row is never sent, though it runs as the list is read or starts to later;
+// 13. a root with no row, or one deleted, is held as running after its work ended;
+// 14. a root of a project the list does not cover is sent;
+// 15. a browser that comes back keeps a root that ended, or was deleted, while it was away.
 
 const frame = (...slugs: string[]): ShellProjectsFrame => ({
 	_tag: "projects",
@@ -108,8 +120,15 @@ interface Resume {
 	readonly resumePoint?: ResumePoint | undefined;
 }
 
-/** One browser's session list: the rows listed, and each root as its messages leave it. */
-const connect = (resume: Resume = {}, first = frame("test-project")) =>
+/**
+ * One browser's session list: the rows listed, and each root as its messages leave it, from what
+ * the browser `had` before.
+ */
+const connect = (
+	resume: Resume = {},
+	first = frame("test-project"),
+	had: ListedRoots = new Map(),
+) =>
 	Effect.gen(function* () {
 		const frames = yield* Queue.unbounded<ShellProjectsFrame>();
 		yield* Queue.offer(frames, first);
@@ -119,21 +138,19 @@ const connect = (resume: Resume = {}, first = frame("test-project")) =>
 			(envelope) => Queue.offer(queue, envelope),
 		).pipe(Effect.forkScoped);
 		const rows = new Set<string>();
-		const held = new Map<string, HeldRoot>();
+		let held = had;
 		const ended: string[] = [];
 		const take = Effect.map(Queue.take(queue), (envelope) => {
 			if (envelope._tag === "snapshot") {
 				rows.clear();
 				for (const { id } of envelope.rows) rows.add(id);
 			} else if (envelope._tag === "upsert") rows.add(envelope.item.id);
-			else if (envelope._tag === "remove") {
-				rows.delete(envelope.id);
-				held.delete(envelope.id);
-			} else if (envelope._tag === "roots")
-				for (const root of envelope.roots) {
+			else if (envelope._tag === "remove") rows.delete(envelope.id);
+			else if (envelope._tag === "roots") {
+				for (const root of envelope.roots)
 					ended.push(...root.ended.map((run) => run.key.taskId));
-					held.set(root.rootId, applyRootMessage(held.get(root.rootId), root));
-				}
+				held = applyListedRoots(held, envelope);
+			}
 			return envelope;
 		});
 		const next: Effect.Effect<readonly RootMessage[]> = Effect.suspend(() =>
@@ -147,7 +164,9 @@ const connect = (resume: Resume = {}, first = frame("test-project")) =>
 			take,
 			frames,
 			rows,
-			held,
+			get held() {
+				return held;
+			},
 			/** Every ended run it was ever sent. */
 			ended,
 		};
@@ -186,6 +205,22 @@ const seed = commit(
 );
 
 describe("[hyx7k.6] the session list's roots", () => {
+	it.effect(
+		"what is open is found without reading the Task Runs that have ended",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const plan = yield* sql.unsafe<{ detail: string }>(
+						`EXPLAIN QUERY PLAN ${openSessionsQuery}`,
+					);
+					expect(plan.map(({ detail }) => detail)).toContain(
+						"SCAN record USING INDEX idx_run_ledger_records_open",
+					);
+				}),
+			),
+	);
+
 	it.effect(
 		"a connection is sent every listed root, with its open runs and never an ended one",
 		() =>
@@ -290,27 +325,27 @@ describe("[hyx7k.6] the session list's roots", () => {
 			),
 	);
 
-	it.effect(
-		"an advance reads only the listed roots whose family it names",
-		() =>
-			inStore(
-				Effect.gen(function* () {
-					yield* seed;
-					yield* commit(
-						created("side", { parentId: "a", sideThread: true }),
-						process("side"),
-					);
-					const list = yield* connect();
-					yield* list.next;
-					const reads = yield* readsFrom;
-					// A side thread is its own root, and the list shows no row for it.
-					yield* commit(start("aside", {}, "side"));
-					yield* commit(end("aside", "side"));
-					yield* commit(start("one", {}, "b"));
-					expect((yield* list.next).map(({ rootId }) => rootId)).toEqual(["b"]);
-					expect(reads).toEqual([["b"]]);
-				}),
-			),
+	it.effect("an advance reads only the roots whose family it names", () =>
+		inStore(
+			Effect.gen(function* () {
+				yield* seed;
+				yield* commit(
+					created("side", { parentId: "a", sideThread: true }),
+					process("side"),
+				);
+				const list = yield* connect();
+				yield* list.next;
+				const reads = yield* readsFrom;
+				// A side thread is its own root, sent while it runs though the list shows no row for it.
+				yield* commit(start("aside", {}, "side"));
+				expect((yield* list.next).map(({ rootId }) => rootId)).toEqual([
+					"side",
+				]);
+				yield* commit(start("one", {}, "b"));
+				expect((yield* list.next).map(({ rootId }) => rootId)).toEqual(["b"]);
+				expect(reads).toEqual([["side"], ["b"]]);
+			}),
+		),
 	);
 
 	it.effect("a session that leaves a family leaves its root's statuses", () =>
@@ -344,43 +379,175 @@ describe("[hyx7k.6] the session list's roots", () => {
 		),
 	);
 
+	it.effect("a root is sent as it joins the list", () =>
+		inStore(
+			Effect.gen(function* () {
+				yield* seed;
+				const list = yield* connect();
+				yield* list.next;
+				yield* commit(created("new"), process("new"), start("n", {}, "new"));
+				expect(yield* list.next).toMatchObject([
+					{ rootId: "new", open: [{ key: key("n") }] },
+				]);
+			}),
+		),
+	);
+
 	it.effect(
-		"a root is sent as it joins the list, and again as it returns",
+		"a connection is sent the roots without a row that have something open, in its projects",
 		() =>
 			inStore(
 				Effect.gen(function* () {
 					yield* seed;
+					const sql = yield* SqlClient.SqlClient;
+					for (const id of ["runs", "serves", "turns", "done", "elsewhere"])
+						yield* commit(created(id), process(id));
+					yield* commit(
+						start("one", {}, "runs"),
+						start("s", { taskType: "local_bash" }, "serves"),
+						serves("s", "serves"),
+						end("s", "serves"),
+						created("turns-c", { parentId: "turns" }),
+						childStarts("turns-c", "untold"),
+						start("over", {}, "done"),
+						end("over", "done"),
+						start("theirs", {}, "elsewhere"),
+					);
+					for (const id of ["runs", "serves", "turns", "done", "elsewhere"])
+						yield* commit(archived(id));
+					yield* sql`UPDATE sessions SET project_id = 'other' WHERE id = 'elsewhere'`;
+					const list = yield* connect();
+					const roots = yield* list.next;
+					expect(list.rows).toEqual(new Set(["a", "b", "quiet"]));
+					expect(
+						Object.fromEntries(
+							roots.map(({ rootId, open, statuses }) => [
+								rootId,
+								{ open: tasks(open), status: statuses[rootId] },
+							]),
+						),
+					).toEqual({
+						a: { open: [], status: "idle" },
+						b: { open: [], status: "idle" },
+						quiet: { open: [], status: "idle" },
+						runs: { open: ["one"], status: "working" },
+						serves: { open: [], status: "serving" },
+						turns: { open: [], status: "working" },
+					});
+					// Another project's root is no more this connection's to send when it changes.
+					const bus = yield* SessionEventBusTag;
+					const [counter] = yield* sql<{ value: number }>`
+						SELECT value FROM read_model_counter WHERE id = 1`;
+					yield* bus.publishAdvance({
+						version: counter?.value ?? 0,
+						projectIds: ["other"],
+						collections: ["sessions"],
+						sessionIds: ["elsewhere"],
+						removedSessionIds: [],
+					});
+					yield* commit(start("mine", {}, "a"));
+					expect((yield* list.next).map(({ rootId }) => rootId)).toEqual(["a"]);
+				}),
+			),
+	);
+
+	it.effect(
+		"an archived root is held while its work runs, and no longer, and again when more starts",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("one", {}, "a"), start("two", {}, "a"));
 					const list = yield* connect();
 					yield* list.next;
-					yield* commit(created("new"), process("new"), start("n", {}, "new"));
+					yield* commit(archived("a"));
+					yield* commit(end("one", "a"));
 					expect(yield* list.next).toMatchObject([
-						{ rootId: "new", open: [{ key: key("n") }] },
+						{ rootId: "a", open: [{ key: key("two") }] },
 					]);
-					const at = { provider: "claude", createdAt: 9_000, metadata: {} };
-					yield* commit(
-						canonicalEvent(
-							"session.archived",
-							"new",
-							{ sessionId: "new", automatic: false },
-							at,
-						),
-					);
-					while (list.rows.has("new")) yield* list.take;
-					const reads = yield* readsFrom;
-					yield* commit(start("m", {}, "new"));
-					yield* commit(start("one", {}, "a"));
+					expect(list.rows.has("a")).toBe(false);
+					yield* commit(end("two", "a"));
 					yield* list.next;
-					expect(reads).toEqual([["a"]]);
-					yield* commit(
-						canonicalEvent(
-							"session.unarchived",
-							"new",
-							{ sessionId: "new", cause: "manual" },
-							at,
-						),
+					expect(list.held.has("a")).toBe(false);
+					yield* commit(start("three", {}, "a"));
+					expect(yield* list.next).toMatchObject([
+						{ rootId: "a", open: [{ key: key("three") }] },
+					]);
+					// Unarchived while it runs, it was held all along, so nothing needs saying.
+					yield* commit(unarchived("a"));
+					yield* commit(start("other", {}, "b"));
+					expect((yield* list.next).map(({ rootId }) => rootId)).toEqual(["b"]);
+					expect(list.rows.has("a")).toBe(true);
+					expect(tasks([...(list.held.get("a")?.runs.values() ?? [])])).toEqual(
+						["three"],
 					);
-					const [back] = yield* list.next;
-					expect(back && tasks(back.open).sort()).toEqual(["m", "n"]);
+				}),
+			),
+	);
+
+	it.effect("a root with nothing open goes as its row does", () =>
+		inStore(
+			Effect.gen(function* () {
+				yield* seed;
+				const list = yield* connect();
+				yield* list.next;
+				yield* commit(archived("quiet"));
+				yield* list.next;
+				expect([...list.held.keys()].sort()).toEqual(["a", "b"]);
+			}),
+		),
+	);
+
+	it.effect("a deleted root is held no longer, with a row or without", () =>
+		inStore(
+			Effect.gen(function* () {
+				yield* seed;
+				yield* commit(start("one", {}, "a"), start("two", {}, "b"));
+				yield* commit(archived("b"));
+				const list = yield* connect();
+				yield* list.next;
+				expect([...list.held.keys()].sort()).toEqual(["a", "b", "quiet"]);
+				yield* commit(deleted("a"));
+				yield* list.next;
+				yield* commit(deleted("b"));
+				yield* list.next;
+				expect([...list.held.keys()]).toEqual(["quiet"]);
+			}),
+		),
+	);
+
+	it.effect(
+		"a browser that comes back holds nothing that ended or went while it was away",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* commit(created("a"), created("b"), process("a"), process("b"));
+					yield* commit(start("one", {}, "a"), start("two", {}, "b"));
+					yield* commit(archived("a"), archived("b"));
+					const { held, resume } = yield* Effect.scoped(
+						Effect.gen(function* () {
+							const list = yield* connect();
+							let resume: Resume = {};
+							while (list.held.size === 0) {
+								const envelope = yield* list.take;
+								if (envelope._tag === "snapshot")
+									resume = {
+										resumeFromSequence: envelope.sequence,
+										resumePoint: envelope.resumePoint,
+									};
+							}
+							return { held: list.held, resume };
+						}),
+					);
+					expect([...held.keys()].sort()).toEqual(["a", "b"]);
+					yield* commit(end("one", "a"));
+					yield* commit(deleted("b"));
+					// No row and nothing open is left, and it is told so, resumed or afresh.
+					for (const from of [resume, {}]) {
+						const back = yield* connect(from, undefined, held);
+						expect(yield* back.next).toEqual([]);
+						expect(back.held.size).toBe(0);
+					}
 				}),
 			),
 	);
@@ -451,38 +618,62 @@ const shown = (held: HeldRoot | undefined) => ({
 });
 
 let stories = 0;
-/** After every commit, a list that stayed holds, for each root it lists, what the store says of it. */
-const staysCurrent = (commits: readonly (readonly (Told | Cut)[])[]) =>
+/**
+ * After every commit, a list that stayed holds what the store says of each root that has a row or
+ * something open, and of no other, as a new list does. The root is archived, or taken back, before
+ * those commits `moves` says.
+ */
+const staysCurrent = (
+	commits: readonly (readonly (Told | Cut)[])[],
+	moves: readonly boolean[],
+) =>
 	Effect.scoped(
 		Effect.gen(function* () {
 			const root = `listed${++stories}`;
 			const { seed: first, told, cuts } = story(root);
 			yield* commit(...first);
 			const list = yield* connect();
+			let isArchived = false;
 			for (const [n, names] of commits.entries()) {
+				const isGone = commits
+					.slice(0, n)
+					.some((earlier) => earlier.includes("root is deleted"));
+				if (moves[n] && !isGone) {
+					yield* commit(isArchived ? unarchived(root) : archived(root));
+					isArchived = !isArchived;
+				}
 				yield* commit(...names.map((name) => ({ ...told, ...cuts })[name]()));
 				const sql = yield* SqlClient.SqlClient;
 				const listed = yield* sql<{ id: string }>`
 					SELECT session_id AS id FROM session_sidebar
 					WHERE row IS NOT NULL AND session_id LIKE ${`${root}%`}`;
-				const { roots } = yield* loadRoots(listed.map(({ id }) => id));
-				const now = Object.fromEntries(
-					roots.map((facts) => [
-						facts.rootId,
-						shown(
-							applyRootMessage(undefined, {
-								...deriveRootMessage(facts),
-								ended: [],
-							}),
-						),
-					]),
+				const rows = new Set(listed.map(({ id }) => id));
+				const sessions = yield* sql<{ id: string }>`
+					SELECT id FROM sessions WHERE id LIKE ${`${root}%`}`;
+				const { roots } = yield* loadRoots(
+					yield* runtimeRootsOf(sessions.map(({ id }) => id)),
 				);
-				const held = () =>
+				const now = Object.fromEntries(
+					roots
+						.map((facts) => ({ ...deriveRootMessage(facts), ended: [] }))
+						.filter(
+							({ rootId, open, statuses }) =>
+								rows.has(rootId) ||
+								open.length > 0 ||
+								Object.values(statuses).some((word) => word !== "idle"),
+						)
+						.map((message) => [
+							message.rootId,
+							shown(applyRootMessage(undefined, message)),
+						]),
+				);
+				const holds = (of: typeof list) =>
 					Object.fromEntries(
-						[...list.held]
-							.filter(([id]) => id.startsWith(root) && list.rows.has(id))
+						[...of.held]
+							.filter(([id]) => id.startsWith(root))
 							.map(([id, one]) => [id, shown(one)]),
 					);
+				const held = () => holds(list);
 				while (!isDeepStrictEqual(held(), now)) {
 					// Real time: a change nobody announces sends nothing to wait for.
 					const sent = yield* list.take.pipe(
@@ -491,11 +682,15 @@ const staysCurrent = (commits: readonly (readonly (Told | Cut)[])[]) =>
 					);
 					if (sent._tag === "None") break;
 				}
-				expect(
-					held(),
-					`after ${JSON.stringify(commits.slice(0, n + 1))}`,
-				).toEqual(now);
+				const after = `after ${JSON.stringify(commits.slice(0, n + 1))}`;
+				expect(held(), after).toEqual(now);
 				expect(list.ended).toEqual([]);
+				const afresh = yield* Effect.scoped(
+					Effect.flatMap(connect(), (fresh) =>
+						Effect.map(fresh.next, () => holds(fresh)),
+					),
+				);
+				expect(afresh, `afresh ${after}`).toEqual(now);
 			}
 		}),
 	);
@@ -512,8 +707,11 @@ describe("[hyx7k.6] a session list that stays holds what the store says", () => 
 						>();
 					yield* Effect.promise(() =>
 						fc.assert(
-							fc.asyncProperty(deliveries, (commits) =>
-								Effect.runPromiseWith(context)(staysCurrent(commits)),
+							fc.asyncProperty(
+								deliveries,
+								fc.array(fc.boolean(), { maxLength: 30 }),
+								(commits, moves) =>
+									Effect.runPromiseWith(context)(staysCurrent(commits, moves)),
 							),
 							{ numRuns: 60, endOnFailure: true },
 						),

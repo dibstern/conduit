@@ -179,6 +179,10 @@ const loadFamilies = (rootIds: readonly string[]) =>
 		return families;
 	});
 
+/** A ledger's record of a server, or of a Task Run that has not ended. */
+const OPEN_RECORD = `(record.kind = 'server'
+	OR record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') <> 'Ended')`;
+
 /**
  * Those of `families` whose ledger holds something open (a Run, a Task Run or a server) or whose
  * child session runs, which may be an ended Task Run's. The others have no open run and nothing that
@@ -193,8 +197,7 @@ const withOpenWork = (families: ReadonlyMap<string, RootFacts["children"]>) =>
 			WHERE ledger.session_id IN (SELECT value FROM json_each(${ids})) AND (
 				ledger.state = 'Open' OR EXISTS (
 					SELECT 1 FROM run_ledger_records record
-					WHERE record.session_id = ledger.session_id AND (record.kind = 'server'
-						OR record.kind = 'taskRun' AND json_extract(record.value_json, '$.state') <> 'Ended')
+					WHERE record.session_id = ledger.session_id AND ${sql.literal(OPEN_RECORD)}
 				)
 			)`;
 		const working = new Set(roots.map(({ id }) => id));
@@ -241,13 +244,35 @@ export const loadRoots = (
 		);
 	});
 
-/** The sessions the sidebar lists for these projects. */
-export const loadListedIds = (projectIds: readonly string[]) =>
-	Effect.flatMap(SqlClient.SqlClient, (sql) =>
-		Effect.map(
-			sql<{ id: string }>`
-				SELECT session_id AS id FROM session_sidebar
-				WHERE row IS NOT NULL AND ${sql.in("project_id", projectIds)}`,
+/** The sessions of these projects that the sidebar lists, or that are among `named`. */
+export const sessionsInProjects = (
+	projectIds: readonly string[],
+	named: "listed" | readonly string[],
+) =>
+	Effect.flatMap(SqlClient.SqlClient, (sql) => {
+		const ids =
+			named === "listed"
+				? sql`SELECT session_id FROM session_sidebar WHERE row IS NOT NULL`
+				: sql`SELECT value FROM json_each(${JSON.stringify(named)})`;
+		return Effect.map(
+			sql<{ id: string }>`SELECT id FROM sessions
+				WHERE id IN (${ids}) AND ${sql.in("project_id", projectIds)}`,
 			(rows) => rows.map(({ id }) => id),
-		),
-	);
+		);
+	});
+
+/** Every session with something open in its own ledger, or a Run of its own. */
+export const openSessionsQuery = `
+	SELECT session_id AS id FROM run_ledger_sessions WHERE state = 'Open'
+	UNION SELECT record.session_id FROM run_ledger_records record WHERE ${OPEN_RECORD}
+	UNION SELECT session_id FROM provider_runs WHERE status IN ('pending', 'running')`;
+
+/**
+ * The runtime roots that may have something open, listed or not. It starts from what is open, so the
+ * many roots with nothing open are never read.
+ */
+export const loadOpenRootIds = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	const open = yield* sql.unsafe<{ id: string }>(openSessionsQuery);
+	return yield* runtimeRootsOf(open.map(({ id }) => id));
+});

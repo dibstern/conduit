@@ -4,10 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Page, TestInfo } from "@playwright/test";
-import type {
-	RootMessage,
-	RootTaskRun,
-} from "../../../src/lib/contracts/root-tasks.js";
+import type { RootTaskRun } from "../../../src/lib/contracts/root-tasks.js";
+import type { ListedRootsFrame } from "../../../src/lib/contracts/ws-rpc.js";
 import {
 	activeTasks,
 	applyListedRoots,
@@ -190,7 +188,7 @@ function observeTasks(page: Page, sessionId: string) {
 			for (const child of value) visit(child);
 		} else if (isRecord(value)) {
 			if (value["_tag"] === "roots")
-				roots = applyListedRoots(roots, value["roots"] as RootMessage[]);
+				roots = applyListedRoots(roots, value as unknown as ListedRootsFrame);
 			for (const child of Object.values(value)) visit(child);
 		}
 	};

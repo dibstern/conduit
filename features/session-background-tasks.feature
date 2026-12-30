@@ -187,7 +187,7 @@ Scenario: Stopping one task leaves every other task until the SDK reports the ch
   Then the composer shows no task dots
   And the background tasks row shows Start the Vite dev server and no more pill
 
-Scenario: Stopping an agent requests its nested tasks before the agent
+Scenario: Stopping an agent asks for the agent alone, and the server adds its nested tasks
   Given the conduit app is served with the connected mockup
   And the viewport is a phone
   And the composer status clock is frozen
@@ -195,7 +195,7 @@ Scenario: Stopping an agent requests its nested tasks before the agent
   And the session's live background tasks are an agent with 2 nested shells and a shell
   When I click the background tasks row
   And I stop the background task Fix the flaky router test
-  Then the background tasks pull-down asks to stop n2, n1, a1 without cancelling the session
+  Then the background tasks pull-down asks to stop a1 without cancelling the session
   And the composer shows no task dots
 
 Scenario: A reattached session reads its tasks as being checked until its list arrives

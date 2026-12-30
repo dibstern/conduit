@@ -111,6 +111,8 @@ const listRows = (...ids: readonly string[]) =>
 	});
 const listRoots = (...roots: readonly RootMessage[]) =>
 	applySessionChange({ _tag: "roots", roots });
+/** What the list says of a root it follows no longer. */
+const gone = (rootId: string) => message({ rootId, statuses: {} });
 const run = (description: string) =>
 	rootTaskRun(description, "1", { description });
 
@@ -213,11 +215,11 @@ it("replaces a listed root whole, so a run that ended while the browser was away
 	expect(heldRoot("root")?.statuses).toEqual({ root: "idle" });
 });
 
-it("drops the list's copy of a root that leaves it, not the opened one, and takes it back", async () => {
-	listRows("root", "gone");
+it("keeps the list's copy of a root whose row leaves until the list lets it go, and the opened one after", async () => {
+	listRows("root", "other");
 	listRoots(
 		message({ open: [run("Listed")] }),
-		message({ rootId: "gone", open: [run("Other")] }),
+		message({ rootId: "other", open: [run("Other")] }),
 	);
 	viewRootTasks("project", "root");
 	await send("root", {
@@ -227,14 +229,27 @@ it("drops the list's copy of a root that leaves it, not the opened one, and take
 	});
 	await showing("root", "Opened: open");
 	applySessionChange({ _tag: "remove", id: "root", sequence: ++sequence });
-	listRows("root-is-archived");
+	listRows("another");
+	expect(shown("other")).toEqual(["Other: open"]);
+	listRoots(gone("root"), gone("other"));
+	expect(heldRoot("other")).toBeUndefined();
 	expect(shown("root")).toEqual(["Opened: open"]);
-	expect(heldRoot("gone")).toBeUndefined();
 	viewRootTasks("project", null);
 	expect(heldRoot("root")).toBeUndefined();
-	listRows("root");
 	listRoots(message({ open: [run("Back")] }));
 	expect(shown("root")).toEqual(["Back: open"]);
+});
+
+it("holds only what the first message of a new connection lists, though it lists nothing", () => {
+	listRows("root");
+	listRoots(message({ open: [run("Audit")] }), message({ rootId: "archived" }));
+	const whole = (...roots: readonly RootMessage[]) =>
+		applySessionChange({ _tag: "roots", whole: true, roots });
+	whole(message({ open: [run("Audit")] }));
+	expect(shown("root")).toEqual(["Audit: open"]);
+	expect(heldRoot("archived")).toBeUndefined();
+	whole();
+	expect(heldRoot("root")).toBeUndefined();
 });
 
 it("lets go of a deleted root, and of a root when nothing is viewed", async () => {
@@ -265,12 +280,16 @@ it("keeps two computers' roots of one id apart, and a removed computer's go with
 	};
 	const paired = scopedId(owner, "root");
 	const agent = { ...run("Theirs"), childSessionId: "child" };
-	machines.set(owner.environmentId, {
+	const machine = {
 		profile: owner,
-		roots: applyListedRoots(new Map(), [
-			scopedRoot(owner, message({ open: [agent] })),
-		]),
-	} as unknown as Machine);
+		roots: applyListedRoots(new Map(), {
+			roots: [
+				scopedRoot(owner, message({ open: [agent] })),
+				scopedRoot(owner, message({ rootId: "archived", open: [agent] })),
+			],
+		}),
+	} as unknown as Machine;
+	machines.set(owner.environmentId, machine);
 	listRows("root");
 	listRoots(message({ open: [run("Ours")] }));
 	expect(shown("root")).toEqual(["Ours: open"]);
@@ -278,6 +297,15 @@ it("keeps two computers' roots of one id apart, and a removed computer's go with
 	expect(runsOf(heldRoot(paired), paired)[0]?.childSessionId).toBe(
 		scopedId(owner, "child"),
 	);
+	// Its server's word that it follows the root no longer lets go of its copy, and of no other.
+	const archived = scopedId(owner, "archived");
+	expect(shown(archived)).toEqual(["Theirs: open"]);
+	const gone = { rootId: "archived", open: [], ended: [], statuses: {} };
+	machine.roots = applyListedRoots(machine.roots, {
+		roots: [scopedRoot(owner, gone)],
+	});
+	expect(heldRoot(archived)).toBeUndefined();
+	expect(shown(paired)).toEqual(["Theirs: open"]);
 	machines.delete(owner.environmentId);
 	expect(heldRoot(paired)).toBeUndefined();
 });

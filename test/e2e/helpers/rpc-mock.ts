@@ -429,7 +429,7 @@ export class RpcMockControl {
 				this.initialRootTasksFrames(this.rootTasksOf),
 			);
 		if (this.streams.has("SubscribeShell"))
-			this.sendChunk("SubscribeShell", this.listedRoots([message]));
+			this.sendChunk("SubscribeShell", [this.listedRoots([message])]);
 	}
 
 	/** The root message that names a session. */
@@ -439,15 +439,11 @@ export class RpcMockControl {
 		);
 	}
 
-	private listedRoots(messages: readonly RootMessage[]): readonly unknown[] {
-		return messages.length === 0
-			? []
-			: [
-					{
-						_tag: "roots",
-						roots: messages.map((message) => ({ ...message, ended: [] })),
-					},
-				];
+	private listedRoots(messages: readonly RootMessage[]) {
+		return {
+			_tag: "roots",
+			roots: messages.map((message) => ({ ...message, ended: [] })),
+		};
 	}
 
 	private shellSnapshot(all: readonly unknown[]): readonly unknown[] {
@@ -455,9 +451,14 @@ export class RpcMockControl {
 		const listed = new Set(rows.map((row) => (row as { id?: string }).id));
 		return [
 			{ _tag: "snapshot", sequence: this.shellSequence, rows },
-			...this.listedRoots(
-				[...this.rootTasks.values()].filter(({ rootId }) => listed.has(rootId)),
-			),
+			{
+				...this.listedRoots(
+					[...this.rootTasks.values()].filter(
+						({ rootId, open }) => listed.has(rootId) || open.length > 0,
+					),
+				),
+				whole: true,
+			},
 			{ _tag: "synchronized" },
 		];
 	}

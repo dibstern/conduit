@@ -343,7 +343,7 @@ export const deliverSessionRows = <
 								audience: { _tag: "global" } satisfies Audience,
 								value: {
 									...envelope,
-									// A root goes wherever its row went.
+									// A root goes wherever its row went, and one with no row to every browser of its project.
 									roots: envelope.roots.filter(({ rootId }) =>
 										Option.match(HashMap.get(held, rootId), {
 											onNone: () => true,

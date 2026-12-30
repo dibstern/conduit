@@ -115,6 +115,20 @@ export const renamed = (sessionId: string, title: string) =>
 	canonicalEvent("session.renamed", sessionId, { sessionId, title }, at());
 export const deleted = (sessionId: string) =>
 	canonicalEvent("session.deleted", sessionId, { sessionId }, at());
+export const archived = (sessionId: string) =>
+	canonicalEvent(
+		"session.archived",
+		sessionId,
+		{ sessionId, automatic: false },
+		at(),
+	);
+export const unarchived = (sessionId: string) =>
+	canonicalEvent(
+		"session.unarchived",
+		sessionId,
+		{ sessionId, cause: "manual" },
+		at(),
+	);
 
 export const commit = (...events: CanonicalEvent[]) =>
 	Effect.flatMap(makeCommitAndSignal, (commitAndSignal) =>

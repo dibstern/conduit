@@ -7,11 +7,7 @@
 // notification reducer established.
 
 import type { Stream } from "effect";
-import {
-	applyListedRoots,
-	keepListedRoots,
-	type ListedRoots,
-} from "../../root-tasks.js";
+import { applyListedRoots, type ListedRoots } from "../../root-tasks.js";
 import {
 	clearSessionChatState,
 	followSessionTurn,
@@ -125,7 +121,7 @@ export function applySessionChange(change: ShellEnvelope): void {
 		return;
 	}
 	if (change._tag === "roots") {
-		roots = applyListedRoots(roots, change.roots);
+		roots = applyListedRoots(roots, change);
 		return;
 	}
 	if (change._tag === "synchronized") transportFailureSince = null;
@@ -150,7 +146,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 		followSessionResumes(row, previous);
 	}
 	applied = next;
-	roots = keepListedRoots(roots, (id) => next.rows.has(id));
 	savedShell = null;
 	settleReadMarks(next.rows);
 }
