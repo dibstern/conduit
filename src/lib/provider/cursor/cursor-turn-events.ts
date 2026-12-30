@@ -584,6 +584,7 @@ export class CursorTurnEvents {
 								{
 									messageId: toolMessageId,
 									partId: `${toolMessageId}:tool:${callId}`,
+									input,
 									metadata: {
 										cursorToolType: toolCall.type,
 										progress: this.progressText,

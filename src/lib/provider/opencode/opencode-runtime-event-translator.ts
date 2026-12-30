@@ -1,6 +1,7 @@
-import { Schema } from "effect";
+import { Equal, Schema } from "effect";
 import { AttachmentSourceSchema } from "../../contracts/attachment-ref.js";
 import type { ProviderRuntimeEvent } from "../../contracts/providers/provider-runtime-event.js";
+import type { CanonicalToolInput } from "../../contracts/stored-event.js";
 import { createLogger, type Logger } from "../../logger.js";
 import {
 	createEventId,
@@ -39,8 +40,8 @@ interface TrackedPart {
 	readonly type: string;
 	readonly status?: string;
 	readonly thinkingStarted?: boolean;
-	/** Tool parts only: the input delivered downstream so far was empty (args stream late, e.g. skill). */
-	readonly toolInputEmpty?: boolean;
+	/** An open tool's input as last sent, on an event other than its start. */
+	readonly sentInput?: CanonicalToolInput;
 	/** Hidden on every update: the file part that follows carries the file. */
 	readonly fileReadEcho?: FileReadEcho;
 }
@@ -521,7 +522,7 @@ export class OpenCodeRuntimeEventTranslator {
 				rawPart.type,
 				rawPart.state?.status,
 				existing?.thinkingStarted,
-				existing?.toolInputEmpty,
+				existing?.sentInput,
 				messageId,
 			),
 		);
@@ -612,97 +613,62 @@ export class OpenCodeRuntimeEventTranslator {
 			const metadata = isPlainObject(rawPart.state?.metadata)
 				? rawPart.state.metadata
 				: undefined;
-			// Some tools (e.g. skill) stream input args after the part is first
-			// seen, so tool.started can capture an empty input. Track that and
-			// attach the refreshed input to the next lifecycle event once the
-			// args arrive — never for tools whose input was complete at start.
-			const hasInput =
+			const input = normalizeToolInput(toolName, rawPart.state?.input);
+			const settled = status === "completed" || status === "error";
+			// Args can stream after the part is first seen (e.g. skill), and a start
+			// may repeat one the store holds, which ignores it. So an input goes on
+			// an event other than the start, once for each value it takes.
+			const inputToSend =
 				isPlainObject(rawPart.state?.input) &&
-				Object.keys(rawPart.state.input).length > 0;
-			const inputRefreshed = existing?.toolInputEmpty === true && hasInput;
-			const stillEmpty = existing
-				? existing.toolInputEmpty === true && !inputRefreshed
-				: !hasInput;
-			const setTracked = (toolInputEmpty: boolean) =>
+				Object.keys(rawPart.state.input).length > 0 &&
+				!Equal.equals(existing?.sentInput, input)
+					? input
+					: undefined;
+			const start = () =>
+				opencodeRuntimeEvent("tool.started", sessionId, event, {
+					messageId,
+					partId,
+					toolName,
+					callId,
+					input,
+				});
+			const running = (data: { readonly metadata?: typeof metadata }) =>
+				opencodeRuntimeEvent("tool.running", sessionId, event, {
+					messageId,
+					partId,
+					...data,
+					...(inputToSend ? { input: inputToSend, callId, toolName } : {}),
+				});
+			if (status === "pending" || status === "running" || settled)
 				parts.set(
 					partId,
 					trackedPart(
 						"tool",
-						rawPart.state?.status,
+						status,
 						existing?.thinkingStarted,
-						toolInputEmpty,
+						settled ? undefined : (inputToSend ?? existing?.sentInput),
 						messageId,
 					),
 				);
 
-			if (status === "pending") {
-				setTracked(stillEmpty);
-				return [
-					opencodeRuntimeEvent("tool.started", sessionId, event, {
-						messageId,
-						partId,
-						toolName,
-						callId,
-						input: normalizeToolInput(toolName, rawPart.state?.input),
-					}),
-				];
-			}
+			if (status === "pending")
+				return [start(), ...(inputToSend ? [running({})] : [])];
 
-			if (status === "running") {
-				setTracked(stillEmpty);
-				const events: ProviderRuntimeEvent[] = [];
-				if (!existing) {
-					events.push(
-						opencodeRuntimeEvent("tool.started", sessionId, event, {
-							messageId,
-							partId,
-							toolName,
-							callId,
-							input: normalizeToolInput(toolName, rawPart.state?.input),
-						}),
-					);
-				}
-				events.push(
-					opencodeRuntimeEvent("tool.running", sessionId, event, {
-						messageId,
-						partId,
-						...(metadata ? { metadata } : {}),
-						...(inputRefreshed
-							? {
-									input: normalizeToolInput(toolName, rawPart.state?.input),
-									callId,
-									toolName,
-								}
-							: {}),
-					}),
-				);
-				return events;
-			}
+			// First seen already past its start (attached mid-tool, or a backfill of
+			// final state): announce it, or the domain mapper invents an orphan
+			// "Unknown" tool.started.
+			const announced = existing ? [] : [start()];
 
-			if (status === "completed" || status === "error") {
+			if (status === "running")
+				return [...announced, running(metadata ? { metadata } : {})];
+
+			if (settled) {
 				const fileChanges =
 					status === "completed"
-						? openCodeToolFileChanges(
-								normalizeToolInput(toolName, rawPart.state?.input),
-								metadata,
-							)
+						? openCodeToolFileChanges(input, metadata)
 						: [];
-				setTracked(stillEmpty);
-				// First seen already settled (attached mid-tool, or a backfill of
-				// final state): announce it like the running branch does, or the
-				// domain mapper invents an orphan "Unknown" tool.started.
 				return [
-					...(existing
-						? []
-						: [
-								opencodeRuntimeEvent("tool.started", sessionId, event, {
-									messageId,
-									partId,
-									toolName,
-									callId,
-									input: normalizeToolInput(toolName, rawPart.state?.input),
-								}),
-							]),
+					...announced,
 					opencodeRuntimeEvent("tool.completed", sessionId, event, {
 						messageId,
 						partId,
@@ -719,9 +685,7 @@ export class OpenCodeRuntimeEventTranslator {
 							? conduitToolRefs(toolName, rawPart.state?.output)
 							: {}),
 						...(metadata ? { metadata } : {}),
-						...(inputRefreshed
-							? { input: normalizeToolInput(toolName, rawPart.state?.input) }
-							: {}),
+						...(inputToSend ? { input: inputToSend } : {}),
 					}),
 				];
 			}
@@ -1042,7 +1006,7 @@ function trackedPart(
 	type: string,
 	status?: string,
 	thinkingStarted?: boolean,
-	toolInputEmpty?: boolean,
+	sentInput?: CanonicalToolInput,
 	messageId = "",
 ): TrackedPart {
 	return {
@@ -1050,7 +1014,7 @@ function trackedPart(
 		messageId,
 		...(status != null ? { status } : {}),
 		...(thinkingStarted != null ? { thinkingStarted } : {}),
-		...(toolInputEmpty != null ? { toolInputEmpty } : {}),
+		...(sentInput != null ? { sentInput } : {}),
 	};
 }
 

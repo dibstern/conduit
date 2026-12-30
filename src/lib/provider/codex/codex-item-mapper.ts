@@ -677,6 +677,7 @@ export function mapCodexItem(
 						{
 							messageId: part.messageId,
 							partId: part.id,
+							input: tool.input,
 							metadata: tool.metadata,
 						},
 						item.id,
