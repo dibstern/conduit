@@ -201,21 +201,15 @@ export function stageSessionMessagesToEvents(input: {
 			shouldCreateTranscriptMessage(role, content) &&
 			!cursor.messageRoles.has(messageId)
 		) {
-			// A call this message says again goes first: once the store holds the message,
-			// a restarted runner knows it has been read.
-			for (const [index, block] of content.entries()) {
-				const call = readToolCall(messageId, block, index);
-				const launchedBy = call && toolMessageIds.get(call.partId);
-				if (!call || !launchedBy || launchedBy === messageId) continue;
-				events.push(
-					providerRuntimeEvent(
-						"tool.running",
-						input.childSessionId,
-						{ messageId: launchedBy, ...call },
-						{ ...eventOptions(), repeatedBy: `${messageId}-${index}` },
-					),
-				);
-			}
+			events.push(
+				...repeatedCallEvents({
+					sessionId: input.childSessionId,
+					messageId,
+					content,
+					toolMessageIds,
+					eventOptions,
+				}),
+			);
 			// An answer belongs to the child's latest prompt, which owns its turn.
 			const parentID = [...cursor.messageRoles]
 				.filter(([, created]) => created === "user")
@@ -252,6 +246,33 @@ export function stageSessionMessagesToEvents(input: {
 	}
 
 	return { events, cursor };
+}
+
+/**
+ * What a message says of calls another message launched. It goes before the message itself:
+ * once the store holds the message, a restarted runner knows it has been read.
+ */
+function repeatedCallEvents(input: {
+	readonly sessionId: string;
+	readonly messageId: string;
+	readonly content: readonly unknown[];
+	readonly toolMessageIds: ReadonlyMap<string, string>;
+	readonly eventOptions: () => { provider: typeof PROVIDER; createdAt: number };
+}): ProviderRuntimeEvent[] {
+	const { sessionId, messageId, toolMessageIds } = input;
+	return input.content.flatMap((block, index) => {
+		const call = readToolCall(messageId, block, index);
+		const launchedBy = call && toolMessageIds.get(call.partId);
+		if (!launchedBy || launchedBy === messageId) return [];
+		return [
+			providerRuntimeEvent(
+				"tool.running",
+				sessionId,
+				{ messageId: launchedBy, ...call },
+				{ ...input.eventOptions(), repeatedBy: `${messageId}-${index}` },
+			),
+		];
+	});
 }
 
 function readContent(message: unknown): readonly unknown[] {
@@ -380,19 +401,8 @@ function appendContentBlockEvents(input: {
 		return;
 	}
 
-	const call = readToolCall(input.messageId, input.block, input.index);
-	if (call) {
-		// The row stays with the message that launched it.
-		if (input.toolMessageIds.has(call.partId)) return;
-		input.toolMessageIds.set(call.partId, input.messageId);
-		input.events.push(
-			providerRuntimeEvent(
-				"tool.started",
-				input.sessionId,
-				{ messageId: input.messageId, ...call },
-				input.eventOptions(),
-			),
-		);
+	if (isToolCall(type)) {
+		appendToolCallStart(input);
 		return;
 	}
 
@@ -405,6 +415,23 @@ function appendContentBlockEvents(input: {
 		input.cursor.toolCompletions.add(partId);
 		input.events.push(toolResultEvent(input, input.block, partId));
 	}
+}
+
+function appendToolCallStart(
+	input: Parameters<typeof appendContentBlockEvents>[0],
+): void {
+	const call = readToolCall(input.messageId, input.block, input.index);
+	// The row stays with the message that launched it.
+	if (!call || input.toolMessageIds.has(call.partId)) return;
+	input.toolMessageIds.set(call.partId, input.messageId);
+	input.events.push(
+		providerRuntimeEvent(
+			"tool.started",
+			input.sessionId,
+			{ messageId: input.messageId, ...call },
+			input.eventOptions(),
+		),
+	);
 }
 
 /** What a tool-call block says of its call, or undefined for any other block. */

@@ -26,6 +26,23 @@ function leadingCd(command: string): string | undefined {
 		: undefined;
 }
 
+/** The paths a call writes to, or the folders its command names. */
+function writtenPaths(input: CanonicalToolInput): readonly string[] {
+	switch (input.tool) {
+		case "Edit":
+		case "Write":
+			return [input.filePath];
+		case "Patch":
+			return input.filePaths;
+		case "Bash":
+			return [input.workingDirectory, leadingCd(input.command)].filter(
+				(path): path is string => path !== undefined,
+			);
+		default:
+			return [];
+	}
+}
+
 /** Fold each call once, using the input its row holds and its turn's folder. */
 export function collectWorkspaceHintPaths(
 	events: readonly StoredEvent[],
@@ -62,29 +79,10 @@ export function collectWorkspaceHintPaths(
 		);
 	}
 	return [...calls.values()].flatMap(({ input, directory: base }) => {
-		let paths: readonly string[];
-		switch (input.tool) {
-			case "Edit":
-			case "Write":
-				paths = [input.filePath];
-				break;
-			case "Patch":
-				paths = input.filePaths;
-				break;
-			case "Bash": {
-				const cd = leadingCd(input.command);
-				paths = [input.workingDirectory, cd].filter(
-					(path): path is string => path !== undefined,
-				);
-				break;
-			}
-			default:
-				return [];
-		}
 		// One call naming the same folder twice is still one write.
 		return [
 			...new Set(
-				paths
+				writtenPaths(input)
 					.filter((path) => path.trim().length > 0)
 					.map((path) => resolve(base, path)),
 			),
