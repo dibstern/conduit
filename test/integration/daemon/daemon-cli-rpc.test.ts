@@ -81,10 +81,11 @@ describe("CLI and browser daemon RPC parity", () => {
 							modelID: "gpt-4",
 						});
 						expect(loadGlobalSettings(root).defaultModel).toBe("openai/gpt-4");
-						// Catalog refresh also republishes the title-generation status.
-						expect([...(yield* Queue.takeBetween(tab, 5, 5))]).toMatchObject([
+						// Catalog refresh also republishes the title and summary generation statuses.
+						expect([...(yield* Queue.takeBetween(tab, 7, 7))]).toMatchObject([
 							{ _tag: "upsert", item: { _tag: "harnessDefaults" } },
 							{ _tag: "upsert", item: { _tag: "titleGeneration" } },
+							{ _tag: "upsert", item: { _tag: "summaryGeneration" } },
 							{
 								_tag: "upsert",
 								item: {
@@ -104,6 +105,7 @@ describe("CLI and browser daemon RPC parity", () => {
 								},
 							},
 							{ _tag: "upsert", item: { _tag: "titleGeneration" } },
+							{ _tag: "upsert", item: { _tag: "summaryGeneration" } },
 						]);
 						expect(api.config.update).toHaveBeenCalledWith({
 							model: "openai/gpt-4",
