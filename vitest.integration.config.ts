@@ -20,7 +20,8 @@ export default defineConfig({
 		env: {
 			CONDUIT_TEST_DIST: process.env["CONDUIT_TEST_DIST"] ?? "dist",
 		},
-		testTimeout: 30_000,
+		// CI takes about twice as long as a fast Mac, where the drain test needs 20 s.
+		testTimeout: 90_000,
 		hookTimeout: 30_000,
 		// Vitest's 1 s default is shorter than one request on a busy CI runner.
 		expect: { poll: { timeout: 10_000 } },

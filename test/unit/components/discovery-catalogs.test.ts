@@ -247,7 +247,9 @@ describe("discovery catalogs over the RPC wire", () => {
 		expect(
 			view.getByTestId("picker-effort-option-low").getAttribute("aria-checked"),
 		).toBe("true");
-		expect(discovery.discoveryState.titleGeneration.selection?.effort).toBe("");
+		expect(
+			discovery.discoveryState.textGeneration.titleGeneration.selection?.effort,
+		).toBe("");
 	});
 	it.each([
 		"one",

@@ -3,6 +3,8 @@
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import type { ExternalServe } from "../lib/contracts/environment.js";
+import type { EnrollFrom } from "../lib/contracts/worker-pool.js";
 import {
 	DEFAULT_CONFIG_DIR,
 	DEFAULT_OC_PORT,
@@ -13,6 +15,9 @@ import type { LogFormat, LogLevel } from "../lib/logger.js";
 
 export { DEFAULT_CONFIG_DIR, DEFAULT_OC_PORT, DEFAULT_PORT };
 export const DEFAULT_SOCKET_PATH = join(DEFAULT_CONFIG_DIR, "relay.sock");
+
+/** Commands that read the rest of the line themselves. */
+const OWN_ARGS = ["mcp", "activity", "drain"] as const;
 
 export interface ParsedArgs {
 	command:
@@ -28,7 +33,7 @@ export interface ParsedArgs {
 		| "title"
 		| "instance"
 		| "server"
-		| "mcp"
+		| (typeof OWN_ARGS)[number]
 		| "service"
 		| "help";
 	cwd: string;
@@ -50,9 +55,14 @@ export interface ParsedArgs {
 	/** `server mark <port> --serving|--awaited`; absent when the arguments do not parse. */
 	serverMark?: { port: number; role: "serving" | "awaited" };
 	/** Everything after `mcp`, parsed by the mcp command itself. */
-	mcpArgs?: string[];
+	ownArgs?: string[];
 	noHttps: boolean;
 	tailscaleServe?: boolean;
+	/** Raw flag values; externalServeOption checks them. */
+	externalServe?: string;
+	serveStatus?: string;
+	/** Raw flag value; enrollFromOption checks it. */
+	enrollFrom?: string;
 	skipPerms: boolean;
 	/** Claude Code config dir (CLAUDE_CONFIG_DIR) for Claude SDK subprocesses; persisted in daemon.json. */
 	claudeConfigDir?: string;
@@ -68,6 +78,10 @@ const LOG_LEVELS: readonly LogLevel[] = [
 	"debug",
 ];
 
+/** The word after a flag, unless that word is itself a flag. */
+const textValue = (word: string | undefined) =>
+	word?.startsWith("--") ? undefined : word;
+
 export function parseArgs(argv: string[]): ParsedArgs {
 	const result: ParsedArgs = {
 		command: "default",
@@ -82,6 +96,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
+		const own = OWN_ARGS.find((command) => command === arg);
+		if (own) {
+			result.command = own;
+			result.ownArgs = argv.slice(i + 1);
+			break;
+		}
 
 		switch (arg) {
 			case "service": {
@@ -115,8 +135,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--pin": {
 				result.command = "pin";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.pin = val;
 					i++;
 				}
@@ -125,8 +145,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--add": {
 				result.command = "add";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.addPath = val;
 					i++;
 				}
@@ -143,8 +163,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--title": {
 				result.command = "title";
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.title = val;
 					i++;
 				}
@@ -167,8 +187,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--host":
 			case "-H": {
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.host = val;
 					i++;
 				}
@@ -176,8 +196,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			}
 
 			case "--claude-config-dir": {
-				const val = argv[i + 1];
-				if (val !== undefined && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val !== undefined) {
 					result.claudeConfigDir = val;
 					i++;
 				}
@@ -207,6 +227,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				result.tailscaleServe = false;
 				break;
 
+			case "--external-serve":
+				result.externalServe = argv[++i] ?? "";
+				break;
+
+			case "--serve-status":
+				result.serveStatus = argv[++i] ?? "";
+				break;
+
+			case "--enroll-from":
+				result.enrollFrom = argv[++i] ?? "";
+				break;
+
 			case "--dangerously-skip-permissions":
 				result.skipPerms = true;
 				break;
@@ -216,8 +248,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				break;
 
 			case "--url": {
-				const val = argv[i + 1];
-				if (val && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val) {
 					result.instanceUrl = val;
 					i++;
 				} else {
@@ -230,8 +262,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--instance": {
 				result.command = "instance";
-				const action = argv[i + 1];
-				if (action && !action.startsWith("--")) {
+				const action = textValue(argv[i + 1]);
+				if (action) {
 					const validActions = [
 						"list",
 						"add",
@@ -278,13 +310,6 @@ export function parseArgs(argv: string[]): ParsedArgs {
 						port,
 						role: roles[0] === "--serving" ? "serving" : "awaited",
 					};
-				break;
-			}
-
-			case "mcp": {
-				result.command = "mcp";
-				result.mcpArgs = argv.slice(i + 1);
-				i = argv.length;
 				break;
 			}
 
@@ -380,6 +405,10 @@ Commands:
   service install       Install a launchd/systemd user service (accepts server options)
   service uninstall     Stop and remove the user service
   service status        Show service state, PID and log paths
+  activity              Print what the server is doing, as JSON
+  drain                 Refuse new work so the machine can stop; prints a drain id
+  drain --check <id>    Exit 0 only when that drain is safe to stop
+  drain --cancel <id>   Take new work again
   doctor                Check registered projects' shell env and tools locally
   server mark <port> --serving|--awaited
                         From an agent's shell: declare a server the session runs
@@ -417,8 +446,48 @@ Options:
   --tailscale-serve     Serve HTTPS on your tailnet through Tailscale Serve;
                         persisted in daemon.json for future starts
   --no-tailscale-serve  Turn Tailscale Serve off and remove Conduit's handler
+  --external-serve <https origin> --serve-status <file>
+                        A system service owns Tailscale Serve and writes its
+                        status to <file>. Conduit verifies it and never runs
+                        the Tailscale CLI. Needs a PIN. Persisted in daemon.json
+  --enroll-from '<text>'
+                        Let another Conduit machine's signed-in browsers add
+                        this one without an invitation. Copy the text from
+                        Settings > Server > Paired machines there, or use "off"
+                        to stop. Needs a PIN. Persisted in daemon.json
   -h, --help            Show this help
 `;
+
+/** Throws on a half-given or invalid pair, so a typo never starts Conduit in another mode. */
+export async function externalServeOption(
+	args: ParsedArgs,
+): Promise<{ externalServe?: ExternalServe }> {
+	if (args.externalServe === undefined && args.serveStatus === undefined)
+		return {};
+	const { ExternalServe } = await import("../lib/contracts/environment.js");
+	const { Schema } = await import("effect");
+	const value = { origin: args.externalServe, statusFile: args.serveStatus };
+	if (args.tailscaleServe !== undefined || !Schema.is(ExternalServe)(value))
+		throw new Error(
+			"External Serve needs --external-serve https://<machine>.<tailnet>.ts.net[:port] and --serve-status </absolute/path>, without --tailscale-serve or --no-tailscale-serve.",
+		);
+	return { externalServe: value };
+}
+
+/** Undefined keeps the saved choice and null turns it off. Throws on anything unreadable. */
+export async function enrollFromOption({
+	enrollFrom: text,
+}: ParsedArgs): Promise<{ enrollFrom?: EnrollFrom | null }> {
+	if (text === undefined) return {};
+	if (text === "off") return { enrollFrom: null };
+	const { parseEnrollFrom } = await import("../lib/contracts/worker-pool.js");
+	const enrollFrom = parseEnrollFrom(text);
+	if (!enrollFrom)
+		throw new Error(
+			`--enroll-from needs the quoted text from Settings > Server > Paired machines on the approving machine, or "off".`,
+		);
+	return { enrollFrom };
+}
 
 export function formatUptime(seconds: number): string {
 	if (seconds < 60) return `${Math.floor(seconds)}s`;

@@ -1,6 +1,7 @@
 <!-- Single session entry in the sidebar list. Three lines: project with the state
      word at its right end, title, then the last update with the git icon at the
-     bottom right. Under a project heading the project line drops and the state
+     bottom right, after the computer it runs on when that is another one.
+     Under a project heading the project line drops and the state
      ends the title line. Supports inline rename and the three-dot menu. -->
 
 <script module lang="ts">
@@ -79,11 +80,15 @@
 	import { onDestroy } from "svelte";
 	import { dismiss } from "../../actions/use-dismiss.svelte.js";
 	import { openSessionView } from "../../stores/session-view.svelte.js";
+	import { allowsTool } from "../../stores/environment-session.svelte.js";
+	import type { SessionComputer } from "../../stores/remote-sessions.svelte.js";
 
 	let {
 		session,
 		projectLabel,
 		projectAccent,
+		computer,
+		computerNamed = false,
 		href = "",
 		active = false,
 		renaming: isRenaming = false,
@@ -118,6 +123,10 @@
 		// attached project's slug is available.
 		projectLabel?: string | undefined;
 		projectAccent?: string | undefined;
+		/** The paired computer it runs on; unset on this one. */
+		computer?: SessionComputer | undefined;
+		/** A heading or the list's scope already names that computer. */
+		computerNamed?: boolean;
 		href?: string;
 		active?: boolean;
 		renaming?: boolean;
@@ -241,6 +250,11 @@
 	// Controlled so a tap opens it on a phone, where a tooltip has no hover.
 	let gitOpen = $state(false);
 
+	const offline = $derived(computer?.access === "offline");
+	const locked = $derived(computer !== undefined && computer.access !== "interactive");
+	const accessText = $derived(offline ? "offline" : locked ? "read only" : "");
+	let computerOpen = $state(false);
+
 	// The server derives the tier in one place and the row only reads it. It is
 	// deliberately not re-derived from `processing`, the local phase or the
 	// pending counts: a second derivation could disagree with the section this
@@ -280,6 +294,8 @@
 			pinned ? "Pinned" : "",
 			displayTitle,
 			projectLabel,
+			computer?.name,
+			accessText,
 			gitLabel,
 			metaLine,
 			woken ? wokeText : "",
@@ -502,7 +518,7 @@
 		     leads with it; announcing it twice per row is noise. -->
 		{#if stateWord}
 			<span data-testid="session-state" class="session-item-status flex items-center gap-[4px] text-[11.5px] font-medium {stateWord.colour} {isRenaming ? '' : 'md:group-hover:hidden md:group-focus-within:hidden'} {menuOpen && !isRenaming ? 'md:hidden' : ''}" aria-hidden="true" title={settled && session.settledAutomatically ? "Settled automatically" : undefined}>
-				<SessionStatusGlyph {attention} {settled} {snoozed} pinned={pinned && attention === "idle"} size={12} />{stateWord.word}
+				<SessionStatusGlyph {attention} {settled} {snoozed} pinned={pinned && attention === "idle"} animate={!offline} size={12} />{stateWord.word}
 			</span>
 		{/if}
 		{#if woken}
@@ -631,8 +647,12 @@
 	{dragging}
 	{offset}
 	data-session-id={session.id}
+	data-testid={computer ? "paired-session" : undefined}
+	data-environment={computer?.id}
+	aria-disabled={offline ? "true" : undefined}
 	data-preparing={preparing ? "" : undefined}
 	aria-label={ariaLabel}
+	aria-current={active ? "page" : undefined}
 	onclick={handleClick}
 	onclickcapture={suppressGestureClick}
 	onpointerdown={startPointer}
@@ -650,7 +670,9 @@
 	}}
 	ontouchcancel={() => { consumeTouchEnd = false; }}
 >
-	{#if selectMode}
+	{#if selectMode && locked}
+		<span class="w-[44px] shrink-0" aria-hidden="true"></span>
+	{:else if selectMode}
 		<!--
 			No `tone`/`hoverFill` member fits: the colour is a four-way expression on
 			two booleans and there is no hover change at all, so both axes emit
@@ -677,7 +699,7 @@
 		</Button>
 	{/if}
 
-	<span class="session-item-body flex min-w-0 flex-1 flex-col gap-px">
+	<span class="session-item-body flex min-w-0 flex-1 flex-col gap-px {offline ? 'opacity-60' : ''}">
 		{#if projectLabel}
 			<span class="session-item-project flex items-center gap-[5px] text-[12.5px] md:text-[11.5px] leading-[1.5] text-text-dimmer whitespace-nowrap font-sans">
 				<ProjectMark accent={projectAccent} />
@@ -737,7 +759,7 @@
 			<span class="session-item-meta min-w-0 truncate tabular-nums" data-testid={preparing ? "session-launch-line" : undefined}>{metaLine}</span>
 			<span class="ml-auto"></span>
 			<!-- Live dev servers: static, counted only when there are several, never a port. -->
-			{#if session.servers?.length && !selectMode}
+			{#if session.servers?.length && !selectMode && !offline && allowsTool(session.id, "previews")}
 				{@const count = session.servers.length}
 				<Button variant="server-badge" size="server-badge" data-testid="session-server-badge"
 					ariaLabel={`${count} ${count === 1 ? "server" : "servers"} running. Open Servers`}
@@ -745,6 +767,32 @@
 					<span aria-hidden="true" class="grid size-[9px] shrink-0 place-items-center rounded-full border-[1.4px] border-current"><span class="size-[3px] rounded-full bg-current"></span></span>
 					{#if count >= 2}{count}{/if}
 				</Button>
+			{/if}
+
+			<!-- Gives way before the time does, and drops to its icon in a narrow list. -->
+			{#if computer && (locked || !computerNamed)}
+				<Tooltip bind:open={computerOpen} side="top" align="end">
+					{#snippet trigger({ props })}
+						<Button {...props} variant="ghost" size="content" layout="flow" tone="inherit" hoverFill="none" touchTarget
+							class="flex min-w-0 shrink-[1000] items-center gap-[5px] rounded-[5px] @max-[235px]:shrink-0"
+							data-testid="session-computer" data-access={computer.access}
+							ariaLabel={[computer.name, accessText].filter(Boolean).join(", ")}
+							onclick={(event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); computerOpen = true; }}>
+							{#if locked && !offline}<Icon name="lock" size={11} class="shrink-0" />{/if}
+							{#if computerNamed}
+								{#if offline}<Icon name="monitor-off" size={12} class="shrink-0" />{/if}
+							{:else}
+								<span class="flex min-w-0 items-center gap-[4px] rounded-[5px] border pr-[5px] pl-[4px] text-[12px] leading-[18px] md:text-[11px] md:leading-[16px] @max-[235px]:px-[4px] @max-[235px]:py-[2px] {offline ? 'border-dashed border-border' : 'border-transparent bg-text/[0.07]'}">
+									<Icon name={offline ? "monitor-off" : "laptop"} size={12} class="shrink-0" />
+									<span class="min-w-0 truncate @max-[235px]:hidden">{computer.name}</span>
+								</span>
+							{/if}
+						</Button>
+					{/snippet}
+					<span class="block font-medium">{computer.name}</span>
+					<span class="block">{computer.host}</span>
+					<span class="block">{offline ? "Offline. Last known status." : locked ? "Online · Read only" : "Online · Interactive"}</span>
+				</Tooltip>
 			{/if}
 
 			{#if gitLabel}

@@ -18,6 +18,7 @@ import {
 	EventStoreEffectTag,
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
+import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { ProjectContext } from "../../daemon/Services/project-context.js";
 import {
@@ -73,6 +74,7 @@ const makeSessionSetup = (owner: {
 		const sql = yield* SqlClient.SqlClient;
 		const gates = new Map<string, Deferred.Deferred<void>>();
 		const recovered = new Set<string>();
+		const admission = yield* backgroundAdmission;
 
 		return {
 			start: (sessionId: string, directory: string) =>
@@ -194,7 +196,8 @@ const makeSessionSetup = (owner: {
 						),
 						Effect.ensuring(release),
 					);
-					if (!(yield* owner.fork(sessionId, run))) yield* release;
+					if (!(yield* owner.fork(sessionId, admission.count(run))))
+						yield* release;
 				}),
 			wait: (sessionId: string) =>
 				Effect.suspend(() => {

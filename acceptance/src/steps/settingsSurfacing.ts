@@ -291,7 +291,7 @@ export const settingsSurfacingHandlers: StepHandler[] = [
 	},
 	{
 		name: "save summary and tuning preferences while off",
-		match: /^summary model timing and tuning persist while Surfacing is off$/,
+		match: /^summary timing and tuning persist while Surfacing is off$/,
 		run: async ({ world }) => {
 			const page = world.page;
 			const toggle = page.getByRole("switch", {
@@ -301,12 +301,11 @@ export const settingsSurfacingHandlers: StepHandler[] = [
 			await toggle.click();
 			await expect(toggle).toHaveAttribute("aria-checked", "false");
 			await expect(toggle).toBeEnabled();
-			await choose(page, "Summary model", "Opus");
 			await choose(page, "Summary timing", "On request");
 			await choose(page, "Tuning model", "Sonnet (newest)");
 			await expect
 				.poll(() => fixture(page).settings.recap)
-				.toEqual({ model: "opus", when: "on-request" });
+				.toEqual({ when: "on-request" });
 			expect(fixture(page).settings).toMatchObject({
 				enabled: false,
 				active: false,

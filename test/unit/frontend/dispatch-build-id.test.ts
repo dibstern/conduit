@@ -124,6 +124,7 @@ describe("build ID dispatch", () => {
 			restartAvailable: false,
 			sessionsRevision: 0,
 			restartFailures: 0,
+			drain: null,
 		};
 		await load();
 	});

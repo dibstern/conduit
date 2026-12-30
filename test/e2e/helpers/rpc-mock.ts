@@ -19,7 +19,10 @@ import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/m
 import type { DraftReview } from "../../../src/lib/contracts/review-comment.js";
 import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
 import { DEFAULT_TERMINAL_KEYS } from "../../../src/lib/contracts/terminal-keys.js";
-import type { TitleGenerationState } from "../../../src/lib/contracts/title-generation.js";
+import type {
+	TextGenerationSetting,
+	TextGenerationState,
+} from "../../../src/lib/contracts/text-generation.js";
 import type { Avatar } from "../../../src/lib/contracts/user-avatar.js";
 import {
 	DEFAULT_WORKTREE_CLEANUP,
@@ -207,9 +210,9 @@ export class RpcMockControl {
 	private rootTasks: RootMessage | null = null;
 	catalog: MockCatalog = {};
 	terminalKeys = DEFAULT_TERMINAL_KEYS;
-	titleGeneration: TitleGenerationState = {
-		selection: null,
-		status: "unverified",
+	textGeneration: Record<TextGenerationSetting, TextGenerationState> = {
+		titleGeneration: { selection: null, status: "unverified" },
+		summaryGeneration: { selection: null, status: "unverified" },
 	};
 	avatar: Avatar = {
 		choice: { kind: "initial" },
@@ -513,8 +516,11 @@ export class RpcMockControl {
 	setProjectSetting(setting: ProjectSetting): void {
 		if (setting._tag === "terminalKeys")
 			this.terminalKeys = setting.terminalKeys;
-		if (setting._tag === "titleGeneration")
-			this.titleGeneration = {
+		if (
+			setting._tag === "titleGeneration" ||
+			setting._tag === "summaryGeneration"
+		)
+			this.textGeneration[setting._tag] = {
 				selection: setting.selection,
 				status: setting.status,
 				...(setting.problem === undefined ? {} : { problem: setting.problem }),
@@ -1589,7 +1595,7 @@ export async function mockWsRpc(
 		GetTerminalKeys: () => ({ terminalKeys: control.terminalKeys }),
 		GetTitleGeneration: ({ projectSlug }) => ({
 			projectSlug,
-			...control.titleGeneration,
+			...control.textGeneration.titleGeneration,
 		}),
 		SetTitleGeneration: ({ projectSlug, selection }) => {
 			control.setProjectSetting({
@@ -1597,7 +1603,15 @@ export async function mockWsRpc(
 				selection,
 				status: "unverified",
 			});
-			return { projectSlug, ...control.titleGeneration };
+			return { projectSlug, ...control.textGeneration.titleGeneration };
+		},
+		SetSummaryGeneration: ({ projectSlug, selection }) => {
+			control.setProjectSetting({
+				_tag: "summaryGeneration",
+				selection,
+				status: "unverified",
+			});
+			return { projectSlug, ...control.textGeneration.summaryGeneration };
 		},
 		SetTerminalKeys: ({ terminalKeys }) => {
 			control.setProjectSetting({ _tag: "terminalKeys", terminalKeys });

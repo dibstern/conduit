@@ -23,7 +23,13 @@ import {
 	type MessageSurfacingPatch,
 	MessageSurfacingSettingsSchema,
 	type MessageSurfacingStatus,
+	RecapSettingsSchema,
 } from "../../../contracts/message-surfacing.js";
+import { BUILTIN_TEXT_GENERATION } from "../../../contracts/text-generation.js";
+import {
+	loadGlobalSettings,
+	saveGlobalSettings,
+} from "../../../daemon/global-settings.js";
 
 export class MessageSurfacingSettingsError extends Data.TaggedError(
 	"MessageSurfacingSettingsError",
@@ -59,6 +65,11 @@ const SnapshotSchema = Schema.Struct({
 	settings: Schema.Struct({
 		...MessageSurfacingSettingsSchema.fields,
 		summariesEnabled: Schema.optional(Schema.Boolean),
+		recap: Schema.Struct({
+			...RecapSettingsSchema.fields,
+			/** Files from before summaries could use any account. */
+			model: Schema.optional(Schema.Literals(["sonnet", "opus", "off"])),
+		}),
 	}),
 	apiKey: Schema.OptionFromNullOr(Schema.RedactedFromValue(Schema.String)),
 	keyState: Schema.Literals(["none", "valid", "invalid"]),
@@ -95,6 +106,7 @@ export const makeMessageSurfacingSettings = (
 		const baseUrl = env.TYPESAFE_BASE_URL ?? "https://api.typesafe.ai";
 		const transport = options.transport ?? fetch;
 		const lock = yield* Semaphore.make(1);
+		let legacyOpus = false;
 		let current: Snapshot = yield* Effect.tryPromise({
 			try: async () => {
 				let content: string;
@@ -125,18 +137,21 @@ export const makeMessageSurfacingSettings = (
 						Option.isSome(envKeyHash) &&
 						saved.invalidEnvKeyHash.value === envKeyHash.value
 					: saved.keyState === "invalid";
+				const { model, ...recap } = saved.settings.recap;
+				legacyOpus = model === "opus";
 				// Preserve the old effective summary state once, then persist the
 				// independent choice on the next settings write. Keep legacy timing.
 				return {
 					...saved,
 					settings: {
 						...saved.settings,
+						recap,
 						summariesEnabled:
-							saved.settings.summariesEnabled ??
-							(saved.settings.enabled &&
-								saved.settings.recap.model !== "off" &&
-								(Option.isSome(envKey) || Option.isSome(saved.apiKey)) &&
-								!rejected),
+							model !== "off" &&
+							(saved.settings.summariesEnabled ??
+								(saved.settings.enabled &&
+									(Option.isSome(envKey) || Option.isSome(saved.apiKey)) &&
+									!rejected)),
 					},
 				};
 			},
@@ -173,6 +188,25 @@ export const makeMessageSurfacingSettings = (
 					),
 				);
 			});
+		// Sonnet is the built-in summary model, so only Opus needs carrying over.
+		// Rewriting this file afterwards keeps a later Reset from being undone.
+		if (legacyOpus)
+			yield* Effect.try(() => {
+				if (loadGlobalSettings(configDir).summaryGeneration) return;
+				saveGlobalSettings(
+					{
+						summaryGeneration: {
+							...BUILTIN_TEXT_GENERATION.summaryGeneration,
+							modelId: "opus",
+						},
+					},
+					configDir,
+				);
+			}).pipe(
+				Effect.andThen(save(current)),
+				// The next start tries again.
+				Effect.ignore,
+			);
 		const status = (): MessageSurfacingStatus => {
 			const source = Option.isSome(envKey)
 				? "env"
@@ -283,14 +317,10 @@ export const makeMessageSurfacingSettings = (
 						settings: {
 							enabled: patch.enabled ?? current.settings.enabled,
 							summariesEnabled:
-								patch.summariesEnabled ??
-								(patch.recap?.model === "off"
-									? false
-									: current.settings.summariesEnabled),
+								patch.summariesEnabled ?? current.settings.summariesEnabled,
 							defaultLevel: patch.defaultLevel ?? current.settings.defaultLevel,
 							turnsOpen: patch.turnsOpen ?? current.settings.turnsOpen,
 							recap: {
-								model: patch.recap?.model ?? current.settings.recap.model,
 								when: patch.recap?.when ?? current.settings.recap.when,
 							},
 							tuningModel: patch.tuningModel ?? current.settings.tuningModel,

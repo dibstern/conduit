@@ -27,6 +27,8 @@ import { foregroundArguments } from "../../../src/bin/cli-service.js";
 import {
 	DEFAULT_OC_PORT,
 	DEFAULT_PORT,
+	enrollFromOption,
+	externalServeOption,
 	HELP_TEXT,
 } from "../../../src/bin/cli-utils.js";
 import {
@@ -52,6 +54,52 @@ describe("Tailscale Serve CLI", () => {
 		).toBe(true);
 		expect(HELP_TEXT).toContain("--tailscale-serve");
 		expect(HELP_TEXT).toContain("--no-tailscale-serve");
+	});
+
+	// Ways the pair can go wrong: only one flag, no value, an origin that isn't ts.net, a
+	// relative path, or a self-managed flag alongside. Each must stop the start, not fall
+	// back to another mode.
+	it("reads an external Serve source and refuses a partial or conflicting one", async () => {
+		const origin = "https://worker.example.ts.net";
+		const read = (...argv: string[]) => externalServeOption(parseArgs(argv));
+		expect(await read()).toEqual({});
+		const both = ["--external-serve", origin, "--serve-status", "/run/s.json"];
+		expect(await read(...both)).toEqual({
+			externalServe: { origin, statusFile: "/run/s.json" },
+		});
+		for (const argv of [
+			["--external-serve", origin],
+			["--serve-status", "/run/s.json"],
+			["--external-serve"],
+			["--external-serve", origin, "--serve-status", "s.json"],
+			["--external-serve", `${origin}/x`, "--serve-status", "/s"],
+			["--external-serve", "https://example.com", "--serve-status", "/s"],
+			[...both, "--tailscale-serve"],
+			[...both, "--no-tailscale-serve"],
+		])
+			await expect(read(...argv)).rejects.toThrow("External Serve needs");
+	});
+
+	// Ways the trusted machine can go wrong: leaving the flag out drops the saved one, "off" is
+	// read as an address, or text that is cut short or altered still turns trust on.
+	it("reads the machine to accept browsers from and refuses altered text", async () => {
+		const read = (...argv: string[]) => enrollFromOption(parseArgs(argv));
+		const text = `https://hub.example.ts.net#key=${"k".repeat(43)}&rights=interactive`;
+		expect(await read()).toEqual({});
+		expect(await read("--enroll-from", "off")).toEqual({ enrollFrom: null });
+		expect(await read("--enroll-from", text)).toMatchObject({
+			enrollFrom: {
+				origin: "https://hub.example.ts.net",
+				rights: { interactive: true, administrative: false },
+			},
+		});
+		for (const argv of [
+			["--enroll-from"],
+			["--enroll-from", "https://hub.example.ts.net"],
+			["--enroll-from", text.replace("interactive", "everything")],
+			["--enroll-from", text.replace("kk", "k")],
+		])
+			await expect(read(...argv)).rejects.toThrow("--enroll-from needs");
 	});
 
 	it.each([
@@ -1406,6 +1454,9 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--access",
 		"--ceiling",
 		"--webhook-url",
+		// `drain`'s flags, parsed by the drain command.
+		"--check",
+		"--cancel",
 		"--foreground",
 		"--status",
 		"--stop",
@@ -1423,6 +1474,9 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--no-https",
 		"--tailscale-serve",
 		"--no-tailscale-serve",
+		"--external-serve",
+		"--serve-status",
+		"--enroll-from",
 		"--dangerously-skip-permissions",
 		"--managed",
 		"--url",

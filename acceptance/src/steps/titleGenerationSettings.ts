@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import type { TitleGenerationSelection } from "../../../src/lib/contracts/title-generation.js";
+import type { TextGenerationSelection } from "../../../src/lib/contracts/text-generation.js";
 import type { StepHandler } from "../runtime.js";
 import { mockInstances, requireRpcControl } from "./shared.js";
 
@@ -8,7 +8,10 @@ const savedSelection = {
 	providerId: "claude",
 	modelId: "claude-sonnet-5",
 	effort: "high",
-} as const satisfies TitleGenerationSelection;
+} as const satisfies TextGenerationSelection;
+
+const setterOf = (setting: string | undefined) =>
+	setting === "summary" ? "SetSummaryGeneration" : "SetTitleGeneration";
 
 export const titleGenerationSettingsHandlers: StepHandler[] = [
 	{
@@ -98,7 +101,7 @@ export const titleGenerationSettingsHandlers: StepHandler[] = [
 				_tag: "titleGeneration",
 				selection: savedSelection,
 				status: "missing",
-				problem: "Title generation account does not exist",
+				problem: "The selected account does not exist",
 			});
 		},
 	},
@@ -115,45 +118,47 @@ export const titleGenerationSettingsHandlers: StepHandler[] = [
 	},
 	{
 		name: "open title generation picker",
-		match: /^I open the title generation picker$/,
-		run: async ({ world }) => {
-			await world.page.getByTestId("settings-title-generation-picker").click();
+		match: /^I open the (title|summary) generation picker$/,
+		run: async ({ world, match }) => {
+			await world.page
+				.getByTestId(`settings-${match[1]}-generation-picker`)
+				.click();
 			await expect(
-				world.page.getByTestId("title-generation-picker"),
+				world.page.getByTestId(`${match[1]}-generation-picker`),
 			).toBeVisible();
 		},
 	},
 	{
 		name: "assert title generation purpose and built-in default",
 		match:
-			/^title generation explains session titles and uses the built-in default$/,
-		run: async ({ world }) => {
-			const row = world.page.getByTestId("settings-title-generation");
-			await expect(row).toContainText(/session titles/i);
-			await expect(row).toContainText(/opus/i);
-			await expect(
-				world.page.getByTestId("settings-title-generation-reset"),
-			).toHaveCount(0);
-			await expect(
-				world.page.getByTestId("settings-title-generation-problem"),
-			).toHaveCount(0);
+			/^(title|summary) generation explains (session titles|turn, question and goal summaries) and uses the built-in default$/,
+		run: async ({ world, match }) => {
+			const testId = `settings-${match[1]}-generation`;
+			const row = world.page.getByTestId(testId);
+			await expect(row).toContainText(match[2] ?? "");
+			await expect(row).toContainText(
+				match[1] === "title" ? /opus/i : /sonnet/i,
+			);
+			await expect(world.page.getByTestId(`${testId}-reset`)).toHaveCount(0);
+			await expect(world.page.getByTestId(`${testId}-problem`)).toHaveCount(0);
 		},
 	},
 	{
 		name: "assert title picker offers every account harness",
 		match:
-			/^the title generation picker offers the Claude and OpenCode harnesses$/,
-		run: async ({ world }) => {
-			const picker = world.page.getByTestId("title-generation-picker");
+			/^the (title|summary) generation picker offers the Claude and OpenCode harnesses$/,
+		run: async ({ world, match }) => {
+			const picker = world.page.getByTestId(`${match[1]}-generation-picker`);
 			await expect(picker.getByTestId("picker-harness-claude")).toBeVisible();
 			await expect(picker.getByTestId("picker-harness-opencode")).toBeVisible();
 		},
 	},
 	{
 		name: "select title generation account model and effort",
-		match: /^I choose Work Claude, Sonnet 5 and high effort for titles$/,
-		run: async ({ world }) => {
-			const picker = world.page.getByTestId("title-generation-picker");
+		match:
+			/^I choose Work Claude, Sonnet 5 and high effort for (title|summary) generation$/,
+		run: async ({ world, match }) => {
+			const picker = world.page.getByTestId(`${match[1]}-generation-picker`);
 			await picker.getByTestId("picker-harness-claude").click();
 			await picker.getByTestId("picker-account-claude-work").click();
 			await picker.getByTestId("picker-row-model").click();
@@ -165,18 +170,18 @@ export const titleGenerationSettingsHandlers: StepHandler[] = [
 	{
 		name: "assert saved title generation RPC",
 		match:
-			/^the title generation RPC saves the specific Work Claude Sonnet high selection$/,
-		run: async ({ world }) => {
+			/^the (title|summary) generation RPC saves the specific Work Claude Sonnet high selection$/,
+		run: async ({ world, match }) => {
 			await expect
 				.poll(() =>
 					requireRpcControl(world.page)
 						.getRequests()
-						.filter(({ tag }) => tag === "SetTitleGeneration")
+						.filter(({ tag }) => tag === setterOf(match[1]))
 						.map(({ payload }) => payload),
 				)
 				.toContainEqual(
 					expect.objectContaining({
-						_tag: "SetTitleGeneration",
+						_tag: setterOf(match[1]),
 						projectSlug: "myapp",
 						selection: savedSelection,
 					}),
@@ -193,34 +198,34 @@ export const titleGenerationSettingsHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert saved title generation row",
-		match: /^title generation shows Work Claude, Sonnet 5 and high effort$/,
-		run: async ({ world }) => {
-			const row = world.page.getByTestId("settings-title-generation");
+		match:
+			/^(title|summary) generation shows Work Claude, Sonnet 5 and high effort$/,
+		run: async ({ world, match }) => {
+			const testId = `settings-${match[1]}-generation`;
+			const row = world.page.getByTestId(testId);
 			await expect(row).toContainText("Work Claude");
 			await expect(row).toContainText("Sonnet 5");
 			await expect(row).toContainText(/high/i);
-			await expect(
-				world.page.getByTestId("settings-title-generation-reset"),
-			).toBeVisible();
-			await expect(
-				world.page.getByTestId("settings-title-generation-problem"),
-			).toHaveCount(0);
+			await expect(world.page.getByTestId(`${testId}-reset`)).toBeVisible();
+			await expect(world.page.getByTestId(`${testId}-problem`)).toHaveCount(0);
 		},
 	},
 	{
 		name: "reset title generation",
-		match: /^I reset title generation to the built-in default$/,
-		run: async ({ world }) => {
-			await world.page.getByTestId("settings-title-generation-reset").click();
+		match: /^I reset (title|summary) generation to the built-in default$/,
+		run: async ({ world, match }) => {
+			await world.page
+				.getByTestId(`settings-${match[1]}-generation-reset`)
+				.click();
 		},
 	},
 	{
 		name: "assert title generation reset RPC",
-		match: /^the title generation RPC clears the saved selection$/,
-		run: async ({ world }) => {
+		match: /^the (title|summary) generation RPC clears the saved selection$/,
+		run: async ({ world, match }) => {
 			await requireRpcControl(world.page).waitForRequest(
 				({ tag, payload }) =>
-					tag === "SetTitleGeneration" && payload["selection"] === null,
+					tag === setterOf(match[1]) && payload["selection"] === null,
 			);
 		},
 	},

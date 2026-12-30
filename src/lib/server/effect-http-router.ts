@@ -17,6 +17,7 @@
 //   POST /mcp                     — MCP for outside agents, bearer token only (mcp-route.ts)
 
 import { readFile } from "node:fs/promises";
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { ByteSize, Context, Effect, Layer, Option, Schema } from "effect";
 import {
 	HttpIncomingMessage,
@@ -643,6 +644,16 @@ export const effectRouterWithOriginCheck = Layer.merge(
 		(httpApp) =>
 			Effect.gen(function* () {
 				const req = yield* HttpServerRequest.HttpServerRequest;
+				const access = yield* Effect.serviceOption(EnvironmentAccessTag);
+				if (
+					Option.isSome(access) &&
+					!(yield* access.value.reachable(
+						req.headers,
+						Option.getOrUndefined(req.remoteAddress),
+						NodeHttpServerRequest.toIncomingMessage(req).socket,
+					))
+				)
+					return rejected;
 				if (req.url.startsWith("/environment/"))
 					return yield* pairedRequest(req);
 				if (isOwnOrigin(req.headers)) return yield* httpApp;

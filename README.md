@@ -170,6 +170,116 @@ access on B, sign in there, choose **Refresh devices** and **Revoke device**.
 You can also change a device's access there. Reconnecting a revoked device
 requires another invitation.
 
+#### Add a changing pool of workers
+
+Approve a list of workers once and each one appears in your tab as it starts,
+without an invitation. Your tab's machine, A here, signs each browser in, and
+every worker is set up to trust A. A worker also needs Tailscale Serve and a
+PIN of its own.
+
+1. On A, write the list as JSON. Root or the account Conduit runs as must own
+   the file, and only its owner may be able to write to it:
+
+   ```json
+   {
+     "origins": ["https://worker-*.example.ts.net"],
+     "workers": [
+       {
+         "workerId": "one",
+         "environmentId": "7350fa00-3c4a-4d02-87df-79a67adaecb0",
+         "name": "Worker one",
+         "origin": "https://worker-1.example.ts.net"
+       }
+     ]
+   }
+   ```
+
+   `origins` limits where workers may live. An entry is one exact origin, or
+   has a single `*` in the machine name. `conduit activity` on a worker prints
+   its `environmentId`. The list names machines and grants nothing, so keep
+   credentials out of it.
+2. Open **Settings → Server → Paired machines → Worker pool** in A's tab, enter
+   the file's path and choose **Check file**. Review the file, the allowed
+   addresses, A's key and the most access the browser can get, then choose
+   **Approve worker pool**. The default is reading conversations only.
+3. Choose **Copy worker setup** and start each worker with that option once.
+   It is saved, and `conduit service install` takes it too:
+
+   ```bash
+   conduit serve --tailscale-serve --enroll-from 'https://a.example.ts.net#key=...'
+   ```
+
+The tab reads the list every 30 seconds while it is visible. Keep a sleeping
+worker in the list: it shows as offline with the time it was last seen, and
+reconnects when it wakes. Taking it out of the list removes it from the tab.
+
+A worker that comes back with a different identity at a known address or
+worker ID needs **Approve replacement** first. To change the allowed addresses
+or the access, remove the pool and approve it again, then copy the setup to
+the workers again if the access grew.
+
+To withdraw access:
+
+- **Revoke device** on a worker turns away that browser's current sign-in on A.
+  It is not added again by itself. Anyone who can sign in to A afresh can still
+  join, so also change A's PIN if you no longer trust the person.
+- **Remove worker pool** in A's tab takes the workers out of every browser
+  that uses A. Workers keep the device grants until you revoke them there or
+  they expire after 90 days.
+- `conduit serve --enroll-from off` on a worker stops new browsers joining. It
+  leaves existing devices in place.
+
+#### When a system service owns Tailscale Serve
+
+Use this when Conduit runs under an account that must not control Tailscale.
+Conduit reads one status file and never runs the Tailscale CLI, so its
+account needs no access to the Tailscale socket.
+
+1. If Conduit managed Serve on this machine before, start it once with
+   `--no-tailscale-serve` to remove its handler.
+2. As root, map the origin to Conduit's port and nothing else:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:2633
+   ```
+
+   A foreground `tailscale serve` held by a system service works too.
+3. As root, run a bridge that rewrites the status file at least every 60
+   seconds. Renaming it into place means Conduit never reads half a file:
+
+   ```bash
+   #!/bin/sh
+   set -eu
+   umask 022
+   dir=/var/run/conduit-serve
+   mkdir -p "$dir"
+   while :; do
+     status=$(tailscale status --json --peers=false)
+     serve=$(tailscale serve status --json)
+     printf '{"observedAt":"%s","status":%s,"serve":%s}' \
+       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" "$serve" >"$dir/next"
+     mv "$dir/next" "$dir/status.json"
+     sleep 5
+   done
+   ```
+
+4. Set a PIN, then start Conduit:
+
+   ```bash
+   conduit serve --external-serve https://worker.example.ts.net \
+     --serve-status /var/run/conduit-serve/status.json
+   ```
+
+   Both values are saved. `--tailscale-serve` or `--no-tailscale-serve`
+   returns to the mode where Conduit manages Serve.
+
+Conduit checks the node name, certificate, port, root handler and exact
+target on each remote request. It refuses Funnel, extra paths, and a port
+with more than one mapping. If a check fails or the PIN is removed, remote
+requests are refused and remote connections close within a few seconds, while
+`http://localhost:2633` keeps working. **Settings → Server** shows the origin
+or the reason. Dev servers get no tailnet address in this mode.
+
 ### On your LAN, without Tailscale
 
 Install [mkcert](https://github.com/FiloSottile/mkcert):
@@ -251,6 +361,13 @@ Options:
   --tailscale-serve     Serve HTTPS on your tailnet through Tailscale Serve;
                         persisted in daemon.json for future starts
   --no-tailscale-serve  Turn Tailscale Serve off and remove Conduit's handler
+  --external-serve <https origin> --serve-status <file>
+                        A system service owns Tailscale Serve and writes its
+                        status to <file>. Conduit verifies it and never runs
+                        the Tailscale CLI. Needs a PIN. Persisted in daemon.json
+  --enroll-from <worker setup>|off
+                        Let browsers signed in to another machine add this one
+                        without an invitation; persisted in daemon.json
   -h, --help            Show this help
 ```
 
@@ -276,6 +393,34 @@ directory and server flags from install time; to change flags, uninstall and
 reinstall. macOS uses `~/Library/LaunchAgents/dev.conduit.server.plist`, Linux
 uses `~/.config/systemd/user/conduit.service`. Logs are `service.stdout.log`
 and `service.stderr.log` in the config directory, and uninstall keeps them.
+
+### Stop an idle machine safely
+
+If something else powers this machine off, ask Conduit first. These commands
+print JSON and need no token on the machine itself.
+
+```sh
+conduit activity                      # What is running, queued or waiting now
+conduit drain                         # Refuse new work, print the drain id
+conduit drain --check <drain id>      # Exits 0 only when it is safe to stop
+conduit drain --cancel <drain id>     # Take new work again
+```
+
+1. Read `conduit activity` until `idleSince` is old enough for you.
+2. Run `conduit drain`. New messages, launches, terminals and scheduled starts
+   are refused with a "retry later" error. Running work continues, and you can
+   still read, stop and answer sessions.
+3. Repeat `conduit drain --check <drain id>`. Power off when it exits 0, or
+   cancel the drain when you give up.
+
+Turns, child sessions, queued messages, background tasks, setup scripts, active goals, open
+questions, pending approvals, live terminals and keep-awake all keep the
+machine up. An idle OpenCode server and a session waiting for its usage limit
+to reset are reported, but don't.
+
+Treat every other result as busy: a non-zero exit, no answer, `"complete": false`
+or an old `observedAt`. A server restart opens the gate again and voids the
+drain id, so start over.
 
 ## Architecture
 

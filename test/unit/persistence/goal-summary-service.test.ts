@@ -1,13 +1,17 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { expect, vi } from "vitest";
+import { afterEach, expect, vi } from "vitest";
 import { accountsStateFromConfig } from "../../../src/lib/account-directory.js";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/message-surfacing.js";
 import type { SessionGoalChangedPayload } from "../../../src/lib/contracts/stored-event.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { saveGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
 import {
 	AccountDirectory,
 	makeAccountDirectory,
@@ -15,15 +19,29 @@ import {
 import type { ClaudeOneShotQueryFactory } from "../../../src/lib/domain/daemon/Services/claude-one-shot.js";
 import { MessageSurfacingSettings } from "../../../src/lib/domain/daemon/Services/message-surfacing-settings.js";
 import {
+	GoalSummaryServiceLive,
 	GoalSummaryServiceTag,
-	makeGoalSummaryServiceLive,
 } from "../../../src/lib/domain/project-services/Services/goal-summary-service.js";
-import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
+import {
+	ConfigTag,
+	LoggerTag,
+} from "../../../src/lib/domain/project-services/Services/services.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { sdkDefaultClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
-import { makeMockConfig } from "../../helpers/mock-factories.js";
+import { makeClaudeTextGenerationLayer } from "../../helpers/claude-text-generation.js";
+import {
+	makeMockAccountDirectory,
+	makeMockConfig,
+	makeMockLogger,
+} from "../../helpers/mock-factories.js";
+
+const directories: string[] = [];
+afterEach(() => {
+	for (const dir of directories.splice(0))
+		rmSync(dir, { recursive: true, force: true });
+});
 
 const reason =
 	"The package upload is blocked because the release credential is missing.";
@@ -37,12 +55,15 @@ const goal = {
 };
 const fixture = (
 	response = "The package is built. Upload needs the release credential.",
+	accounts = makeMockAccountDirectory(),
 ) => {
 	const preferences = {
 		...DEFAULT_MESSAGE_SURFACING_SETTINGS,
 		recap: { ...DEFAULT_MESSAGE_SURFACING_SETTINGS.recap },
 	};
-	const config = makeMockConfig({ projectDir: process.cwd() });
+	const configDir = mkdtempSync(join(tmpdir(), "conduit-goal-summary-"));
+	directories.push(configDir);
+	const config = makeMockConfig({ configDir });
 	let hold: Promise<void> | undefined;
 	let fail = false;
 	let text = response;
@@ -59,6 +80,9 @@ const fixture = (
 	const deps = Layer.mergeAll(
 		makePersistenceEffectLayer(":memory:", "test-project"),
 		Layer.succeed(ConfigTag, config),
+		Layer.succeed(LoggerTag, makeMockLogger()),
+		Layer.succeed(AccountDirectory, accounts),
+		makeClaudeTextGenerationLayer(query, configDir),
 		Layer.succeed(MessageSurfacingSettings, {
 			get: Effect.sync(() => ({
 				...preferences,
@@ -71,7 +95,7 @@ const fixture = (
 	);
 	return {
 		preferences,
-		config,
+		configDir,
 		query,
 		setText: (value: string) => {
 			text = value;
@@ -89,9 +113,7 @@ const fixture = (
 		unhold: () => {
 			hold = undefined;
 		},
-		live: makeGoalSummaryServiceLive({ queryFactory: query }).pipe(
-			Layer.provideMerge(deps),
-		),
+		live: GoalSummaryServiceLive.pipe(Layer.provideMerge(deps)),
 	};
 };
 const seed = (sessionId = "summary-goal", count = 3) =>
@@ -182,7 +204,17 @@ describe("GoalSummaryService", () => {
 				);
 				yield* service.generate("summary-goal");
 				expect(f.query).toHaveBeenCalledTimes(2);
-				f.preferences.recap.model = "opus";
+				saveGlobalSettings(
+					{
+						summaryGeneration: {
+							account: { _tag: "DriverDefault", driver: "claude" },
+							providerId: "claude",
+							modelId: "opus",
+							effort: "",
+						},
+					},
+					f.configDir,
+				);
 				expect((yield* service.metadata("summary-goal")).summary?.stale).toBe(
 					true,
 				);
@@ -254,27 +286,25 @@ describe("GoalSummaryService", () => {
 			expect((yield* service.metadata("summary-goal")).summary).toEqual(latest);
 		}).pipe(Effect.provide(f.live));
 	});
-	for (const mode of ["off", "disabled"] as const)
-		it.effect(
-			`summaries off reject without calling Claude and report summaryEnabled false (${mode})`,
-			() => {
-				const f = fixture();
-				if (mode === "off") f.preferences.recap.model = "off";
-				else f.preferences.summariesEnabled = false;
-				return Effect.gen(function* () {
-					yield* seed();
-					const service = yield* GoalSummaryServiceTag;
-					expect((yield* service.metadata("summary-goal")).summaryEnabled).toBe(
-						false,
-					);
-					yield* expectError(
-						service.generate("summary-goal"),
-						"Goal summaries are off",
-					);
-					expect(f.query).toHaveBeenCalledTimes(0);
-				}).pipe(Effect.provide(f.live));
-			},
-		);
+	it.effect(
+		"summaries off reject without calling Claude and report summaryEnabled false",
+		() => {
+			const f = fixture();
+			f.preferences.summariesEnabled = false;
+			return Effect.gen(function* () {
+				yield* seed();
+				const service = yield* GoalSummaryServiceTag;
+				expect((yield* service.metadata("summary-goal")).summaryEnabled).toBe(
+					false,
+				);
+				yield* expectError(
+					service.generate("summary-goal"),
+					"Goal summaries are off",
+				);
+				expect(f.query).toHaveBeenCalledTimes(0);
+			}).pipe(Effect.provide(f.live));
+		},
+	);
 	it.effect("no checks reject without calling Claude", () => {
 		const f = fixture();
 		return Effect.gen(function* () {
@@ -303,7 +333,7 @@ describe("GoalSummaryService", () => {
 				f.setText("");
 				yield* expectError(
 					service.generate("summary-goal"),
-					"Claude returned no summary text",
+					"Could not generate goal summary",
 				);
 				f.setText("The release credential is missing.");
 				expect((yield* service.generate("summary-goal")).stale).toBe(false);
@@ -312,7 +342,7 @@ describe("GoalSummaryService", () => {
 		},
 	);
 	it.effect(
-		"a timed out query is aborted after sixty seconds and allows retry",
+		"a timed out query is aborted after two minutes and allows retry",
 		() => {
 			const f = fixture();
 			const release = f.hold();
@@ -323,7 +353,7 @@ describe("GoalSummaryService", () => {
 					Effect.result(service.generate("summary-goal")),
 				);
 				yield* waitForCalls(f.query, 1);
-				yield* TestClock.adjust("60 seconds");
+				yield* TestClock.adjust("2 minutes");
 				expect(yield* Fiber.join(pending)).toMatchObject({
 					_tag: "Failure",
 					failure: { message: "Timed out waiting for goal summary" },
@@ -478,9 +508,8 @@ describe("GoalSummaryService", () => {
 		},
 	);
 	it.effect(
-		"summaries use the recap model and daemon default Claude login",
+		"summaries use the built-in model and daemon default Claude login",
 		() => {
-			const f = fixture();
 			const config = {
 				...defaultDaemonConfig(),
 				instances: [
@@ -495,38 +524,30 @@ describe("GoalSummaryService", () => {
 				],
 				accountDefaults: { claude: AccountIdSchema.make("summary-default") },
 			};
+			const f = fixture(
+				undefined,
+				makeAccountDirectory(
+					Effect.succeed(
+						accountsStateFromConfig(
+							config,
+							sdkDefaultClaudeConfigDir("/isolated-launch-login"),
+						),
+					),
+					Effect.succeed(new Map()),
+				),
+			);
 			return Effect.gen(function* () {
 				yield* seed();
 				yield* (yield* GoalSummaryServiceTag).generate("summary-goal");
 				const options = f.query.mock.calls[0]?.[0].options;
 				expect(options?.model).toBe("sonnet");
-				expect(options?.cwd).toBe(process.cwd());
+				expect(options?.cwd).not.toBe(process.cwd());
 				expect(options?.env?.["CLAUDE_CONFIG_DIR"]).toBe(
 					"/synthetic/default-claude",
 				);
 				expect(options?.tools).toEqual([]);
 				expect(options?.persistSession).toBe(false);
-			}).pipe(
-				Effect.provide(
-					f.live.pipe(
-						// The account owner supplies the current Claude launch account.
-						Layer.provide(
-							Layer.succeed(
-								AccountDirectory,
-								makeAccountDirectory(
-									Effect.succeed(
-										accountsStateFromConfig(
-											config,
-											sdkDefaultClaudeConfigDir("/isolated-launch-login"),
-										),
-									),
-									Effect.succeed(new Map()),
-								),
-							),
-						),
-					),
-				),
-			);
+			}).pipe(Effect.provide(f.live));
 		},
 	);
 });

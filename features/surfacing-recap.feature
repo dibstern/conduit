@@ -85,19 +85,19 @@ Examples:
   | desktop  |
   | phone    |
 
-Scenario Outline: Summary settings patch only the selected model and timing
+Scenario Outline: Summary settings patch timing and link to the shared model setting
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the recap session has a settled turn with current summaries
   When I open the turn summary
   And I open summary settings
-  Then the summary settings name their model and timing
-  When I choose summary setting Opus
-  Then the summary setting patch is model opus
+  Then the summary settings offer timing, the shared model setting and off
+  When I choose summary setting When a turn ends
+  Then the summary timing patch is turn-end
   When I open summary settings
-  And I choose summary setting When a turn ends
-  Then the summary setting patch is when turn-end
+  And I choose summary setting Change summary model…
+  Then the Models settings show the turn summary model
   And no recap generation was requested
 
 Examples:
@@ -186,7 +186,7 @@ Examples:
   | desktop  | surfacing-recap-failed-desktop   | 98        |
   | phone    | surfacing-recap-failed-phone     | 98        |
 
-Scenario Outline: Summary model Off hides summary controls and never generates
+Scenario Outline: Summaries turned off hides summary controls and never generates
   Given message surfacing is active at Most
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
@@ -206,9 +206,9 @@ Scenario Outline: Shared recap preferences replace an earlier local setting
   And the recap session has a settled turn with current summaries
   When I open the turn summary
   And I open summary settings
-  And I choose summary setting Off
+  And I choose summary setting Turn off summaries
   Then the turn has no summary controls
-  When another device enables Sonnet summaries and preferences refresh
+  When another device enables summaries and preferences refresh
   And I open the turn summary
   Then the summary model is Sonnet
   And no recap generation was requested

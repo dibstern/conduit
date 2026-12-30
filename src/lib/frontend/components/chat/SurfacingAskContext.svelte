@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { splitCitations } from "../../utils/citations.js";
 	import { surfaceTime, type SurfacePart, type SurfaceTurn } from "../../utils/surface-turn.js";
+	import { getModelDisplayName } from "../../stores/discovery.svelte.js";
 	import Button from "../ui/Button.svelte";
 
 	let { setup, view, start, ask, enabled = true, onexplain, oncite, onReplyToAsk }: {
@@ -47,7 +48,7 @@
 	{#if ask?.kind === "ready"}
 		{@const explanation = ask.explanation}
 		<section class="ask-explanation" data-testid="ask-explanation" aria-label="In plain words">
-			<div class="explanation-head"><b>✦ In plain words</b><span>{explanation.model === "opus" ? "Opus" : "Sonnet"}</span></div>
+			<div class="explanation-head"><b>✦ In plain words</b><span>{getModelDisplayName(explanation.model)}</span></div>
 			<h5>So far</h5><p>{@render prose(explanation.soFar)}</p>
 			<h5>What came up</h5><p>{@render prose(explanation.whatCameUp)}</p>
 			{#each explanation.options as option}

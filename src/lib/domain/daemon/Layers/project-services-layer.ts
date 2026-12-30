@@ -46,7 +46,7 @@ import { StatusPollerLive } from "../../project-services/Layers/status-poller-la
 import { AgentServiceLive } from "../../project-services/Services/agent-service.js";
 import type { AlertsTag } from "../../project-services/Services/alerts.js";
 import { DirectoryListingServiceLive } from "../../project-services/Services/directory-listing-service.js";
-import { makeGoalSummaryServiceLive } from "../../project-services/Services/goal-summary-service.js";
+import { GoalSummaryServiceLive } from "../../project-services/Services/goal-summary-service.js";
 import { HandoffReceiptsLive } from "../../project-services/Services/handoff-receipts.js";
 import type { InputDraftsTag } from "../../project-services/Services/input-drafts.js";
 import { OpenCodeSessionCreationGateTag } from "../../project-services/Services/opencode-runtime-ingress-service.js";
@@ -62,7 +62,7 @@ import {
 	ProviderTurnServiceTag,
 	ProviderTurns,
 } from "../../project-services/Services/provider-turn-service.js";
-import { makeRecapServiceLive } from "../../project-services/Services/recap-service.js";
+import { RecapServiceLive } from "../../project-services/Services/recap-service.js";
 import {
 	ConfigTag,
 	LoggerTag,
@@ -98,6 +98,7 @@ import {
 import { ToolContentServiceLive } from "../../project-services/Services/tool-content-service.js";
 import { PushManagerTag } from "../../server/Services/push-service.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import type { Admission } from "../Services/admission.js";
 import type { CategorySet } from "../Services/category-set.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../Services/daemon-pubsub.js";
@@ -194,6 +195,7 @@ export const makeProjectServicesLive = (options: {
 				| CategorySet
 				| ProviderAdapters
 				| DaemonTurns
+				| Admission
 			>();
 			// What a turn reads from the daemon beyond the project's own parts.
 			const turnShared = yield* Effect.context<
@@ -433,17 +435,15 @@ export const makeProjectServicesLive = (options: {
 										),
 									);
 									// Recaps and goal summaries hold in-flight work and a cache, so one
-									// per project outlives a reopen; their one-shot query is the
-									// daemon's, which honours the process test module.
+									// per project outlives a reopen.
 									const summaries = yield* Layer.build(
-										Layer.merge(
-											makeRecapServiceLive({
-												queryFactory: daemon.claudeSdk.titleQuery,
-											}),
-											makeGoalSummaryServiceLive({
-												queryFactory: daemon.claudeSdk.titleQuery,
-											}),
-										).pipe(Layer.provide(Layer.succeedContext(projectBase))),
+										Layer.merge(RecapServiceLive, GoalSummaryServiceLive).pipe(
+											Layer.provide(
+												Layer.succeedContext(
+													Context.merge(projectBase, settings),
+												),
+											),
+										),
 									);
 									// The project's reactors over its committed events: a completed
 									// handoff is recorded, and a projected session state flags git work

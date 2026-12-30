@@ -5,19 +5,22 @@ import {
 	devicePermissions,
 	type EnvironmentRights,
 	instanceReaders,
+	serveOrigin,
 } from "../../contracts/environment.js";
 import type {
 	DraftListItem,
 	InstanceListResponse,
+	ServerStatus,
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
 import { applyAlert } from "../stores/alerts.js";
 import { receiveBrowserTabs } from "../stores/browser-tabs.svelte.js";
-import { HostClock } from "../stores/clock.svelte.js";
+import { clock, HostClock, serverNow } from "../stores/clock.svelte.js";
 import { MachineSettings } from "../stores/daemon-settings.svelte.js";
 import { machines, scopedRow } from "../stores/environment-session.svelte.js";
 import type { SessionInfo } from "../types.js";
+import { formatTimeAgo } from "../utils/format.js";
 import {
 	captureInvitation,
 	type Invitation,
@@ -25,7 +28,6 @@ import {
 	parseInvitation,
 	redeem,
 	requestTicket,
-	serveOrigin,
 } from "./pairing.js";
 import { getRuntime, runTransportEffect } from "./runtime.js";
 import type { ShellEnvelope } from "./session-subscription.svelte.js";
@@ -41,6 +43,7 @@ import { supervise } from "./supervise.js";
 
 const prefix = "conduit.machine.";
 const credentialKey = (id: string) => `conduit.grant.${id}`;
+const seenKey = (id: string) => `conduit.seen.${id}`;
 export { machines };
 export const pairing = $state<{
 	pending: Invitation | null;
@@ -91,8 +94,7 @@ export async function acceptInvitation() {
 			name: new URL(origin).host,
 			grantId: device.grantId,
 		};
-		saveDevice(profile, device.credential);
-		install(profile);
+		addMachine(profile, device.credential);
 		discardInvitation();
 	} catch {
 		if (request.signal.aborted) return;
@@ -100,6 +102,12 @@ export async function acceptInvitation() {
 			"Could not pair. Check the address and request a fresh invitation.";
 		pairing.busy = false;
 	}
+}
+export const isPaired = (id: string) =>
+	localStorage.getItem(prefix + id) !== null;
+export function addMachine(profile: Profile, credential: string) {
+	saveDevice(profile, credential);
+	install(profile);
 }
 function saveDevice(profile: Profile, credential: string) {
 	const prior = machines.get(profile.environmentId);
@@ -189,6 +197,9 @@ export class Machine {
 	private clients: WsRpcClients["Service"] | undefined;
 	private connection: AbortController | undefined;
 	buildId = $state<string>();
+	drain = $state.raw<ServerStatus["drain"]>(null);
+	/** When this tab or an earlier one last heard from the machine, to the minute. */
+	lastSeen = $state<number>();
 	get signal() {
 		if (this.phase !== "Online" || !this.connection)
 			throw new DOMException("Machine unavailable", "InvalidStateError");
@@ -240,6 +251,23 @@ export class Machine {
 		machines.delete(this.id);
 		localStorage.removeItem(credentialKey(this.profile.grantId));
 		localStorage.removeItem(prefix + this.id);
+		localStorage.removeItem(seenKey(this.id));
+	}
+	/** The phase, and for a sleeping machine how old its sessions are. */
+	get status() {
+		if (
+			this.lastSeen === undefined ||
+			!["Offline", "Connecting"].includes(this.phase)
+		)
+			return this.phase;
+		return `${this.phase}, last seen ${formatTimeAgo(this.lastSeen, new Date(clock.now))}`;
+	}
+	private heard() {
+		this.lastMessage = performance.now();
+		const now = serverNow();
+		if (this.phase !== "Online" || now - (this.lastSeen ?? 0) < 60_000) return;
+		this.lastSeen = now;
+		localStorage.setItem(seenKey(this.id), String(now));
 	}
 	dispose() {
 		this.lifetime.abort();
@@ -261,6 +289,7 @@ export class Machine {
 		this.drafts = [];
 		this.approvals = emptySubscription();
 		this.buildId = undefined;
+		this.drain = null;
 		this.clock.invalidate();
 		this.rights = undefined;
 		this.phase = "Offline";
@@ -331,7 +360,7 @@ export class Machine {
 		this.socket = socket;
 		this.lastMessage = performance.now();
 		socket.addEventListener("message", () => {
-			if (this.socket === socket) this.lastMessage = performance.now();
+			if (this.socket === socket) this.heard();
 		});
 		socket.addEventListener("close", () => {
 			if (this.socket === socket) this.down();
@@ -465,6 +494,7 @@ export class Machine {
 										return;
 									}
 									machine.buildId = status.buildId;
+									machine.drain = status.drain;
 									machine.ready();
 								}),
 						),
@@ -476,6 +506,7 @@ export class Machine {
 	}
 	async start() {
 		const signal = this.lifetime.signal;
+		this.lastSeen = Number(localStorage.getItem(seenKey(this.id))) || undefined;
 		document.addEventListener("visibilitychange", this.resume, { signal });
 		window.addEventListener("pageshow", this.resume, { signal });
 		const removed = new Promise<void>((resolve) =>

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { clearSessionState } from "../../../src/lib/frontend/stores/session.svelte.js";
-import { sessionList } from "../../../src/lib/frontend/stores/session-list.svelte.js";
+import {
+	currentSearchQuery,
+	sessionList,
+} from "../../../src/lib/frontend/stores/session-list.svelte.js";
 import {
 	applySessionRemoved,
 	seedFamilySessions,
@@ -21,7 +24,6 @@ import {
 	clearSessionSearch,
 	DAEMON_SESSION_PAGE_SIZE,
 	getFilteredSessions,
-	loadMoreSearchResults,
 	searchSessions,
 	sessionState,
 } from "../../../src/lib/frontend/stores/session.svelte.js";
@@ -121,7 +123,7 @@ describe("cross-project search", () => {
 		await searchSessions("session", true);
 		rpc.mockReset();
 
-		await loadMoreSearchResults();
+		await currentSearchQuery()?.loadMore();
 
 		expect(rpc).not.toHaveBeenCalled();
 		expect(sessionState.searchLoading).toBe(false);

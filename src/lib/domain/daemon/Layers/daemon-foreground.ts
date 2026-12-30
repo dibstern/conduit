@@ -113,6 +113,39 @@ class ForegroundDaemonStopError extends Error {
 	}
 }
 
+/** Choosing either self-managed setting leaves external mode. */
+const initialExternalServe = (
+	options: DaemonOptions,
+	saved: Partial<DaemonConfig>,
+) => {
+	const externalServe =
+		options.externalServe ??
+		(options.tailscaleServe === undefined ? saved.externalServe : undefined);
+	return externalServe && { externalServe };
+};
+
+const initialEnrollFrom = (
+	{ enrollFrom }: DaemonOptions,
+	saved: Partial<DaemonConfig>,
+) => {
+	const chosen = enrollFrom === undefined ? saved.enrollFrom : enrollFrom;
+	return chosen && { enrollFrom: chosen };
+};
+
+const initialServe = (options: DaemonOptions, saved: Partial<DaemonConfig>) => {
+	const tailscaleServeEnabled =
+		options.tailscaleServe ?? saved.tailscaleServe ?? false;
+	return {
+		tailscaleServeEnabled,
+		...initialExternalServe(options, saved),
+		...initialEnrollFrom(options, saved),
+		tailscaleServeCleanupPending:
+			!tailscaleServeEnabled &&
+			(saved.tailscaleServeCleanupPending === true ||
+				(options.tailscaleServe === false && saved.tailscaleServe === true)),
+	};
+};
+
 const buildInitialRuntimeConfig = (
 	options: DaemonOptions,
 	persisted: DaemonConfig | null,
@@ -124,8 +157,6 @@ const buildInitialRuntimeConfig = (
 	const { pageTools, browserTools, sessionTools }: Partial<DaemonConfig> =
 		persisted ?? {};
 
-	const tailscaleServeEnabled =
-		options.tailscaleServe ?? persisted?.tailscaleServe ?? false;
 	return makeDaemonConfigFromOptions({
 		port: options.port ?? persisted?.port ?? DEFAULT_PORT,
 		host: options.host ?? "127.0.0.1",
@@ -136,12 +167,7 @@ const buildInitialRuntimeConfig = (
 			persisted?.tls ??
 			options.defaultTlsEnabled ??
 			false,
-		tailscaleServeEnabled,
-		tailscaleServeCleanupPending:
-			!tailscaleServeEnabled &&
-			(persisted?.tailscaleServeCleanupPending === true ||
-				(options.tailscaleServe === false &&
-					persisted?.tailscaleServe === true)),
+		...initialServe(options, persisted ?? {}),
 		keepAwake: options.keepAwake ?? persisted?.keepAwake ?? false,
 		debug: persisted?.debug === true,
 		...(persisted?.avatar !== undefined && { avatar: persisted.avatar }),

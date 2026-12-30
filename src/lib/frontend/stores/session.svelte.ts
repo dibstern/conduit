@@ -42,6 +42,7 @@ import { sidebarSearch } from "./environment-search.svelte.js";
 import {
 	localId,
 	machineFor,
+	machines,
 	ownedKeys,
 	sessionRef,
 } from "./environment-session.svelte.js";
@@ -256,7 +257,9 @@ export function setReadMark(row: SessionInfo, unread: boolean): () => void {
 }
 
 /** Drop the marks the server's rows have answered. */
-export function settleReadMarks(rows: ReadonlyMap<string, SessionInfo>): void {
+export function settleReadMarks(
+	rows: Pick<ReadonlyMap<string, SessionInfo>, "get">,
+): void {
 	for (const [id, mark] of readMarks) {
 		const row = rows.get(id);
 		if (
@@ -269,7 +272,7 @@ export function settleReadMarks(rows: ReadonlyMap<string, SessionInfo>): void {
 }
 
 /** The row as the user last marked it, until the server catches up. */
-function withReadMark<T extends SessionInfo>(row: T): T {
+export function withReadMark<T extends SessionInfo>(row: T): T {
 	const mark = readMarks.get(row.id);
 	if (
 		!mark ||
@@ -329,10 +332,19 @@ $effect.root(() => {
 	$effect(() => {
 		clientSession.now = correctedNow();
 	});
+	// The shell feed settles this server's marks; paired rows have their own feeds.
+	$effect(() => {
+		settleReadMarks({
+			get: (id) => (sessionRef(id) ? knownRow(id) : undefined),
+		});
+	});
 	$effect(() => {
 		const rows = [
 			...sessionState.rootSessions,
 			...(sessionState.searchResults ?? []),
+			...Array.from(machines.values(), (machine) => [
+				...machine.rows.values(),
+			]).flat(),
 		];
 		const now = sessionState.now;
 		const nextWake = rows.reduce<number | null>((earliest, row) => {
@@ -575,10 +587,6 @@ export async function searchSessions(
 		includeArchived: clientSession.searchIncludeArchived,
 	});
 }
-export async function loadMoreSearchResults(): Promise<void> {
-	const local = sidebarSearch.local;
-	if (local?.more) await local.fetch();
-}
 export function clearSessionSearch() {
 	sidebarSearch.clear();
 	clientSession.searchIncludeArchived = false;
@@ -678,13 +686,17 @@ export function getAttentionSessions(
 }
 
 /** When a session last changed, as the sidebar means it. */
-function lastChangedAt(session: Immutable<SessionInfo>): number {
+export function lastChangedAt(session: Immutable<SessionInfo>): number {
 	// `||`, not `??`: a provider that has never touched a session sends `0` or
 	// `""` as readily as it omits the field, and all three mean the same thing
 	// — exactly as the line below reads a missing timestamp as 0.
 	const at = session.updatedAt || session.createdAt;
 	return typeof at === "number" ? at : at ? Date.parse(at) : 0;
 }
+
+/** Whether a root row belongs to the sidebar's Settled group. */
+export const inSettledGroup = (row: SessionInfo): boolean =>
+	!row.sideThread && row.pinnedAt == null && row.settledAt != null;
 
 /** Browse totals come from the complete shell feed; paged search has server totals. */
 export function getSettledSessionCount(): { count: number; exact: boolean } {
@@ -705,9 +717,7 @@ export function getSettledSessionCount(): { count: number; exact: boolean } {
 		count: getFilteredSessions().filter(
 			(row) =>
 				!row.parentID &&
-				!row.sideThread &&
-				row.pinnedAt == null &&
-				row.settledAt != null &&
+				inSettledGroup(row) &&
 				(status === null || sessionMatchesStatus(row, status)),
 		).length,
 		exact:

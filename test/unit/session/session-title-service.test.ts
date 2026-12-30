@@ -334,7 +334,7 @@ describe("SessionTitleService", () => {
 			name: "uses the built-in default when the saved account was removed",
 			accountPresent: false,
 			catalogAvailable: false,
-			problem: "Title generation account does not exist",
+			problem: "The selected account does not exist",
 		},
 		{
 			name: "uses the built-in default when the saved model left its catalog",

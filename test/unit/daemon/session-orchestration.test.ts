@@ -8,6 +8,7 @@ import type { PageToolReply } from "../../../src/lib/contracts/page.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
+import { AdmissionLive } from "../../../src/lib/domain/daemon/Services/admission.js";
 import {
 	ProjectRegistryTag,
 	type ProjectState,
@@ -342,6 +343,7 @@ const page = {
 	nextCursor: "c2",
 };
 const fakes = Layer.mergeAll(
+	AdmissionLive,
 	SessionEventBusLive,
 	registry,
 	Layer.succeed(AccountDirectory)(accounts),

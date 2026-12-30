@@ -130,7 +130,9 @@ test("same-ID terminal switches without replay or cross-machine input", async ({
 		await host
 			.getByRole("checkbox", { name: "Interactive access", exact: true })
 			.uncheck();
-		await expect(other).toContainText("Read only");
+		await expect(
+			other.getByRole("button", { name: /, read only$/ }),
+		).toBeVisible();
 		await other.click();
 		await expect(rail).toHaveCount(0);
 		await expect(input).toHaveCount(0);

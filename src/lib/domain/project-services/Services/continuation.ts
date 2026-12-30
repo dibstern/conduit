@@ -50,6 +50,7 @@ import { makePrepareTurn } from "../../../provider/claude/prepare-turn.js";
 import { previewFreshHandoff } from "../../../provider/switch-handoff.js";
 import { assertNever } from "../../../utils.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { Admission } from "../../daemon/Services/admission.js";
 import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
 import { Usage } from "../../daemon/Services/usage.js";
@@ -838,6 +839,7 @@ export const makeContinuation = Effect.gen(function* () {
 		Effect.gen(function* () {
 			const currentTime = now ?? (yield* Clock.currentTimeMillis) / 1000;
 			const autoResume = (yield* readUsageLimits)?.autoResume ?? false;
+			const admission = yield* Effect.serviceOption(Admission);
 			const rows = yield* sql<{
 				id: string;
 				limit_recovery: string;
@@ -849,7 +851,7 @@ export const makeContinuation = Effect.gen(function* () {
 					recovery.scheduledAt <= currentTime;
 				const cancel = () =>
 					isDue ? cancelContinuation(row.id, recovery) : Effect.void;
-				yield* requestContinuation(
+				const resume = requestContinuation(
 					row.id,
 					{
 						instanceId: recovery.instanceId,
@@ -857,8 +859,13 @@ export const makeContinuation = Effect.gen(function* () {
 						reason: "reset",
 					},
 					{ due: { recovery, now: currentTime, autoResume } },
+				);
+				yield* (
+					Option.isSome(admission) ? admission.value.start(resume) : resume
 				).pipe(
 					Effect.catchTags({
+						// Still scheduled, so the first sweep after the drain fires it.
+						Draining: () => Effect.void,
 						AccountUnroutable: cancel,
 						DriverMismatch: cancel,
 						StaleSwitch: cancel,

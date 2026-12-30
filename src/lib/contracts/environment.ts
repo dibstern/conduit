@@ -1,6 +1,24 @@
 import { Schema } from "effect";
 
 export const pairedProtocol = "conduit.paired.v1";
+
+export function serveOrigin(value: string) {
+	if (!URL.canParse(value)) return false;
+	const url = new URL(value);
+	return (
+		value === url.origin &&
+		url.protocol === "https:" &&
+		url.hostname.endsWith(".ts.net")
+	);
+}
+
+/** A Tailscale Serve mapping that another service owns. Conduit only reads its status file. */
+export const ExternalServe = Schema.Struct({
+	origin: Schema.String.check(Schema.makeFilter(serveOrigin)),
+	statusFile: Schema.String.check(Schema.isStartingWith("/")),
+});
+export type ExternalServe = typeof ExternalServe.Type;
+
 export const EnvironmentRights = Schema.Struct({
 	interactive: Schema.Boolean,
 	administrative: Schema.Boolean,
@@ -78,6 +96,8 @@ export const EnvironmentManagement = Schema.Struct({
 	grants: Schema.Array(EnvironmentGrant),
 	invitation: Schema.optional(Schema.String),
 	origin: Schema.optional(Schema.String),
+	/** The machine whose browsers can add this one without an invitation. */
+	enrollFrom: Schema.optional(Schema.String),
 });
 export type EnvironmentManagement = typeof EnvironmentManagement.Type;
 export const EnvironmentDescriptor = Schema.Struct({

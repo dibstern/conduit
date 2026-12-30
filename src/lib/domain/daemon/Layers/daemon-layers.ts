@@ -83,6 +83,7 @@ import {
 	HttpServerRefTag,
 } from "../../server/Services/http-server-ref.js";
 import { PushNotificationManagerLive } from "../../server/Services/push-service.js";
+import { AdmissionLive } from "../Services/admission.js";
 import { DaemonHandleLive } from "../Services/daemon-handle.js";
 import {
 	DaemonLifecycleContextLive,
@@ -135,6 +136,8 @@ import {
 	SessionOrchestration,
 	SessionOrchestrationLive,
 } from "../Services/session-orchestration.js";
+import { WorkerActivityLive } from "../Services/worker-activity.js";
+import { WorkerPoolLive } from "../Services/worker-pool.js";
 import { WorkingTreeEditsLive } from "../Services/working-tree-edits.js";
 import { WorktreeCleanupQueueLive } from "../Services/worktree-cleanup-service.js";
 import { AccountPictureLive } from "./account-picture-layer.js";
@@ -443,7 +446,7 @@ export const ServeLive = TailscaleServeLive.pipe(
 				yield* recordBindings(bindings);
 				const access = yield* Effect.serviceOption(EnvironmentAccessTag);
 				if (access._tag === "Some")
-					access.value.bound(verifiedPort(bindings.main));
+					yield* access.value.bound(verifiedPort(bindings.main));
 			}),
 		),
 	),
@@ -689,6 +692,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 		CategorySetLive(configDir),
 		AuthManagerFromConfigLive,
 		EnvironmentAccessLive(configDir),
+		WorkerPoolLive(configDir),
 		tlsCertWithDeps,
 		EnsureCertsLive,
 		PushNotificationManagerLive(configDir),
@@ -696,6 +700,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 			? Layer.succeed(ProjectShellEnvTag, options.shellEnv)
 			: makeProjectShellEnvLive(),
 		makeAccountResourceScopesLive(),
+		AdmissionLive,
 	).pipe(Layer.provideMerge(foundation));
 
 	const versionCheckLayer = options.versionCheck
@@ -1069,6 +1074,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 	);
 
 	const withWsProjectRouter = DaemonWsRpcHandlersLive.pipe(
+		Layer.provideMerge(WorkerActivityLive),
 		Layer.provideMerge(withBackground),
 	);
 

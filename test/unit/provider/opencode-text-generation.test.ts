@@ -306,6 +306,12 @@ describe("OpenCode ephemeral text generation from captured traffic", () => {
 		const env = run.spawn.mock.calls[0]?.[2];
 		expect(JSON.parse(env?.["OPENCODE_CONFIG_CONTENT"] ?? "{}")).toEqual({
 			snapshot: false,
+			agent: {
+				title: {
+					prompt:
+						"Follow the instructions you are given. Return only the text they ask for.",
+				},
+			},
 			provider: config.provider,
 			enabled_providers: config.enabled_providers,
 			disabled_providers: config.disabled_providers,

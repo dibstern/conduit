@@ -21,7 +21,7 @@
 	import { assertNever } from "../../../utils.js";
 	import SurfacingAskContext, { type AskState } from "./SurfacingAskContext.svelte";
 	import type { CategorySet } from "../../../contracts/category-set.js";
-	import type { MessageSurfacingStatus, MessageSurfacingPreferences } from "../../../contracts/message-surfacing.js";
+	import type { MessageSurfacingPatch, MessageSurfacingStatus } from "../../../contracts/message-surfacing.js";
 	import { numberTurnMessages } from "../../../turn-message-numbers.js";
 	import { TurnRecapState } from "../../stores/turn-recap.svelte.js";
 	import SurfacingSummary from "./SurfacingSummary.svelte";
@@ -256,7 +256,7 @@
 	let summarySaving = $state(false);
 	let citedOrdinal = $state<number | null>(null);
 	const summarySettings = $derived(surfacingConfig.status.recap);
-	const summariesOn = $derived(surfacingConfig.status.summariesEnabled && summarySettings.model !== "off");
+	const summariesOn = $derived(surfacingConfig.status.summariesEnabled);
 	const summaryEnabled = $derived(summariesOn && final && !!sessionId && !!storeTurnId);
 	const summaryLabel = $derived(recap.generating ? "✦ Summarizing…" : "✦ Summary");
 	$effect(() => {
@@ -421,11 +421,11 @@
 		summaryOpen = { storeId: storeTurnId, open: true };
 		void recap.generate(sessionId, storeTurnId, scope, sourceVersion);
 	}
-	async function updateSummarySettings(patch: Partial<MessageSurfacingPreferences["recap"]>) {
+	async function updateSummarySettings(patch: MessageSurfacingPatch) {
 		summarySaving = true;
 		summarySettingsError = "";
 		try {
-			await updateMessageSurfacing({ recap: patch });
+			await updateMessageSurfacing(patch);
 		} catch (error) {
 			summarySettingsError = error instanceof Error ? error.message : String(error);
 		} finally { summarySaving = false; }

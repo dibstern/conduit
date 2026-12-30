@@ -1,5 +1,5 @@
 // The daemon's protocol, build and restart state (SubscribeServerStatus) drives
-// four banners: stale daemon, stale page, build mismatch and server update.
+// five banners: stale daemon, stale page, build mismatch, server update and drain.
 // The feed re-sends the whole status on every change, so each part acts only
 // when its own value moves; that keeps a dismissed banner dismissed.
 
@@ -31,6 +31,7 @@ const STALE_DAEMON_BANNER_ID = "stale-daemon";
 const STALE_PAGE_BANNER_ID = "stale-page";
 const BUILD_MISMATCH_BANNER_ID = "build-mismatch";
 const SERVER_UPDATE_BANNER_ID = "server-update";
+const DRAIN_BANNER_ID = "drain";
 
 let last: ServerStatus | null = null;
 // Set while a build reload is in flight; never settles once the tab navigates.
@@ -139,6 +140,7 @@ export function applyServerStatus(status: ServerStatus): void {
 	handleProtocolVersion(status.protocolVersion);
 	void handleBuildId(status.buildId);
 	handleServerUpdate(status.restartAvailable);
+	handleDrain(status.drain);
 }
 
 /** Reacts to what changed since this connection's last status. */
@@ -156,6 +158,7 @@ function applyStatusChange(previous: ServerStatus, status: ServerStatus): void {
 		void refreshListedSessions();
 	if (previous.restartFailures !== status.restartFailures)
 		handleRestartFailed();
+	if (previous.drain?.id !== status.drain?.id) handleDrain(status.drain);
 }
 
 /**
@@ -222,6 +225,28 @@ function showServerUpdateBanner(): void {
 		action: {
 			label: "Restart",
 			run: restartServer,
+		},
+	});
+}
+
+function handleDrain(drain: ServerStatus["drain"]): void {
+	if (!drain) {
+		removeBanner(DRAIN_BANNER_ID);
+		return;
+	}
+	showBanner({
+		id: DRAIN_BANNER_ID,
+		variant: "warning",
+		icon: "pause",
+		text: "This server is getting ready to stop, so it takes no new work. Work already running can finish.",
+		summary: "Not taking new work",
+		dismissible: false,
+		action: {
+			label: "Take work again",
+			run: () =>
+				void rpc("CancelDrain", { drainId: drain.id }).catch(
+					toastFailure("Failed to take work again"),
+				),
 		},
 	});
 }

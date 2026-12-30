@@ -31,7 +31,7 @@ export const generateCodexText = (
 		const catalog = yield* discoverCodex(home, env, undefined, true);
 		const model = catalog.models.find(({ id }) => id === input.model.modelId);
 		if (!model)
-			return yield* Effect.fail(new Error("Codex title model is not offered"));
+			return yield* Effect.fail(new Error("Codex model is not offered"));
 		const choices = modelParameterChoices(model);
 		const choice = input.effort
 			? choices.resolve(input.effort)
@@ -129,11 +129,6 @@ export const generateCodexText = (
 				).pipe(Effect.ignore),
 		);
 	}).pipe(
-		Effect.timeoutOrElse({
-			duration: "30 seconds",
-			orElse: () =>
-				Effect.fail(new Error("Timed out waiting for Codex text generation")),
-		}),
 		Effect.mapError(
 			(cause) =>
 				new ProviderInstanceFailure({

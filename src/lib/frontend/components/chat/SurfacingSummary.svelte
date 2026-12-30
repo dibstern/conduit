@@ -1,9 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { discoveryState, getModelDisplayName } from "../../stores/discovery.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { splitCitations } from "../../utils/citations.js";
 	import { splitUrls } from "../../utils/links.js";
-	import type { MessageSurfacingPreferences } from "../../../contracts/message-surfacing.js";
+	import { BUILTIN_TEXT_GENERATION } from "../../../contracts/text-generation.js";
+	import type { MessageSurfacingPatch, MessageSurfacingPreferences } from "../../../contracts/message-surfacing.js";
 	import type { TurnRecap } from "../../../contracts/turn-recap.js";
 	import { STOPS, stopForLevel } from "../../utils/turn-stops.js";
 	import { surfaceTime, type SurfaceTurn } from "../../utils/surface-turn.js";
@@ -12,9 +14,11 @@
 	import Icon from "../ui/Icon.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 	import Menu from "../ui/Menu.svelte";
+	import MenuItem from "../ui/MenuItem.svelte";
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import SheetChrome from "../ui/SheetChrome.svelte";
+	import { openSettings } from "../layout/chrome-actions.js";
 	import SurfacingReplyActions from "./SurfacingReplyActions.svelte";
 
 	let { versions, selected, open, phone = sessionViewState.compact, live, view, start, settings, plainCitations = false, generating = false, error = "", settingsError = "", saving = false, onclose, onversion, ongenerate, onretry, onsettings, oncite, onhover, onreply, onquote, replies = new Map(), foot }: {
@@ -35,7 +39,7 @@
 		onversion: (version: number) => void;
 		ongenerate: (scope: "whole" | "new", sourceVersion?: number) => void;
 		onretry: () => void;
-		onsettings: (patch: Partial<MessageSurfacingPreferences["recap"]>) => void;
+		onsettings: (patch: Pick<MessageSurfacingPatch, "recap" | "summariesEnabled">) => void;
 		oncite: (ordinal: number) => void;
 		onhover?: (ordinal: number | null) => void;
 		/** Reply to a cited message, whole or by an excerpt from the reader. */
@@ -57,6 +61,7 @@
 		void open;
 		readingOrdinal = null;
 	});
+	const modelName = $derived(getModelDisplayName((discoveryState.textGeneration.summaryGeneration.selection ?? BUILTIN_TEXT_GENERATION.summaryGeneration).modelId));
 	const latest = $derived(versions.at(-1));
 	const newer = $derived(view.numbers.filter(({ number }) => number > (latest?.lastOrdinal ?? 0)).length);
 	const index = $derived(versions.findIndex(({ version }) => version === selected?.version));
@@ -113,19 +118,15 @@
 		<div class="summary-head">
 			<Button variant="ghost" size="content" tone="inherit" touchTarget class="min-h-[28px] font-semibold gap-[5px] text-[13.5px]" ariaLabel="Close summary" onclick={onclose}>{#if !phone}<Icon name="chevron-down" size={14} class="text-text-muted" />{/if}✦ {live ? "Summary so far" : "Turn summary"}</Button>
 			<Menu ariaLabel="Summary settings" side="bottom" align="start">
-				{#snippet trigger({ props })}<Button {...props} variant="ghost" size="content" tone="inherit" touchTarget class="h-[24px] gap-[4px] rounded-full bg-chip px-[9px] text-[12px] font-medium text-text" data-testid="surfacing-summary-settings" ariaLabel="Summary settings">{settings.model === "opus" ? "Opus" : settings.model === "off" ? "Off" : "Sonnet"}<Icon name="chevron-down" size={12} /></Button>{/snippet}
-				<p class="px-[8px] pt-[6px] text-[11px] text-text-muted">Summary model</p>
-				<MenuRadioGroup value={settings.model}>
-					{#each ["sonnet", "opus", "off"] as model}
-						<MenuRadioItem value={model} disabled={saving} onselect={() => onsettings({ model: model === "opus" ? "opus" : model === "off" ? "off" : "sonnet" })}>{model === "opus" ? "Opus" : model === "off" ? "Off" : "Sonnet"}</MenuRadioItem>
-					{/each}
-				</MenuRadioGroup>
-				<p class="px-[8px] pt-[10px] text-[11px] text-text-muted">Summary timing</p>
+				{#snippet trigger({ props })}<Button {...props} variant="ghost" size="content" tone="inherit" touchTarget class="h-[24px] gap-[4px] rounded-full bg-chip px-[9px] text-[12px] font-medium text-text" data-testid="surfacing-summary-settings" ariaLabel="Summary settings"><span class="max-w-[160px] truncate">{modelName}</span><Icon name="chevron-down" size={12} /></Button>{/snippet}
+				<p class="px-[8px] pt-[6px] text-[11px] text-text-muted">Summary timing</p>
 				<MenuRadioGroup value={settings.when}>
-					<MenuRadioItem value="turn-end" disabled={saving} onselect={() => onsettings({ when: "turn-end" })}>When a turn ends</MenuRadioItem>
-					<MenuRadioItem value="on-request" disabled={saving} onselect={() => onsettings({ when: "on-request" })}>On request</MenuRadioItem>
+					<MenuRadioItem value="turn-end" disabled={saving} onselect={() => onsettings({ recap: { when: "turn-end" } })}>When a turn ends</MenuRadioItem>
+					<MenuRadioItem value="on-request" disabled={saving} onselect={() => onsettings({ recap: { when: "on-request" } })}>On request</MenuRadioItem>
 				</MenuRadioGroup>
-				<p class="max-w-[240px] px-[8px] py-[8px] text-[11px] text-text-muted">Applies to every session · Settings › Surfacing</p>
+				<MenuItem onselect={() => openSettings("models")}>Change summary model…</MenuItem>
+				<MenuItem disabled={saving} onselect={() => onsettings({ summariesEnabled: false })}>Turn off summaries</MenuItem>
+				<p class="max-w-[240px] px-[8px] py-[8px] text-[11px] text-text-muted">Applies to every session</p>
 			</Menu>
 			{#if selected}
 				<div class="versions" data-testid="surfacing-summary-version">
@@ -155,7 +156,7 @@
 		{#if selected}
 			<p class="summary-prose select-text" class:regenerating={generating} bind:this={proseEl}>{#each chunks as chunk}{@const message = chunk.message}{#if message}{@render citationButton(message, { onclick: (event: MouseEvent) => { citationTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null; cite(message.number); } })}{:else if chunk.code}<code>{chunk.text}</code>{:else}{#each splitUrls(chunk.text) as part, i}{#if i % 2}<a href={part} target="_blank" rel="noopener noreferrer">{part}</a>{:else}{part}{/if}{/each}{/if}{/each}</p>
 			<div class="summary-foot">
-				<span class="mr-auto"><span class="desk-only">{`${selected.model.charAt(0).toUpperCase()}${selected.model.slice(1)} · `}</span>{`${view.numbers.filter(({ number }) => number >= selected.firstOrdinal && number <= selected.lastOrdinal).length} updates`}<span class="desk-only">{` · ${(selected.durationMs / 1000).toFixed(1)}s`}</span>{" · "}<span class="desk-only">{"written at "}</span>{writtenAt(selected)}</span>
+				<span class="mr-auto"><span class="desk-only">{`${getModelDisplayName(selected.model)} · `}</span>{`${view.numbers.filter(({ number }) => number >= selected.firstOrdinal && number <= selected.lastOrdinal).length} updates`}<span class="desk-only">{` · ${(selected.durationMs / 1000).toFixed(1)}s`}</span>{" · "}<span class="desk-only">{"written at "}</span>{writtenAt(selected)}</span>
 				{#if onquote}<SurfacingReplyActions source="recap-{selected.version}" within={proseEl} onreply={(excerpt) => { if (excerpt) { onquote(excerpt); afterReply(true); } }} />{/if}
 				{@render foot?.(view)}
 				<Button variant="ghost" size="content" tone="secondary" touchTarget class="h-[24px] gap-[4px] rounded-full bg-chip px-[10px] font-sans text-[12px] font-medium" ariaLabel="Regenerate summary" disabled={generating} onclick={() => ongenerate(selected.scope, selected.version)}>↻<span class="desk-only">Regenerate</span></Button>

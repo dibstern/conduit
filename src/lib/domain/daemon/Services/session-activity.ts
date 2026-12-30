@@ -212,6 +212,12 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				serversOf(entry?.ledger).length > 0
 			);
 		},
+		/** Every session `hasLiveWork` holds for. */
+		sessionsWithLiveWork(): string[] {
+			return [...views.keys()].filter((sessionId) =>
+				this.hasLiveWork(sessionId),
+			);
+		},
 	};
 }
 

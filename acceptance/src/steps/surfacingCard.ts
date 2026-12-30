@@ -580,7 +580,7 @@ export const surfacingCardHandlers: StepHandler[] = [
 			if (!settings) throw new Error("Configure message surfacing first");
 			mockMessageSurfacing.set(world.page, {
 				...settings,
-				recap: { ...settings.recap, model: "off" },
+				summariesEnabled: false,
 			});
 		},
 	},

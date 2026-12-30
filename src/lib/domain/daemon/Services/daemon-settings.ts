@@ -2,10 +2,12 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Context, Data, type Effect, Stream } from "effect";
 import type { CursorUsageBinding } from "../../../contracts/account.js";
+import type { ExternalServe } from "../../../contracts/environment.js";
 import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
 import { DEFAULT_USAGE_LIMITS } from "../../../contracts/limit-recovery.js";
 import type { SnapshotBudget } from "../../../contracts/session-diff.js";
 import type { AvatarChoice } from "../../../contracts/user-avatar.js";
+import type { EnrollFrom } from "../../../contracts/worker-pool.js";
 import type { WorktreeCleanup } from "../../../contracts/worktree.js";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import type { PublicDaemonSettings } from "../../../contracts/ws-rpc.js";
@@ -30,6 +32,10 @@ export interface DaemonSettings {
 	readonly tailscaleServeEnabled?: boolean;
 	readonly tailscaleServeCleanupPending?: boolean;
 	readonly tailscaleServe?: DaemonStatus["tailscaleServe"];
+	/** Set only at startup. While set, Conduit never runs the Tailscale CLI. */
+	readonly externalServe?: ExternalServe;
+	/** Set only at startup. */
+	readonly enrollFrom?: EnrollFrom;
 	readonly keepAwake: boolean;
 	readonly avatar?: AvatarChoice;
 	readonly autoSettleAfterDays?: number | null;
@@ -64,6 +70,8 @@ export const makeDaemonConfigFromOptions = (options: {
 	debug?: boolean;
 	tailscaleServeEnabled?: boolean;
 	tailscaleServeCleanupPending?: boolean;
+	externalServe?: ExternalServe;
+	enrollFrom?: EnrollFrom;
 	keepAwake?: boolean;
 	avatar?: AvatarChoice;
 	autoSettleAfterDays?: number | null;
@@ -105,7 +113,14 @@ export const makeDaemonConfigFromOptions = (options: {
 		hostExplicit: false,
 		...given,
 		pinHash: options.pinHash ?? null,
-		tlsEnabled: !options.tailscaleServeEnabled && options.tlsEnabled === true,
+		...(options.externalServe && {
+			tailscaleServeEnabled: false,
+			tailscaleServeCleanupPending: false,
+		}),
+		tlsEnabled:
+			!options.tailscaleServeEnabled &&
+			!options.externalServe &&
+			options.tlsEnabled === true,
 		debug: options.debug === true,
 		shuttingDown: false,
 	};
@@ -176,6 +191,8 @@ export const daemonSettingsSection = (settings: DaemonSettings) =>
 		tailscaleServe: settings.tailscaleServeEnabled ?? false,
 		tailscaleServeCleanupPending:
 			settings.tailscaleServeCleanupPending || undefined,
+		externalServe: settings.externalServe,
+		enrollFrom: settings.enrollFrom,
 		keepAwake: settings.keepAwake,
 		avatar: settings.avatar,
 		autoSettleAfterDays:

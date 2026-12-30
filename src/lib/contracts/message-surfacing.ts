@@ -7,7 +7,6 @@ export const SurfacingLevelSchema = Schema.Literals([
 	"all",
 ]);
 export const RecapSettingsSchema = Schema.Struct({
-	model: Schema.Literals(["sonnet", "opus", "off"]),
 	when: Schema.Literals(["turn-end", "on-request"]),
 });
 export const TurnsOpenSchema = Schema.Literals([
@@ -16,7 +15,8 @@ export const TurnsOpenSchema = Schema.Literals([
 	"minimised",
 ]);
 export const MessageSurfacingSettingsSchema = Schema.Struct({
-	// Jev alone needs a TypeSafe key. Summaries use the Claude subscription.
+	// Jev alone needs a TypeSafe key. Summaries run on the account picked
+	// for the `summaryGeneration` text setting.
 	enabled: Schema.Boolean,
 	summariesEnabled: Schema.Boolean,
 	defaultLevel: SurfacingLevelSchema,
@@ -34,7 +34,7 @@ export const DEFAULT_MESSAGE_SURFACING_SETTINGS: MessageSurfacingPreferences = {
 	summariesEnabled: true,
 	defaultLevel: "balanced",
 	turnsOpen: "auto",
-	recap: { model: "sonnet", when: "on-request" },
+	recap: { when: "on-request" },
 	// Claude's catalog alias follows the newest Opus without starting a probe.
 	tuningModel: "opus",
 };

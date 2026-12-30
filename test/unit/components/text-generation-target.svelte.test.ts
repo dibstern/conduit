@@ -1,10 +1,10 @@
-// Pins the title-generation picker's target (createTitleModelSelectionTarget):
+// Pins the text-generation picker's target (createTextGenerationTarget):
 // the pick it shows, the catalog reads it starts and shares, and the
 // selection it saves when the account, model or effort changes.
 
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TitleGenerationSelection } from "../../../src/lib/contracts/title-generation.js";
+import type { TextGenerationSelection } from "../../../src/lib/contracts/text-generation.js";
 
 type Model = {
 	id: string;
@@ -27,7 +27,7 @@ type Model = {
 
 const world = vi.hoisted(() => ({
 	project: "conduit" as string | undefined,
-	stored: null as TitleGenerationSelection | null,
+	stored: null as TextGenerationSelection | null,
 	instances: [] as {
 		id: string;
 		driver: string;
@@ -37,7 +37,7 @@ const world = vi.hoisted(() => ({
 	catalogs: new Map<string, { id: string; models: Model[] }[]>(),
 	loadModelCatalog:
 		vi.fn<(project: string, account: string) => Promise<void>>(),
-	applyTitleGeneration: vi.fn(),
+	applyTextGeneration: vi.fn(),
 	rpc: vi.fn(),
 	showToast: vi.fn(),
 	failures: [] as { message: string; error: unknown }[],
@@ -48,8 +48,8 @@ vi.mock(
 	async (importOriginal) => ({
 		...(await importOriginal<object>()),
 		discoveryState: {
-			get titleGeneration() {
-				return { selection: world.stored };
+			get textGeneration() {
+				return { titleGeneration: { selection: world.stored } };
 			},
 		},
 		getAvailableInstances: () => world.instances,
@@ -59,7 +59,7 @@ vi.mock(
 			),
 		accountRefForSelection: (selection: string) =>
 			selection === "unknown" ? undefined : { _tag: "Id", id: selection },
-		applyTitleGeneration: world.applyTitleGeneration,
+		applyTextGeneration: world.applyTextGeneration,
 		getModelCatalogForInstance: (id: string, project: string) =>
 			project ? (world.catalogs.get(id) ?? []) : [],
 		getProviderGroupsForInstance: (id: string | undefined, project: string) =>
@@ -88,8 +88,8 @@ vi.mock("../../../src/lib/frontend/transport/ws-rpc-client.js", () => ({
 	rpc: world.rpc,
 }));
 
-const { createTitleModelSelectionTarget } = await import(
-	"../../../src/lib/frontend/components/model/title-model-selection-target.svelte.js"
+const { createTextGenerationTarget } = await import(
+	"../../../src/lib/frontend/components/model/text-generation-target.svelte.js"
 );
 
 const leveled: Model = {
@@ -126,11 +126,11 @@ const sonnet: Model = {
 };
 
 const selectionOf = (
-	account: TitleGenerationSelection["account"],
+	account: TextGenerationSelection["account"],
 	providerId: string,
 	modelId: string,
 	effort = "",
-): TitleGenerationSelection => ({ account, providerId, modelId, effort });
+): TextGenerationSelection => ({ account, providerId, modelId, effort });
 
 function deferred() {
 	let resolve!: () => void;
@@ -150,9 +150,9 @@ const flush = async () => {
 let destroy: (() => void) | undefined;
 
 function mount() {
-	let setting!: ReturnType<typeof createTitleModelSelectionTarget>;
+	let setting!: ReturnType<typeof createTextGenerationTarget>;
 	destroy = $effect.root(() => {
-		setting = createTitleModelSelectionTarget();
+		setting = createTextGenerationTarget("titleGeneration");
 	});
 	flushSync();
 	return setting;
@@ -174,7 +174,7 @@ beforeEach(() => {
 		selection: input.selection,
 		status: "ok",
 	}));
-	world.applyTitleGeneration.mockReset();
+	world.applyTextGeneration.mockReset();
 	world.showToast.mockReset();
 	world.failures = [];
 });
@@ -184,7 +184,7 @@ afterEach(() => {
 	destroy = undefined;
 });
 
-describe("createTitleModelSelectionTarget pick", () => {
+describe("createTextGenerationTarget pick", () => {
 	it("shows the built-in default on the driver's default account", () => {
 		const { target, saving } = mount();
 		expect(saving).toBe(false);
@@ -263,7 +263,7 @@ describe("createTitleModelSelectionTarget pick", () => {
 	});
 });
 
-describe("createTitleModelSelectionTarget catalog reads", () => {
+describe("createTextGenerationTarget catalog reads", () => {
 	it("loads the account's catalog once and refreshes only after it settles", async () => {
 		const first = deferred();
 		world.loadModelCatalog.mockReturnValueOnce(first.promise);
@@ -331,7 +331,7 @@ describe("createTitleModelSelectionTarget catalog reads", () => {
 	}
 });
 
-describe("createTitleModelSelectionTarget saves", () => {
+describe("createTextGenerationTarget saves", () => {
 	it("keeps a reachable effort when picking a model", async () => {
 		world.stored = selectionOf(
 			{ _tag: "Id", id: "claude-main" },
@@ -359,7 +359,7 @@ describe("createTitleModelSelectionTarget saves", () => {
 				"max",
 			),
 		});
-		expect(world.applyTitleGeneration).toHaveBeenCalledOnce();
+		expect(world.applyTextGeneration).toHaveBeenCalledOnce();
 		expect(setting.saving).toBe(false);
 	});
 
@@ -423,7 +423,7 @@ describe("createTitleModelSelectionTarget saves", () => {
 		await flush();
 		expect(world.failures).toEqual([
 			{
-				message: "Failed to save title generation setting",
+				message: "Failed to save the model setting",
 				error: new Error("nope"),
 			},
 		]);

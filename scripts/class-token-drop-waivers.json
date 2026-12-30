@@ -1429,5 +1429,7 @@
 	"src/lib/frontend/components/chat/ActivityRow.svelte :: launch": {
 		"renamedTo": "step",
 		"reason": "conduit-test-hyx7k.5: a running foreground agent names its step below the row, so the subject gives way only to the step the row itself shows."
-	}
+	},
+	"src/lib/frontend/components/session/SessionList.svelte :: bg-selection,border-b,border-settings-separator,gap-1,hover:bg-hover,max-h-[40%],min-h-[34px],min-h-[36px],mr-2,pt-2,px-2,px-4,sr-only,text-text,text-text-muted,truncate": "conduit-test-3yoj6.14: the separate box of paired sessions is gone. Those sessions are ordinary SessionItem rows, and PairedComputers draws the one line each computer keeps.",
+	"src/lib/frontend/components/chat/SurfacingSummary.svelte :: pt-[10px]": "conduit-test-g3c89: the model radios left this menu, so Summary timing is its first label and takes the first label's pt-[6px]."
 }

@@ -16,6 +16,7 @@ const browserOnly = [
 	"components/overlays/CodexAuthSettings.svelte",
 	"components/overlays/ConnectRain.svelte",
 	"components/overlays/CursorAuthSettings.svelte",
+	"components/overlays/ServerAccessSettings.svelte",
 	"components/session/SessionList.svelte",
 	"stores/project.svelte.ts",
 	"stores/router.svelte.ts",
@@ -25,6 +26,7 @@ const browserOnly = [
 	"stores/ws-send.svelte.ts",
 	"transport/connection-status.svelte.ts",
 	"transport/session-subscription.svelte.ts",
+	"transport/worker-pool.svelte.ts",
 	"utils/format.ts",
 	"utils/session-prewarm.ts",
 ];

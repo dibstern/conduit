@@ -4,7 +4,7 @@ import { WsRpcError } from "../../contracts/ws-rpc.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../domain/daemon/Services/opencode-instances-service.js";
 import { AgentServiceTag } from "../../domain/project-services/Services/agent-service.js";
-import { readTitleGenerationState } from "../../domain/project-services/Services/project-settings.js";
+import { readTextGenerationState } from "../../domain/project-services/Services/project-settings.js";
 import { ConfigTag } from "../../domain/project-services/Services/services.js";
 import * as Failure from "../../effect/failure-classification.js";
 import { switchContextWindowForSession } from "../../handlers/context-window.js";
@@ -12,7 +12,7 @@ import {
 	getModelsResponse,
 	setDefaultModelGlobally,
 	setHarnessDefaultGlobally,
-	setTitleGenerationGlobally,
+	setTextGenerationGlobally,
 	switchModelForSession,
 	switchVariantForSession,
 } from "../../handlers/model.js";
@@ -164,14 +164,24 @@ export const modelsHandlers = {
 			),
 		),
 	GetTitleGeneration: (request) =>
-		readTitleGenerationState.pipe(
+		readTextGenerationState("titleGeneration").pipe(
 			Effect.map((state) => ({
 				projectSlug: request.projectSlug,
 				...state,
 			})),
 		),
 	SetTitleGeneration: (request) =>
-		setTitleGenerationGlobally(request.selection).pipe(
+		setTextGenerationGlobally("titleGeneration", request.selection).pipe(
+			Effect.map((state) => ({
+				projectSlug: request.projectSlug,
+				...state,
+			})),
+			Effect.catch((error) =>
+				Effect.fail(new WsRpcError({ message: error.message })),
+			),
+		),
+	SetSummaryGeneration: (request) =>
+		setTextGenerationGlobally("summaryGeneration", request.selection).pipe(
 			Effect.map((state) => ({
 				projectSlug: request.projectSlug,
 				...state,
@@ -233,6 +243,7 @@ export const modelsHandlers = {
 	| "SetHarnessDefault"
 	| "GetTitleGeneration"
 	| "SetTitleGeneration"
+	| "SetSummaryGeneration"
 	| "SwitchVariant"
 	| "GetModels"
 >;

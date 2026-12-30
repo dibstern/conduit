@@ -88,6 +88,7 @@ import {
 } from "../../project-services/Services/surfacing-feedback.js";
 import { AuthManagerTag } from "../../server/Layers/auth-middleware.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import { Admission, Draining, DrainNotCurrent } from "../Services/admission.js";
 import {
 	BrowserTabs,
 	type BrowserTabsShape,
@@ -152,6 +153,8 @@ import { SessionDirectory } from "../Services/session-directory.js";
 import { subscribeDaemonShell } from "../Services/shell-subscription.js";
 import { Usage } from "../Services/usage.js";
 import type { UserAvatar } from "../Services/user-avatar.js";
+import { WorkerActivity } from "../Services/worker-activity.js";
+import { WorkerPoolTag } from "../Services/worker-pool.js";
 import { EnvironmentAccessTag } from "./environment-access-layer.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
@@ -164,6 +167,9 @@ export class DaemonWsRpcHandlersTag extends Context.Service<
 	DaemonWsRpcHandlersTag,
 	DaemonRpcHandlers
 >()("DaemonWsRpcHandlers") {}
+
+const drainNotCurrent = (error: DrainNotCurrent) =>
+	new WsRpcError({ code: "drain-not-current", message: error.message });
 
 export const DaemonWsRpcHandlersLive = Layer.effect(
 	DaemonWsRpcHandlersTag,
@@ -209,6 +215,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		// The daemon lends its one alert feed; handler-only fixtures get an idle one.
 		const timeline = yield* Effect.serviceOption(FolderTimeline);
 		const environments = yield* Effect.serviceOption(EnvironmentAccessTag);
+		const workerPool = yield* Effect.serviceOption(WorkerPoolTag);
 		const sharedAlerts = yield* Effect.serviceOption(AlertsTag);
 		const alerts = Option.isSome(sharedAlerts)
 			? sharedAlerts.value
@@ -247,6 +254,17 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		}).pipe(Effect.provide(yield* PersistenceStore));
 		const settings = yield* DaemonSettings;
 		const keepAwake = yield* KeepAwakeTag;
+		const admission = yield* Admission;
+		const workerActivity = yield* WorkerActivity;
+		const startWork = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+			admission.start(work).pipe(
+				Effect.ensuring(Effect.sync(workerActivity.touched)),
+				Effect.catchIf(
+					(error) => error instanceof Draining,
+					(error) =>
+						new WsRpcError({ code: "draining", message: error.message }),
+				),
+			);
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
@@ -363,9 +381,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							for (const project of yield* allProjects) {
 								const opened = yield* projects.opened(project.slug);
 								if (Option.isSome(opened))
-									yield* syncGlobalSetting("titleGeneration").pipe(
-										Effect.provideContext(opened.value),
-									);
+									yield* Effect.andThen(
+										syncGlobalSetting("titleGeneration"),
+										syncGlobalSetting("summaryGeneration"),
+									).pipe(Effect.provideContext(opened.value));
 							}
 					}).pipe(Effect.provide(context));
 				return Effect.void;
@@ -696,6 +715,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						),
 					),
 				),
+			startWork,
 			SubscribeServerStatus: () =>
 				followList(
 					"serverStatus",
@@ -705,6 +725,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						restartAvailable: getRestartAvailable(),
 						sessionsRevision,
 						restartFailures,
+						drain: admission.drain(),
 					})),
 				),
 			SubscribeDaemonSettings: () =>
@@ -760,17 +781,45 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					});
 					if (
 						caller.kind !== "browser" ||
-						!caller.servedOrigin ||
+						!caller.served ||
 						Option.isNone(environments)
 					)
 						return yield* denied;
-					const host = yield* caller.servedOrigin;
+					const host = (yield* caller.served)?.origin;
 					if (!host) return yield* denied;
 					const result = yield* environments.value.admit(host, (store) =>
 						store.manage(action, host, caller.paired),
 					);
 					if (!result) return yield* denied;
 					return result;
+				}),
+			ManageWorkerPool: ({ action }) =>
+				Effect.gen(function* () {
+					const caller = yield* RpcCaller;
+					const denied = new WsRpcError({
+						message:
+							"The worker pool requires a signed-in browser at this machine's Serve address.",
+					});
+					if (
+						caller.kind !== "browser" ||
+						caller.paired ||
+						!caller.served ||
+						Option.isNone(environments) ||
+						Option.isNone(workerPool)
+					)
+						return yield* denied;
+					const { origin, login: browser } = (yield* caller.served) ?? {};
+					if (!origin || !browser) return yield* denied;
+					const environmentId = yield* environments.value.admit(
+						origin,
+						(store) => store.environmentId,
+					);
+					if (!environmentId) return yield* denied;
+					return yield* workerPool.value
+						.manage(action, { origin, environmentId, browser })
+						.pipe(
+							Effect.mapError(({ message }) => new WsRpcError({ message })),
+						);
 				}),
 			GetServerTime: () =>
 				Effect.map(Clock.currentTimeMillis, (now) => ({ now })),
@@ -779,7 +828,9 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					Effect.gen(function* () {
 						const { ok: _ok, ...status } = yield* handle.getStatus();
 						const config = yield* (yield* DaemonSettings).get;
-						const tailscaleServeAvailable = yield* isTailscaleServeAvailable;
+						const tailscaleServeAvailable = config.externalServe
+							? false
+							: yield* isTailscaleServeAvailable;
 						return {
 							...status,
 							tailscaleServeEnabled: config.tailscaleServeEnabled ?? false,
@@ -840,8 +891,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						}),
 					).pipe(Effect.uninterruptible);
 				}),
-			SetKeepAwake: (request) =>
-				settings
+			SetKeepAwake: (request) => {
+				const change = settings
 					.update((config) => ({ ...config, keepAwake: request.enabled }))
 					.pipe(
 						Effect.map((config) => ({
@@ -851,7 +902,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						Effect.mapError(
 							(error) => new WsRpcError({ message: error.message }),
 						),
-					),
+					);
+				// On keeps the machine up, so a drain refuses it. Off always works.
+				return request.enabled ? startWork(change) : change;
+			},
 			SetTailscaleServe: (request) =>
 				settings
 					.update((config) => ({
@@ -938,6 +992,36 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							: Effect.succeed({ ok: true as const }),
 					),
 				),
+			GetActivity: () => workerActivity.snapshot,
+			// The gate closes first, so the snapshot counts every start it let through.
+			BeginDrain: () =>
+				Effect.gen(function* () {
+					const { id, since } = yield* admission.begin;
+					wake("serverStatus");
+					return {
+						drainId: id,
+						since,
+						activity: yield* workerActivity.snapshot,
+					};
+				}),
+			CancelDrain: ({ drainId }) =>
+				admission
+					.cancel(drainId)
+					.pipe(
+						Effect.mapError(drainNotCurrent),
+						Effect.andThen(Effect.sync(() => wake("serverStatus"))),
+						Effect.as({ ok: true as const }),
+					),
+			CheckDrain: ({ drainId }) =>
+				Effect.gen(function* () {
+					const activity = yield* workerActivity.snapshot;
+					// Read after the snapshot: a cancel during it reopened the gate.
+					if (admission.drain()?.id !== drainId)
+						return yield* Effect.fail(
+							drainNotCurrent(new DrainNotCurrent({ drainId })),
+						);
+					return { safeToStop: activity.idle, activity };
+				}),
 			SetAgent: (request) =>
 				run(
 					Effect.gen(function* () {

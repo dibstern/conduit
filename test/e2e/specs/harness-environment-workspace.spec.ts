@@ -319,6 +319,7 @@ test("one app tab owns the whole journey across two machines", async ({
 		await expect(other).toHaveAttribute("aria-current", "page");
 		if (!liveServe)
 			await page.screenshot({ path: info.outputPath("media.png") });
+		await page.getByRole("button", { name: / · Online/ }).click();
 		await page
 			.getByRole("button", { name: "New session on e2e-replay" })
 			.click();
@@ -343,7 +344,7 @@ test("one app tab owns the whole journey across two machines", async ({
 		await app.sendMessage("Follow up on B");
 		await accepted("input.submit");
 		const paired = page.locator(
-			`[data-testid="paired-session"][data-session-id="${sessionId}"]`,
+			`[data-testid="paired-session"][data-session-id$="~${sessionId}"]`,
 		);
 		await page.getByTestId("views-rail-terminal").click();
 		const terminal = page.locator("#terminal-panel");

@@ -56,7 +56,7 @@ import {
 	savedVariantFor,
 	setDefaultModelGlobally,
 	setHarnessDefaultGlobally,
-	setTitleGenerationGlobally,
+	setTextGenerationGlobally,
 	switchModelForSession,
 	switchVariantForSession,
 } from "../../../src/lib/handlers/model.js";
@@ -771,7 +771,7 @@ describe("model handlers with Effect-native model service", () => {
 			makeOverridesStateLive(), ProjectSettingsLive,
 		);
 		return Effect.gen(function* () {
-			const result = yield* Effect.result(setTitleGenerationGlobally({
+			const result = yield* Effect.result(setTextGenerationGlobally("titleGeneration", {
 				account: { _tag: "Id", id: "opencode" }, providerId: "openai", modelId: "gpt-4", effort: "never-offered",
 			}));
 			expect(result).toMatchObject({ _tag: "Failure", failure: {

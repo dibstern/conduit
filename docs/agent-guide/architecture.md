@@ -325,6 +325,42 @@ Bare `conduit` registers the current project over RPC and prints its URL. When
 the server is unavailable it prints guidance to run `conduit serve` or
 `conduit service install` and exits 1.
 
+### Activity and drain
+
+An external scheduler may power the machine off, so it needs to know that
+nothing is running and that nothing new can start. The idle threshold and the
+power operation stay with the scheduler.
+
+`Admission` (`domain/daemon/Services/admission.ts`) is the daemon-wide gate and
+the only owner of drain state. Every new start goes through `Admission.start`,
+which refuses it with `draining` or counts it until it is stored, in one
+synchronous step. The doors are:
+
+- the RPC table: `startsWork` in `server/ws-rpc.ts` names the RPCs that start a
+  turn, session, terminal or server. Add a new one there.
+- launches and sends from MCP and from inside a session, in `session-orchestration.ts`.
+- scheduled starts: the continuation sweep and the limit policies in `daemon-turns.ts`.
+  These wait for the drain to end, and their durable state survives a stop.
+
+Answers, approvals, Stop, reads and inputs already queued still pass, so
+admitted work can finish. Work that outlives its start and that no stored row
+shows, such as a title, a goal summary or a setup script, is counted with
+`Admission.count`. Automatic recaps are skipped during a drain.
+
+`WorkerActivity` (`domain/daemon/Services/worker-activity.ts`) counts what is
+live. A part that fails or takes over 5s reads `null`, which makes the snapshot
+incomplete and never idle. It compares an event mark from before and after the
+counts, so work that moves while it reads is never idle either. OpenCode servers
+Conduit does not manage are not asked for their terminals.
+
+Drain state is in memory. A restart opens the gate, changes `generation` and
+makes `CheckDrain` answer `drain-not-current` for the old id. `GetActivity`
+needs `read`. `BeginDrain`, `CheckDrain` and `CancelDrain` need `maintenance`,
+and there is no MCP tool for them, so an agent or a drive token can't drain.
+`test/integration/daemon/drain.test.ts` races a browser send and an MCP launch
+against a drain; `harness-drain.spec.ts` covers the banner and
+`harness-environment-drain.spec.ts` a paired machine's notice.
+
 ## Browser Routes
 
 Browser session addresses are `/s/<id>` on the app origin and
@@ -354,6 +390,30 @@ grant after Serve verification. Changing or retiring it invalidates its
 unused invitations. Redeemed grants are independent. Paired Admins cannot
 edit their own grant or reset the host identity. The ordinary same-origin
 browser and CLI retain their existing authentication paths.
+
+A worker pool replaces the invitation with a grant signed by the machine that
+serves the app. `Services/worker-pool.ts` is the only owner of
+`worker-pool.json`: the Ed25519 signing key, the approved inventory file and
+origins, and each identity seen while allowed. It rereads the file on every
+`ManageWorkerPool` call. A worker trusts one origin, key and rights ceiling,
+saved from `--enroll-from`. To enroll, the browser gets a one-use challenge
+from the worker, sends only its digest to the app's machine, and returns the
+signed grant to the worker. The grant names the worker's environment and origin,
+the app origin, the browser's sign-in and the challenge, so it works once, there.
+The device's rights are what both machines allow. Revoking such a device also
+blocks its sign-in from enrolling again. `transport/worker-pool.svelte.ts` adds
+and forgets machines as the pool changes. An unreadable inventory changes
+nothing. The inventory alone never authorizes a connection.
+`harness-environment-pool.spec.ts` covers the whole journey and
+`test/integration/daemon/worker-pool.test.ts` the refusals.
+
+With `externalServe` set, a system service owns Tailscale Serve and Conduit
+never runs the Tailscale CLI. `external-serve.ts` verifies the root-written
+status file. `EnvironmentAccess.reachable` guards every HTTP request and
+WebSocket upgrade with a live check, so it never trusts the status shown in
+Settings. A request counts as local only when it comes from loopback, names a
+loopback host and carries no forwarding headers. A sweep every two seconds
+closes remote sockets once the check fails.
 
 `GET /api/projects` remains only as a liveness probe, used by
 `test/integration/flows/daemon-lifecycle.integration.ts`,

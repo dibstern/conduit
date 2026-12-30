@@ -20,6 +20,7 @@ import {
 	tailscaleServePrepare,
 } from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { UserAvatarLive } from "../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
+import { AdmissionLive } from "../../src/lib/domain/daemon/Services/admission.js";
 import { DaemonConfigFile } from "../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonHandleLive } from "../../src/lib/domain/daemon/Services/daemon-handle.js";
 import { DaemonLifecycleContextLive } from "../../src/lib/domain/daemon/Services/daemon-lifecycle-context.js";
@@ -62,6 +63,7 @@ import {
 	makeUsage,
 	Usage,
 } from "../../src/lib/domain/daemon/Services/usage.js";
+import { WorkerActivity } from "../../src/lib/domain/daemon/Services/worker-activity.js";
 import { PortWatcher } from "../../src/lib/domain/persistence/Services/port-watcher.js";
 import { SessionEventBusLive } from "../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { AuthManagerFromConfigLive } from "../../src/lib/domain/server/Layers/auth-middleware.js";
@@ -232,6 +234,12 @@ export const makeDaemonRpcTestLayer = (
 		options.sessionDirectory ?? makeSharedSessionDirectoryLive
 	).pipe(Layer.provideMerge(base));
 	const dependencies = Layer.mergeAll(
+		AdmissionLive,
+		// These tests drive single RPCs; drain.test.ts covers the real counts.
+		Layer.succeed(WorkerActivity)({
+			snapshot: Effect.die("Unexpected activity read"),
+			touched: () => {},
+		}),
 		OpenCodeInstancesLive,
 		CodexAccountResourcesLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
 		CursorAccountResourcesLive(

@@ -16,7 +16,7 @@ test("a history page without its prompt subscribes to the stored turn", async ({
 	surfacing.stubs.UpdateMessageSurfacing({
 		_tag: "UpdateMessageSurfacing",
 		summariesEnabled: true,
-		recap: { model: "sonnet", when: "on-request" },
+		recap: { when: "on-request" },
 	});
 	const attempts: unknown[] = [];
 	const warnings: string[] = [];

@@ -18,13 +18,13 @@
 			"bin.cli-service.createServiceRunner": 16,
 			"bin.cli-service.generateServiceUnit": 14,
 			"bin.cli-service.handleService": 17,
-			"bin.cli-service.runServiceCommand": 47,
+			"bin.cli-service.runServiceCommand": 43,
 			"bin.cli-service.serviceManagerState": 16,
 			"bin.cli-service.serviceUnitState": 13,
 			"bin.cli-service.supervisedServicePid": 7
 		},
 		"src/bin/cli-utils.ts": {
-			"bin.cli-utils.parseArgs": 77
+			"bin.cli-utils.parseArgs": 76
 		},
 		"src/bin/pty-host.ts": {
 			"bin.pty-host.main": 6
@@ -108,8 +108,8 @@
 			"lib.daemon.daemon-utils.readDaemonBuild": 6
 		},
 		"src/lib/daemon/global-settings.ts": {
-			"lib.daemon.global-settings.loadGlobalSettings": 10,
-			"lib.daemon.global-settings.saveGlobalSettings": 13
+			"lib.daemon.global-settings.loadGlobalSettings": 9,
+			"lib.daemon.global-settings.saveGlobalSettings": 11
 		},
 		"src/lib/daemon/keep-awake.ts": {
 			"lib.daemon.keep-awake.resolveKeepAwakeCommand": 13
@@ -127,7 +127,7 @@
 			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
-			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 52,
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 45,
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 29
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
@@ -155,7 +155,7 @@
 			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
 		},
 		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
-			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 47
+			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 46
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29
@@ -256,7 +256,7 @@
 			"lib.domain.daemon.Services.local-trace-artifact.safeJsonLine": 10
 		},
 		"src/lib/domain/daemon/Services/message-surfacing-settings.ts": {
-			"lib.domain.daemon.Services.message-surfacing-settings.makeMessageSurfacingSettings": 61
+			"lib.domain.daemon.Services.message-surfacing-settings.makeMessageSurfacingSettings": 59
 		},
 		"src/lib/domain/daemon/Services/opencode-project-streams.ts": {
 			"lib.domain.daemon.Services.opencode-project-streams.makeOpenCodeProjectStreamsLive": 54,
@@ -353,9 +353,6 @@
 		"src/lib/domain/project-services/Services/goal-stuck-stop.ts": {
 			"lib.domain.project-services.Services.goal-stuck-stop.observe": 19
 		},
-		"src/lib/domain/project-services/Services/goal-summary-service.ts": {
-			"lib.domain.project-services.Services.goal-summary-service.makeGoalSummaryServiceLive": 37
-		},
 		"src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": {
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.applyBackfill": 58,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.backfill": 37,
@@ -391,9 +388,6 @@
 		},
 		"src/lib/domain/project-services/Services/read-model-subscription.ts": {
 			"lib.domain.project-services.Services.read-model-subscription.stream": 56
-		},
-		"src/lib/domain/project-services/Services/recap-service.ts": {
-			"lib.domain.project-services.Services.recap-service.makeRecapServiceLive": 99
 		},
 		"src/lib/domain/project-services/Services/retry-fetch.ts": {
 			"lib.domain.project-services.Services.retry-fetch.fetchWithRetry": 11
@@ -459,7 +453,7 @@
 			"lib.domain.project-services.Services.session-status-poller.hasChanged": 8
 		},
 		"src/lib/domain/project-services/Services/session-title-service.ts": {
-			"lib.domain.project-services.Services.session-title-service.makeSessionTitleServiceLive": 30
+			"lib.domain.project-services.Services.session-title-service.makeSessionTitleServiceLive": 18
 		},
 		"src/lib/domain/project-services/Services/session-workspace-hint.ts": {
 			"lib.domain.project-services.Services.session-workspace-hint.observeTurn": 17
@@ -675,7 +669,7 @@
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
 			"lib.frontend.stores.session.svelte.applyFamilyChange": 17,
-			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
+			"lib.frontend.stores.session.svelte.getSettledSessionCount": 11,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.settleReadMarks": 5
 		},
@@ -940,7 +934,6 @@
 			"lib.handlers.model.applyLiveSessionSettings": 12,
 			"lib.handlers.model.getModelsResponse": 110,
 			"lib.handlers.model.groupGeoRoutingModels": 16,
-			"lib.handlers.model.setTitleGenerationGlobally": 9,
 			"lib.handlers.model.switchModelForSession": 12,
 			"lib.handlers.model.switchVariantForSession": 16
 		},

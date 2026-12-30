@@ -42,6 +42,7 @@ import {
 	type ResolveRpcContext,
 	RpcCaller,
 	RpcPinChangeResponse,
+	type ServedHost,
 	WsRpcGroup,
 	type WsRpcServerLayer,
 } from "./ws-rpc.js";
@@ -248,7 +249,7 @@ interface RpcWebSocketHandlerRuntime {
 		ip: string,
 		secure?: boolean,
 		paired?: PairedAccess,
-		servedOrigin?: Effect.Effect<string | undefined>,
+		served?: Effect.Effect<ServedHost | undefined>,
 	) => void;
 }
 
@@ -270,7 +271,7 @@ const runRpcWebSocketConnection = <R>(
 	browserConnections?: Set<() => void>,
 	secure = false,
 	paired?: PairedAccess,
-	servedOrigin?: Effect.Effect<string | undefined>,
+	served?: Effect.Effect<ServedHost | undefined>,
 ) =>
 	Effect.scoped(
 		Effect.gen(function* () {
@@ -394,14 +395,14 @@ const runRpcWebSocketConnection = <R>(
 			ip,
 			secure,
 			paired,
-			servedOrigin,
+			served,
 		}),
 	);
 
 type VerifyHost = (
 	req: IncomingMessage,
 	paired?: PairedAccess,
-) => Effect.Effect<string | undefined>;
+) => Effect.Effect<ServedHost | undefined>;
 export const makeRoutedWsRpcWebSocketHandler = (
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: DaemonRpcHandlers,
@@ -427,7 +428,7 @@ export const makeRoutedWsRpcWebSocketHandler = (
 			verifyHost,
 			transport: Context.get(transportContext, WsTransportTag),
 			runTransportFork: Effect.runForkWith(context),
-			runConnection: (ws, ip, secure, paired, servedOrigin) =>
+			runConnection: (ws, ip, secure, paired, served) =>
 				Effect.runForkWith(context)(
 					Effect.forkIn(
 						runRpcWebSocketConnection(
@@ -437,7 +438,7 @@ export const makeRoutedWsRpcWebSocketHandler = (
 							Option.getOrUndefined(browserConnections),
 							secure,
 							paired,
-							servedOrigin,
+							served,
 						),
 						scope,
 					),

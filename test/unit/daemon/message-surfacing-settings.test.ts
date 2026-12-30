@@ -15,6 +15,10 @@ import {
 	UpdateMessageSurfacing,
 	WsRpcGroup,
 } from "../../../src/lib/contracts/ws-rpc.js";
+import {
+	loadGlobalSettings,
+	saveGlobalSettings,
+} from "../../../src/lib/daemon/global-settings.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { makeMessageSurfacingSettings } from "../../../src/lib/domain/daemon/Services/message-surfacing-settings.js";
 import {
@@ -34,6 +38,8 @@ import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 // must default to Auto without dropping their existing preferences or key.
 // Split flags must survive restart and independent patches. Legacy snapshots
 // retain the effective summary state, including missing/rejected keys and Off.
+// The old Opus summary choice must reach settings.jsonc once: never lost, never
+// over a newer pick, and never restored after the user resets it.
 const directories: string[] = [];
 const directory = () => {
 	const dir = mkdtempSync("/tmp/message-surfacing-");
@@ -58,7 +64,7 @@ describe("message surfacing settings", () => {
 			});
 			yield* settings.update({
 				summariesEnabled: true,
-				recap: { model: "opus" },
+				recap: { when: "turn-end" },
 			});
 			yield* settings.update({ enabled: true });
 			yield* settings.update({ enabled: false });
@@ -70,14 +76,14 @@ describe("message surfacing settings", () => {
 				enabled: false,
 				active: false,
 				summariesEnabled: true,
-				recap: { model: "opus" },
+				recap: { when: "turn-end" },
 				key: { source: "none" },
 			});
 			yield* restarted.update({ summariesEnabled: false });
 			expect(yield* restarted.get).toMatchObject({
 				enabled: false,
 				summariesEnabled: false,
-				recap: { model: "opus" },
+				recap: { when: "turn-end" },
 			});
 			expect(transport).not.toHaveBeenCalled();
 		}),
@@ -129,19 +135,20 @@ describe("message surfacing settings", () => {
 				yield* settings.update({
 					enabled: legacy.enabled,
 					...(legacy.key ? { apiKey: "fake-legacy-key" } : {}),
-					recap: { model: legacy.model, when: "turn-end" },
+					recap: { when: "turn-end" },
 				});
 				const filename = join(dir, "credentials/typesafe");
 				const saved: { settings: Record<string, unknown>; keyState: string } =
 					JSON.parse(readFileSync(filename, "utf8"));
 				delete saved.settings["summariesEnabled"];
+				saved.settings["recap"] = { model: legacy.model, when: "turn-end" };
 				if (legacy.rejected) saved.keyState = "invalid";
 				writeFileSync(filename, JSON.stringify(saved));
 				const restarted = yield* makeMessageSurfacingSettings(dir, { env: {} });
 				expect(yield* restarted.get).toMatchObject({
 					enabled: legacy.enabled,
 					summariesEnabled: legacy.summaries,
-					recap: { model: legacy.model, when: "turn-end" },
+					recap: { when: "turn-end" },
 				});
 				yield* restarted.update({ defaultLevel: "key" });
 				expect(
@@ -150,6 +157,43 @@ describe("message surfacing settings", () => {
 			}),
 		);
 	}
+	it.effect("moves a legacy Opus summary choice to global settings once", () =>
+		Effect.gen(function* () {
+			const seedLegacyOpus = (dir: string) =>
+				Effect.gen(function* () {
+					const settings = yield* makeMessageSurfacingSettings(dir, {
+						env: {},
+						transport: validTransport(),
+					});
+					yield* settings.update({ enabled: false });
+					const filename = join(dir, "credentials/typesafe");
+					const saved = JSON.parse(readFileSync(filename, "utf8"));
+					saved.settings.recap = { model: "opus", when: "turn-end" };
+					writeFileSync(filename, JSON.stringify(saved));
+				});
+			const opus = {
+				account: { _tag: "DriverDefault", driver: "claude" },
+				providerId: "claude",
+				modelId: "opus",
+				effort: "",
+			} as const;
+			const dir = directory();
+			yield* seedLegacyOpus(dir);
+			const migrated = yield* makeMessageSurfacingSettings(dir, { env: {} });
+			expect(loadGlobalSettings(dir).summaryGeneration).toEqual(opus);
+			expect((yield* migrated.get).recap).toEqual({ when: "turn-end" });
+			saveGlobalSettings({ summaryGeneration: null }, dir);
+			yield* makeMessageSurfacingSettings(dir, { env: {} });
+			expect(loadGlobalSettings(dir).summaryGeneration).toBeUndefined();
+
+			const picked = directory();
+			yield* seedLegacyOpus(picked);
+			const haiku = { ...opus, modelId: "haiku" };
+			saveGlobalSettings({ summaryGeneration: haiku }, picked);
+			yield* makeMessageSurfacingSettings(picked, { env: {} });
+			expect(loadGlobalSettings(picked).summaryGeneration).toEqual(haiku);
+		}),
+	);
 	it.effect(
 		"defaults Jev off and summaries on without a key and merges patches durably",
 		() =>
@@ -167,12 +211,12 @@ describe("message surfacing settings", () => {
 					key: { source: "none", rejected: false },
 					defaultLevel: "balanced",
 					turnsOpen: "auto",
-					recap: { model: "sonnet", when: "on-request" },
+					recap: { when: "on-request" },
 					tuningModel: "opus",
 				});
 				yield* Effect.all(
 					[
-						settings.update({ enabled: true, recap: { model: "off" } }),
+						settings.update({ enabled: true, summariesEnabled: false }),
 						settings.update({
 							defaultLevel: "key",
 							turnsOpen: "minimised",
@@ -190,7 +234,8 @@ describe("message surfacing settings", () => {
 					active: false,
 					defaultLevel: "key",
 					turnsOpen: "minimised",
-					recap: { model: "off", when: "on-request" },
+					summariesEnabled: false,
+					recap: { when: "on-request" },
 				});
 				expect(transport).not.toHaveBeenCalled();
 			}),
@@ -224,7 +269,7 @@ describe("message surfacing settings", () => {
 				});
 				for (const turnsOpen of ["expanded", "auto", "minimised"] as const) {
 					yield* restarted.update({ turnsOpen });
-					yield* restarted.update({ recap: { model: "off" } });
+					yield* restarted.update({ summariesEnabled: false });
 					const reloaded = yield* makeMessageSurfacingSettings(dir, {
 						env: {},
 					});
@@ -590,12 +635,12 @@ describe("message surfacing settings", () => {
 				expect(
 					yield* client.UpdateMessageSurfacing({
 						enabled: true,
-						recap: { model: "opus" },
+						recap: { when: "turn-end" },
 					}),
 				).toMatchObject({
 					enabled: true,
 					active: false,
-					recap: { model: "opus", when: "on-request" },
+					recap: { when: "turn-end" },
 				});
 				const denied = yield* Effect.result(
 					handlers

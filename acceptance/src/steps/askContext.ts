@@ -108,10 +108,8 @@ export const askContextHandlers: StepHandler[] = [
 			if (!previous) throw new Error("Seed surfacing first");
 			const status = {
 				...previous,
-				recap: {
-					model: match[2] === "off" ? ("off" as const) : ("sonnet" as const),
-					when: "on-request" as const,
-				},
+				summariesEnabled: match[2] === "on",
+				recap: { when: "on-request" as const },
 			};
 			mockMessageSurfacing.set(page, status);
 			requireRpcControl(page).setStubs({

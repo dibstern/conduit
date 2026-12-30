@@ -335,13 +335,20 @@ export type DaemonRpcName =
 	| "SetLogLevel"
 	| "ResolveSession";
 
+/** The Serve origin a browser came through. Only a signed-in browser has a `login`. */
+export interface ServedHost {
+	readonly origin: string;
+	/** Digest of the sign-in cookie, which names the browser without revealing it. */
+	readonly login?: string;
+}
+
 export class RpcCaller extends Context.Service<
 	RpcCaller,
 	| {
 			readonly kind: "browser";
 			readonly ip: string;
 			readonly secure?: boolean;
-			readonly servedOrigin?: Effect.Effect<string | undefined> | undefined;
+			readonly served?: Effect.Effect<ServedHost | undefined> | undefined;
 			readonly paired?: PairedAccess | undefined;
 	  }
 	| { readonly kind: "cli" }
@@ -375,6 +382,7 @@ export type DaemonRpcHandlers = {
 		K extends
 			| "SetPin"
 			| "ManageEnvironment"
+			| "ManageWorkerPool"
 			| "UpdateMessageSurfacing"
 			| "MarkServer"
 			| "CreateMcpToken"
@@ -427,9 +435,40 @@ export type DaemonRpcHandlers = {
 		readonly DraftListItem[],
 		WsRpcError
 	>;
+	/** Runs a request that starts work, or refuses it while the server drains. */
+	readonly startWork: <A, E, R>(
+		work: Effect.Effect<A, E, R>,
+	) => Effect.Effect<A, E | WsRpcError, R>;
 	/** Told after a session is created in `projectSlug`. */
 	readonly sessionCreated: (projectSlug: string) => Effect.Effect<void>;
 };
+
+/**
+ * The requests that start a provider turn or a process, so a drain refuses them.
+ * Answers, Stops, reads and messages already queued go through: they let the
+ * work in hand finish.
+ */
+const startsWork = [
+	"input.submit",
+	"CreateSession",
+	"ForkSession",
+	"StartSideThread",
+	"CommitHeadMove",
+	"MoveSessionWorkspace",
+	"ContinueSession",
+	"SetGoal",
+	"ResumeGoal",
+	"CreatePty",
+	"StartInstance",
+	"SetKeepAwakeCommand",
+	"PreWarmSession",
+	"PreWarmDraft",
+	"GenerateRecap",
+	"GenerateGoalSummary",
+	"ExplainAsk",
+	"ProposeCategoryTuning",
+	"ScoreCategorySet",
+] as const satisfies readonly (keyof typeof unaryHandlers)[];
 
 /** The session a routed payload names: its sessionId, or the session its draft key belongs to. */
 const sessionOfPayload = (payload: object) =>
@@ -591,6 +630,21 @@ export const makeRoutedWsRpcServerLayer = <
 							daemonHandlers.sessionCreated(payload.projectSlug),
 						),
 					);
+				Object.assign(
+					handlers,
+					Object.fromEntries(
+						startsWork.map((name) => {
+							const handler = handlers[name] as (
+								payload: unknown,
+							) => Effect.Effect<unknown, unknown, unknown>;
+							return [
+								name,
+								(payload: unknown) =>
+									daemonHandlers.startWork(handler(payload)),
+							];
+						}),
+					),
+				);
 			}
 			const routeStream = <
 				A,

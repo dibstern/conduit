@@ -23,6 +23,7 @@ import {
 } from "../account-directory.js";
 import { CursorUsageBindingSchema } from "../contracts/account.js";
 import { AccountColorSlotSchema } from "../contracts/account-color.js";
+import { ExternalServe } from "../contracts/environment.js";
 import {
 	AccountUnroutable,
 	UsageLimitsSettingSchema,
@@ -44,6 +45,7 @@ import {
 } from "../contracts/provider-instance.js";
 import { SnapshotBudgetSchema } from "../contracts/session-diff.js";
 import { AvatarChoiceSchema } from "../contracts/user-avatar.js";
+import { EnrollFrom } from "../contracts/worker-pool.js";
 import {
 	DEFAULT_WORKTREE_CLEANUP,
 	ProjectWorktreeCleanupSchema,
@@ -200,6 +202,8 @@ const DaemonConfigFields = {
 	tls: Schema.Boolean,
 	tailscaleServe: Schema.optionalKey(Schema.Boolean),
 	tailscaleServeCleanupPending: Schema.optionalKey(Schema.Boolean),
+	externalServe: Schema.optionalKey(ExternalServe),
+	enrollFrom: Schema.optionalKey(EnrollFrom),
 	debug: Schema.Boolean,
 	keepAwake: Schema.Boolean,
 	avatar: Schema.optionalKey(AvatarChoiceSchema),
@@ -446,17 +450,12 @@ export function resolveClaudeLaunchConfig(
 	);
 }
 
-/** Without an account owner (tests), resolves the SDK default login. */
-export function resolveClaudeLaunchConfigFromAccounts(
-	accounts: AccountsState | undefined,
-	instanceId?: string,
+function resolveClaudeLaunchConfigFromAccounts(
+	accounts: AccountsState,
+	instanceId: string | undefined,
 ): ClaudeLaunchConfig {
 	const account = resolveAccount(
-		accounts ??
-			accountsStateFromConfig(
-				defaultDaemonConfig(),
-				captureClaudeLaunchLogin(process.env),
-			),
+		accounts,
 		instanceId === undefined
 			? { _tag: "DriverDefault", driver: "claude" }
 			: { _tag: "Id", id: instanceId },

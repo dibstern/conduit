@@ -352,12 +352,18 @@ export const setRedialBuildCheck = (check: () => Promise<void>) => {
 // Keepalives and per-chunk stream acks would flood the debug panel's ring buffer.
 const UNLOGGED_RPC_FRAMES = new Set(["Ping", "Pong", "Ack"]);
 
+/** Their replies carry invitations and enrollment grants, so the debug panel never shows them. */
+const PRIVATE_RPCS = new Set<string | undefined>([
+	"ManageEnvironment",
+	"ManageWorkerPool",
+]);
+
 function debugFrames(data: unknown, tracking: boolean) {
 	if (typeof data !== "string") return [];
 	if (
 		!wsDebugState.verboseMessages &&
 		!tracking &&
-		!data.includes("ManageEnvironment")
+		![...PRIVATE_RPCS].some((name) => name && data.includes(name))
 	)
 		return [];
 	return parseDebugFrames(data);
@@ -395,8 +401,7 @@ function logRpcFrames(socket: WebSocket, trafficClass: TrafficClass): void {
 			if (tag === "Request" && id && frame.tag) rpcNames.set(id, frame.tag);
 			const name = id === undefined ? undefined : rpcNames.get(id);
 			if (tag === "Exit" && id !== undefined) rpcNames.delete(id);
-			if (!wsDebugState.verboseMessages || name === "ManageEnvironment")
-				continue;
+			if (!wsDebugState.verboseMessages || PRIVATE_RPCS.has(name)) continue;
 			const rpc = id === undefined ? "" : ` ${name ?? `#${id}`}`;
 			wsDebugLogMessage(
 				connectionState.status,

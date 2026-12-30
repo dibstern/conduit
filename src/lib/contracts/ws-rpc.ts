@@ -35,7 +35,11 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
-import { EnvironmentAction, EnvironmentManagement } from "./environment.js";
+import {
+	EnvironmentAction,
+	EnvironmentManagement,
+	ExternalServe,
+} from "./environment.js";
 import {
 	McpTokenAccessSchema,
 	McpTokenCeilingSchema,
@@ -53,6 +57,7 @@ import {
 	SnapshotBudgetSchema,
 } from "./session-diff.js";
 import { AvatarChoiceSchema, AvatarSchema } from "./user-avatar.js";
+import { WorkerPool, WorkerPoolAction } from "./worker-pool.js";
 import {
 	ProjectWorktreeCleanupSchema,
 	WorktreeBranchRenameError,
@@ -124,9 +129,9 @@ import {
 } from "./stored-event.js";
 import { TerminalKeysSetting } from "./terminal-keys.js";
 import {
-	TitleGenerationSelectionSchema,
-	TitleGenerationStateSchema,
-} from "./title-generation.js";
+	TextGenerationSelectionSchema,
+	TextGenerationStateSchema,
+} from "./text-generation.js";
 import {
 	ToolCallId,
 	ToolDetail,
@@ -688,11 +693,11 @@ export const SetHarnessDefaultResponseSchema = Schema.Struct({
 export type SetHarnessDefaultResponse =
 	typeof SetHarnessDefaultResponseSchema.Type;
 
-export const TitleGenerationResponseSchema = Schema.Struct({
+export const TextGenerationResponseSchema = Schema.Struct({
 	projectSlug: Schema.String,
-	...TitleGenerationStateSchema.fields,
+	...TextGenerationStateSchema.fields,
 });
-export type TitleGenerationResponse = typeof TitleGenerationResponseSchema.Type;
+export type TextGenerationResponse = typeof TextGenerationResponseSchema.Type;
 
 export const SetDefaultPermissionModeResponseSchema = Schema.Struct({
 	projectSlug: Schema.String,
@@ -1031,6 +1036,7 @@ export const GetStatusResponseSchema = Schema.Struct({
 			Schema.Struct({ error: Schema.String }),
 		]),
 	),
+	externalServe: Schema.optional(ExternalServe),
 	keepAwake: Schema.Boolean,
 	keepAwakeCommand: Schema.NullOr(Schema.String),
 	/** Bytes Folder Timeline's session stores hold on disk: turn diff snapshots. */
@@ -1228,6 +1234,9 @@ export class WsRpcError extends Schema.TaggedError<WsRpcError>()("WsRpcError", {
 			"project-mismatch",
 			"ownership-lookup-failed",
 			"prompt-settled",
+			// New work refused while the server drains: nothing started, so retry later.
+			"draining",
+			"drain-not-current",
 		]),
 	),
 }) {}
@@ -1292,6 +1301,15 @@ export const ManageEnvironment = Rpc.make("ManageEnvironment", {
 		action: EnvironmentAction,
 	}),
 	success: EnvironmentManagement,
+	error: WsRpcError,
+});
+
+/** The pool of machines this one may add to a signed-in browser. */
+export const ManageWorkerPool = Rpc.make("ManageWorkerPool", {
+	payload: Schema.TaggedStruct("ManageWorkerPool", {
+		action: WorkerPoolAction,
+	}),
+	success: WorkerPool,
 	error: WsRpcError,
 });
 
@@ -1376,6 +1394,85 @@ export const RetryPageBrowserInstall = Rpc.make("RetryPageBrowserInstall", {
 export const Shutdown = Rpc.make("Shutdown", {
 	payload: Schema.TaggedStruct("Shutdown", {}),
 	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+const DrainSchema = Schema.Struct({
+	id: Schema.String,
+	/** Epoch milliseconds when the server stopped taking new work. */
+	since: Schema.Number,
+});
+
+/** Null when that part of the server could not be read, which is never zero. */
+const ActivityCountSchema = Schema.NullOr(Schema.Number);
+
+/**
+ * What the server is doing, for a scheduler that wants to stop its machine.
+ * It holds counts and ids only: no prompt, title, terminal text or credential.
+ */
+export const WorkerActivitySchema = Schema.Struct({
+	environmentId: Schema.NullOr(Schema.String),
+	/** Changes with every server process, so an older snapshot or drain id is void. */
+	generation: Schema.String,
+	observedAt: Schema.Number,
+	/** When a snapshot first found the server idle with nothing started since. */
+	idleSince: Schema.NullOr(Schema.Number),
+	drain: Schema.NullOr(DrainSchema),
+	counts: Schema.Struct({
+		/** Admitted work not stored yet, and sessions handing a message over. */
+		starting: ActivityCountSchema,
+		/** Sessions with a turn running, children included. */
+		running: ActivityCountSchema,
+		queued: ActivityCountSchema,
+		/** Sessions whose background tasks or dev servers outlive their turn. */
+		background: ActivityCountSchema,
+		goals: ActivityCountSchema,
+		questions: ActivityCountSchema,
+		approvals: ActivityCountSchema,
+		terminals: ActivityCountSchema,
+		keepAwake: ActivityCountSchema,
+		/** OpenCode servers Conduit runs. An idle one does not keep the machine up. */
+		managedProcesses: ActivityCountSchema,
+		/** Sessions resuming when their usage limit resets. They wait in the store, so they do not either. */
+		scheduledResumes: ActivityCountSchema,
+	}),
+	/** Every part of the server answered. */
+	complete: Schema.Boolean,
+	/** Complete, with nothing that keeps the machine up. */
+	idle: Schema.Boolean,
+});
+export type WorkerActivity = typeof WorkerActivitySchema.Type;
+
+export const GetActivity = Rpc.make("GetActivity", {
+	payload: Schema.TaggedStruct("GetActivity", {}),
+	success: WorkerActivitySchema,
+	error: WsRpcError,
+});
+
+/** Refuse new work until CancelDrain or a stop. Repeating it returns the same drain. */
+export const BeginDrain = Rpc.make("BeginDrain", {
+	payload: Schema.TaggedStruct("BeginDrain", {}),
+	success: Schema.Struct({
+		drainId: Schema.String,
+		since: Schema.Number,
+		activity: WorkerActivitySchema,
+	}),
+	error: WsRpcError,
+});
+
+export const CancelDrain = Rpc.make("CancelDrain", {
+	payload: Schema.TaggedStruct("CancelDrain", { drainId: Schema.String }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** The last check before a stop. Only the drain in force can be safe to stop. */
+export const CheckDrain = Rpc.make("CheckDrain", {
+	payload: Schema.TaggedStruct("CheckDrain", { drainId: Schema.String }),
+	success: Schema.Struct({
+		safeToStop: Schema.Boolean,
+		activity: WorkerActivitySchema,
+	}),
 	error: WsRpcError,
 });
 
@@ -1996,17 +2093,27 @@ export const GetTitleGeneration = Rpc.make("GetTitleGeneration", {
 		projectSlug: NonEmptyString,
 		originId: Schema.optional(NonEmptyString),
 	}),
-	success: TitleGenerationResponseSchema,
+	success: TextGenerationResponseSchema,
+	error: WsRpcError,
+});
+
+export const SetSummaryGeneration = Rpc.make("SetSummaryGeneration", {
+	payload: Schema.TaggedStruct("SetSummaryGeneration", {
+		projectSlug: NonEmptyString,
+		selection: Schema.NullOr(TextGenerationSelectionSchema),
+		originId: Schema.optional(NonEmptyString),
+	}),
+	success: TextGenerationResponseSchema,
 	error: WsRpcError,
 });
 
 export const SetTitleGeneration = Rpc.make("SetTitleGeneration", {
 	payload: Schema.TaggedStruct("SetTitleGeneration", {
 		projectSlug: NonEmptyString,
-		selection: Schema.NullOr(TitleGenerationSelectionSchema),
+		selection: Schema.NullOr(TextGenerationSelectionSchema),
 		originId: Schema.optional(NonEmptyString),
 	}),
-	success: TitleGenerationResponseSchema,
+	success: TextGenerationResponseSchema,
 	error: WsRpcError,
 });
 
@@ -3786,6 +3893,7 @@ const wsRpcRequests = [
 	GetStatus,
 	GetServerTime,
 	ManageEnvironment,
+	ManageWorkerPool,
 	SetPin,
 	SetKeepAwake,
 	SetKeepAwakeCommand,
@@ -3796,6 +3904,10 @@ const wsRpcRequests = [
 	SetPageBrowserPath,
 	RetryPageBrowserInstall,
 	Shutdown,
+	GetActivity,
+	BeginDrain,
+	CancelDrain,
+	CheckDrain,
 	SetAgent,
 	RestartWithConfig,
 	GetInstances,
@@ -3853,6 +3965,7 @@ const wsRpcRequests = [
 	SetDefaultModel,
 	SetHarnessDefault,
 	GetTitleGeneration,
+	SetSummaryGeneration,
 	SetTitleGeneration,
 	SetDefaultPermissionMode,
 	SetDefaultSessionMode,
@@ -4458,6 +4571,9 @@ export const ServerStatusSchema = Schema.Struct({
 	restartFailures: Schema.Number.pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(0)),
 	),
+	drain: Schema.NullOr(DrainSchema).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null)),
+	),
 });
 export type ServerStatus = typeof ServerStatusSchema.Type;
 
@@ -4594,7 +4710,10 @@ export const ProjectSettingSchema = Schema.Union([
 		terminalKeys: TerminalKeysSetting,
 	}),
 	Schema.TaggedStruct("titleGeneration", {
-		...TitleGenerationStateSchema.fields,
+		...TextGenerationStateSchema.fields,
+	}),
+	Schema.TaggedStruct("summaryGeneration", {
+		...TextGenerationStateSchema.fields,
 	}),
 	Schema.TaggedStruct("claudeSettings", {
 		overrides: ClaudeSettingsOverridesSchema,
@@ -4629,7 +4748,8 @@ export type GlobalProjectSetting = Extract<
 			| "terminalKeys"
 			| "visibility"
 			| "claudeSettings"
-			| "titleGeneration";
+			| "titleGeneration"
+			| "summaryGeneration";
 	}
 >;
 /** Global writes signal each project to compute catalog-dependent facts locally. */

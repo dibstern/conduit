@@ -9,6 +9,8 @@
 // Reinstall must await the old PID's exit and still refuse an unrelated daemon.
 // Custom macOS labels must name every service-manager target and reject invalid
 // labels before effects; Linux must ignore the macOS label override.
+// Reinstall must keep an external Serve choice, let either self-managed setting replace it,
+// and schedule cleanup only for a mapping Conduit itself created.
 // Every effect below uses an in-memory runner.
 
 import * as childProcess from "node:child_process";
@@ -27,6 +29,7 @@ import {
 	type ServiceRunner,
 } from "../../../src/bin/cli-service.js";
 import {
+	type DaemonConfig,
 	DaemonConfigInvalid,
 	DaemonConfigNotFound,
 	DaemonConfigUnreadable,
@@ -43,6 +46,16 @@ const homeDir = "/home/test user";
 const configDir = `${homeDir}/.config/conduit`;
 const cwd = `${homeDir}/project`;
 const cliEntry = `${homeDir}/installed/dist/src/bin/cli.js`;
+const externalServe = {
+	origin: "https://worker.example.ts.net",
+	statusFile: "/run/conduit-serve/status.json",
+};
+const enrollFrom = {
+	origin: "https://hub.example.ts.net",
+	key: "k".repeat(43),
+	rights: { interactive: false, administrative: false },
+};
+const newer = { ...enrollFrom, key: "n".repeat(43) };
 const absentLaunchd = {
 	code: 113,
 	stdout: "",
@@ -387,6 +400,75 @@ describe.each([
 		expect(runner.writeDaemonConfig).not.toHaveBeenCalled();
 		expect(runner.writeFile).not.toHaveBeenCalled();
 		expect(files.get(path)).toBe(content);
+	});
+
+	it.each<
+		[
+			string,
+			NonNullable<ServiceOptions["configOverrides"]>,
+			Partial<DaemonConfig>,
+		]
+	>([
+		["keeps external Serve", {}, { externalServe }],
+		["adopts external Serve", { externalServe }, { externalServe }],
+		[
+			"replaces external Serve with self-managed Serve",
+			{ tailscaleServe: true },
+			{ tailscaleServe: true },
+		],
+		[
+			"leaves external Serve without cleaning up a mapping it never made",
+			{ tailscaleServe: false },
+			{ tailscaleServe: false },
+		],
+	])("%s on reinstall", async (_name, configOverrides, expected) => {
+		const { runner, config } = fakeRunner(platform);
+		const saved = {
+			...defaultDaemonConfig(),
+			...(configOverrides.externalServe ? {} : { externalServe }),
+		};
+		runner.loadConfig.mockReturnValue(Either.succeed(saved));
+		await runServiceCommand("install", { ...config, configOverrides }, runner);
+		const stored = runner.writeDaemonConfig.mock.calls[0]?.[0];
+		expect({
+			...(stored?.externalServe && { externalServe: stored.externalServe }),
+			...("tailscaleServe" in expected && {
+				tailscaleServe: stored?.tailscaleServe,
+			}),
+		}).toEqual(expected);
+		expect(stored?.tailscaleServeCleanupPending).toBeFalsy();
+	});
+
+	// An owner must be able to turn trust off, and a plain reinstall must not do it for them.
+	it.each([
+		["keeps the trusted machine", {}, enrollFrom],
+		["adopts a new trusted machine", { enrollFrom: newer }, newer],
+		["stops trusting", { enrollFrom: null }, undefined],
+	])("%s on reinstall", async (_name, configOverrides, expected) => {
+		const { runner, config } = fakeRunner(platform);
+		runner.loadConfig.mockReturnValue(
+			Either.succeed({ ...defaultDaemonConfig(), enrollFrom }),
+		);
+		await runServiceCommand("install", { ...config, configOverrides }, runner);
+		expect(runner.writeDaemonConfig.mock.calls[0]?.[0].enrollFrom).toEqual(
+			expected,
+		);
+	});
+
+	it("cleans up its own mapping when self-managed Serve is turned off", async () => {
+		const { runner, config } = fakeRunner(platform);
+		runner.loadConfig.mockReturnValue(
+			Either.succeed({ ...defaultDaemonConfig(), tailscaleServe: true }),
+		);
+		await runServiceCommand(
+			"install",
+			{ ...config, configOverrides: { tailscaleServe: false } },
+			runner,
+		);
+		expect(runner.writeDaemonConfig.mock.calls[0]?.[0]).toMatchObject({
+			tailscaleServe: false,
+			tailscaleServeCleanupPending: true,
+		});
 	});
 
 	it("installs only after conflict checks and directory creation", async () => {

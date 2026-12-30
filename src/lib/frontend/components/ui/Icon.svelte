@@ -130,6 +130,7 @@
     Compass,
     Hand,
     RotateCw,
+    MonitorOff,
     MonitorSmartphone,
     MousePointer2,
   } from '@lucide/svelte';
@@ -285,6 +286,7 @@
     'compass': Compass,
     'hand': Hand,
     'rotate-cw': RotateCw,
+    'monitor-off': MonitorOff,
     'monitor-smartphone': MonitorSmartphone,
     'mouse-pointer-2': MousePointer2,
   };

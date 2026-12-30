@@ -10,7 +10,7 @@ import { describe, it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Queue, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { expect } from "vitest";
-import type { TitleGenerationSelection } from "../../../src/lib/contracts/title-generation.js";
+import type { TextGenerationSelection } from "../../../src/lib/contracts/text-generation.js";
 import {
 	type GlobalSettingTag,
 	type ProjectSetting,
@@ -30,7 +30,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
 
-const selection: TitleGenerationSelection = {
+const selection: TextGenerationSelection = {
 	account: { _tag: "Id", id: "claude" },
 	providerId: "claude",
 	modelId: "sonnet",
@@ -169,6 +169,70 @@ describe("title generation settings through browser RPC", () => {
 					).toEqual({
 						hiddenModels: ["claude/opus"],
 					});
+				}).pipe(Effect.scoped, Effect.timeout("10 seconds")),
+			),
+	);
+
+	it.effect(
+		"saves the summary selection beside the title one, publishes it, and resets it alone",
+		() =>
+			withSettings((root) =>
+				Effect.gen(function* () {
+					const titles = { ...selection, modelId: "opus" };
+					saveGlobalSettings({ titleGeneration: titles }, root);
+					const { client } = yield* makeProject(root, "project");
+					const changes = yield* Queue.unbounded<ProjectSetting>();
+					const ready = yield* Deferred.make<void>();
+					yield* client
+						.SubscribeProjectSettings({ projectSlug: "project" })
+						.pipe(
+							Stream.runForEach((envelope) => {
+								if (envelope._tag === "synchronized")
+									return Deferred.succeed(ready, undefined);
+								return envelope._tag === "upsert" &&
+									envelope.item._tag === "summaryGeneration"
+									? Queue.offer(changes, envelope.item)
+									: Effect.void;
+							}),
+							Effect.forkScoped,
+						);
+					yield* Deferred.await(ready);
+					expect(
+						yield* client.SetSummaryGeneration({
+							projectSlug: "project",
+							selection,
+						}),
+					).toMatchObject({ projectSlug: "project", selection });
+					// Saving rechecks the catalog, which republishes the old row first.
+					const published = (expected: TextGenerationSelection | null) =>
+						Queue.take(changes).pipe(
+							Effect.repeat({
+								until: (change) =>
+									change._tag === "summaryGeneration" &&
+									change.selection?.modelId === expected?.modelId,
+							}),
+						);
+					yield* published(selection);
+					expect(loadGlobalSettings(root)).toMatchObject({
+						titleGeneration: titles,
+						summaryGeneration: selection,
+					});
+					const rejected = yield* client
+						.SetSummaryGeneration({
+							projectSlug: "project",
+							selection: { ...selection, modelId: "missing-model" },
+						})
+						.pipe(Effect.result);
+					expect(rejected._tag).toBe("Failure");
+					expect(loadGlobalSettings(root).summaryGeneration).toEqual(selection);
+					yield* client.SetSummaryGeneration({
+						projectSlug: "project",
+						selection: null,
+					});
+					yield* published(null);
+					expect(
+						JSON.parse(readFileSync(join(root, "settings.jsonc"), "utf8")),
+					).toEqual({ titleGeneration: titles });
 				}).pipe(Effect.scoped, Effect.timeout("10 seconds")),
 			),
 	);

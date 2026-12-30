@@ -398,9 +398,7 @@ export const makeCursorRunnerDriver = (
 						({ id }) => id === input.model.modelId,
 					);
 					if (!model)
-						return yield* Effect.fail(
-							new Error("Cursor title model is not offered"),
-						);
+						return yield* Effect.fail(new Error("Cursor model is not offered"));
 					const choices = modelParameterChoices(model);
 					const choice = input.effort
 						? choices.resolve(input.effort)

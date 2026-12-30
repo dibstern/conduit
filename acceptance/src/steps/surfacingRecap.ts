@@ -91,7 +91,6 @@ export const surfacingRecapHandlers: StepHandler[] = [
 				...previous,
 				summariesEnabled: mode !== "disabled",
 				recap: {
-					model: mode === "disabled" ? "off" : "sonnet",
 					when: mode === "automatic" ? "turn-end" : "on-request",
 				},
 			});
@@ -405,36 +404,38 @@ export const surfacingRecapHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert summary menu labels",
-		match: /^the summary settings name their model and timing$/,
+		name: "assert summary menu entries",
+		match:
+			/^the summary settings offer timing, the shared model setting and off$/,
 		run: async ({ world }) => {
 			const menu = world.page.getByRole("menu");
-			for (const label of ["Summary model", "Summary timing"])
-				await expect(menu).toContainText(label);
-			for (const label of [
-				"Sonnet",
-				"Opus",
-				"Off",
-				"When a turn ends",
-				"On request",
-			])
+			await expect(menu).toContainText("Summary timing");
+			for (const label of ["When a turn ends", "On request"])
 				await expect(
 					menu.getByRole("menuitemradio", { name: label, exact: true }),
+				).toBeVisible();
+			for (const label of ["Change summary model…", "Turn off summaries"])
+				await expect(
+					menu.getByRole("menuitem", { name: label, exact: true }),
 				).toBeVisible();
 		},
 	},
 	{
 		name: "select a summary setting",
-		match: /^I choose summary setting (Opus|Off|When a turn ends)$/,
+		match:
+			/^I choose summary setting (Change summary model…|Turn off summaries|When a turn ends)$/,
 		run: async ({ world, match }) => {
 			await world.page
-				.getByRole("menuitemradio", { name: match[1] ?? "", exact: true })
+				.getByRole(
+					match[1] === "When a turn ends" ? "menuitemradio" : "menuitem",
+					{ name: match[1] ?? "", exact: true },
+				)
 				.click();
 		},
 	},
 	{
 		name: "refresh another device's recap preferences without remounting the turn",
-		match: /^another device enables Sonnet summaries and preferences refresh$/,
+		match: /^another device enables summaries and preferences refresh$/,
 		run: async ({ world }) => {
 			const page = world.page;
 			const previous = mockMessageSurfacing.get(page);
@@ -447,7 +448,7 @@ export const surfacingRecapHandlers: StepHandler[] = [
 			mockMessageSurfacing.set(page, {
 				...previous,
 				summariesEnabled: true,
-				recap: { model: "sonnet", when: "on-request" },
+				recap: { when: "on-request" },
 			});
 			rpc.closeStreamSocket("SubscribeShell");
 			await expect
@@ -471,9 +472,18 @@ export const surfacingRecapHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert the menu opens the shared model setting",
+		match: /^the Models settings show the turn summary model$/,
+		run: async ({ world }) => {
+			await expect(
+				world.page.getByTestId("settings-summary-generation-picker"),
+			).toBeVisible();
+		},
+	},
+	{
 		name: "assert summary setting patch",
-		match: /^the summary setting patch is (model|when) (opus|turn-end)$/,
-		run: async ({ world, match }) => {
+		match: /^the summary timing patch is turn-end$/,
+		run: async ({ world }) => {
 			await expect
 				.poll(
 					() =>
@@ -484,7 +494,7 @@ export const surfacingRecapHandlers: StepHandler[] = [
 				)
 				.toEqual({
 					_tag: "UpdateMessageSurfacing",
-					recap: { [match[1] ?? ""]: match[2] },
+					recap: { when: "turn-end" },
 				});
 		},
 	},

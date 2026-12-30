@@ -121,15 +121,23 @@ test("one isolated shell per paired installation", async ({
 	};
 	await pair();
 	const id = decodeURIComponent(a.projectUrl.slice(3));
-	const rows = page.locator(`[data-session-id="${id}"]`);
+	// This server lists its id bare; a paired computer's is scoped, ending in it.
+	const rows = page.locator(
+		`[data-session-id="${id}"], [data-session-id$="~${id}"]`,
+	);
 	await expect(rows).toHaveCount(2);
 	const row = page.getByTestId("paired-session");
-	await expect(row).toContainText(new URL(remote.origin).host);
-	await expect(row).toContainText("Read only");
+	// Both hosts shorten to the same name here, so the pill keeps the port.
+	await expect(row.getByTestId("session-computer")).toHaveText(
+		`test:${new URL(remote.origin).port}`,
+	);
+	const readOnly = row.getByRole("button", { name: /, read only$/ });
+	await expect(readOnly).toBeVisible();
 	await page.getByRole("button", { name: "Select sessions" }).click();
 	await page.getByTitle("Select all", { exact: true }).click();
 	await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-	await expect(row).toHaveCount(0);
+	await expect(row).toHaveCount(1);
+	await expect(row.getByRole("checkbox")).toHaveCount(0);
 	await page.getByRole("button", { name: "Exit selection" }).click();
 	await settings(page);
 	await page.getByLabel("Machine name").fill("Workstation");
@@ -155,14 +163,14 @@ test("one isolated shell per paired installation", async ({
 	await expect.poll(() => calls("SubscribeShell")).toBe(3);
 	await interactive.uncheck();
 	await expect.poll(() => calls("SubscribeShell")).toBe(4);
-	await expect(row).toContainText("Read only");
+	await expect(readOnly).toBeVisible();
 	expect(appCalls("SubscribeShell")).toBe(appShells);
 	expect(appCalls("SubscribeServerStatus")).toBe(appHealth);
 	await host.getByRole("button", { name: "Revoke device" }).click();
 	await expect(rows).toHaveCount(1);
 	await pair();
 	await expect(rows).toHaveCount(2);
-	await expect(row).toContainText("Read only");
+	await expect(readOnly).toBeVisible();
 	const descriptor = `${remote.origin}/environment/descriptor`;
 	await page.route(descriptor, (route) => route.abort());
 	await page.reload();
@@ -170,7 +178,7 @@ test("one isolated shell per paired installation", async ({
 	await expect(page.getByText(/· Offline/).first()).toBeVisible();
 	await page.unroute(descriptor);
 	await expect(rows).toHaveCount(2);
-	await expect(row).toContainText("Read only");
+	await expect(readOnly).toBeVisible();
 	// A protocol mismatch is terminal until the user replaces the profile.
 	const environmentId = await row.getAttribute("data-environment");
 	await page.route(descriptor, (route) =>
@@ -186,7 +194,7 @@ test("one isolated shell per paired installation", async ({
 	await pair();
 	await expect(rows).toHaveCount(2);
 	remote.stop();
-	await expect(row).toContainText("Offline");
+	await expect(row.getByRole("button", { name: /, offline$/ })).toBeVisible();
 	await settings(page);
 	await page.getByRole("button", { name: "Forget machine" }).click();
 	await expect(page.getByText(/Revoke access on/)).toBeVisible();

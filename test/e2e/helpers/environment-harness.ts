@@ -194,6 +194,8 @@ type TwoHosts = {
 	remote: TestMachine;
 	host: Page;
 	invite: () => Promise<string>;
+	/** Another machine whose sessions have the same ids as the first two. */
+	third: () => Promise<{ harness: ReplayHarness; machine: TestMachine }>;
 	webkitPage: () => Promise<Page>;
 };
 export const environmentTest = test.extend<{
@@ -225,8 +227,6 @@ export const environmentTest = test.extend<{
 				);
 			const a = await harness("A");
 			disposers.push(() => a.stop());
-			const b = await harness("B");
-			disposers.push(() => b.stop());
 			const host = await browser.newPage({
 				ignoreHTTPSErrors: true,
 				viewport: { width: 1440, height: 900 },
@@ -235,19 +235,25 @@ export const environmentTest = test.extend<{
 			});
 			disposers.push(() => host.close());
 
-			const source = new DatabaseSync(a.eventsDbPath, { readOnly: true });
-			try {
-				await backup(source, `${b.eventsDbPath}.seed`);
-			} finally {
-				source.close();
-			}
-			await b.restart(() =>
-				renameSync(`${b.eventsDbPath}.seed`, b.eventsDbPath),
-			);
+			const twin = async (name: string) => {
+				const copy = await harness(name);
+				disposers.push(() => copy.stop());
+				const source = new DatabaseSync(a.eventsDbPath, { readOnly: true });
+				try {
+					await backup(source, `${copy.eventsDbPath}.seed`);
+				} finally {
+					source.close();
+				}
+				await copy.restart(() =>
+					renameSync(`${copy.eventsDbPath}.seed`, copy.eventsDbPath),
+				);
+				const machine = await serve(copy, tls);
+				disposers.push(machine.stop);
+				return { harness: copy, machine };
+			};
 			const local = await serve(a, tls);
 			disposers.push(local.stop);
-			const remote = await serve(b, tls);
-			disposers.push(remote.stop);
+			const { harness: b, machine: remote } = await twin("B");
 			const invite = () => targetedInvite(host, local.origin);
 
 			await use({
@@ -257,6 +263,7 @@ export const environmentTest = test.extend<{
 				remote,
 				host,
 				invite,
+				third: () => twin("C"),
 				webkitPage: () => webkitPage(local.origin, remote.origin, disposers),
 			});
 		} finally {

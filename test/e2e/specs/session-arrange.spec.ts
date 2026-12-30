@@ -68,6 +68,7 @@ test("browse paging keeps older priorities visible and promotes a live pin witho
 		buildId: "dev",
 		restartAvailable: false,
 		restartFailures: 0,
+		drain: null,
 	};
 	rpc.setDaemonList("SubscribeServerStatus", {
 		...serverStatus,

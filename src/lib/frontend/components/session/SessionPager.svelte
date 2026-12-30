@@ -7,7 +7,7 @@
 	import { selection } from "../../stores/selection.svelte.js";
 	import { onDestroy, onMount, tick } from "svelte";
 	import { browsePage, currentSearchQuery, sessionList } from "../../stores/session-list.svelte.js";
-	import { sessionState } from "../../stores/session.svelte.js";
+	import { sidebarSearch } from "../../stores/environment-search.svelte.js";
 
 	let {
 		sentinelEl,
@@ -41,7 +41,7 @@
 	$effect(() => {
 		void hasMore;
 		void browsePage.limit;
-		void sessionState.searchCursor;
+		for (const group of sidebarSearch.groups) void group.cursor;
 		if (!observer || !sentinelEl) return;
 		observer.unobserve(sentinelEl);
 		observer.observe(sentinelEl);
