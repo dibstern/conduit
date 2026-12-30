@@ -51,14 +51,11 @@ export function surfacingSettingsFixture(
 			settings = {
 				...settings,
 				enabled,
-				summariesEnabled:
-					patch.summariesEnabled ??
-					(recap?.model === "off" ? false : settings.summariesEnabled),
+				summariesEnabled: patch.summariesEnabled ?? settings.summariesEnabled,
 				defaultLevel: patch.defaultLevel ?? settings.defaultLevel,
 				turnsOpen: patch.turnsOpen ?? settings.turnsOpen,
 				tuningModel: patch.tuningModel ?? settings.tuningModel,
 				recap: {
-					model: recap?.model ?? settings.recap.model,
 					when: recap?.when ?? settings.recap.when,
 				},
 				key: nextKey,

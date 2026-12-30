@@ -24,7 +24,11 @@ import {
 } from "effect";
 import { PROVIDER_DRIVERS } from "../../../contracts/provider-instance.js";
 import { DEFAULT_TERMINAL_KEYS } from "../../../contracts/terminal-keys.js";
-import type { TitleGenerationState } from "../../../contracts/title-generation.js";
+import {
+	BUILTIN_TEXT_GENERATION,
+	type TextGenerationSetting,
+	type TextGenerationState,
+} from "../../../contracts/text-generation.js";
 import type {
 	GlobalProjectSetting,
 	GlobalSettingTag,
@@ -38,9 +42,9 @@ import {
 	parseDefaultModel,
 } from "../../../daemon/global-settings.js";
 import {
-	resolveTitleGeneration,
-	resolveTitleGenerationAccount,
-} from "../../../provider/title-generation.js";
+	resolveTextGeneration,
+	resolveTextGenerationAccount,
+} from "../../../provider/text-generation.js";
 import {
 	catalogFromProviderList,
 	type Harness,
@@ -237,20 +241,22 @@ const readHarnessDefaults = Effect.gen(function* () {
 	} as const;
 });
 
-export const readTitleGenerationState = Effect.gen(function* () {
+export const readTextGenerationState = Effect.fnUntraced(function* (
+	setting: TextGenerationSetting,
+) {
 	const config = yield* ConfigTag;
-	const selection =
-		loadGlobalSettings(config.configDir).titleGeneration ?? null;
+	const selection = loadGlobalSettings(config.configDir)[setting] ?? null;
+	const effective = selection ?? BUILTIN_TEXT_GENERATION[setting];
 	const directory = yield* Effect.serviceOption(AccountDirectory);
 	if (Option.isNone(directory))
-		return { selection, status: "unverified" } satisfies TitleGenerationState;
-	const account = yield* resolveTitleGenerationAccount(
-		selection,
+		return { selection, status: "unverified" } satisfies TextGenerationState;
+	const account = yield* resolveTextGenerationAccount(
+		effective,
 		directory.value,
 	);
 	const facts = yield* Ref.get((yield* ProjectSettingsTag).live);
-	const { status, problem } = resolveTitleGeneration(
-		selection,
+	const { status, problem } = resolveTextGeneration(
+		effective,
 		account,
 		(account) => {
 			const catalog = facts[`providerModels:${account.id}`];
@@ -261,7 +267,12 @@ export const readTitleGenerationState = Effect.gen(function* () {
 		selection,
 		status,
 		...(problem === undefined ? {} : { problem }),
-	} satisfies TitleGenerationState;
+	} satisfies TextGenerationState;
+});
+
+const readTextGenerationStates = Effect.all({
+	titleGeneration: readTextGenerationState("titleGeneration"),
+	summaryGeneration: readTextGenerationState("summaryGeneration"),
 });
 
 /** Catalog-dependent settings are recomputed on the receiving project. */
@@ -272,10 +283,11 @@ export const refreshModelSettings: Effect.Effect<void> = Effect.gen(
 		if (config._tag === "None" || projectSettings._tag === "None") return;
 		yield* Effect.gen(function* () {
 			yield* publishProjectSetting(yield* readHarnessDefaults);
-			yield* publishProjectSetting({
-				_tag: "titleGeneration",
-				...(yield* readTitleGenerationState),
-			});
+			for (const _tag of ["titleGeneration", "summaryGeneration"] as const)
+				yield* publishProjectSetting({
+					_tag,
+					...(yield* readTextGenerationState(_tag)),
+				});
 		}).pipe(
 			Effect.provideService(ConfigTag, config.value),
 			Effect.provideService(ProjectSettingsTag, projectSettings.value),
@@ -328,7 +340,7 @@ export const publishNativeDefaultModel = (
 const globalSettingRows = (
 	settings: GlobalSettings,
 	defaults: OverridesState,
-	titleGeneration: TitleGenerationState,
+	textGeneration: Record<TextGenerationSetting, TextGenerationState>,
 	nativeDefault: ModelOverride | undefined,
 ) =>
 	({
@@ -352,7 +364,11 @@ const globalSettingRows = (
 		},
 		titleGeneration: {
 			_tag: "titleGeneration",
-			...titleGeneration,
+			...textGeneration.titleGeneration,
+		},
+		summaryGeneration: {
+			_tag: "summaryGeneration",
+			...textGeneration.summaryGeneration,
 		},
 		claudeSettings: {
 			_tag: "claudeSettings",
@@ -363,7 +379,7 @@ const globalSettingRows = (
 /** Reload and commit together so a delayed startup cannot restore old defaults. */
 export const refreshGlobalDefaults = Effect.gen(function* () {
 	const config = yield* ConfigTag;
-	const titleGeneration = yield* readTitleGenerationState;
+	const textGeneration = yield* readTextGenerationStates;
 	const nativeDefault = yield* nativeDefaultModel;
 	return yield* Ref.modify(yield* OverridesStateTag, (state) => {
 		const settings = loadGlobalSettings(config.configDir);
@@ -378,7 +394,7 @@ export const refreshGlobalDefaults = Effect.gen(function* () {
 			defaultPermissionMode: settings.defaultPermissionMode ?? "ask",
 		};
 		return [
-			globalSettingRows(settings, next, titleGeneration, nativeDefault),
+			globalSettingRows(settings, next, textGeneration, nativeDefault),
 			next,
 		];
 	});
@@ -409,13 +425,13 @@ const readProjectSettings = Effect.gen(function* () {
 	const config = yield* ConfigTag;
 	const defaults = yield* Ref.get(yield* OverridesStateTag);
 	const harnessDefaults = yield* readHarnessDefaults;
-	const titleGeneration = yield* readTitleGenerationState;
+	const textGeneration = yield* readTextGenerationStates;
 	return [
 		...Object.values(
 			globalSettingRows(
 				loadGlobalSettings(config.configDir),
 				defaults,
-				titleGeneration,
+				textGeneration,
 				yield* nativeDefaultModel,
 			),
 		),

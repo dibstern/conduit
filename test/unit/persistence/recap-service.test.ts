@@ -1,15 +1,19 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Stream } from "effect";
 import { SqlClient } from "effect/sql";
-import { expect, vi } from "vitest";
+import { afterEach, expect, vi } from "vitest";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
 import type { MessageSurfacingStatus } from "../../../src/lib/contracts/message-surfacing.js";
+import { saveGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { CategorySet } from "../../../src/lib/domain/daemon/Services/category-set.js";
 import type { ClaudeOneShotQueryFactory } from "../../../src/lib/domain/daemon/Services/claude-one-shot.js";
 import { MessageSurfacingSettings } from "../../../src/lib/domain/daemon/Services/message-surfacing-settings.js";
 import {
-	makeRecapServiceLive,
+	RecapServiceLive,
 	RecapServiceTag,
 } from "../../../src/lib/domain/project-services/Services/recap-service.js";
 import {
@@ -20,6 +24,7 @@ import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Se
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { makeClaudeTextGenerationLayer } from "../../helpers/claude-text-generation.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
@@ -35,12 +40,17 @@ import {
 // Jev disabled or missing/rejected keys must not block summaries. Unclassified
 // text must receive the same numbers as the log, excluding trailing replies.
 const target = { sessionId: "session-1", turnId: "user-1" };
+const directories: string[] = [];
+afterEach(() => {
+	for (const dir of directories.splice(0))
+		rmSync(dir, { recursive: true, force: true });
+});
 const layer = (
 	options: {
 		when?: "turn-end" | "on-request";
 		active?: boolean;
 		summariesEnabled?: boolean;
-		model?: "sonnet" | "opus" | "off";
+		model?: "opus";
 		response?: string;
 	} = {},
 ) => {
@@ -51,12 +61,25 @@ const layer = (
 		defaultLevel: "balanced",
 		turnsOpen: "auto",
 		recap: {
-			model: options.model ?? "sonnet",
 			when: options.when ?? "on-request",
 		},
 		tuningModel: "opus",
 		key: { source: "stored", rejected: false },
 	};
+	const configDir = mkdtempSync(join(tmpdir(), "conduit-recap-"));
+	directories.push(configDir);
+	if (options.model)
+		saveGlobalSettings(
+			{
+				summaryGeneration: {
+					account: { _tag: "DriverDefault", driver: "claude" },
+					providerId: "claude",
+					modelId: options.model,
+					effort: "",
+				},
+			},
+			configDir,
+		);
 	let calls = 0;
 	const query = vi.fn(async function* (
 		_params: Parameters<ClaudeOneShotQueryFactory>[0],
@@ -74,9 +97,10 @@ const layer = (
 		SessionEventBusLive,
 		Layer.succeed(
 			ConfigTag,
-			makeMockConfig({ slug: "test-project", projectDir: process.cwd() }),
+			makeMockConfig({ slug: "test-project", configDir }),
 		),
 		Layer.succeed(LoggerTag, makeMockLogger()),
+		makeClaudeTextGenerationLayer(query, configDir),
 		Layer.succeed(CategorySet, {
 			current: () => Effect.succeed(DEFAULT_CATEGORY_SET),
 			criteriaAtVersion: () => Effect.die("unused"),
@@ -91,9 +115,7 @@ const layer = (
 	return {
 		query,
 		settings,
-		live: makeRecapServiceLive({ queryFactory: query }).pipe(
-			Layer.provideMerge(deps),
-		),
+		live: RecapServiceLive.pipe(Layer.provideMerge(deps)),
 	};
 };
 const seed = Effect.gen(function* () {
@@ -483,9 +505,8 @@ describe("RecapService persisted versions", () => {
 		() => {
 			return Effect.forEach(
 				[
-					{ model: "off", partId: "part-2" },
-					{ model: "sonnet", summariesEnabled: false, partId: "part-2" },
-					{ model: "sonnet", partId: "missing" },
+					{ summariesEnabled: false, partId: "part-2" },
+					{ partId: "missing" },
 				] as const,
 				({ partId, ...options }) => {
 					const fixture = layer(options);
@@ -628,25 +649,20 @@ describe("RecapService persisted versions", () => {
 			}).pipe(Effect.provide(fixture.live));
 		},
 	);
-	for (const options of [
-		{ summariesEnabled: false },
-		{ model: "off" as const },
-	])
-		it.effect(`never calls Claude with ${JSON.stringify(options)}`, () => {
-			const fixture = layer(options);
-			return Effect.gen(function* () {
-				yield* seed;
-				const service = yield* RecapServiceTag;
-				expect(
-					(yield* Effect.result(
-						service.generate({ ...target, scope: "whole" }),
-					))._tag,
-				).toBe("Failure");
-				yield* complete;
-				yield* Effect.yieldNow;
-				expect(fixture.query).not.toHaveBeenCalled();
-			}).pipe(Effect.provide(fixture.live));
-		});
+	it.effect("never calls the model with summaries disabled", () => {
+		const fixture = layer({ summariesEnabled: false });
+		return Effect.gen(function* () {
+			yield* seed;
+			const service = yield* RecapServiceTag;
+			expect(
+				(yield* Effect.result(service.generate({ ...target, scope: "whole" })))
+					._tag,
+			).toBe("Failure");
+			yield* complete;
+			yield* Effect.yieldNow;
+			expect(fixture.query).not.toHaveBeenCalled();
+		}).pipe(Effect.provide(fixture.live));
+	});
 	it.effect(
 		"on-request completion makes no call; short turns make no automatic call",
 		() => {

@@ -337,7 +337,7 @@ export const answerMessagesHandlers: StepHandler[] = [
 				mockMessageSurfacing.set(page, {
 					...previous,
 					summariesEnabled: true,
-					recap: { model: "sonnet", when: "on-request" },
+					recap: { when: "on-request" },
 				});
 				const versions = cited ? [recap()] : [];
 				rpc.setStubs({

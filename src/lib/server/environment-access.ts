@@ -197,6 +197,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SetSurfacingMark: "administrative",
 	SetTailscaleServe: "maintenance",
 	SetTerminalKeys: "administrative",
+	SetSummaryGeneration: "host",
 	SetTitleGeneration: "host",
 	SetUsageLimitsSetting: "administrative",
 	SetWorktreeCleanupSetting: "administrative",

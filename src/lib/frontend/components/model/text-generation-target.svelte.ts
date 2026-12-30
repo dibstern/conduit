@@ -1,12 +1,13 @@
 import { Result } from "effect";
 import {
-	BUILTIN_TITLE_GENERATION,
-	type TitleGenerationSelection,
-} from "../../../contracts/title-generation.js";
+	BUILTIN_TEXT_GENERATION,
+	type TextGenerationSelection,
+	type TextGenerationSetting,
+} from "../../../contracts/text-generation.js";
 import { modelParameterChoices } from "../../../provider/turn-settings.js";
 import {
 	accountRefForSelection,
-	applyTitleGeneration,
+	applyTextGeneration,
 	defaultInstanceFor,
 	discoveryState,
 	getAvailableInstances,
@@ -26,7 +27,7 @@ import type { ModelSelectionTarget } from "./model-selection-target.js";
 const NO_MODELS = "No models available for this account.";
 
 function selectionAccountId(
-	selection: TitleGenerationSelection,
+	selection: TextGenerationSelection,
 ): string | undefined {
 	const ref = selection.account;
 	return ref._tag === "Id" ? ref.id : defaultInstanceFor(ref.driver)?.id;
@@ -40,18 +41,21 @@ function keptEffort(model: Immutable<ModelInfo>, effort: string): string {
 }
 
 /** A selection moved to another account keeps its model when the account
- * offers it, else takes Opus, else the account's first model. */
+ * offers it, else takes the built-in model, else the account's first model. */
 function movedSelection(
-	next: TitleGenerationSelection,
+	setting: TextGenerationSetting,
+	next: TextGenerationSelection,
 	models: readonly Immutable<ModelInfo>[],
-): TitleGenerationSelection | undefined {
+): TextGenerationSelection | undefined {
 	const previous = models.find(
 		(model) =>
 			model.provider === next.providerId && modelMatchesId(model, next.modelId),
 	);
 	const model =
 		previous ??
-		models.find((model) => modelMatchesId(model, "opus")) ??
+		models.find((model) =>
+			modelMatchesId(model, BUILTIN_TEXT_GENERATION[setting].modelId),
+		) ??
 		models[0];
 	if (!model) return undefined;
 	return {
@@ -107,9 +111,9 @@ class CatalogReads {
 	}
 }
 
-class TitleModelSelection implements ModelSelectionTarget {
+class TextModelSelection implements ModelSelectionTarget {
 	saving = $state(false);
-	private localSelection = $state<TitleGenerationSelection | null>(null);
+	private localSelection = $state<TextGenerationSelection | null>(null);
 	private readonly selection = $derived(this.shownSelection());
 	readonly accounts = $derived(getAvailableInstances());
 	private readonly accountId = $derived(selectionAccountId(this.selection));
@@ -117,7 +121,7 @@ class TitleModelSelection implements ModelSelectionTarget {
 	readonly loading = false;
 	readonly contextWindowOptions = [];
 
-	constructor() {
+	constructor(private readonly setting: TextGenerationSetting) {
 		// The picker hands these to child components as bare callbacks.
 		this.selectAccount = this.selectAccount.bind(this);
 		this.selectModel = this.selectModel.bind(this);
@@ -125,11 +129,12 @@ class TitleModelSelection implements ModelSelectionTarget {
 		this.loadCatalog = this.loadCatalog.bind(this);
 	}
 
-	private shownSelection(): TitleGenerationSelection {
+	private shownSelection(): TextGenerationSelection {
 		return (
 			(this.saving
 				? this.localSelection
-				: discoveryState.titleGeneration.selection) ?? BUILTIN_TITLE_GENERATION
+				: discoveryState.textGeneration[this.setting].selection) ??
+			BUILTIN_TEXT_GENERATION[this.setting]
 		);
 	}
 
@@ -218,7 +223,7 @@ class TitleModelSelection implements ModelSelectionTarget {
 	}
 
 	async save(
-		next: TitleGenerationSelection | null,
+		next: TextGenerationSelection | null,
 		changingAccount = false,
 	): Promise<void> {
 		const projectSlug = this.project;
@@ -228,13 +233,15 @@ class TitleModelSelection implements ModelSelectionTarget {
 		try {
 			const selection = await this.prepare(projectSlug, next, changingAccount);
 			if (selection === undefined) return;
-			const response = await rpc("SetTitleGeneration", {
-				projectSlug,
-				selection,
-			});
-			applyTitleGeneration(response);
+			const response = await rpc(
+				this.setting === "titleGeneration"
+					? "SetTitleGeneration"
+					: "SetSummaryGeneration",
+				{ projectSlug, selection },
+			);
+			applyTextGeneration(this.setting, response);
 		} catch (error) {
-			toastFailure("Failed to save title generation setting", "warn")(error);
+			toastFailure("Failed to save the model setting", "warn")(error);
 		} finally {
 			this.saving = false;
 		}
@@ -244,14 +251,15 @@ class TitleModelSelection implements ModelSelectionTarget {
 	 * undefined when a moved account has no model to store. */
 	private async prepare(
 		projectSlug: string,
-		next: TitleGenerationSelection | null,
+		next: TextGenerationSelection | null,
 		changingAccount: boolean,
-	): Promise<TitleGenerationSelection | null | undefined> {
+	): Promise<TextGenerationSelection | null | undefined> {
 		const id = this.accountId;
 		if (!next || !id) return next;
 		await this.reads.load(projectSlug, id);
 		if (!changingAccount) return next;
 		const moved = movedSelection(
+			this.setting,
 			next,
 			getModelCatalogForInstance(id, projectSlug).flatMap(
 				(provider) => provider.models,
@@ -267,8 +275,8 @@ class TitleModelSelection implements ModelSelectionTarget {
 	}
 }
 
-export function createTitleModelSelectionTarget() {
-	const target = new TitleModelSelection();
+export function createTextGenerationTarget(setting: TextGenerationSetting) {
+	const target = new TextModelSelection(setting);
 	$effect(() => target.loadCatalog());
 	return {
 		target: target as ModelSelectionTarget,

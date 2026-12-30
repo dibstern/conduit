@@ -5,7 +5,7 @@
 	import SettingsPicker from "../ui/SettingsPicker.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
-	import TitleGenerationPicker from "../model/TitleGenerationPicker.svelte";
+	import TextGenerationPicker from "../model/TextGenerationPicker.svelte";
 	import { resolveModelParameters } from "../model/model-parameters.js";
 	import { isKnownDriverKind } from "../../../contracts/provider-instance.js";
 	import { getDriverTraits } from "../../stores/instance.svelte.js";
@@ -117,13 +117,9 @@
 	{/each}
 </SettingsGroup>
 
-<SettingsGroup id="settings-title-generation-group" title="Session titles">
-	<TitleGenerationPicker />
-	{#if discoveryState.titleGeneration.status === "missing" || discoveryState.titleGeneration.status === "invalid"}
-		<p class="px-[14px] pb-[10px] text-[12px] leading-[1.4] text-text-muted" data-testid="settings-title-generation-problem" data-status={discoveryState.titleGeneration.status}>
-			{discoveryState.titleGeneration.status === "missing" ? "The saved account is gone." : "The saved model is no longer available."} Titles use the default Claude account until you pick another.
-		</p>
-	{/if}
+<SettingsGroup id="settings-text-generation-group" title="Titles and summaries">
+	<TextGenerationPicker name="titleGeneration" />
+	<TextGenerationPicker name="summaryGeneration" />
 </SettingsGroup>
 
 <ModelVisibilityList accountId={discoveryState.catalogAccountId} />

@@ -1,19 +1,15 @@
 import { Effect, Result } from "effect";
 import type { Account } from "../contracts/account.js";
-import {
-	BUILTIN_TITLE_GENERATION,
-	type TitleGenerationSelection,
-} from "../contracts/title-generation.js";
+import type { TextGenerationSelection } from "../contracts/text-generation.js";
 import type { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
 import { resolveTurnSettings } from "./turn-settings.js";
 import type { ModelInfo } from "./types.js";
 
-/** Deleted title accounts stay missing; only driver defaults may fall back. */
-export function resolveTitleGenerationAccount(
-	stored: TitleGenerationSelection | null | undefined,
+/** Deleted accounts stay missing; only driver defaults may fall back. */
+export function resolveTextGenerationAccount(
+	{ account: reference }: TextGenerationSelection,
 	directory: AccountDirectory["Service"],
 ): Effect.Effect<Account | undefined> {
-	const reference = (stored ?? BUILTIN_TITLE_GENERATION).account;
 	return reference._tag === "Id"
 		? Effect.map(directory.snapshot, (state) =>
 				state.accounts.find((account) => account.id === reference.id),
@@ -21,20 +17,19 @@ export function resolveTitleGenerationAccount(
 		: directory.resolve(reference).pipe(Effect.orElseSucceed(() => undefined));
 }
 
-/** Resolve a title selection without account I/O or catalog discovery. */
-export function resolveTitleGeneration(
-	stored: TitleGenerationSelection | null | undefined,
+/** Resolve a selection without account I/O or catalog discovery. */
+export function resolveTextGeneration(
+	selection: TextGenerationSelection,
 	account: Account | undefined,
 	catalogFor: (account: Account) => readonly ModelInfo[] | undefined,
 ): {
 	readonly status: "ok" | "missing" | "invalid" | "unverified";
 	readonly problem?: string;
 } {
-	const selection = stored ?? BUILTIN_TITLE_GENERATION;
 	if (!account)
 		return {
 			status: "missing",
-			problem: "Title generation account does not exist",
+			problem: "The selected account does not exist",
 		};
 	const catalog = catalogFor(account);
 	const resolved = resolveTurnSettings(

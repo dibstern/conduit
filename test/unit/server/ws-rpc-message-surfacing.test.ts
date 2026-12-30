@@ -33,7 +33,7 @@ describe("message surfacing RPC security", () => {
 		{ name: "an array key", payload: { apiKey: ["fake-secret-canary"] } },
 		{
 			name: "an invalid sibling",
-			payload: { apiKey: "fake-secret-canary", recap: { model: "invalid" } },
+			payload: { apiKey: "fake-secret-canary", recap: { when: "invalid" } },
 		},
 		{
 			name: "a secret-bearing sibling",

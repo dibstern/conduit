@@ -685,14 +685,10 @@ export const mockAppHandlers: StepHandler[] = [
 							...previous,
 							enabled: patch.enabled ?? previous.enabled,
 							summariesEnabled:
-								patch.summariesEnabled ??
-								(patch.recap?.model === "off"
-									? false
-									: previous.summariesEnabled),
+								patch.summariesEnabled ?? previous.summariesEnabled,
 							defaultLevel: patch.defaultLevel ?? previous.defaultLevel,
 							tuningModel: patch.tuningModel ?? previous.tuningModel,
 							recap: {
-								model: patch.recap?.model ?? previous.recap.model,
 								when: patch.recap?.when ?? previous.recap.when,
 							},
 						};

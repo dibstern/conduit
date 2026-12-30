@@ -14,7 +14,10 @@ import {
 	type ProviderSessionCapabilities,
 } from "../../contracts/provider-instance.js";
 import { openCodeStartSelection } from "../../contracts/start-selection.js";
-import type { TitleGenerationState } from "../../contracts/title-generation.js";
+import type {
+	TextGenerationSetting,
+	TextGenerationState,
+} from "../../contracts/text-generation.js";
 import {
 	catalogFromProviderList,
 	findCatalogModel,
@@ -187,6 +190,12 @@ const missingHarnessDefaults = () =>
 		]),
 	) as Record<KnownProviderDriverKind, HarnessDefaultState>;
 
+type TextGenerationStates = Record<TextGenerationSetting, TextGenerationState>;
+const unsetTextGeneration = (): TextGenerationStates => ({
+	titleGeneration: { selection: null, status: "unverified" },
+	summaryGeneration: { selection: null, status: "unverified" },
+});
+
 const serverDiscovery = $state({
 	currentModelId: "" as string,
 	currentProviderId: "" as string,
@@ -197,10 +206,7 @@ const serverDiscovery = $state({
 	defaultVariant: "" as string,
 	defaultsLoaded: false,
 	harnessDefaults: missingHarnessDefaults(),
-	titleGeneration: {
-		selection: null,
-		status: "unverified",
-	} as TitleGenerationState,
+	textGeneration: unsetTextGeneration(),
 	currentVariant: "" as string,
 	availableVariants: [] as string[],
 	currentContextWindow: "" as string,
@@ -918,8 +924,8 @@ export const discoveryState = {
 	> {
 		return serverDiscovery.harnessDefaults;
 	},
-	get titleGeneration(): TitleGenerationState {
-		return serverDiscovery.titleGeneration;
+	get textGeneration(): Readonly<TextGenerationStates> {
+		return serverDiscovery.textGeneration;
 	},
 	get availableVariants(): readonly string[] {
 		if (sessionState.currentId)
@@ -1464,10 +1470,13 @@ export function getModelDisplayName(modelId: string): string {
 		.replace(/\[1m\]$/i, "")
 		.replace(/-\d{8}$/, "")
 		.replace(/^[^/]+\//, "");
+	const titled = (word: string) =>
+		`${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 	const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id);
-	if (!claude) return id;
+	// A bare word is a Claude alias such as "sonnet".
+	if (!claude) return /^[a-z]+$/.test(id) ? titled(id) : id;
 	const [, family = "", major, minor] = claude;
-	return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
+	return `${titled(family)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
 /** Check if a provider is configured. */
@@ -1799,8 +1808,11 @@ export function applyHarnessDefaultSet(
 	fillDraftDefault();
 }
 
-export function applyTitleGeneration(state: TitleGenerationState): void {
-	serverDiscovery.titleGeneration = state;
+export function applyTextGeneration(
+	setting: TextGenerationSetting,
+	state: TextGenerationState,
+): void {
+	serverDiscovery.textGeneration[setting] = state;
 }
 
 /** Get the available variants for the currently active model. */
@@ -2106,7 +2118,7 @@ export function clearMachineDefaults(): void {
 	serverDiscovery.defaultVariant = "";
 	serverDiscovery.defaultsLoaded = false;
 	serverDiscovery.harnessDefaults = missingHarnessDefaults();
-	serverDiscovery.titleGeneration = { selection: null, status: "unverified" };
+	serverDiscovery.textGeneration = unsetTextGeneration();
 	serverDiscovery.currentVariant = "";
 	serverDiscovery.availableVariants = [];
 	serverDiscovery.currentContextWindow = "";

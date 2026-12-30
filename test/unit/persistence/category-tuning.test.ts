@@ -61,7 +61,7 @@ const fixture = (
 		active,
 		defaultLevel: "balanced",
 		turnsOpen: "auto",
-		recap: { model: "sonnet", when: "on-request" },
+		recap: { when: "on-request" },
 		tuningModel: "opus",
 		key: { source: active ? "stored" : "none", rejected: false },
 	};
@@ -158,7 +158,7 @@ it("reuses persisted verdict criteria after weight-only saves and full service r
 						active: true,
 						defaultLevel: "balanced",
 						turnsOpen: "auto",
-						recap: { model: "sonnet", when: "on-request" },
+						recap: { when: "on-request" },
 						tuningModel: "opus",
 						key: { source: "stored", rejected: false },
 					}),

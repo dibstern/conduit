@@ -41,7 +41,6 @@
 		"TypeSafe key is set by environment": "The key is set by TYPESAFE_API_KEY and can't be edited here.",
 	};
 	const levels = SURFACE_LEVELS.map((value) => ({ value, label: STOPS[value].short }));
-	const models = [{ value: "sonnet", label: "Sonnet" }, { value: "opus", label: "Opus" }] as const;
 	const timings = [{ value: "turn-end", label: "When a turn ends" }, { value: "on-request", label: "On request" }] as const;
 	const turnsOpen = [{ value: "expanded", label: "Expanded" }, { value: "auto", label: "Auto" }, { value: "minimised", label: "Minimised" }] as const;
 	const tuningOptions = $derived([
@@ -142,15 +141,9 @@
 			</SettingsRow>
 		</SettingsGroup>
 		<SettingsGroup id="surfacing-summaries" title="Summaries">
-			<SettingsRow label="Turn summaries" checked={status.summariesEnabled && status.recap.model !== "off"} disabled={saving} ariaLabel="Turn summaries"
-				description="A short summary of a turn, with citations, written by your Claude model when you press ✦. Works with Jev off."
-				onchange={() => { void update({ summariesEnabled: !status.summariesEnabled || status.recap.model === "off", ...(status.recap.model === "off" ? { recap: { model: "sonnet" } } : {}) }); }} />
-			<SettingsRow label="Summary model">
-				{#snippet control()}
-					{#if sessionViewState.compact}<SettingsPicker label="Summary model" value={status.recap.model === "opus" ? "opus" : "sonnet"} options={models} disabled={saving} onvaluechange={(value) => { if (value === "sonnet" || value === "opus") void update({ recap: { model: value } }); }} />
-					{:else}<SegmentedControl label="Summary model" bind:value={() => settings?.recap.model === "opus" ? "opus" : "sonnet", (model) => { void update({ recap: { model } }); }} options={models.map((o) => ({ ...o, disabled: saving }))} />{/if}
-				{/snippet}
-			</SettingsRow>
+			<SettingsRow label="Turn summaries" checked={status.summariesEnabled} disabled={saving} ariaLabel="Turn summaries"
+				description="A short summary of a turn, with citations, written when you press ✦. Works with Jev off. Choose its account, model and effort in Models & agents."
+				onchange={() => { void update({ summariesEnabled: !status.summariesEnabled }); }} />
 			<SettingsRow label="Summary timing" description="Only turns with 4+ non-routine messages.">
 				{#snippet control()}
 					{#if sessionViewState.compact}<SettingsPicker label="Summary timing" value={status.recap.when} options={timings} disabled={saving} onvaluechange={(value) => { if (value === "turn-end" || value === "on-request") void update({ recap: { when: value } }); }} />
@@ -163,7 +156,7 @@
 				{#snippet control()}<SettingsPicker label="Tuning model" value={status.tuningModel} options={tuningOptions} disabled={saving} onvaluechange={(tuningModel) => { void update({ tuningModel }); }} />{/snippet}
 			</SettingsRow>
 		</SettingsGroup>
-		<p class="mt-[12px] text-[12px] leading-[1.5] text-text-dimmer">Summaries and tuning run on your Claude subscription through the daemon. Turn summaries work without a TypeSafe key. The TypeSafe key stays on the server and is never sent to the browser. Set by TYPESAFE_API_KEY means the key is managed through the environment and can't be edited here. With both switches off, turns keep today's view.</p>
+		<p class="mt-[12px] text-[12px] leading-[1.5] text-text-dimmer">Tuning runs on your Claude subscription through the daemon. Turn summaries work without a TypeSafe key. The TypeSafe key stays on the server and is never sent to the browser. Set by TYPESAFE_API_KEY means the key is managed through the environment and can't be edited here. With both switches off, turns keep today's view.</p>
 	{/if}
 </div>
 <div hidden={tab !== "categories"} data-testid="surfacing-settings-categories">

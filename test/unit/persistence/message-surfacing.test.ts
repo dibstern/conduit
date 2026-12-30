@@ -21,7 +21,7 @@ const status: MessageSurfacingStatus = {
 	active: true,
 	defaultLevel: "balanced",
 	turnsOpen: "auto",
-	recap: { model: "sonnet", when: "on-request" },
+	recap: { when: "on-request" },
 	tuningModel: "opus",
 	key: { source: "stored", rejected: false },
 };

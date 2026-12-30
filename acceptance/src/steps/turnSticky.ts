@@ -440,7 +440,7 @@ export const turnStickyHandlers: StepHandler[] = [
 				const status = {
 					...previous,
 					summariesEnabled: true,
-					recap: { model: "sonnet", when: "on-request" },
+					recap: { when: "on-request" },
 				} as const;
 				mockMessageSurfacing.set(page, status);
 				const recap = {

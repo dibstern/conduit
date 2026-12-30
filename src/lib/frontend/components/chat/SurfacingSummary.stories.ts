@@ -68,7 +68,7 @@ const meta = {
 		live: false,
 		view,
 		start: START,
-		settings: { model: "sonnet", when: "on-request" },
+		settings: { when: "on-request" },
 		onclose: fn(),
 		onversion: fn(),
 		ongenerate: fn(),

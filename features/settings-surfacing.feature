@@ -11,7 +11,7 @@ Scenario Outline: General shows key state and saves opt-in preferences
   And the settings-panel region visually matches surfacing-general-<key_state>-<viewport>-<theme> at <threshold> percent
   When I save a key if needed and enable Jev with Key as the default
   Then Surfacing preferences are saved through the daemon from the <key_state> key state
-  And summary model timing and tuning persist while Surfacing is off
+  And summary timing and tuning persist while Surfacing is off
 
 Examples:
   | viewport | key_state | theme | threshold |

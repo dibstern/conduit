@@ -316,7 +316,7 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 				if (!model)
 					return yield* Effect.fail(
 						new Error(
-							`OpenCode title model ${input.model.providerId}/${input.model.modelId} is unavailable on the isolated server`,
+							`OpenCode model ${input.model.providerId}/${input.model.modelId} is unavailable on the isolated server`,
 						),
 					);
 				let variant = input.effort;

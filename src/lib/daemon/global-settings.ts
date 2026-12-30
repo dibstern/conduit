@@ -14,9 +14,10 @@ import {
 import type { KnownProviderDriverKind } from "../contracts/provider-instance.js";
 import { TerminalKeysSetting } from "../contracts/terminal-keys.js";
 import {
-	type TitleGenerationSelection,
-	TitleGenerationSelectionSchema,
-} from "../contracts/title-generation.js";
+	type TextGenerationSelection,
+	TextGenerationSelectionSchema,
+	type TextGenerationSetting,
+} from "../contracts/text-generation.js";
 import type { ModelOverride } from "../domain/project-services/Services/session-overrides-state.js";
 import { DEFAULT_CONFIG_DIR } from "../env.js";
 import {
@@ -26,7 +27,8 @@ import {
 
 export interface GlobalSettings {
 	defaultModel?: string;
-	titleGeneration?: TitleGenerationSelection;
+	titleGeneration?: TextGenerationSelection;
+	summaryGeneration?: TextGenerationSelection;
 	harnessDefaults?: Partial<
 		Record<
 			KnownProviderDriverKind,
@@ -62,6 +64,23 @@ const isSessionPermissionMode = Schema.is(SessionPermissionModeSchema);
 const isDefaultSessionMode = Schema.is(DefaultSessionModeSchema);
 const isSessionMode = Schema.is(SessionModeSchema);
 
+const TEXT_SETTINGS = ["titleGeneration", "summaryGeneration"] as const;
+const decodeSelection = Schema.decodeUnknownOption(
+	TextGenerationSelectionSchema,
+);
+
+/** Copies every readable selection; null clears one. */
+function mergeTextSelections(
+	target: GlobalSettings,
+	source: { readonly [setting in TextGenerationSetting]?: unknown },
+): void {
+	for (const setting of TEXT_SETTINGS) {
+		if (source[setting] === null) delete target[setting];
+		const decoded = decodeSelection(source[setting]);
+		if (decoded._tag === "Some") target[setting] = decoded.value;
+	}
+}
+
 /**
  * Load global settings from the config directory.
  * Returns empty object if file doesn't exist or is corrupt.
@@ -82,14 +101,12 @@ export function loadGlobalSettings(configDir?: string): GlobalSettings {
 			defaultGroupingMode: _retired,
 			terminalKeys,
 			titleGeneration,
+			summaryGeneration,
 			...rest
 		} = settings;
 		const decodedTerminalKeys =
 			Schema.decodeUnknownOption(TerminalKeysSetting)(terminalKeys);
-		const decodedTitleGeneration = Schema.decodeUnknownOption(
-			TitleGenerationSelectionSchema,
-		)(titleGeneration);
-		return {
+		const loaded: GlobalSettings = {
 			...rest,
 			...(defaultPermissionMode !== undefined &&
 				isSessionPermissionMode(defaultPermissionMode) && {
@@ -102,10 +119,9 @@ export function loadGlobalSettings(configDir?: string): GlobalSettings {
 			...(decodedTerminalKeys._tag === "Some" && {
 				terminalKeys: decodedTerminalKeys.value,
 			}),
-			...(decodedTitleGeneration._tag === "Some" && {
-				titleGeneration: decodedTitleGeneration.value,
-			}),
 		};
+		mergeTextSelections(loaded, { titleGeneration, summaryGeneration });
+		return loaded;
 	} catch {
 		return {};
 	}
@@ -117,8 +133,8 @@ export function loadGlobalSettings(configDir?: string): GlobalSettings {
  * Creates the directory if it doesn't exist. Uses atomic write (tmp + rename).
  */
 export function saveGlobalSettings(
-	settings: Omit<GlobalSettings, "titleGeneration"> & {
-		titleGeneration?: TitleGenerationSelection | null;
+	settings: Omit<GlobalSettings, TextGenerationSetting> & {
+		[setting in TextGenerationSetting]?: TextGenerationSelection | null;
 	},
 	configDir?: string,
 ): void {
@@ -132,10 +148,7 @@ export function saveGlobalSettings(
 	if (settings.defaultModel !== undefined) {
 		merged.defaultModel = settings.defaultModel;
 	}
-	if (settings.titleGeneration !== undefined) {
-		if (settings.titleGeneration === null) delete merged.titleGeneration;
-		else merged.titleGeneration = settings.titleGeneration;
-	}
+	mergeTextSelections(merged, settings);
 	if (settings.harnessDefaults) {
 		merged.harnessDefaults = {
 			...existing.harnessDefaults,

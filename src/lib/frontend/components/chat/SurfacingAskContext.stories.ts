@@ -97,7 +97,7 @@ const meta = {
 				...DEFAULT_MESSAGE_SURFACING_SETTINGS,
 				active: true,
 				enabled: true,
-				recap: { model: "sonnet", when: "on-request" },
+				recap: { when: "on-request" },
 				key: { source: "stored", rejected: false },
 			},
 			categorySet: DEFAULT_CATEGORY_SET,

@@ -16,7 +16,7 @@ import {
 import { OpenCodeAPI } from "../instance/opencode-api.js";
 import { createSdkClient } from "../instance/sdk-factory.js";
 
-/** A title call owns its server and scratch tree, including during startup. */
+/** A text call owns its server and scratch tree, including during startup. */
 export const openCodeTextServerEffect = (
 	account: OpenCodeAccount,
 	config: Record<string, unknown>,
@@ -77,6 +77,14 @@ export const openCodeTextServerEffect = (
 							.map((key) => [key, config[key]]),
 					),
 					snapshot: false,
+					// The stock prompt answers everything with a title. The caller's
+					// instructions arrive as the message's system text.
+					agent: {
+						title: {
+							prompt:
+								"Follow the instructions you are given. Return only the text they ask for.",
+						},
+					},
 				}),
 			});
 		});

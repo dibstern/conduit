@@ -12,7 +12,7 @@ import { handleClaudeSettingsInfo } from "./claude-settings.svelte.js";
 import {
 	applyDefaultPermissionMode,
 	applyDefaultSessionMode,
-	applyTitleGeneration,
+	applyTextGeneration,
 	handleDefaultModelInfo,
 	handleHarnessDefaults,
 	handleModelList,
@@ -42,9 +42,6 @@ export const applyProjectSetting = (
 		case "harnessDefaults":
 			handleHarnessDefaults(setting);
 			break;
-		case "titleGeneration":
-			applyTitleGeneration(setting);
-			break;
 		case "visibility":
 			handleVisibilityInfo(setting);
 			break;
@@ -69,6 +66,8 @@ export const applyProjectSetting = (
 		case "providerModels":
 			handleModelList(setting, project);
 			break;
+		default:
+			applyTextGeneration(setting._tag, setting);
 	}
 };
 

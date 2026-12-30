@@ -99,7 +99,7 @@ const summariesOff = {
 	...config,
 	status: {
 		...config.status,
-		recap: { ...config.status.recap, model: "off" as const },
+		summariesEnabled: false,
 	},
 };
 const meta = {

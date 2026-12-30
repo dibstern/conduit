@@ -16,7 +16,10 @@ import {
 	KnownProviderDriverKindSchema,
 	PROVIDER_DRIVERS,
 } from "../contracts/provider-instance.js";
-import type { TitleGenerationSelection } from "../contracts/title-generation.js";
+import type {
+	TextGenerationSelection,
+	TextGenerationSetting,
+} from "../contracts/text-generation.js";
 import type { GetModelsResponse } from "../contracts/ws-rpc.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
@@ -28,7 +31,7 @@ import {
 import {
 	ProjectSettingsTag,
 	publishGlobalProjectSetting,
-	readTitleGenerationState,
+	readTextGenerationState,
 	refreshModelSettings,
 } from "../domain/project-services/Services/project-settings.js";
 import {
@@ -62,9 +65,9 @@ import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
 import { isSameModelIdentity } from "../provider/claude/claude-api-model-id.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import {
-	resolveTitleGeneration,
-	resolveTitleGenerationAccount,
-} from "../provider/title-generation.js";
+	resolveTextGeneration,
+	resolveTextGenerationAccount,
+} from "../provider/text-generation.js";
 import {
 	catalogFromProviderList,
 	findCatalogModel,
@@ -822,52 +825,54 @@ export const setHarnessDefaultGlobally = (input: {
 		return { pick: { ...model, effort, contextWindow }, status: "ok" } as const;
 	});
 
-export const setTitleGenerationGlobally = (
-	selection: TitleGenerationSelection | null,
+const invalidTextGeneration = (problem = "Invalid text generation selection") =>
+	Effect.fail(new Error(problem));
+
+const textGenerationAccount = (selection: TextGenerationSelection) =>
+	Effect.gen(function* () {
+		const account = yield* resolveTextGenerationAccount(
+			selection,
+			yield* AccountDirectory,
+		);
+		const { status, problem } = resolveTextGeneration(
+			selection,
+			account,
+			() => undefined,
+		);
+		return status === "unverified" && account
+			? account
+			: yield* invalidTextGeneration(problem);
+	});
+
+const checkTextGeneration = (selection: TextGenerationSelection) =>
+	Effect.gen(function* () {
+		const account = yield* textGenerationAccount(selection);
+		const catalog = yield* loadModelCatalog(account.driver, account.id, {
+			startIfStopped: true,
+		});
+		const model = findCatalogModel(account.driver, selection, catalog);
+		if (model) {
+			const choice = modelParameterChoices(model).resolve(selection.effort);
+			if (Result.isFailure(choice)) return yield* choice.failure;
+		}
+		const { status, problem } = resolveTextGeneration(
+			selection,
+			account,
+			() => catalog,
+		);
+		if (status !== "ok") return yield* invalidTextGeneration(problem);
+	});
+
+export const setTextGenerationGlobally = (
+	setting: TextGenerationSetting,
+	selection: TextGenerationSelection | null,
 ) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
-		if (selection !== null) {
-			const directory = yield* AccountDirectory;
-			const account = yield* resolveTitleGenerationAccount(
-				selection,
-				directory,
-			);
-			const candidate = resolveTitleGeneration(
-				selection,
-				account,
-				() => undefined,
-			);
-			if (candidate.status !== "unverified" || !account)
-				return yield* Effect.fail(
-					new Error(candidate.problem ?? "Invalid title generation selection"),
-				);
-			const catalog = yield* loadModelCatalog(account.driver, account.id, {
-				startIfStopped: true,
-			});
-			const model = findCatalogModel(account.driver, selection, catalog);
-			if (model) {
-				const choice = modelParameterChoices(model).resolve(selection.effort);
-				if (Result.isFailure(choice)) return yield* choice.failure;
-			}
-			const resolved = resolveTitleGeneration(
-				selection,
-				account,
-				() => catalog,
-			);
-			if (resolved.status !== "ok")
-				return yield* Effect.fail(
-					new Error(
-						resolved.problem ?? "Title generation catalog is unavailable",
-					),
-				);
-		}
-		yield* saveGlobalSettingsEffect(
-			{ titleGeneration: selection },
-			config.configDir,
-		);
-		yield* publishGlobalProjectSetting("titleGeneration");
-		return yield* readTitleGenerationState;
+		if (selection !== null) yield* checkTextGeneration(selection);
+		yield* saveGlobalSettingsEffect({ [setting]: selection }, config.configDir);
+		yield* publishGlobalProjectSetting(setting);
+		return yield* readTextGenerationState(setting);
 	});
 
 export interface SwitchVariantInput {

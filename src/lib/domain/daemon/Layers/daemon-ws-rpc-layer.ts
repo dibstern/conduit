@@ -381,9 +381,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							for (const project of yield* allProjects) {
 								const opened = yield* projects.opened(project.slug);
 								if (Option.isSome(opened))
-									yield* syncGlobalSetting("titleGeneration").pipe(
-										Effect.provideContext(opened.value),
-									);
+									yield* Effect.andThen(
+										syncGlobalSetting("titleGeneration"),
+										syncGlobalSetting("summaryGeneration"),
+									).pipe(Effect.provideContext(opened.value));
 							}
 					}).pipe(Effect.provide(context));
 				return Effect.void;

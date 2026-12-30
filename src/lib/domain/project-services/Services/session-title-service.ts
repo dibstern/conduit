@@ -1,31 +1,20 @@
 import { Context, Effect, HashSet, Layer, Ref } from "effect";
 import { SqlClient } from "effect/sql";
-import type { Account } from "../../../contracts/account.js";
 import {
 	AUTO_TITLE_SOURCE,
 	isPlaceholderTitle,
 } from "../../../contracts/session-title.js";
-import {
-	BUILTIN_TITLE_GENERATION,
-	type TitleGenerationSelection,
-} from "../../../contracts/title-generation.js";
-import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
-import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
-import {
-	resolveTitleGeneration,
-	resolveTitleGenerationAccount,
-} from "../../../provider/title-generation.js";
-import { catalogFromProviderList } from "../../../provider/turn-settings.js";
+import type { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
-import { ProjectSettingsTag } from "./project-settings.js";
 import { ConfigTag, LoggerTag } from "./services.js";
 import { applySessionCommand } from "./session-command.js";
+import { makeTextGenerator } from "./text-generation.js";
 
 const TITLE_INSTRUCTIONS =
 	"You write concise sidebar titles for coding-assistant sessions.";
@@ -110,13 +99,12 @@ export const makeSessionTitleServiceLive = (
 		SessionTitleServiceTag,
 		Effect.gen(function* () {
 			const accounts = yield* AccountDirectory;
-			const providers = yield* ProviderRegistryTag;
+			const generator = yield* makeTextGenerator("titleGeneration");
 			const scope = yield* Effect.scope;
 			const admission = yield* backgroundAdmission;
 			const log = yield* LoggerTag;
 			const instances = yield* Effect.serviceOption(OpenCodeInstancesTag);
 			const config = yield* ConfigTag;
-			const projectSettings = yield* Effect.serviceOption(ProjectSettingsTag);
 			const readQuery = yield* ReadQueryEffectTag;
 			const eventStore = yield* EventStoreEffectTag;
 			const projectionRunner = yield* ProjectionRunnerEffectTag;
@@ -125,16 +113,11 @@ export const makeSessionTitleServiceLive = (
 			const now = options.now ?? (() => new Date());
 
 			const generateTitle = (
-				account: Account,
-				pick: TitleGenerationSelection,
+				resolved: Effect.Success<ReturnType<typeof generator.resolve>>,
 				message: string,
 			) =>
 				Effect.gen(function* () {
-					const provider = yield* providers.getInstanceEffect(account.driver);
-					const rawTitle = yield* provider.generateTextEffect({
-						account,
-						model: { providerId: pick.providerId, modelId: pick.modelId },
-						effort: pick.effort,
+					const rawTitle = yield* generator.generate(resolved, {
 						instructions: TITLE_INSTRUCTIONS,
 						prompt: buildTitlePrompt(message),
 					});
@@ -204,51 +187,13 @@ export const makeSessionTitleServiceLive = (
 				readonly message: string;
 			}) =>
 				Effect.gen(function* () {
-					const selection =
-						loadGlobalSettings(config.configDir).titleGeneration ??
-						BUILTIN_TITLE_GENERATION;
-					const selectedAccount = yield* resolveTitleGenerationAccount(
-						selection,
-						accounts,
+					const resolved = yield* generator.resolve(
+						yield* generator.selected,
+						input.sessionId,
 					);
-					const facts =
-						projectSettings._tag === "Some"
-							? yield* Ref.get(projectSettings.value.live)
-							: undefined;
-					const catalogFor = (account: Account) => {
-						const catalog = facts?.[`providerModels:${account.id}`];
-						return catalog
-							? catalogFromProviderList(catalog.providers)
-							: undefined;
-					};
-					const resolved = resolveTitleGeneration(
-						selection,
-						selectedAccount,
-						catalogFor,
-					);
-					const fallback =
-						resolved.status === "missing" || resolved.status === "invalid";
-					if (fallback) {
-						const ref = selection.account;
-						const accountId = ref._tag === "Id" ? ref.id : ref.driver;
-						const harness = selectedAccount?.driver ?? selection.providerId;
-						log.warn(
-							`SESSION_TITLE_GENERATION_FALLBACK sessionId=${input.sessionId} harness=${harness} account=${accountId} model=${selection.providerId}/${selection.modelId} reason=${resolved.problem}`,
-						);
-					}
-					const pick = fallback ? BUILTIN_TITLE_GENERATION : selection;
-					const account = fallback
-						? yield* resolveTitleGenerationAccount(
-								BUILTIN_TITLE_GENERATION,
-								accounts,
-							)
-						: selectedAccount;
+					const { pick, account } = resolved;
 					const titleResult = yield* Effect.result(
-						account
-							? generateTitle(account, pick, input.message)
-							: Effect.fail(
-									new Error("Title generation account does not exist"),
-								),
+						generateTitle(resolved, input.message),
 					);
 					if (titleResult._tag === "Success") {
 						yield* applyTitleIfStillDefault(

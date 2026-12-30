@@ -128,9 +128,9 @@ import {
 } from "./stored-event.js";
 import { TerminalKeysSetting } from "./terminal-keys.js";
 import {
-	TitleGenerationSelectionSchema,
-	TitleGenerationStateSchema,
-} from "./title-generation.js";
+	TextGenerationSelectionSchema,
+	TextGenerationStateSchema,
+} from "./text-generation.js";
 import {
 	ToolCallId,
 	ToolDetail,
@@ -692,11 +692,11 @@ export const SetHarnessDefaultResponseSchema = Schema.Struct({
 export type SetHarnessDefaultResponse =
 	typeof SetHarnessDefaultResponseSchema.Type;
 
-export const TitleGenerationResponseSchema = Schema.Struct({
+export const TextGenerationResponseSchema = Schema.Struct({
 	projectSlug: Schema.String,
-	...TitleGenerationStateSchema.fields,
+	...TextGenerationStateSchema.fields,
 });
-export type TitleGenerationResponse = typeof TitleGenerationResponseSchema.Type;
+export type TextGenerationResponse = typeof TextGenerationResponseSchema.Type;
 
 export const SetDefaultPermissionModeResponseSchema = Schema.Struct({
 	projectSlug: Schema.String,
@@ -2092,17 +2092,27 @@ export const GetTitleGeneration = Rpc.make("GetTitleGeneration", {
 		projectSlug: NonEmptyString,
 		originId: Schema.optional(NonEmptyString),
 	}),
-	success: TitleGenerationResponseSchema,
+	success: TextGenerationResponseSchema,
+	error: WsRpcError,
+});
+
+export const SetSummaryGeneration = Rpc.make("SetSummaryGeneration", {
+	payload: Schema.TaggedStruct("SetSummaryGeneration", {
+		projectSlug: NonEmptyString,
+		selection: Schema.NullOr(TextGenerationSelectionSchema),
+		originId: Schema.optional(NonEmptyString),
+	}),
+	success: TextGenerationResponseSchema,
 	error: WsRpcError,
 });
 
 export const SetTitleGeneration = Rpc.make("SetTitleGeneration", {
 	payload: Schema.TaggedStruct("SetTitleGeneration", {
 		projectSlug: NonEmptyString,
-		selection: Schema.NullOr(TitleGenerationSelectionSchema),
+		selection: Schema.NullOr(TextGenerationSelectionSchema),
 		originId: Schema.optional(NonEmptyString),
 	}),
-	success: TitleGenerationResponseSchema,
+	success: TextGenerationResponseSchema,
 	error: WsRpcError,
 });
 
@@ -3954,6 +3964,7 @@ const wsRpcRequests = [
 	SetDefaultModel,
 	SetHarnessDefault,
 	GetTitleGeneration,
+	SetSummaryGeneration,
 	SetTitleGeneration,
 	SetDefaultPermissionMode,
 	SetDefaultSessionMode,
@@ -4687,7 +4698,10 @@ export const ProjectSettingSchema = Schema.Union([
 		terminalKeys: TerminalKeysSetting,
 	}),
 	Schema.TaggedStruct("titleGeneration", {
-		...TitleGenerationStateSchema.fields,
+		...TextGenerationStateSchema.fields,
+	}),
+	Schema.TaggedStruct("summaryGeneration", {
+		...TextGenerationStateSchema.fields,
 	}),
 	Schema.TaggedStruct("claudeSettings", {
 		overrides: ClaudeSettingsOverridesSchema,
@@ -4722,7 +4736,8 @@ export type GlobalProjectSetting = Extract<
 			| "terminalKeys"
 			| "visibility"
 			| "claudeSettings"
-			| "titleGeneration";
+			| "titleGeneration"
+			| "summaryGeneration";
 	}
 >;
 /** Global writes signal each project to compute catalog-dependent facts locally. */
