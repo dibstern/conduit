@@ -18,13 +18,23 @@ export class StopTasksRefused extends Data.TaggedError("StopTasksRefused")<{
 	readonly message: string;
 }> {}
 
+/** `stopTaskKeys`' reasons for refusing a stop of `tasks`, in words a person reads. */
+const refusalWords = (tasks: "all" | readonly string[]) => ({
+	unknown: "Background tasks are still being checked; try again in a moment",
+	none: "No background tasks are running",
+	not_live:
+		tasks.length === 1
+			? "That background task is not running"
+			: "Those background tasks are not running",
+});
+
 /**
  * Stop tasks (CONTRACT.md 8.4, 2860-2867): one stop_task per task through the Run Ledger, never
  * touching a turn. The decision reads the ledger in the write that appends the request, so "all" is
  * the live tasks then, and a named task brings the open ones beneath it, which a browser cannot be
- * sure it holds. A rejection appends nothing; its reason is decide's own (`stopTaskKeys`, 2864) in
- * words a person reads. The reply is the decision: a task leaves only when a later snapshot drops
- * it, and a stop that fails, however late, is a timeline notice (the arm's, 2866).
+ * sure it holds. A rejection appends nothing; its reason is decide's own (`stopTaskKeys`, 2864). The
+ * reply is the decision, every task id it asks to stop: a task leaves only when a later snapshot
+ * drops it, and a stop that fails, however late, is a timeline notice (the arm's, 2866).
  */
 export const stopTasks = (
 	sessionId: string,
@@ -35,7 +45,7 @@ export const stopTasks = (
 		const store = yield* EventStoreEffectTag;
 		const commit = yield* makeCommitAndSignal;
 		const now = yield* Clock.currentTimeMillis;
-		yield* commit.write((project) =>
+		return yield* commit.write((project) =>
 			Effect.gen(function* () {
 				const ledger = yield* loadLedger(sessionId);
 				const [session] = yield* sql<{ provider: string }>`
@@ -62,19 +72,11 @@ export const stopTasks = (
 				);
 				if (typeof keys === "string")
 					return yield* new StopTasksRefused({
-						message: {
-							unknown:
-								"Background tasks are still being checked; try again in a moment",
-							none: "No background tasks are running",
-							not_live:
-								tasks.length === 1
-									? "That background task is not running"
-									: "Those background tasks are not running",
-						}[keys],
+						message: refusalWords(tasks)[keys],
 					});
 				const stopped =
 					tasks === "all"
-						? "all"
+						? keys
 						: keysOf(
 								stopTaskIds(
 									(yield* loadRoots([sessionId])).roots.flatMap(
@@ -88,11 +90,12 @@ export const stopTasks = (
 						canonicalEvent(
 							"tasks.stop_requested",
 							sessionId,
-							{ tasks: stopped },
+							{ tasks: tasks === "all" ? "all" : stopped },
 							{ provider: session.provider, createdAt: now },
 						),
 					]),
 				);
+				return stopped.map(({ taskId }) => taskId);
 			}),
 		);
 	});

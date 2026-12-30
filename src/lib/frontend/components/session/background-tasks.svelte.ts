@@ -142,8 +142,9 @@ function clearStopping(ids: readonly string[]): void {
 
 /**
  * Stop tasks (CONTRACT.md 8.4): the selected task, or "all". The server adds the open tasks beneath
- * it, since this browser may not hold them all. Rows leave only when the provider's next snapshot drops them; a
- * rejection shows the server's reason, and a stop the provider fails arrives as a timeline notice.
+ * it, since this browser may not hold them all, and its reply names them for the marks. Rows leave
+ * only when the provider's next snapshot drops them; a rejection shows the server's reason, and a
+ * stop the provider fails arrives as a timeline notice.
  * A Child Session's tasks belong to its root's runtime, so the stop goes there.
  */
 export async function stopBackgroundTasks(
@@ -152,21 +153,22 @@ export async function stopBackgroundTasks(
 ): Promise<void> {
 	if (!sessionId) return;
 	const root = rootOf(sessionId);
-	const ids = taskId
+	const named = taskId
 		? [taskId]
 		: openTasks(sessionRuns(root))
 				.filter((task) => task.backgrounded)
 				.map(({ key }) => key.taskId);
-	for (const id of ids) stoppingTasks.add(id);
+	for (const id of named) stoppingTasks.add(id);
 	try {
-		await rpc("StopTasks", {
+		const { tasks = [] } = await rpc("StopTasks", {
 			sessionId: root,
 			tasks: taskId ? [taskId] : "all",
 		});
+		for (const id of tasks) stoppingTasks.add(id);
 		// A row that outlives the window offers Stop again; sending it twice is harmless.
-		setTimeout(() => clearStopping(ids), STOP_PENDING_MS);
+		setTimeout(() => clearStopping([...named, ...tasks]), STOP_PENDING_MS);
 	} catch (error) {
-		clearStopping(ids);
+		clearStopping(named);
 		toastFailure(
 			taskId
 				? "Failed to stop background task"

@@ -87,7 +87,8 @@ describe("[hyx7k.6] stopping one task", () => {
 					end("b"),
 					lists(key("a"), key("c")),
 				);
-				yield* stopTasks(ROOT, ["a"]);
+				// The reply names them too, so the browser marks what it did not choose.
+				expect(yield* stopTasks(ROOT, ["a"])).toEqual(["c", "a"]);
 				expect(yield* requested).toEqual([[key("c"), key("a")]]);
 			}),
 		),
@@ -172,7 +173,7 @@ describe("[hyx7k.6] stopping one task", () => {
 						lists(key("a"), key("b"), key("other")),
 					);
 					yield* stopTasks(ROOT, ["other"]);
-					yield* stopTasks(ROOT, ["b", "a"]);
+					expect(yield* stopTasks(ROOT, ["b", "a"])).toEqual(["b", "a"]);
 					expect(yield* requested).toEqual([
 						[key("other")],
 						[key("b"), key("a")],

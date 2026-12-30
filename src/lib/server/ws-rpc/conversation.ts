@@ -140,7 +140,7 @@ export const conversationHandlers = {
 		),
 	StopTasks: ({ sessionId, tasks }) =>
 		stopTasks(sessionId, tasks).pipe(
-			Effect.as({ ok: true as const }),
+			Effect.map((stopped) => ({ ok: true as const, tasks: stopped })),
 			Effect.catchTag("StopTasksRefused", ({ message }) =>
 				Effect.fail(new WsRpcError({ message })),
 			),

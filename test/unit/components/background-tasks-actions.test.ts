@@ -198,7 +198,7 @@ describe("stopBackgroundTasks", () => {
 
 	it("stops all at the child's root, marking every listed task until the window ends", async () => {
 		vi.useFakeTimers();
-		world.rpc.mockResolvedValue(undefined);
+		world.rpc.mockResolvedValue({ ok: true });
 		row("root");
 		holds("root", listed, "working", "child");
 		await stopBackgroundTasks("child");
@@ -213,8 +213,20 @@ describe("stopBackgroundTasks", () => {
 		expect(stoppingTasks.size).toBe(0);
 	});
 
+	it("marks what the server says one task's stop reaches until the window ends", async () => {
+		vi.useFakeTimers();
+		world.rpc.mockResolvedValue({ ok: true, tasks: ["unheld", "agent"] });
+		row("root");
+		holds("root", listed);
+		await stopBackgroundTasks("root", "agent");
+		expect([...stoppingTasks]).toEqual(["agent", "unheld"]);
+		vi.advanceTimersByTime(10_000);
+		expect(stoppingTasks.size).toBe(0);
+	});
+
 	it("names the one task and nothing beneath it, and still sends an unlisted id", async () => {
-		world.rpc.mockResolvedValue(undefined);
+		// A paired computer's older server does not say what else it stops.
+		world.rpc.mockResolvedValue({ ok: true });
 		row("root");
 		holds("root", listed);
 		await stopBackgroundTasks("root", "agent");

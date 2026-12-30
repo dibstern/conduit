@@ -3639,7 +3639,11 @@ export const StopTasks = Rpc.make("StopTasks", {
 			Schema.NonEmptyArray(NonEmptyString),
 		]),
 	}),
-	success: OkResponseSchema,
+	success: Schema.Struct({
+		...OkResponseSchema.fields,
+		/** Every task id it asks to stop. A paired computer's older server leaves it out. */
+		tasks: Schema.optional(Schema.Array(NonEmptyString)),
+	}),
 	error: WsRpcError,
 });
 
