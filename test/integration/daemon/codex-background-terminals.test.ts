@@ -634,7 +634,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [PROCESS] });
 		const row = await rowTasks(
 			browser,
 			sessionId,
@@ -683,7 +683,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [PROCESS] });
 		const failure = {
 			message: await failedStopNotice(browser, sessionId),
 		};
@@ -1101,7 +1101,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [PROCESS] });
 		const failure = {
 			message: await failedStopNotice(browser, sessionId),
 		};
@@ -1146,7 +1146,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [PROCESS] });
 		const row = await rowTasks(
 			browser,
 			sessionId,

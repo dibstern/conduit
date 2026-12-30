@@ -27,7 +27,8 @@ import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 const foreground = "task-stop-foreground";
 /** A daemon in another process answers each step; with files in parallel one second is short. */
 const patient = { timeout: 10_000, interval: 50 };
-const allIds = taskStopFixture.map((task) => task.task_id).sort();
+const listedIds = taskStopFixture.map((task) => task.task_id);
+const allIds = [...listedIds].sort();
 
 const marks = (harness: ProcessHarness): Record<string, unknown>[] => {
 	const file = join(harness.root, "sdk-proof.ndjson");
@@ -152,7 +153,7 @@ describe("Stop tasks through the Run Ledger", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: listedIds });
 		// test-waits-allow polling: the fake SDK reports each stopTask call only through sdk-proof.ndjson.
 		await vi.waitFor(
 			() => expect(stopMarks(fixture, "requested").sort()).toEqual(allIds),
@@ -222,7 +223,7 @@ describe("Stop tasks through the Run Ledger", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [shell.task_id] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [shell.task_id] });
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 		const shown = await vi.waitFor(async () => {
 			const shown = (await browser.history(sessionId)).flatMap((message) =>
@@ -339,7 +340,7 @@ describe("Stop tasks refuses what it cannot stop, with its reason", () => {
 					tasks: [shell.task_id, "no-such-task"],
 				}),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [shell.task_id] });
 		const mixed = read(fixture, sessionId);
 		expect(mixed.outbox.map((row) => row.taskId)).toEqual([shell.task_id]);
 		// The reply is the decision; the runner's stop reaches the SDK after it (CONTRACT.md 8.4).
@@ -456,7 +457,10 @@ describe("Stop tasks while other work is in flight", () => {
 		);
 		await requested(fixture, 8);
 		unhold(fixture);
-		expect([await first, await second]).toEqual([{ ok: true }, { ok: true }]);
+		expect([await first, await second]).toEqual([
+			{ ok: true, tasks: listedIds },
+			{ ok: true, tasks: listedIds },
+		]);
 		// test-waits-allow polling: each outcome reaches only the store.
 		const issued = await vi.waitFor(() => {
 			const issued = read(fixture, sessionId);
@@ -537,7 +541,7 @@ describe("Stop tasks while other work is in flight", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [shell.task_id] }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: [shell.task_id] });
 		await requested(fixture, 1);
 		unhold(fixture);
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
@@ -651,7 +655,7 @@ describe("Stop tasks while other work is in flight", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 			),
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, tasks: ["b66c4l9s4", "ab4839874dc3ac775"] });
 		// test-waits-allow polling: each outcome reaches only the store.
 		const issued = await vi.waitFor(() => {
 			const issued = read(fixture, sessionId);
