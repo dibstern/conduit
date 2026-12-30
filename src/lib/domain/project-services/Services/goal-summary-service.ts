@@ -27,6 +27,7 @@ import {
 	workspacePlacement,
 } from "../../../session/session-workspace.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import {
 	type ClaudeOneShotQueryFactory,
 	makeClaudeOneShot,
@@ -68,6 +69,7 @@ export const makeGoalSummaryServiceLive = (
 			const config = yield* ConfigTag;
 			const accounts = yield* Effect.serviceOption(AccountDirectory);
 			const scope = yield* Effect.scope;
+			const admission = yield* backgroundAdmission;
 			const reservation = yield* Semaphore.make(1);
 			const cache = new Map<string, CachedSummary>();
 			const inFlight = new Map<
@@ -282,7 +284,8 @@ export const makeGoalSummaryServiceLive = (
 								Effect.exit,
 								Effect.flatMap((exit) => Deferred.done(deferred, exit)),
 								Effect.interruptible,
-								Effect.forkIn(scope),
+								admission.count,
+								Effect.forkIn(scope, { startImmediately: true }),
 							);
 							return Deferred.await(deferred);
 						}).pipe(Effect.uninterruptible),

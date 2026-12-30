@@ -32,6 +32,7 @@ import {
 } from "../../../session/session-workspace.js";
 import { numberTurnMessages } from "../../../turn-message-numbers.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import { CategorySet } from "../../daemon/Services/category-set.js";
 import {
 	type ClaudeOneShotQueryFactory,
@@ -97,6 +98,7 @@ export const makeRecapServiceLive = (
 			const log = yield* LoggerTag;
 			const bus = yield* SessionEventBusTag;
 			const scope = yield* Effect.scope;
+			const admission = yield* backgroundAdmission;
 			const inFlight = {
 				Summary: new Set<string>(),
 				Explanation: new Set<string>(),
@@ -605,9 +607,12 @@ export const makeRecapServiceLive = (
 								turnId: turn.id,
 								scope: "whole" as const,
 							};
-							yield* withTurn(target, generateLocked(target, true)).pipe(
+							const recap = withTurn(target, generateLocked(target, true));
+							yield* admission.start(recap).pipe(
+								// A recap is optional, and its button still makes one later.
+								Effect.catchTag("Draining", () => Effect.void),
 								Effect.catchCause(automaticFailure),
-								Effect.forkIn(scope),
+								Effect.forkIn(scope, { startImmediately: true }),
 							);
 						}
 					}).pipe(

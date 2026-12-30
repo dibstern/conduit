@@ -343,7 +343,9 @@ synchronous step. The doors are:
   These wait for the drain to end, and their durable state survives a stop.
 
 Answers, approvals, Stop, reads and inputs already queued still pass, so
-admitted work can finish.
+admitted work can finish. Work that outlives its start and that no stored row
+shows, such as a title, a goal summary or a setup script, is counted with
+`Admission.count`. Automatic recaps are skipped during a drain.
 
 `WorkerActivity` (`domain/daemon/Services/worker-activity.ts`) counts what is
 live. A part that fails or takes over 5s reads `null`, which makes the snapshot
@@ -356,7 +358,8 @@ makes `CheckDrain` answer `drain-not-current` for the old id. `GetActivity`
 needs `read`. `BeginDrain`, `CheckDrain` and `CancelDrain` need `maintenance`,
 and there is no MCP tool for them, so an agent or a drive token can't drain.
 `test/integration/daemon/drain.test.ts` races a browser send and an MCP launch
-against a drain; `harness-drain.spec.ts` covers the banner.
+against a drain; `harness-drain.spec.ts` covers the banner and
+`harness-environment-drain.spec.ts` a paired machine's notice.
 
 ## Browser Routes
 

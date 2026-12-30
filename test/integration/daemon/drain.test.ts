@@ -5,6 +5,9 @@
  *   and each must be running work or a retryable refusal that left nothing.
  * - An open question, a permission prompt, a live terminal or a child run is
  *   missed: each is left as the only blocker in turn, and none is safe to stop.
+ * - A job that outlives its turn is missed: a title still being written, and a
+ *   setup script in a session with no message, each block on their own.
+ * - Keep-awake can be turned on during a drain, or can't be turned off.
  * - A second BeginDrain mints another id, or drops the first.
  * - A stale or invented id confirms: after a cancel, a new drain and a restart.
  * - Cancel does not reopen: the refused launch is retried and must run.
@@ -15,8 +18,9 @@
  * Every exchange is written to test-results/drain/report.json.
  */
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WsRpcRequest } from "../../../src/lib/contracts/ws-rpc.js";
@@ -55,6 +59,21 @@ describe("worker drain", () => {
 			],
 		});
 		harness = fixture;
+		const gitEnv = Object.fromEntries(
+			Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+		);
+		for (const args of [
+			["init", "-b", "main"],
+			[
+				...["-c", "user.name=Drain", "-c", "user.email=drain@example.test"],
+				...["-c", "core.hooksPath=/dev/null"],
+				...["commit", "--allow-empty", "-m", "Initial commit"],
+			],
+		])
+			execFileSync("git", ["-C", fixture.projectDir, ...args], {
+				env: gitEnv,
+				stdio: "pipe",
+			});
 		await fixture.restart({ skipBrowserProbe: true });
 
 		const rpc = async <R extends WsRpcRequest>(request: R) => {
@@ -199,6 +218,25 @@ describe("worker drain", () => {
 			expect((await wait(approval.sessionId, approval.inputId)).state).toBe(
 				"needs_approval",
 			);
+			const titled = await launch("hold-title");
+			expect((await wait(titled.sessionId, titled.inputId)).state).toBe("idle");
+			const releaseSetup = join(fixture.root, "release-setup");
+			await rpc({
+				_tag: "SaveProject",
+				slug: PROJECT,
+				folders: [fixture.projectDir],
+				setupScript: `while [ ! -f '${releaseSetup}' ]; do sleep 0.05; done`,
+			});
+			await rpc({
+				_tag: "CreateSession",
+				permissionMode: "ask",
+				projectSlug: PROJECT,
+				originId: ORIGIN,
+				providerId: provider,
+				model: { providerId: "claude", modelId: "sonnet" },
+				title: "Setting up",
+				newWorktree: true,
+			});
 			await rpc({ _tag: "CreatePty", projectSlug: PROJECT, originId: ORIGIN });
 			const child = await rpc({
 				_tag: "StartSideThread",
@@ -285,6 +323,8 @@ describe("worker drain", () => {
 					delivery: "queue",
 				},
 				{ _tag: "CreatePty", projectSlug: PROJECT, originId: ORIGIN },
+				{ _tag: "SetKeepAwake", enabled: true },
+				{ _tag: "SetKeepAwakeCommand", command: "true", args: [] },
 				{
 					_tag: "StartSideThread",
 					sessionId: parent.sessionId,
@@ -294,6 +334,7 @@ describe("worker drain", () => {
 				},
 			] satisfies WsRpcRequest[])
 				expect(await refused(request)).toMatchObject({ code: "draining" });
+			await rpc({ _tag: "SetKeepAwake", enabled: false });
 			expect(code(await tryLaunch("Late launch"))).toBe("Draining");
 			expect(
 				await refused({ _tag: "CheckDrain", drainId: "invented" }),
@@ -347,6 +388,27 @@ describe("worker drain", () => {
 			});
 			for (const { id } of ptys)
 				await rpc({ _tag: "ClosePty", projectSlug: PROJECT, ptyId: id });
+			// The setup script and the title are all that is left, then the title.
+			const only = async (starting: number) =>
+				expect(
+					await askUntil(
+						() => check(drain.drainId),
+						({ activity: { counts } }) =>
+							counts.starting === starting &&
+							counts.background === 0 &&
+							counts.terminals === 0,
+					),
+				).toMatchObject({
+					safeToStop: false,
+					activity: {
+						idle: false,
+						counts: { starting, running: 0, queued: 0, background: 0 },
+					},
+				});
+			await only(2);
+			writeFileSync(releaseSetup, "");
+			await only(1);
+			writeFileSync(join(fixture.root, "release-title"), "");
 			expect(
 				await askUntil(
 					() => check(drain.drainId),

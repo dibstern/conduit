@@ -254,6 +254,15 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const keepAwake = yield* KeepAwakeTag;
 		const admission = yield* Admission;
 		const workerActivity = yield* WorkerActivity;
+		const startWork = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+			admission.start(work).pipe(
+				Effect.ensuring(Effect.sync(workerActivity.touched)),
+				Effect.catchIf(
+					(error) => error instanceof Draining,
+					(error) =>
+						new WsRpcError({ code: "draining", message: error.message }),
+				),
+			);
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
@@ -703,15 +712,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						),
 					),
 				),
-			startWork: (work) =>
-				admission.start(work).pipe(
-					Effect.ensuring(Effect.sync(workerActivity.touched)),
-					Effect.catchIf(
-						(error) => error instanceof Draining,
-						(error) =>
-							new WsRpcError({ code: "draining", message: error.message }),
-					),
-				),
+			startWork,
 			SubscribeServerStatus: () =>
 				followList(
 					"serverStatus",
@@ -859,8 +860,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						}),
 					).pipe(Effect.uninterruptible);
 				}),
-			SetKeepAwake: (request) =>
-				settings
+			SetKeepAwake: (request) => {
+				const change = settings
 					.update((config) => ({ ...config, keepAwake: request.enabled }))
 					.pipe(
 						Effect.map((config) => ({
@@ -870,7 +871,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						Effect.mapError(
 							(error) => new WsRpcError({ message: error.message }),
 						),
-					),
+					);
+				// On keeps the machine up, so a drain refuses it. Off always works.
+				return request.enabled ? startWork(change) : change;
+			},
 			SetTailscaleServe: (request) =>
 				settings
 					.update((config) => ({

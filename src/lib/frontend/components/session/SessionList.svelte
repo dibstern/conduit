@@ -565,7 +565,7 @@
 					<span class="flex w-full min-w-0 items-center gap-2 text-xs font-medium">
 						<Icon name="laptop" size={14} class="shrink-0" />
 						<span class="truncate">{machine.profile.name}</span>
-						<span class="shrink-0 text-text-muted"> · {machine.phase}</span>
+						<span class="shrink-0 text-text-muted"> · {machine.drain ? "Draining" : machine.phase}</span>
 						<Icon name={open ? "chevron-down" : "chevron-right"} size={14} class="ml-auto shrink-0" />
 					</span>
 				</Button>

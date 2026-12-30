@@ -351,7 +351,7 @@ conduit drain --cancel <drain id>     # Take new work again
 3. Repeat `conduit drain --check <drain id>`. Power off when it exits 0, or
    cancel the drain when you give up.
 
-Turns, child sessions, queued messages, background tasks, active goals, open
+Turns, child sessions, queued messages, background tasks, setup scripts, active goals, open
 questions, pending approvals, live terminals and keep-awake all keep the
 machine up. An idle OpenCode server and a session waiting for its usage limit
 to reset are reported, but don't.

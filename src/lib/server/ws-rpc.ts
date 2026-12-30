@@ -450,6 +450,7 @@ const startsWork = [
 	"ResumeGoal",
 	"CreatePty",
 	"StartInstance",
+	"SetKeepAwakeCommand",
 	"PreWarmSession",
 	"PreWarmDraft",
 	"GenerateRecap",

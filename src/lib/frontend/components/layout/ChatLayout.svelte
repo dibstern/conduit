@@ -362,6 +362,7 @@
 	// Terminals, project settings and project readiness follow the shown session's (or draft's) project.
 	const shownProject = $derived(selection.scope?.project ?? null);
 	const localProject = $derived(routeMachine() || unavailableEnvironment() ? null : shownProject);
+	const drainingMachine = $derived(routeMachine());
 	const adminMachine = $derived(routeMachine()?.rights?.administrative || routeMachine()?.rights?.diagnostics ? routeMachine() : undefined);
 	const settingsProject = $derived(routeMachine()?.rights?.administrative || routeMachine()?.rights?.interactive ? shownProject : localProject);
 	$effect(() => {
@@ -622,6 +623,15 @@
 								{#if draftSlug}<ProjectSquare size="lg" label={projectDisplayName(draftSlug)} accent={projectAccent(draftSlug)} />{/if}
 								<b class="text-[16px] font-semibold text-text">What should happen{draftSlug ? ` in ${projectDisplayName(draftSlug)}` : ""}?</b>
 								<span class="text-[13px] text-text-dimmer">Nothing is created until you send.</span>
+							</div>
+						{/if}
+						{#if drainingMachine?.drain}
+							{@const { id } = drainingMachine.drain}
+							<div class="flex flex-wrap items-center gap-2 p-3 text-sm text-text-muted" role="status">
+								<span>{drainingMachine.profile.name} is getting ready to stop, so it takes no new work. Work already running can finish.</span>
+								{#if drainingMachine.rights?.maintenance}
+									<Button variant="settings" size="sm" onclick={() => void rpc("CancelDrain", { drainId: id }, drainingMachine).catch(toastFailure("Failed to take work again"))}>Take work again</Button>
+								{/if}
 							</div>
 						{/if}
 						{#if routeMachine() && !routeMachine()?.rights?.interactive}

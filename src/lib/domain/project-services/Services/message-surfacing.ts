@@ -4,6 +4,7 @@ import { sessionJevEnabled } from "../../../contracts/message-surfacing.js";
 import type { CanonicalEvent } from "../../../contracts/stored-event.js";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import { CategorySet } from "../../daemon/Services/category-set.js";
 import { JEV_MODEL, judge } from "../../daemon/Services/jev-client.js";
 import { MessageSurfacingSettings } from "../../daemon/Services/message-surfacing-settings.js";
@@ -22,6 +23,7 @@ export const makeMessageSurfacing = Effect.gen(function* () {
 	const settings = yield* MessageSurfacingSettings;
 	const categories = yield* CategorySet;
 	const scope = yield* Effect.scope;
+	const admission = yield* backgroundAdmission;
 	const open = new Map<string, Part>();
 	const inFlight = new Set<string>();
 
@@ -106,7 +108,11 @@ export const makeMessageSurfacing = Effect.gen(function* () {
 			}>`SELECT jev, provider FROM sessions WHERE id = ${sessionId}`;
 			if (!session || !sessionJevEnabled(session, yield* settings.get)) return;
 			inFlight.add(part.partId);
-			yield* Effect.forkIn(surface(sessionId, session.provider, part), scope);
+			yield* Effect.forkIn(
+				admission.count(surface(sessionId, session.provider, part)),
+				scope,
+				{ startImmediately: true },
+			);
 		});
 
 	return {

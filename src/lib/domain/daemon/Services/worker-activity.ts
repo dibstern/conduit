@@ -64,10 +64,16 @@ const sessionCounts = (withLiveWork: () => readonly string[]) =>
 		const running = yield* openRuns;
 		const open = yield* sql<{ session_id: string }>`
 			SELECT session_id FROM run_ledger_sessions WHERE state = 'Open'`;
+		const preparing = yield* sql<{ id: string }>`
+			SELECT id FROM sessions
+			WHERE (launch_started_at IS NOT NULL AND launch_ready_at IS NULL)
+				OR json_extract(new_worktree, '$.state') IN ('pending', 'creating')`;
 		const background = new Set(
-			[...open.map(({ session_id }) => session_id), ...withLiveWork()].filter(
-				(id) => !running.has(id),
-			),
+			[
+				...open.map(({ session_id }) => session_id),
+				...preparing.map(({ id }) => id),
+				...withLiveWork(),
+			].filter((id) => !running.has(id)),
 		);
 		return { ...counts, running: running.size, background: background.size };
 	});

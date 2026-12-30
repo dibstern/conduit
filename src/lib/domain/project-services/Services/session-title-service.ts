@@ -21,6 +21,7 @@ import {
 } from "../../../provider/title-generation.js";
 import { catalogFromProviderList } from "../../../provider/turn-settings.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { backgroundAdmission } from "../../daemon/Services/admission.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
 import { ProjectSettingsTag } from "./project-settings.js";
 import { ConfigTag, LoggerTag } from "./services.js";
@@ -111,6 +112,7 @@ export const makeSessionTitleServiceLive = (
 			const accounts = yield* AccountDirectory;
 			const providers = yield* ProviderRegistryTag;
 			const scope = yield* Effect.scope;
+			const admission = yield* backgroundAdmission;
 			const log = yield* LoggerTag;
 			const instances = yield* Effect.serviceOption(OpenCodeInstancesTag);
 			const config = yield* ConfigTag;
@@ -299,8 +301,11 @@ export const makeSessionTitleServiceLive = (
 							),
 						);
 
-						yield* job.pipe(
-							Effect.forkIn(scope, { uninterruptible: "inherit" }),
+						yield* admission.count(job).pipe(
+							Effect.forkIn(scope, {
+								startImmediately: true,
+								uninterruptible: "inherit",
+							}),
 						);
 					}),
 			} satisfies SessionTitleService;

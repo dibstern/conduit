@@ -10,6 +10,7 @@ import {
 import type {
 	DraftListItem,
 	InstanceListResponse,
+	ServerStatus,
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
 import { type Approval, WS_PROTOCOL_VERSION } from "../../shared-types.js";
@@ -189,6 +190,7 @@ export class Machine {
 	private clients: WsRpcClients["Service"] | undefined;
 	private connection: AbortController | undefined;
 	buildId = $state<string>();
+	drain = $state.raw<ServerStatus["drain"]>(null);
 	get signal() {
 		if (this.phase !== "Online" || !this.connection)
 			throw new DOMException("Machine unavailable", "InvalidStateError");
@@ -261,6 +263,7 @@ export class Machine {
 		this.drafts = [];
 		this.approvals = emptySubscription();
 		this.buildId = undefined;
+		this.drain = null;
 		this.clock.invalidate();
 		this.rights = undefined;
 		this.phase = "Offline";
@@ -465,6 +468,7 @@ export class Machine {
 										return;
 									}
 									machine.buildId = status.buildId;
+									machine.drain = status.drain;
 									machine.ready();
 								}),
 						),

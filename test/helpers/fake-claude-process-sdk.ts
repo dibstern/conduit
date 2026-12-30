@@ -3481,6 +3481,10 @@ export const claudeSdk: NonNullable<ProjectServicesConfig["claudeSdk"]> = {
 				file,
 				`${JSON.stringify({ prompt: params.prompt, cwd: params.options?.cwd, configDir: params.options?.env?.["CLAUDE_CONFIG_DIR"] })}\n`,
 			);
+		if (file && params.prompt.includes("hold-title"))
+			while (!existsSync(join(dirname(file), "release-title")))
+				// test-waits-allow real-wait: the gate is another process's file, and fs.watch can miss it.
+				await new Promise<void>((done) => setTimeout(done, 20));
 		const tuning = Schema.decodeUnknownOption(
 			Schema.fromJsonString(
 				Schema.Struct({
