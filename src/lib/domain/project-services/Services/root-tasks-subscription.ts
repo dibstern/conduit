@@ -1,10 +1,9 @@
 // Root Tasks Subscription (hyx7k.5)
-// The SubscriptionSource behind a browser's Task Runs: one row, the runtime root of the session it
-// was opened on. Each window carries every open run, the ended runs that changed inside it and every
-// session row's status, all as of the version it was read at, where the next window opens. What was
-// sent is the stream's own watermark and nothing else: an ended run belongs to the window its version
-// falls in, and a base has no lower bound, so opening, reconnecting and an overflow all send every
-// run. It reads the store alone, so a restart changes nothing here.
+// A browser's Task Runs: the runtime root of the session it opened, whole on opening, then what
+// changed. Every read is of the whole root, so browsers of one root share it, and nothing in the
+// store says when a run changed. What a browser was sent is its own stream's memory and nothing
+// else's: a message carries the ended runs that differ from it, and a read that shows nothing new
+// sends nothing.
 
 import { Effect, Stream } from "effect";
 import type { SqlClient } from "effect/sql";
@@ -15,15 +14,32 @@ import {
 	loadRootFacts,
 	runtimeRootOf,
 } from "../../../persistence/effect/root-tasks-store.js";
-import { deriveRootMessage } from "../../../session/session-activity-view.js";
+import {
+	changedSince,
+	deriveRootMessage,
+} from "../../../session/session-activity-view.js";
 import { type Envelope, stream } from "./read-model-subscription.js";
 import { ConfigTag } from "./services.js";
 import { SessionEventBusTag } from "./session-event-bus.js";
 
-export const subscribeRootTasks = (options: {
-	readonly sessionId: string;
-	readonly resumeFromSequence?: number;
-}): Stream.Stream<
+/** What each read adds to what this stream has sent. */
+const unsent = Stream.mapAccum(
+	(): RootMessage | undefined => undefined,
+	(
+		sent,
+		envelope: Envelope<RootMessage>,
+	): readonly [RootMessage | undefined, readonly Envelope<RootMessage>[]] => {
+		if (envelope._tag === "snapshot") return [envelope.rows[0], [envelope]];
+		if (envelope._tag === "remove") return [undefined, [envelope]];
+		if (envelope._tag !== "upsert") return [sent, [envelope]];
+		const item = changedSince(sent, envelope.item);
+		return [envelope.item, item ? [{ ...envelope, item }] : []];
+	},
+);
+
+export const subscribeRootTasks = (
+	sessionId: string,
+): Stream.Stream<
 	Envelope<RootMessage>,
 	SqlError,
 	SessionEventBusTag | ConfigTag | SqlClient.SqlClient
@@ -33,34 +49,42 @@ export const subscribeRootTasks = (options: {
 			const bus = yield* SessionEventBusTag;
 			const { slug } = yield* ConfigTag;
 			const context = yield* Effect.context<SqlClient.SqlClient>();
-			const rootId = yield* runtimeRootOf(options.sessionId);
-			return stream<RootMessage, SqlError>({
-				bus,
-				source: {
-					name: `root-tasks/${rootId}`,
-					// A launching tool row, and so a run's detail, moves with its message.
-					collections: ["sessions", "messages"],
-					shareReads: true,
-					readsAhead: true,
-					read: (range) =>
-						loadRootFacts(rootId, range?.after).pipe(
-							Effect.map(({ version, root }) => ({
-								version,
-								rows: root
-									? [{ item: deriveRootMessage(root, range?.after), version }]
-									: [],
-							})),
-							Effect.provide(context),
-						),
-					route: (advance) => ({
-						moved: advanceTouchesScope(advance, { projectIds: [slug] }),
-						removed: advance.removedSessionIds.filter((id) => id === rootId),
-					}),
-					resume: "rebase",
-				},
-				...(options.resumeFromSequence === undefined
-					? {}
-					: { resumeFromSequence: options.resumeFromSequence }),
-			});
+			// Subscribed before the first look, so no move is missed.
+			const advances = yield* bus.subscribeAdvances();
+			const rootNow = runtimeRootOf(sessionId).pipe(Effect.provide(context));
+			const roots = Stream.concat(
+				Stream.fromEffect(rootNow),
+				Stream.chunks(advances).pipe(Stream.mapEffect(() => rootNow)),
+			);
+			return Stream.changes(roots).pipe(
+				Stream.switchMap((rootId) =>
+					stream<RootMessage, SqlError>({
+						bus,
+						source: {
+							name: `root-tasks/${rootId}`,
+							// A launching tool row, and so a run's detail, moves with its message.
+							collections: ["sessions", "messages"],
+							shareReads: true,
+							read: () =>
+								loadRootFacts(rootId).pipe(
+									Effect.map(({ version, root }) => ({
+										version,
+										rows: root
+											? [{ item: deriveRootMessage(root), version }]
+											: [],
+									})),
+									Effect.provide(context),
+								),
+							route: (advance) => ({
+								moved: advanceTouchesScope(advance, { projectIds: [slug] }),
+								removed: advance.removedSessionIds.filter(
+									(id) => id === rootId,
+								),
+							}),
+							resume: "rebase",
+						},
+					}).pipe(unsent),
+				),
+			);
 		}),
 	);

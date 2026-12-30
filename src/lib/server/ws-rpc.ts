@@ -210,13 +210,7 @@ const streamHandlers = {
 					: { resumeFromSequence: request.resumeFromSequence }),
 			}),
 		).pipe(Stream.filter((envelope) => envelope._tag !== "projects")),
-	SubscribeRootTasks: (request) =>
-		subscribeRootTasks({
-			sessionId: request.sessionId,
-			...(request.resumeFromSequence === undefined
-				? {}
-				: { resumeFromSequence: request.resumeFromSequence }),
-		}),
+	SubscribeRootTasks: ({ sessionId }) => subscribeRootTasks(sessionId),
 	SubscribeSessionDiff: subscribeSessionDiff,
 	SubscribePtys: () => deliverPtyRows(subscribePtys(), undefined),
 	SubscribeProjectSettings: () => subscribeProjectSettings(),

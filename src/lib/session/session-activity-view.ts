@@ -5,6 +5,7 @@
  * status, attention, why-busy reasons and header count. Foreground and background stay separate
  * facts; the label is derived from them.
  */
+import { Equal } from "effect";
 import type {
 	RootMessage,
 	RootSessionStatus,
@@ -270,13 +271,10 @@ export const deriveSessionTasks = (
 	};
 };
 
-/** One runtime root as the store holds it at `version`. */
+/** One runtime root as the store holds it. */
 export interface RootFacts
-	extends Omit<SessionActivityFacts, "runs" | "prompts" | "goal"> {
+	extends Omit<SessionActivityFacts, "prompts" | "goal"> {
 	readonly rootId: string;
-	readonly version: number;
-	/** The root's runs in the order they opened, each with the version that last changed it. */
-	readonly runs: readonly (TaskRunView & { readonly version: number })[];
 	/** The root's child sessions; `running`: its own Run is open. */
 	readonly children: readonly {
 		readonly id: string;
@@ -284,20 +282,18 @@ export interface RootFacts
 	}[];
 }
 
-/** A row's status: what runs, else paused when a pause is all that keeps it from running. */
+/** A row's status: the first that holds, in `RootSessionStatusSchema`'s order. */
 const statusOf = (
 	facts: Omit<SessionActivityFacts, "prompts" | "goal">,
 ): RootSessionStatus => {
-	const running = runningOf({
-		foreground: facts.run ? "working" : "idle",
-		background: backgroundOf(facts),
-	});
-	return running === "idle" &&
-		facts.runs.some(
-			(run) => run.state !== "ended" && run.paused && !run.ambient,
-		)
+	const background = backgroundOf(facts);
+	if (facts.run || background === "work") return "working";
+	if (background !== "none") return background;
+	return facts.runs.some(
+		(run) => run.state !== "ended" && run.paused && !run.ambient,
+	)
 		? "paused"
-		: running;
+		: "idle";
 };
 
 /**
@@ -324,29 +320,17 @@ const childFacts = (
 	};
 };
 
-/**
- * hyx7k.5: a root's message for a stream that last sent `after`, or its first. The ended runs are
- * those a newer version changed; the open runs and the statuses are always whole.
- */
-export const deriveRootMessage = (
-	root: RootFacts,
-	after?: number,
-): RootMessage => {
-	const shown = (run: RootFacts["runs"][number]): RootTaskRun => {
-		const { version: _, ...rest } = run;
-		return { ...rest, class: classOf(run, root.servers) };
-	};
+/** hyx7k.5: everything a root shows: its runs and every session row's status. */
+export const deriveRootMessage = (root: RootFacts): RootMessage => {
 	const tree = runTree<TaskRunView>(root.runs);
+	const runs = root.runs.map((run) => ({
+		...run,
+		class: classOf(run, root.servers),
+	}));
 	return {
 		rootId: root.rootId,
-		version: root.version,
-		open: root.runs.filter((run) => run.state !== "ended").map(shown),
-		ended: root.runs
-			.filter(
-				(run) =>
-					run.state === "ended" && (after === undefined || run.version > after),
-			)
-			.map(shown),
+		open: runs.filter((run) => run.state !== "ended"),
+		ended: runs.filter((run) => run.state === "ended"),
 		statuses: Object.fromEntries([
 			[root.rootId, statusOf(root)],
 			...root.children.map(
@@ -354,6 +338,28 @@ export const deriveRootMessage = (
 			),
 		]),
 	};
+};
+
+/**
+ * What a stream that last sent `sent` sends of `now`: the open runs and statuses whole, with the
+ * ended runs it has not sent as they are now. Nothing when `now` shows nothing new.
+ */
+export const changedSince = (
+	sent: RootMessage | undefined,
+	now: RootMessage,
+): RootMessage | undefined => {
+	if (sent === undefined) return now;
+	const before = new Map(
+		[...sent.open, ...sent.ended].map((run) => [runKey(run.key), run]),
+	);
+	const ended = now.ended.filter(
+		(run) => !Equal.equals(run, before.get(runKey(run.key))),
+	);
+	return ended.length === 0 &&
+		Equal.equals(sent.open, now.open) &&
+		Equal.equals(sent.statuses, now.statuses)
+		? undefined
+		: { ...now, ended };
 };
 
 const rank: Record<SessionActivityLabel, number> = {

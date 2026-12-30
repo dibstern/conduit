@@ -72,9 +72,9 @@ describe("subscription RPC contracts", () => {
 		const decodePayload = Schema.decodeUnknownSync(
 			Contracts.SubscribeRootTasks.payloadSchema,
 		);
-		expect(
-			decodePayload({ sessionId: "session-1", resumeFromSequence: 7 }),
-		).toEqual({ sessionId: "session-1", resumeFromSequence: 7 });
+		expect(decodePayload({ sessionId: "session-1" })).toEqual({
+			sessionId: "session-1",
+		});
 		expect(() => decodePayload({})).toThrow();
 		expect(
 			RpcSchema.isStreamSchema(Contracts.SubscribeRootTasks.successSchema),

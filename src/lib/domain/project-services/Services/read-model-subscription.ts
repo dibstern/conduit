@@ -108,12 +108,6 @@ export interface SubscriptionSource<T, E = never> {
 	/** Read-sharing identity when the diagnostic name covers multiple scopes. */
 	readonly shareKey?: string;
 	/**
-	 * Whether a ranged `read` answers through its `version` even when the range
-	 * ended sooner, as one whose row is a whole view must. The next window then
-	 * opens after that version, so what was read ahead is not sent twice.
-	 */
-	readonly readsAhead?: boolean;
-	/**
 	 * The rows this subscription serves that moved inside `range`, each with the
 	 * version it moved at, and the read-model version the answer is current
 	 * through. Omit `range` for a base read; a source may bound that base and
@@ -211,19 +205,6 @@ interface LatestWindow {
 	readonly through: number;
 	readonly read: Effect.Effect<unknown, unknown>;
 }
-
-/** Whether a read's tombstones no longer reach back to a cursor. */
-const forgotSince = (
-	cursor: number,
-	{ removedSince = cursor }: { readonly removedSince?: number },
-) => cursor < removedSince;
-
-/** The version a window's read answered through: its end, or its own when it read ahead. */
-const answeredThrough = (
-	{ readsAhead }: { readonly readsAhead?: boolean },
-	through: number,
-	version: number,
-) => (readsAhead ? version : through);
 
 const deltaEnvelopes = <T>(
 	rows: readonly VersionedRow<T>[],
@@ -397,7 +378,7 @@ export const stream = <T, E = never>(options: {
 				resumed !== undefined &&
 				resumed !== "snapshot" &&
 				after !== undefined &&
-				!forgotSince(after, resumed) &&
+				after >= (resumed.removedSince ?? after) &&
 				after <= resumed.version &&
 				(resumeBase === undefined || resumed.listing !== undefined);
 			const checksum =
@@ -496,19 +477,14 @@ export const stream = <T, E = never>(options: {
 						// version: the client should drop before it adds, so a delete
 						// and a re-create that land together settle on the survivor.
 						const cursor = yield* Ref.get(seen);
-						// An earlier read ran ahead of this advance and answered it.
-						if (options.source.readsAhead && through <= cursor)
-							return deltaEnvelopes<T>([], removed);
 						const window = yield* readWindow(
 							cursor,
 							through,
 							overflow ? "overflow" : "window",
 						);
-						if (overflow && forgotSince(cursor, window)) return yield* replace;
-						yield* Ref.set(
-							seen,
-							answeredThrough(options.source, through, window.version),
-						);
+						if (overflow && cursor < (window.removedSince ?? cursor))
+							return yield* replace;
+						yield* Ref.set(seen, through);
 						return deltaEnvelopes(window.rows, [
 							...removed,
 							...(window.removed ?? []),

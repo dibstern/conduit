@@ -181,7 +181,6 @@ describe("Bound project provenance", () => {
 			"0128_run_ledger_session_delete",
 			"0129_provider_run_task_run",
 			"0130_run_ledger_drop_task_set",
-			"0131_task_run_versions",
 		]);
 	});
 

@@ -1,15 +1,19 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, Queue, Stream } from "effect";
+import { Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import fc from "fast-check";
 import { expect } from "vitest";
 import type { RootMessage } from "../../../src/lib/contracts/root-tasks.js";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
-import type { Envelope } from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
+import type {
+	Envelope,
+	ReadModelRead,
+} from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
 import { subscribeRootTasks } from "../../../src/lib/domain/project-services/Services/root-tasks-subscription.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import {
@@ -23,7 +27,7 @@ import {
 	canonicalEvent,
 } from "../../../src/lib/persistence/events.js";
 import {
-	applyRootMessage,
+	applyRootEnvelope,
 	type HeldRoot,
 	runKey,
 	runsOf,
@@ -42,14 +46,17 @@ import { makeMockConfig } from "../../helpers/mock-factories.js";
 // 7. text streaming in the root, or a run in another root, sends a message;
 // 8. a deleted child keeps its status, or a deleted root's runs stay;
 // 9. a side thread's or a fork's runs join their source's, or a fork's copied tool row names them;
-// 10. a store that held runs before versions were kept sends none of them;
+// 10. a change that shows nothing new (a rename, text) is sent, or an ended run's class is not, when
+//     the server that kept it serving goes away;
 // 11. a launching row or a Child Session goes, by a removal, a rewind or a deletion, and a browser
 //     keeps the detail, link or parent it gave; or a session deleted elsewhere sends the history;
 // 12. nested work discovered after its parent task resumed shows under the task's later run;
 // 13. a read overtakes the change that asked for it, and what it already sent is sent again;
-// 14. what an ended run shows changes through a row the change detection does not watch: the turn
-//     its call was made in moves to a later Run, or a session joins or leaves the root, and a
-//     browser that was there keeps the old answer until it reconnects.
+// 14. what an ended run shows changes through a row nobody watches: the turn its call was made in
+//     moves to a later Run, or a session joins or leaves the root;
+// 15. the opened session joins another root, leaves its own or is deleted, and its browser stays on
+//     the old root, keeps the old root's runs, or is never sent another message;
+// 16. a snapshot does not begin the stream's memory again, so a run is left out or sent twice.
 
 const ROOT = "root";
 const LABEL = "rn:1";
@@ -154,6 +161,25 @@ const toolStarts = (
 		at(),
 	);
 const bash = (command: string) => ({ tool: "Bash", command }) as const;
+const SERVER = { pid: 7, startedAt: 7, port: 3000 };
+/** The run's shell starts a server, which reads serving until it goes, whenever the shell ends. */
+const serves = (taskId: string, sessionId = ROOT) =>
+	canonicalEvent(
+		"evidence.server_seen",
+		sessionId,
+		{
+			server: SERVER,
+			command: "pnpm dev",
+			cwd: "/work",
+			taskKey: key(taskId),
+			source: "detected",
+		},
+		at(),
+	);
+const serverGone = (sessionId = ROOT) =>
+	canonicalEvent("evidence.server_gone", sessionId, { server: SERVER }, at());
+const renamed = (sessionId: string, title: string) =>
+	canonicalEvent("session.renamed", sessionId, { sessionId, title }, at());
 const deleted = (sessionId: string) =>
 	canonicalEvent("session.deleted", sessionId, { sessionId }, at());
 
@@ -162,37 +188,55 @@ const commit = (...events: CanonicalEvent[]) =>
 		commitAndSignal(events),
 	);
 
+/** Resolves once a stream asks the store for what one more change moved. */
+const nextRead = (rootId = ROOT) =>
+	Effect.callback<void>((resume) => {
+		const heard = (read: unknown) => {
+			const { source, kind } = read as ReadModelRead;
+			if (source !== `root-tasks/${rootId}` || kind !== "window") return;
+			unsubscribe("conduit:read-model-read", heard);
+			resume(Effect.void);
+		};
+		subscribe("conduit:read-model-read", heard);
+	});
+/** Commits an event that shows nothing new, and waits until the stream has read past it. */
+const commitUnseen = (event: () => CanonicalEvent) =>
+	Effect.gen(function* () {
+		// The second read is asked for once the first has been compared.
+		for (const _ of [1, 2]) {
+			const read = yield* nextRead().pipe(
+				Effect.forkScoped({ startImmediately: true }),
+			);
+			yield* commit(event());
+			yield* Fiber.join(read);
+		}
+	});
+
 /** One browser on `sessionId`: every message it was sent, applied as it applies them. */
-const open = (sessionId: string, resumeFromSequence?: number) =>
+const open = (sessionId: string) =>
 	Effect.gen(function* () {
 		const queue = yield* Queue.unbounded<Envelope<RootMessage>>();
-		yield* Stream.runForEach(
-			subscribeRootTasks({
-				sessionId,
-				...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
-			}),
-			(envelope) => Queue.offer(queue, envelope),
+		yield* Stream.runForEach(subscribeRootTasks(sessionId), (envelope) =>
+			Queue.offer(queue, envelope),
 		).pipe(Effect.forkScoped);
 		let held: HeldRoot | undefined;
+		const take = Effect.map(Queue.take(queue), (envelope) => {
+			held = applyRootEnvelope(held, envelope);
+			return envelope;
+		});
 		const next: Effect.Effect<RootMessage> = Effect.gen(function* () {
-			const envelope = yield* Queue.take(queue);
+			const envelope = yield* take;
 			const message =
 				envelope._tag === "snapshot"
 					? envelope.rows[0]
 					: envelope._tag === "upsert"
 						? envelope.item
 						: undefined;
-			if (envelope._tag === "remove") {
-				held = undefined;
-				throw new Error(`${envelope.id} was removed`);
-			}
-			if (message === undefined) return yield* next;
-			held = applyRootMessage(held, message);
-			return message;
+			return message ?? (yield* next);
 		});
 		return {
 			next,
-			take: Queue.take(queue),
+			take,
 			/** The runs this browser holds, by task and state. */
 			runs: () =>
 				Object.fromEntries(
@@ -230,6 +274,7 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 					ended: [{ key: key("b"), outcome: "completed" }],
 					statuses: { [ROOT]: "working", c1: "working", c2: "idle" },
 				});
+				expect(first).not.toHaveProperty("version");
 			}),
 		),
 	);
@@ -414,44 +459,133 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 			Effect.gen(function* () {
 				yield* seed;
 				yield* commit(start("a"), start("b"));
-				const { version } = yield* (yield* open(ROOT)).next;
+				yield* Effect.flatMap(open(ROOT), (gone) => gone.next);
 				yield* commit(end("a"));
 				yield* commit(end("b"), start("c"));
-				const again = yield* open(ROOT, version);
+				const again = yield* open(ROOT);
 				yield* again.next;
 				expect(again.runs()).toEqual({ a: "ended", b: "ended", c: "open" });
 			}),
 		),
 	);
 
-	it.effect("text and other roots' runs send nothing", () =>
-		inStore(
-			Effect.gen(function* () {
-				yield* seed;
-				yield* commit(created("other"), process("other"), start("a"));
-				yield* commit(
-					canonicalEvent(
-						"message.created",
-						ROOT,
-						{ messageId: "m1", role: "assistant", sessionId: ROOT },
-						at(),
-					),
-				);
-				const browser = yield* open(ROOT);
-				yield* browser.next;
-				yield* commit(start("x", {}, "other"));
-				yield* commit(
-					canonicalEvent(
-						"text.delta",
-						ROOT,
-						{ messageId: "m1", partId: "t1", text: "hello" },
-						at(),
-					),
-				);
-				yield* commit(end("a"));
-				expect(tasks((yield* browser.next).ended)).toEqual(["a"]);
-			}),
-		),
+	it.effect(
+		"text, a rename and other roots' runs send nothing, though the store moved",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(created("other"), process("other"), start("a"));
+					yield* commit(start("e"), end("e"));
+					yield* commit(
+						canonicalEvent(
+							"message.created",
+							ROOT,
+							{ messageId: "m1", role: "assistant", sessionId: ROOT },
+							at(),
+						),
+					);
+					const browser = yield* open(ROOT);
+					yield* browser.next;
+					yield* commitUnseen(() => start(`x${clock}`, {}, "other"));
+					yield* commitUnseen(() =>
+						canonicalEvent(
+							"text.delta",
+							ROOT,
+							{ messageId: "m1", partId: "t1", text: "hello" },
+							at(),
+						),
+					);
+					yield* commitUnseen(() => renamed("c1", `Title ${clock}`));
+					yield* commit(end("a"));
+					expect(yield* browser.next).toMatchObject({
+						open: [],
+						ended: [{ key: key("a") }],
+					});
+				}),
+			),
+	);
+
+	it.effect(
+		"a shell that ended stops reading as serving once its server goes away",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("a", { taskType: "local_bash" }), serves("a"));
+					yield* commit(end("a"));
+					const browser = yield* open(ROOT);
+					expect(yield* browser.next).toMatchObject({
+						ended: [{ key: key("a"), class: "serving" }],
+						statuses: { [ROOT]: "serving" },
+					});
+					yield* commit(serverGone());
+					expect(yield* browser.next).toMatchObject({
+						ended: [{ key: key("a"), class: "work" }],
+						statuses: { [ROOT]: "idle" },
+					});
+				}),
+			),
+	);
+
+	it.effect(
+		"an opened session takes its browser along when it joins a root, leaves it, or loses it",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(created("own"), process("own"));
+					yield* commit(start("a"), start("e"), start("o", {}, "own"));
+					yield* commit(end("e"));
+					const browser = yield* open("own");
+					expect((yield* browser.next).rootId).toBe("own");
+					yield* commit(created("own", { parentId: ROOT }));
+					while (browser.held()?.rootId !== ROOT) yield* browser.next;
+					expect(browser.runs()).toEqual({ a: "open", e: "ended" });
+					yield* commit(end("a"));
+					while (browser.runs()["a"] !== "ended") yield* browser.next;
+					yield* commit(
+						canonicalEvent(
+							"session.forked",
+							"own",
+							{ sessionId: "own", parentId: ROOT },
+							at(),
+						),
+					);
+					while (browser.held()?.rootId !== "own") yield* browser.next;
+					expect(browser.runs()).toEqual({ o: "open" });
+				}),
+			),
+	);
+
+	it.effect(
+		"a stream that fell behind sends every run, and starts its memory from there",
+		() =>
+			inStore(
+				Effect.gen(function* () {
+					yield* seed;
+					yield* commit(start("a"), start("b"), start("c"), end("a"));
+					const bus = yield* SessionEventBusTag;
+					let behind = false;
+					const browser = yield* open(ROOT).pipe(
+						Effect.provideService(SessionEventBusTag, {
+							...bus,
+							subscribeAdvances: () =>
+								Effect.map(
+									bus.subscribeAdvances(),
+									Stream.map((advance) => ({ ...advance, dropped: behind })),
+								),
+						}),
+					);
+					yield* browser.next;
+					behind = true;
+					yield* commit(end("b"));
+					expect(tasks((yield* browser.next).ended)).toEqual(["a", "b"]);
+					behind = false;
+					yield* commit(end("c"));
+					expect(tasks((yield* browser.next).ended)).toEqual(["c"]);
+				}),
+			),
 	);
 
 	it.effect("a deleted child loses its status, a deleted root its runs", () =>
@@ -576,7 +710,7 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 	);
 
 	it.effect(
-		"a removal sends the history once, and another root's deletion not at all",
+		"a removal sends no run it does not change, and another root's deletion nothing",
 		() =>
 			inStore(
 				Effect.gen(function* () {
@@ -588,13 +722,13 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 					const browser = yield* open(ROOT);
 					yield* browser.next;
 					yield* commit(deleted("c2"));
-					expect((yield* browser.next).ended).toHaveLength(200);
+					expect(yield* browser.next).toMatchObject({
+						ended: [],
+						statuses: { c1: "idle" },
+					});
 					yield* commit(deleted("o1"));
 					yield* commit(end("a"));
-					let sent: string[] = [];
-					while (!sent.includes("a"))
-						sent = [...sent, ...tasks((yield* browser.next).ended)];
-					expect(sent).toEqual(["a"]);
+					expect(tasks((yield* browser.next).ended)).toEqual(["a"]);
 				}),
 			),
 	);
@@ -681,9 +815,13 @@ describe("[hyx7k.5] a browser's stream of one root's Task Runs", () => {
 				);
 				yield* browser.next;
 				yield* commit(end("a"));
-				expect(tasks((yield* browser.next).ended)).toEqual(["a", "b"]);
+				const sent: string[] = [];
+				while (!sent.includes("b"))
+					sent.push(...tasks((yield* browser.next).ended));
 				yield* commit(end("c"));
-				expect(tasks((yield* browser.next).ended)).toEqual(["c"]);
+				while (!sent.includes("c"))
+					sent.push(...tasks((yield* browser.next).ended));
+				expect(sent).toEqual(["a", "b", "c"]);
 			}),
 		),
 	);
@@ -777,6 +915,8 @@ const story = (root: string) => {
 		canonicalEvent("message.part.removed", session, ids(session, taskId), at());
 	const rewound = (session: string, messageId: string) => () =>
 		canonicalEvent("session.rewind_committed", session, { messageId }, at());
+	const forks = (sessionId: string, parentId: string) => () =>
+		canonicalEvent("session.forked", sessionId, { sessionId, parentId }, at());
 	return {
 		seed: [
 			created(root),
@@ -833,6 +973,10 @@ const story = (root: string) => {
 			"c1's second prompt": prompt(c1, "2", "2"),
 			"a ends again": () =>
 				task(resumed, { tag: "ended", outcome: "completed" }, root),
+			"s starts": () => start("s", { taskType: "local_bash" }, root),
+			"s serves": () => serves("s", root),
+			"s ends": () => end("s", root),
+			"s's server goes": () => serverGone(root),
 		} satisfies Record<string, () => CanonicalEvent>,
 		cuts: {
 			"n's call is removed": removed(c1, "n"),
@@ -841,15 +985,13 @@ const story = (root: string) => {
 				canonicalEvent("message.removed", c1, { messageId: `m-${c1}-m` }, at()),
 			"c1 is rewound to its second prompt": rewound(c1, `u-${c1}-2`),
 			"c1 is rewound to its first": rewound(c1, `u-${c1}-1`),
-			"c2 is deleted": () =>
-				canonicalEvent("session.deleted", c2, { sessionId: c2 }, at()),
-			"c2 is a fork": () =>
-				canonicalEvent(
-					"session.forked",
-					c2,
-					{ sessionId: c2, parentId: c1 },
-					at(),
-				),
+			"root is deleted": () => deleted(root),
+			"c1 is deleted": () => deleted(c1),
+			"c2 is deleted": () => deleted(c2),
+			"c1 is a fork": forks(c1, root),
+			"c2 is a fork": forks(c2, c1),
+			"c1 is a side thread": () =>
+				created(c1, { parentId: root, sideThread: true }),
 			"c2 is a side thread": () =>
 				created(c2, { parentId: c1, sideThread: true }),
 		} satisfies Record<string, () => CanonicalEvent>,
@@ -859,6 +1001,44 @@ type Told = keyof ReturnType<typeof story>["told"];
 type Cut = keyof ReturnType<typeof story>["cuts"];
 const TOLD = Object.keys(story("").told) as Told[];
 const CUTS = Object.keys(story("").cuts) as Cut[];
+
+/** The sessions an event is about, which the store takes nothing more for once one is deleted. */
+const sessionsIn = (name: Told | Cut): string[] => {
+	if (/^c2 (joins|is a fork|is a side)/.test(name)) return ["c1", "c2"];
+	if (/^(c2|e's call)/.test(name)) return ["c2"];
+	if (/^c1 is a (fork|side)/.test(name)) return ["root", "c1"];
+	return /^(c1|[nm]'s (call|input|message))/.test(name) ? ["c1"] : ["root"];
+};
+
+/** `names` without what is told of a session that is gone: a deletion takes its child sessions too. */
+const ofTheLiving = (names: readonly (Told | Cut)[]) => {
+	const parents = new Map<string, string | undefined>([
+		["root", undefined],
+		["c1", "root"],
+		["c2", undefined],
+	]);
+	const forked = new Set<string>();
+	const aside = new Set<string>();
+	const drop = (id: string): void => {
+		parents.delete(id);
+		for (const [child, parent] of parents) if (parent === id) drop(child);
+	};
+	return names.filter((name) => {
+		if (!sessionsIn(name).every((id) => parents.has(id))) return false;
+		const id = name.slice(0, 2);
+		if (name.endsWith(" is deleted")) {
+			drop(name.replace(" is deleted", ""));
+			return true;
+		}
+		if (name.endsWith(" is a fork")) forked.add(id);
+		if (name.endsWith(" is a side thread")) aside.add(id);
+		// A fork has no parent, unless it is a side thread, which keeps the one it was opened on.
+		if (forked.has(id) && !aside.has(id)) parents.set(id, undefined);
+		else if (name === "c2 joins" || name.endsWith(" is a side thread"))
+			parents.set(id, id === "c1" ? "root" : "c1");
+		return true;
+	});
+};
 
 /** The story's events, each arriving any number of places late, with some cuts, in commits of up to 3. */
 const deliveries = fc
@@ -873,24 +1053,21 @@ const deliveries = fc
 		sizes: fc.infiniteStream(fc.integer({ min: 1, max: 3 })),
 	})
 	.map(({ late, cuts, sizes }) => {
-		const order: (Told | Cut)[] = [
-			...TOLD.map((name, n) => ({ name, place: n + (late[n] ?? 0) })),
-			...cuts.map(([name, place]) => ({ name, place })),
-		]
-			.sort((a, b) => a.place - b.place)
-			.map(({ name }) => name)
-			// The store takes nothing more for a deleted session.
-			.filter(
-				(name, n, names) =>
-					!/^(c2|e's call)/.test(name) ||
-					!names.slice(0, n).includes("c2 is deleted"),
-			);
+		const order = ofTheLiving(
+			[
+				...TOLD.map((name, n) => ({ name, place: n + (late[n] ?? 0) })),
+				...cuts.map(([name, place]) => ({ name, place })),
+			]
+				.sort((a, b) => a.place - b.place)
+				.map(({ name }) => name),
+		);
 		const commits: (Told | Cut)[][] = [];
 		while (order.length > 0) commits.push(order.splice(0, sizes.next().value));
 		return commits;
 	});
 
 const shown = (held: HeldRoot | undefined) => ({
+	rootId: held?.rootId,
 	runs: Object.fromEntries(
 		runsOf(held, held?.rootId ?? "").map((run) => [runKey(run.key), run]),
 	),
@@ -898,37 +1075,46 @@ const shown = (held: HeldRoot | undefined) => ({
 });
 
 let roots = 0;
-/** After every commit, a browser that was there holds what one that opens now is given. */
+/**
+ * After every commit, a browser that was there holds what one that opens now is given: one opened on
+ * the root, one on a session that is a child from the start, and one on a session that joins later.
+ */
 const staysCurrent = (commits: readonly (readonly (Told | Cut)[])[]) =>
 	Effect.scoped(
 		Effect.gen(function* () {
 			const root = `root${++roots}`;
 			const { seed: first, told, cuts } = story(root);
 			yield* commit(...first);
-			const browser = yield* open(root);
-			yield* browser.next;
+			const stayed = yield* Effect.forEach(
+				[root, `${root}-c1`, `${root}-c2`],
+				(sessionId) =>
+					Effect.map(open(sessionId), (browser) => ({ sessionId, browser })),
+			);
+			for (const { browser } of stayed) yield* browser.next;
 			for (const [n, names] of commits.entries()) {
 				yield* commit(...names.map((name) => ({ ...told, ...cuts })[name]()));
-				const fresh = yield* Effect.scoped(
-					Effect.gen(function* () {
-						const opened = yield* open(root);
-						yield* opened.next;
-						return shown(opened.held());
-					}),
-				);
-				const current = () => isDeepStrictEqual(shown(browser.held()), fresh);
-				while (!current()) {
-					// Real time: a change nobody announces sends nothing to wait for.
-					const sent = yield* browser.next.pipe(
-						Effect.timeoutOption("5 seconds"),
-						TestClock.withLive,
+				for (const { sessionId, browser } of stayed) {
+					const fresh = yield* Effect.scoped(
+						Effect.gen(function* () {
+							const opened = yield* open(sessionId);
+							while ((yield* opened.take)._tag !== "synchronized");
+							return shown(opened.held());
+						}),
 					);
-					if (sent._tag === "None") break;
+					const current = () => isDeepStrictEqual(shown(browser.held()), fresh);
+					while (!current()) {
+						// Real time: a change nobody announces sends nothing to wait for.
+						const sent = yield* browser.take.pipe(
+							Effect.timeoutOption("5 seconds"),
+							TestClock.withLive,
+						);
+						if (sent._tag === "None") break;
+					}
+					expect(
+						shown(browser.held()),
+						`${sessionId} after ${JSON.stringify(commits.slice(0, n + 1))}`,
+					).toEqual(fresh);
 				}
-				expect(
-					shown(browser.held()),
-					`after ${JSON.stringify(commits.slice(0, n + 1))}`,
-				).toEqual(fresh);
 			}
 		}),
 	);
@@ -943,6 +1129,20 @@ describe("[hyx7k.5] a browser that stays holds what a browser that opens is give
 					["c1's second prompt, read in its first run", "c1's second reply"],
 					["m starts", "m's call", "m ends"],
 					["a resumes", "c1 is a again"],
+				]),
+			),
+	);
+
+	it.effect(
+		"when a server outlives its shell, and the opened session's parent is deleted",
+		() =>
+			inStore(
+				staysCurrent([
+					["a starts", "c1 is a", "s starts", "s serves"],
+					["s ends"],
+					["s's server goes"],
+					["c2 joins"],
+					["c1 is deleted"],
 				]),
 			),
 	);

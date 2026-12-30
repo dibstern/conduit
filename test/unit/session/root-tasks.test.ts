@@ -10,6 +10,7 @@ import type {
 } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import {
 	activeRuns,
+	applyRootEnvelope,
 	applyRootMessage,
 	type HeldRoot,
 	runKey,
@@ -18,6 +19,7 @@ import {
 	turnTaskRows,
 } from "../../../src/lib/root-tasks.js";
 import {
+	changedSince,
 	deriveRootMessage,
 	ledgerFacts,
 	type RootFacts,
@@ -30,9 +32,10 @@ import {
 
 /**
  * hyx7k.5: a browser holds only what root messages said, applied by the one shared module. What can
- * go wrong: an older message moves a status or an open run, a missed end leaves a run open, a run
- * learns its agent late and nobody is told, a resumed run takes its first run's row, a nested run
- * is missing from its root, and a paused or ambient run counts as work.
+ * go wrong: a missed end leaves a run open, a snapshot leaves runs it does not carry, a run learns
+ * its agent late and nobody is told, a change that shows nothing new is sent, a resumed run takes
+ * its first run's row, a nested run is missing from its root, and a paused or ambient run counts as
+ * work.
  */
 
 const root = "root";
@@ -43,12 +46,8 @@ const ended = (
 	runId: string,
 	more: Partial<RootTaskRun> = {},
 ) => run(taskId, runId, { state: "ended", outcome: "completed", ...more });
-const message = (
-	version: number,
-	more: Partial<Omit<RootMessage, "version">> = {},
-): RootMessage => ({
+const message = (more: Partial<RootMessage> = {}): RootMessage => ({
 	rootId: root,
-	version,
 	open: [],
 	ended: [],
 	statuses: { [root]: "idle" },
@@ -81,11 +80,11 @@ const rows = (
 describe("[hyx7k.5] a browser applies root messages by the shared module", () => {
 	it("replaces statuses and open runs in whole, and drops an open run the message lacks", () => {
 		const root1 = held(
-			message(1, {
+			message({
 				open: [run("a", "r1"), run("b", "r2")],
 				statuses: { [root]: "working", child: "working" },
 			}),
-			message(2, { open: [run("b", "r2", { paused: true })] }),
+			message({ open: [run("b", "r2", { paused: true })] }),
 		);
 		expect(ids(runsOf(root1, root))).toEqual(["r2"]);
 		expect(runsOf(root1, root)[0]?.paused).toBe(true);
@@ -94,42 +93,41 @@ describe("[hyx7k.5] a browser applies root messages by the shared module", () =>
 
 	it("keeps an ended run the next message does not carry", () => {
 		const root1 = held(
-			message(1, { ended: [ended("a", "r1")] }),
-			message(2, { open: [run("b", "r2")] }),
+			message({ ended: [ended("a", "r1")] }),
+			message({ open: [run("b", "r2")] }),
 		);
-		expect(ids(runsOf(root1, root))).toEqual(["r1", "r2"]);
-	});
-
-	it("an older message changes no status and no open run, and its ended runs still apply", () => {
-		const now = message(5, {
-			open: [run("b", "r2")],
-			statuses: { [root]: "working" },
-		});
-		const late = message(4, {
-			open: [run("b", "r2", { paused: true }), run("c", "r3")],
-			ended: [ended("a", "r1")],
-			statuses: { [root]: "paused" },
-		});
-		const root1 = held(now, late);
-		expect(root1.version).toBe(5);
-		expect(root1.statuses).toEqual({ [root]: "working" });
-		expect(ids(activeRuns(runsOf(root1, root)))).toEqual(["r2"]);
 		expect(ids(runsOf(root1, root))).toEqual(["r1", "r2"]);
 	});
 
 	it("a message for another root replaces what was held", () => {
 		const other = held(
-			message(9, { open: [run("a", "r1")], ended: [ended("b", "r2")] }),
-			message(3, { rootId: "other", open: [run("c", "r3")] }),
+			message({ open: [run("a", "r1")], ended: [ended("b", "r2")] }),
+			message({ rootId: "other", open: [run("c", "r3")] }),
 		);
-		expect(other.version).toBe(3);
 		expect(ids(runsOf(other, "other"))).toEqual(["r3"]);
+	});
+
+	it("a snapshot replaces everything held, the ended runs included", () => {
+		const root1 = [
+			{
+				_tag: "snapshot" as const,
+				rows: [message({ open: [run("a", "r1")], ended: [ended("b", "r2")] })],
+				sequence: 1,
+			},
+			{
+				_tag: "snapshot" as const,
+				rows: [message({ open: [run("c", "r3")] })],
+				sequence: 2,
+			},
+			{ _tag: "synchronized" as const },
+		].reduce<HeldRoot | undefined>(applyRootEnvelope, undefined);
+		expect(ids(runsOf(root1, root))).toEqual(["r3"]);
 	});
 
 	it("shows runs in the order they opened, whichever message brought them", () => {
 		const root1 = held(
-			message(1, { open: [run("b", "r2", { openedAt: 20 })] }),
-			message(2, {
+			message({ open: [run("b", "r2", { openedAt: 20 })] }),
+			message({
 				open: [run("b", "r2", { openedAt: 20 })],
 				ended: [ended("a", "r1", { openedAt: 10 })],
 			}),
@@ -141,7 +139,7 @@ describe("[hyx7k.5] a browser applies root messages by the shared module", () =>
 describe("[hyx7k.5] narrowing a root's runs", () => {
 	const agent = { childSessionId: "agent" };
 	const all = held(
-		message(1, {
+		message({
 			ended: [
 				// Resumed twice: three runs of one task, one Child Session, three launching calls.
 				ended("a", "r1", { ...agent, openedAt: 1 }),
@@ -182,7 +180,7 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 		expect(rows(all, root, turn(["call-r1"]))).toEqual(["r1", "r4>r5"]);
 		const under = { parent: { taskId: "a", runId: "r1" } };
 		const live = held(
-			message(1, {
+			message({
 				open: [
 					run("a", "r1", { openedAt: 1 }),
 					run("b", "r2", { ...under, openedAt: 2 }),
@@ -197,7 +195,7 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 
 	it("a run opened in one millisecond with its parent is listed under it alone, whichever id sorts first", () => {
 		const tied = held(
-			message(1, {
+			message({
 				ended: [ended("a", "r1")],
 				open: [
 					run("b", "r3", { parent: { taskId: "a", runId: "r1" } }),
@@ -216,7 +214,7 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 
 	it("a parent named without a run id is its task's latest run opened before the child", () => {
 		const loose = held(
-			message(1, {
+			message({
 				ended: [ended("a", "r1", { openedAt: 1 })],
 				open: [
 					run("n", "r2", { openedAt: 2, parent: { taskId: "a" } }),
@@ -234,7 +232,7 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 		expect(rows(all, root, turn(["call-r3"], 3, 6))).toEqual(["r3"]);
 		// An agent's own run with no call shows in its session's turn.
 		const inside = held(
-			message(1, {
+			message({
 				open: [
 					run("a", "r1", { ...agent, openedAt: 1 }),
 					uncalled(
@@ -251,7 +249,7 @@ describe("[hyx7k.5] narrowing a root's runs", () => {
 
 	it("active runs are open, neither paused nor ambient", () => {
 		const root1 = held(
-			message(1, {
+			message({
 				ended: [ended("a", "r1")],
 				open: [
 					run("b", "r2", { paused: true }),
@@ -382,7 +380,6 @@ describe("[hyx7k.5] the task rows of a turn", () => {
 
 const facts = (more: Partial<RootFacts> = {}): RootFacts => ({
 	rootId: root,
-	version: 1,
 	runs: [],
 	servers: [],
 	children: [],
@@ -393,7 +390,7 @@ const ledgerRun = (
 	more: Partial<RootFacts["runs"][number]> = {},
 ): RootFacts["runs"][number] => {
 	const { class: _, ...view } = run(taskId, "r1");
-	return { ...view, version: 1, ...more };
+	return { ...view, ...more };
 };
 const statusesOf = (more: Partial<RootFacts>) =>
 	deriveRootMessage(facts(more)).statuses;
@@ -411,15 +408,49 @@ describe("[hyx7k.5] the status of every session row in a root", () => {
 		).toEqual({ [root]: "idle" });
 	});
 
-	it("work beats a watcher, and a watcher beats a pause", () => {
+	it("reads the first that holds of working, unknown, serving, monitoring, paused and idle", () => {
 		const paused = ledgerRun("p", { paused: true });
 		const monitor = ledgerRun("m", { kind: "monitor" });
-		expect(statusesOf({ runs: [paused, monitor] })).toEqual({
-			[root]: "background",
-		});
-		expect(statusesOf({ runs: [paused, monitor, ledgerRun("a")] })).toEqual({
-			[root]: "working",
-		});
+		const server = ledgerRun("s", { kind: "shell" });
+		const servers = [{ role: "serving" as const, taskKey: server.key }];
+		const status = (...more: Parameters<typeof statusesOf>) =>
+			statusesOf(...more)[root];
+		const working = [paused, monitor, server, ledgerRun("a")];
+		expect(status({ runs: working, servers, listUnknown: true })).toBe(
+			"working",
+		);
+		const calm = [paused, monitor, server];
+		expect(status({ runs: calm, servers, listUnknown: true })).toBe("unknown");
+		expect(
+			status({
+				runs: [paused, { ...monitor, checking: true }, server],
+				servers,
+			}),
+		).toBe("unknown");
+		expect(status({ runs: calm, servers })).toBe("serving");
+		expect(status({ runs: [paused, monitor] })).toBe("monitoring");
+		expect(status({ runs: [paused] })).toBe("paused");
+		expect(status({ listUnknown: true })).toBe("unknown");
+	});
+
+	it("a child session reads its own watcher, server and checking run, and never its root's list", () => {
+		const child = (more: Partial<RootFacts["runs"][number]>) =>
+			statusesOf({
+				listUnknown: true,
+				children: [{ id: "one", running: false }],
+				runs: [
+					ledgerRun("a", { childSessionId: "one", state: "ended" }),
+					ledgerRun("n", { parent: { taskId: "a", runId: "r1" }, ...more }),
+				],
+				servers:
+					more.kind === "monitor"
+						? []
+						: [{ role: "serving", taskKey: ledgerRun("n").key }],
+			})["one"];
+		expect(child({ kind: "monitor" })).toBe("monitoring");
+		expect(child({ kind: "monitor", checking: true })).toBe("unknown");
+		expect(child({ kind: "shell" })).toBe("serving");
+		expect(child({ state: "ended" })).toBe("serving");
 	});
 
 	it("a child session of a paused run reads paused, though its own turn is open", () => {
@@ -472,24 +503,25 @@ describe("[hyx7k.5] the status of every session row in a root", () => {
 
 	it("one run changing beside 200 ended ones sends the open runs and that run", () => {
 		const done = Array.from({ length: 200 }, (_, i) =>
-			ledgerRun(`done-${i}`, {
-				state: "ended",
-				outcome: "completed",
-				version: 3,
+			ledgerRun(`done-${i}`, { state: "ended", outcome: "completed" }),
+		);
+		const before = deriveRootMessage(
+			facts({ runs: [...done, ledgerRun("open"), ledgerRun("just")] }),
+		);
+		const next = deriveRootMessage(
+			facts({
+				runs: [
+					...done,
+					ledgerRun("open"),
+					ledgerRun("just", { state: "ended", outcome: "failed" }),
+				],
 			}),
 		);
-		const next = facts({
-			version: 9,
-			runs: [
-				...done,
-				ledgerRun("open", { version: 2 }),
-				ledgerRun("just", { state: "ended", outcome: "failed", version: 9 }),
-			],
-		});
-		const sent = deriveRootMessage(next, 8);
-		expect(sent.open.map(({ key }) => key.taskId)).toEqual(["open"]);
-		expect(sent.ended.map(({ key }) => key.taskId)).toEqual(["just"]);
-		expect(deriveRootMessage(next).ended).toHaveLength(201);
+		const sent = changedSince(before, next);
+		expect(sent?.open.map(({ key }) => key.taskId)).toEqual(["open"]);
+		expect(sent?.ended.map(({ key }) => key.taskId)).toEqual(["just"]);
+		expect(changedSince(next, next)).toBeUndefined();
+		expect(changedSince(undefined, next)?.ended).toHaveLength(201);
 	});
 
 	it("a message reads each of 1,000 nested runs a few times, not once per child session", () => {
@@ -524,7 +556,7 @@ describe("[hyx7k.5] the status of every session row in a root", () => {
 
 // ---------------------------------------------------------------------------------------------
 // The ledger's own generator (task-run-traces.ts) drives the ledger; its view is served as root
-// messages to two browsers, which disconnect, reopen and hear old messages again.
+// messages to two browsers, which disconnect and reopen.
 
 type Link = "a" | "b";
 interface Delivery {
@@ -532,8 +564,6 @@ interface Delivery {
 	readonly browsers: readonly ("hears" | "drops" | "reopens")[];
 	/** The task whose agent's session becomes known at this step. */
 	readonly learns?: Link | undefined;
-	/** An earlier message's open runs and statuses arrive again, as another stream may send them. */
-	readonly stale?: number | undefined;
 }
 const deliveryArb: fc.Arbitrary<Delivery> = fc.record({
 	browsers: fc.tuple(
@@ -544,7 +574,6 @@ const deliveryArb: fc.Arbitrary<Delivery> = fc.record({
 		nil: undefined,
 		freq: 4,
 	}),
-	stale: fc.option(fc.nat(6), { nil: undefined, freq: 4 }),
 });
 
 /** Whether the main thread launched `run`: the first opened, of runs that name each other as parent (E7). */
@@ -665,12 +694,13 @@ function checkHeld(
 			"working",
 			"F11: a session with open work is not working",
 		);
-	else if (unknown || counted.some(({ backgrounded }) => backgrounded))
-		assert.equal(
-			status,
-			"background",
-			"F11: a watched session is not background",
-		);
+	else if (
+		unknown ||
+		counted.some(({ backgrounded, checking }) => backgrounded && checking)
+	)
+		assert.equal(status, "unknown", "F11: unconfirmed work reads unknown");
+	else if (counted.some(({ backgrounded }) => backgrounded))
+		assert.equal(status, "monitoring", "F11: a watched session is monitoring");
 	else if (open.some(({ paused, ambient }) => paused && !ambient))
 		assert.equal(status, "paused", "F11: only paused runs read paused");
 	else if (counted.length === 0)
@@ -700,17 +730,13 @@ describe.each([
 				traceArb,
 				fc.array(deliveryArb, { minLength: 1, maxLength: 12 }),
 				(actions, deliveries) => {
-					let version = 0;
 					let step = 0;
-					const versions = new Map<string, number>();
-					const last = new Map<string, string>();
 					const childOf = new Map<string, string>();
-					const sent: RootMessage[] = [];
-					const browsers: { held?: HeldRoot; at?: number }[] = [{}, {}];
+					/** `sent`: what the browser's stream last sent; a new stream has sent nothing. */
+					const browsers: { held?: HeldRoot; sent?: RootMessage }[] = [{}, {}];
 					runTrace(provider, actions, (view) => {
 						const delivery = deliveries[step++ % deliveries.length];
 						assert(delivery);
-						version += 1;
 						if (delivery.learns)
 							childOf.set(delivery.learns, `child-${delivery.learns}`);
 						const known = ledgerFacts(
@@ -724,44 +750,31 @@ describe.each([
 								}),
 							),
 						);
-						const runs = known.runs.map((each) => {
-							const id = runKey(each.key);
-							const now = JSON.stringify(each);
-							// The store's rule: a write that changes the run stamps it.
-							if (last.get(id) !== now) versions.set(id, version);
-							last.set(id, now);
-							return { ...each, version: versions.get(id) ?? version };
-						});
-						const facts: RootFacts = {
+						const now = deriveRootMessage({
 							...known,
 							rootId: root,
-							version,
-							runs,
 							children: [...childOf.values()].map((id) => ({
 								id,
-								running: runs.some(
+								running: known.runs.some(
 									(each) => each.childSessionId === id && each.state === "open",
 								),
 							})),
-						};
-						sent.push({ ...deriveRootMessage(facts), ended: [] });
+						});
 						browsers.forEach((browser, index) => {
 							const how = delivery.browsers[index];
 							if (how === "drops") {
-								delete browser.at;
+								delete browser.sent;
 								return;
 							}
-							const message = deriveRootMessage(
-								facts,
-								how === "hears" ? browser.at : undefined,
-							);
-							browser.held = applyRootMessage(browser.held, message);
-							browser.at = version;
-							const stale =
-								delivery.stale === undefined
-									? undefined
-									: sent[sent.length - 1 - delivery.stale];
-							if (stale) browser.held = applyRootMessage(browser.held, stale);
+							const last = how === "hears" ? browser.sent : undefined;
+							const sent = changedSince(last, now);
+							browser.sent = now;
+							if (sent)
+								browser.held = applyRootMessage(
+									last ? browser.held : undefined,
+									sent,
+								);
+							assert(browser.held, "a stream's first message is never empty");
 							checkHeld(browser.held, view, childOf);
 						});
 					});
@@ -781,7 +794,6 @@ describe.each([
 							{
 								browsers: ["hears", "hears"],
 								learns: undefined,
-								stale: undefined,
 							},
 						],
 					],

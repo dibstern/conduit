@@ -199,12 +199,7 @@ function makeSubscriptions(
 			),
 		/** The Task Runs of the runtime root one session runs in. */
 		rootTasks: (options: { readonly sessionId: string }) =>
-			resume((resumeFromSequence) =>
-				sockets.control("SubscribeRootTasks", {
-					sessionId: options.sessionId,
-					...from(resumeFromSequence),
-				}),
-			),
+			resume(() => sockets.control("SubscribeRootTasks", options)),
 		/** The family (root and descendants) of one session. Session-row metadata
 		 *  at shell rate, not a hot stream, so it rides the control socket. */
 		family: (options: { readonly sessionId: string }) =>

@@ -435,7 +435,7 @@ export class RpcMockControl {
 		return [
 			{
 				_tag: "snapshot",
-				sequence: message?.version ?? 0,
+				sequence: 0,
 				rows: message ? [message] : [],
 			},
 			{ _tag: "synchronized" },

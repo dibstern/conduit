@@ -8,10 +8,10 @@ import type {
 	RootSessionStatus,
 	RootTaskRun,
 } from "./contracts/root-tasks.js";
+import type { RootTasksEnvelope } from "./contracts/ws-rpc.js";
 
 export interface HeldRoot {
 	readonly rootId: string;
-	readonly version: number;
 	readonly runs: ReadonlyMap<string, RootTaskRun>;
 	readonly statuses: Readonly<Record<string, RootSessionStatus>>;
 }
@@ -24,29 +24,42 @@ const keyed = (runs: readonly RootTaskRun[]) =>
 
 /**
  * Statuses and open runs are replaced in whole, so an open run the message lacks is dropped; ended
- * runs are replaced by key. A message older than the one held changes only its ended runs. A
- * message for another root starts afresh.
+ * runs are replaced by key. A message for another root starts afresh.
  */
 export function applyRootMessage(
 	current: HeldRoot | undefined,
-	message: RootMessage,
+	{ rootId, open, ended, statuses }: RootMessage,
 ): HeldRoot {
-	const held = current?.rootId === message.rootId ? current : undefined;
-	const { rootId, version, statuses } = message;
-	const known = [...(held?.runs ?? [])];
-	const ended = keyed(message.ended);
-	if (held && version < held.version)
-		return { ...held, runs: new Map([...known, ...ended]) };
+	const held = current?.rootId === rootId ? [...current.runs] : [];
 	return {
 		rootId,
-		version,
 		statuses,
 		runs: new Map([
-			...known.filter(([, run]) => run.state === "ended"),
-			...keyed(message.open),
-			...ended,
+			...held.filter(([, run]) => run.state === "ended"),
+			...keyed(open),
+			...keyed(ended),
 		]),
 	};
+}
+
+/** What is held once `envelope` is read. A snapshot replaces it all; an empty one's root is gone. */
+export function applyRootEnvelope(
+	held: HeldRoot | undefined,
+	envelope: RootTasksEnvelope,
+): HeldRoot | undefined {
+	switch (envelope._tag) {
+		case "snapshot":
+			return envelope.rows.reduce<HeldRoot | undefined>(
+				applyRootMessage,
+				undefined,
+			);
+		case "upsert":
+			return applyRootMessage(held, envelope.item);
+		case "remove":
+			return undefined;
+		default:
+			return held;
+	}
 }
 
 type Nested = Pick<

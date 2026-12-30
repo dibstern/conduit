@@ -30,12 +30,8 @@ type Feed = Effect.Success<
 let feeds: Map<string, Deferred.Deferred<Feed>>;
 let runtime: ManagedRuntime.ManagedRuntime<WsRpcClients, never>;
 
-const message = (
-	version: number,
-	over: Partial<RootMessage> = {},
-): RootMessage => ({
+const message = (over: Partial<RootMessage> = {}): RootMessage => ({
 	rootId: "root",
-	version,
 	open: [],
 	ended: [],
 	statuses: {},
@@ -56,9 +52,14 @@ const heldUntil = (is: (held: HeldRoot | undefined) => boolean) =>
 			queueMicrotask(() => stop());
 		});
 	});
-/** Resolves once a message of this version is held. */
-const heldAt = (version: number) =>
-	heldUntil((held) => held?.version === version);
+/** Resolves once this many runs are held and `open` of them are open. */
+const heldRuns = (size: number, open = size) =>
+	heldUntil(
+		(held) =>
+			held?.runs.size === size &&
+			[...held.runs.values()].filter(({ state }) => state === "open").length ===
+				open,
+	);
 const send = async (
 	sessionId: string,
 	...envelopes: readonly Envelope<RootMessage>[]
@@ -102,19 +103,19 @@ it("holds the viewed root's runs and follows its messages", async () => {
 	const audit = rootTaskRun("audit", "1", { description: "Audit" });
 	await send(
 		"root",
-		{ _tag: "snapshot", rows: [message(1, { open: [audit] })], sequence: 1 },
+		{ _tag: "snapshot", rows: [message({ open: [audit] })], sequence: 1 },
 		{ _tag: "synchronized" },
 	);
-	await heldAt(1);
+	await heldRuns(1);
 	expect(shown("root")).toEqual(["Audit: open"]);
 	await send("root", {
 		_tag: "upsert",
-		item: message(2, {
+		item: message({
 			ended: [{ ...audit, state: "ended", outcome: "completed" }],
 		}),
 		sequence: 2,
 	});
-	await heldAt(2);
+	await heldRuns(1, 0);
 	expect(shown("root")).toEqual(["Audit: completed"]);
 });
 
@@ -129,18 +130,18 @@ it("keeps showing a root while one of its child sessions is opened", async () =>
 		parent: agent.key,
 		openedAt: 2,
 	});
-	const all = message(1, { open: [agent, shell] });
+	const all = message({ open: [agent, shell] });
 	await send("root", { _tag: "snapshot", rows: [all], sequence: 1 });
-	await heldAt(1);
+	await heldRuns(2);
 	expect(shown("root")).toHaveLength(2);
 	viewRootTasks("project", "child");
 	expect(shown("child")).toEqual(["Shell: open"]);
 	await send("child", {
 		_tag: "snapshot",
-		rows: [message(2, { open: [agent] })],
+		rows: [message({ open: [agent] })],
 		sequence: 2,
 	});
-	await heldAt(2);
+	await heldRuns(1);
 	expect(shown("child")).toEqual([]);
 });
 
@@ -149,17 +150,17 @@ it("lets go of a deleted root, and of a root when nothing is viewed", async () =
 	const open = [rootTaskRun("audit", "1")];
 	const snapshot = {
 		_tag: "snapshot",
-		rows: [message(1, { open })],
+		rows: [message({ open })],
 		sequence: 1,
 	} as const;
 	await send("root", snapshot);
-	await heldAt(1);
+	await heldRuns(1);
 	await send("root", { _tag: "remove", id: "root", sequence: 2 });
 	await heldUntil((held) => held === undefined);
 	viewRootTasks("project", "other");
 	await send("other", {
 		...snapshot,
-		rows: [message(3, { rootId: "other", open })],
+		rows: [message({ rootId: "other", open })],
 	});
 	await heldUntil((held) => held?.rootId === "other");
 	viewRootTasks("project", null);

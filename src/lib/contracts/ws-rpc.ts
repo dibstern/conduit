@@ -4333,10 +4333,7 @@ export type RootTasksEnvelope = typeof RootTasksEnvelopeSchema.Type;
 
 /** The Task Runs and row statuses of the runtime root `sessionId` runs in. */
 export const SubscribeRootTasks = Rpc.make("SubscribeRootTasks", {
-	payload: {
-		sessionId: NonEmptyString,
-		resumeFromSequence: Schema.optional(Schema.Number),
-	},
+	payload: { sessionId: NonEmptyString },
 	success: RootTasksEnvelopeSchema,
 	error: WsRpcError,
 	stream: true,

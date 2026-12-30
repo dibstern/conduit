@@ -203,9 +203,7 @@ export function compareProjectionStores(
 	options: ReplayParityOptions = {},
 ): ReplayParityReport {
 	const ignored = options.ignoredColumns ?? [
-		// Stamps from the read model's own write counter, which a rebuild counts again.
 		"version",
-		"sessions.family_version",
 		"session_sidebar.row.version",
 		// Wake state is a read annotation: a child's wake event can be drained
 		// while its snoozed ancestor survives (ADR-0013, conduit-test-hiuf.15).

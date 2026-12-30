@@ -283,7 +283,6 @@ const rootEnvelopes = [
 		_tag: "upsert",
 		item: {
 			rootId: "session-1",
-			version: 8,
 			open: [
 				{
 					key: { taskId: "agent", runId: "2" },
@@ -397,10 +396,7 @@ const handlers = group.toLayer({
 		return Rpc.fork(Stream.fromIterable(todoEnvelopes));
 	},
 	SubscribeRootTasks: (payload) => {
-		expect(payload).toEqual({
-			sessionId: "session-1",
-			resumeFromSequence: 7,
-		});
+		expect(payload).toEqual({ sessionId: "session-1" });
 		return Rpc.fork(Stream.fromIterable(rootEnvelopes));
 	},
 	SubscribePtys: (payload) => {
@@ -677,10 +673,7 @@ it("SubscribeRootTasks preserves runs and row statuses through JSON", async () =
 			Effect.gen(function* () {
 				const { client } = yield* connect;
 				const result = yield* Stream.runCollect(
-					client.SubscribeRootTasks({
-						sessionId: "session-1",
-						resumeFromSequence: 7,
-					}),
+					client.SubscribeRootTasks({ sessionId: "session-1" }),
 				);
 				expect(Array.from(result)).toEqual(rootEnvelopes);
 			}),

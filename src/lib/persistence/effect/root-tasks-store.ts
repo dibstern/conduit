@@ -41,12 +41,10 @@ const FAMILY = `WITH RECURSIVE family(root_id, id) AS (
 )`;
 
 type Link = RunLinks extends ReadonlyMap<string, infer Value> ? Value : never;
-type VersionedLink = Link & { readonly version: number };
 
 interface RunRow {
 	readonly root_id: string;
 	readonly key: string;
-	readonly version: number;
 	readonly detail: string | null;
 	readonly launched_in: string | null;
 	/** The key of the Task Run whose turn holds the launching row. */
@@ -57,7 +55,6 @@ interface ChildRow {
 	readonly root_id: string;
 	readonly id: string;
 	readonly task_run: string;
-	readonly version: number;
 }
 
 const joinLinks = (
@@ -73,19 +70,15 @@ const joinLinks = (
 	const sessionOf = new Map(
 		children.map((child) => [`${child.root_id} ${runKey(child.key)}`, child]),
 	);
-	const links = new Map<string, Map<string, VersionedLink>>();
+	const links = new Map<string, Map<string, Link>>();
 	for (const run of runs) {
-		const { root_id, version, detail, launched_in, launched_by } = run;
+		const { root_id, detail, launched_in, launched_by } = run;
 		const key = runKey(JSON.parse(run.key) as TaskKey);
 		const launcher = taskOf.get(launched_in ?? "");
 		const child = sessionOf.get(`${root_id} ${key}`);
-		const own = links.get(root_id) ?? new Map<string, VersionedLink>();
+		const own = links.get(root_id) ?? new Map<string, Link>();
 		links.set(root_id, own);
 		own.set(key, {
-			version: Math.max(
-				version,
-				...[launcher, child].map((row) => row?.version ?? 0),
-			),
 			...(detail && { detail }),
 			...(launcher && {
 				parent: launched_by
@@ -102,9 +95,7 @@ const joinLinks = (
  * What each root's Task Runs show from their own owners, by `runKey`: the detail from the launching
  * tool row, the Child Session from the Run that names the Task Run, and the parent, for a start that
  * named none, from the Run whose turn made that call, or by the session's task alone when no turn
- * holds it. `version` is when any of them last changed: the tool row and the two Runs carry their own,
- * and the triggers of migration 0131 stamp the record for itself and for the turn and Run that hold
- * the call. Which sessions are the root's, and what was removed, are `lastWholeChange`. With `open`, only the runs still open.
+ * holds it. With `open`, only the runs still open.
  */
 export const loadRunLinks = (
 	rootIds: readonly string[],
@@ -116,7 +107,6 @@ export const loadRunLinks = (
 		const runs = yield* sql.unsafe<RunRow>(
 			`${FAMILY}
 			SELECT record.session_id AS root_id, json_extract(record.value_json, '$.key') AS key,
-				MAX(record.version, COALESCE(part.version, 0), COALESCE(launching.version, 0)) AS version,
 				TRIM(COALESCE(
 					json_extract(part.metadata, '$.workflowName'),
 					json_extract(part.input, '$.command'), json_extract(part.input, '$.raw.command'),
@@ -126,11 +116,8 @@ export const loadRunLinks = (
 			FROM run_ledger_records record
 			LEFT JOIN message_parts part ON part.type = 'tool'
 				AND part.call_id = json_extract(record.value_json, '$.toolCallId')
-				AND EXISTS (
-					SELECT 1 FROM messages own
-					JOIN family ON family.id = own.session_id
-					WHERE own.id = part.message_id AND family.root_id = record.session_id
-				)
+				AND (record.session_id, (SELECT own.session_id FROM messages own WHERE own.id = part.message_id))
+					IN (SELECT root_id, id FROM family)
 			LEFT JOIN messages message ON message.id = part.message_id
 			LEFT JOIN turns turn ON turn.id = message.turn_id
 			LEFT JOIN provider_runs launching ON launching.id = turn.run_id
@@ -141,9 +128,9 @@ export const loadRunLinks = (
 		if (runs.length === 0) return joinLinks([], []);
 		const children = yield* sql.unsafe<ChildRow>(
 			`${FAMILY}
-			SELECT family.root_id, family.id, run.task_run, run.version
+			SELECT family.root_id, family.id, run.task_run
 			FROM family CROSS JOIN provider_runs run ON run.session_id = family.id
-			WHERE run.task_run IS NOT NULL ORDER BY run.version DESC`,
+			WHERE run.task_run IS NOT NULL ORDER BY run.requested_at DESC, run.id DESC`,
 			[JSON.stringify(rootIds)],
 		);
 		return joinLinks(runs, children);
@@ -209,13 +196,9 @@ export const rootsLearning = (events: readonly StoredEvent[]) =>
 const loadFamily = (rootId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const sessions = yield* sql.unsafe<{
-			id: string;
-			version: number;
-			running: number;
-		}>(
+		const sessions = yield* sql.unsafe<{ id: string; running: number }>(
 			`${FAMILY}
-			SELECT session.id, session.version, EXISTS (
+			SELECT session.id, EXISTS (
 				SELECT 1 FROM provider_runs run
 				WHERE run.session_id = session.id AND run.status IN ('pending', 'running')
 			) AS running
@@ -227,51 +210,8 @@ const loadFamily = (rootId: string) =>
 			: [];
 	});
 
-/**
- * When a change that names no run was last made to this root, which counts as one to each of its runs:
- * a message or part was removed, by the tombstones the store keeps, or a session joined or left.
- */
-const lastWholeChange = (rootId: string) =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const [change] = yield* sql.unsafe<{ version: number | null }>(
-			`${FAMILY}
-			SELECT MAX(version) AS version FROM (
-				SELECT version FROM message_tombstones WHERE session_id IN (SELECT id FROM family)
-				UNION ALL
-				SELECT version FROM message_part_tombstones WHERE session_id IN (SELECT id FROM family)
-				UNION ALL
-				SELECT family_version FROM sessions WHERE id IN (SELECT id FROM family)
-			)`,
-			[JSON.stringify([rootId])],
-		);
-		return change?.version ?? 0;
-	});
-
-/** What a root's Run Ledger holds, each run with the version it last changed at. */
-const loadFacts = (
-	rootId: string,
-	links: ReadonlyMap<string, VersionedLink>,
-	wholeAt: number,
-) =>
-	Effect.map(loadLedgerView(rootId), (ledger) => {
-		if (!ledger) return { runs: [], servers: [] };
-		const facts = ledgerFacts(ledger, links);
-		return {
-			...facts,
-			runs: facts.runs.map((run) => ({
-				...run,
-				version: Math.max(wholeAt, links.get(runKey(run.key))?.version ?? 0),
-			})),
-		};
-	});
-
-/**
- * One runtime root at one store version, or the version alone when the root is gone or nothing it
- * shows has changed since `after`: a session row, a run (`loadRunLinks`) or all of it
- * (`lastWholeChange`).
- */
-export const loadRootFacts = (rootId: string, after?: number) =>
+/** One runtime root as the store holds it, and the store's version; no root when it is gone. */
+export const loadRootFacts = (rootId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		return yield* sql.withTransaction(
@@ -282,15 +222,10 @@ export const loadRootFacts = (rootId: string, after?: number) =>
 				const sessions = yield* loadFamily(rootId);
 				if (sessions.length === 0) return { version };
 				const links = (yield* loadRunLinks([rootId])).get(rootId) ?? new Map();
-				const wholeAt =
-					after === undefined ? 0 : yield* lastWholeChange(rootId);
-				const moved = [...sessions, ...links.values(), { version: wholeAt }];
-				if (after !== undefined && moved.every((row) => row.version <= after))
-					return { version };
+				const ledger = yield* loadLedgerView(rootId);
 				const root: RootFacts = {
-					...(yield* loadFacts(rootId, links, wholeAt)),
+					...(ledger ? ledgerFacts(ledger, links) : { runs: [], servers: [] }),
 					rootId,
-					version,
 					children: sessions.filter(({ id }) => id !== rootId),
 				};
 				return { version, root };

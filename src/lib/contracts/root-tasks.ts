@@ -40,23 +40,24 @@ export const RootTaskRunSchema = Schema.Struct({
 });
 export type RootTaskRun = typeof RootTaskRunSchema.Type;
 
-/** What a session row shows of its work: watchers, servers and unknown tasks read background. */
+/** What a session row shows of its work: the first of these that holds. */
 export const RootSessionStatusSchema = Schema.Literals([
 	"working",
-	"background",
+	"unknown",
+	"serving",
+	"monitoring",
 	"paused",
 	"idle",
 ]);
 export type RootSessionStatus = typeof RootSessionStatusSchema.Type;
 
 /**
- * One runtime root's Task Runs and its rows' statuses at one store version: every open run, the
- * ended runs that changed since this stream last sent (all of them when the root is opened), and
- * every session row's status. `applyRootMessage` is how a browser holds it.
+ * One runtime root's Task Runs and its rows' statuses: every open run, the ended runs that changed
+ * since this stream last sent (all of them when the root is opened), and every session row's status.
+ * `applyRootMessage` is how a browser holds it.
  */
 export const RootMessageSchema = Schema.Struct({
 	rootId: Schema.String,
-	version: Schema.Number,
 	open: Schema.Array(RootTaskRunSchema),
 	ended: Schema.Array(RootTaskRunSchema),
 	statuses: Schema.Record(Schema.String, RootSessionStatusSchema),

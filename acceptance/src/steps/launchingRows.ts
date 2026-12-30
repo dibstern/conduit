@@ -129,7 +129,6 @@ interface LaunchTurn {
 	readonly launches: readonly (typeof LAUNCHES)[number][];
 	live: boolean;
 	checking: boolean;
-	version: number;
 	/** The launches whose runs have ended. */
 	readonly ends: Map<string, Ending>;
 	readonly paused: Set<string>;
@@ -215,10 +214,8 @@ const publishLaunchRuns = (page: Page) => {
 	const turn = launchTurnOf(page);
 	const runs = launchRuns(page);
 	const open = runs.filter((run) => run.state !== "ended");
-	turn.version += 1;
 	requireRpcControl(page).setRootTasks({
 		rootId: turn.sessionId,
-		version: turn.version,
 		open,
 		ended: runs.filter((run) => run.state === "ended"),
 		statuses: { [turn.sessionId]: open.length > 0 ? "working" : "idle" },
@@ -543,7 +540,6 @@ export const launchingRowsHandlers: StepHandler[] = [
 				launches: LAUNCHES,
 				live,
 				checking: false,
-				version: 0,
 				ends: new Map(
 					LAUNCHES.flatMap(({ description, end }) =>
 						end ? [[description, end] as const] : [],
@@ -571,7 +567,6 @@ export const launchingRowsHandlers: StepHandler[] = [
 				launches: [],
 				live,
 				checking: false,
-				version: 0,
 				ends: new Map(),
 				paused: new Set(),
 				more: new Map(),

@@ -2,8 +2,7 @@
 // message, held as the shared module holds it. Nothing else in the browser knows what a run's state is.
 
 import { Effect, Fiber, Stream } from "effect";
-import type { RootTasksEnvelope } from "../../contracts/ws-rpc.js";
-import { applyRootMessage, type HeldRoot } from "../../root-tasks.js";
+import { applyRootEnvelope, type HeldRoot } from "../../root-tasks.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
@@ -15,25 +14,6 @@ export const rootTasks = {
 		return held;
 	},
 };
-
-/** What is held once `envelope` has been read; an empty snapshot is of a root that is gone. */
-function afterEnvelope(
-	before: HeldRoot | undefined,
-	envelope: RootTasksEnvelope,
-): HeldRoot | undefined {
-	switch (envelope._tag) {
-		case "snapshot":
-			return envelope.rows.length === 0
-				? undefined
-				: envelope.rows.reduce<HeldRoot | undefined>(applyRootMessage, before);
-		case "upsert":
-			return applyRootMessage(before, envelope.item);
-		case "remove":
-			return undefined;
-		default:
-			return before;
-	}
-}
 
 /** The root messages of `sessionId`, across disconnects. */
 const rootMessages = (project: string, sessionId: string) =>
@@ -83,7 +63,7 @@ async function follow(
 	fiber = runtime.runFork(
 		Stream.runForEach(rootMessages(project, sessionId), (envelope) =>
 			Effect.sync(() => {
-				if (isCurrent()) held = afterEnvelope(held, envelope);
+				if (isCurrent()) held = applyRootEnvelope(held, envelope);
 			}),
 		),
 	);
