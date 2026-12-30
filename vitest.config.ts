@@ -48,6 +48,7 @@ export default defineConfig({
 					include: [
 						"test/integration/daemon/environment-access.test.ts",
 						"test/integration/daemon/external-serve.test.ts",
+						"test/integration/daemon/worker-pool.test.ts",
 					],
 					pool: "forks",
 					testTimeout: Math.max(timeout, 30_000),

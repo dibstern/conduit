@@ -19,6 +19,7 @@ import type { CLIOptions } from "./cli-core.js";
 import {
 	DEFAULT_PORT,
 	DEFAULT_SOCKET_PATH,
+	enrollFromOption,
 	externalServeOption,
 	formatUptime,
 	type ParsedArgs,
@@ -94,6 +95,7 @@ export async function handleServe(
 				tailscaleServe: args.tailscaleServe,
 			}),
 			...(await externalServeOption(args)),
+			...(await enrollFromOption(args)),
 			logLevel: args.logLevel,
 			logFormat: args.logFormat ?? "pretty",
 		});

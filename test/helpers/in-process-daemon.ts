@@ -244,6 +244,7 @@ export async function createDaemonProject(
 			),
 			// Match foreground startup for account access and tool preferences.
 			...(saved?.pinHash && { pinHash: saved.pinHash }),
+			...(saved?.enrollFrom && { enrollFrom: saved.enrollFrom }),
 			...(saved?.avatar !== undefined && { avatar: saved.avatar }),
 			...(pageBrowserPath !== undefined && { pageBrowserPath }),
 			pageTools: options.pageTools ?? saved?.pageTools,

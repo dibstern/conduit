@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { ExternalServe } from "../lib/contracts/environment.js";
+import type { EnrollFrom } from "../lib/contracts/worker-pool.js";
 import {
 	DEFAULT_CONFIG_DIR,
 	DEFAULT_OC_PORT,
@@ -60,6 +61,8 @@ export interface ParsedArgs {
 	/** Raw flag values; externalServeOption checks them. */
 	externalServe?: string;
 	serveStatus?: string;
+	/** Raw flag value; enrollFromOption checks it. */
+	enrollFrom?: string;
 	skipPerms: boolean;
 	/** Claude Code config dir (CLAUDE_CONFIG_DIR) for Claude SDK subprocesses; persisted in daemon.json. */
 	claudeConfigDir?: string;
@@ -232,6 +235,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				result.serveStatus = argv[++i] ?? "";
 				break;
 
+			case "--enroll-from":
+				result.enrollFrom = argv[++i] ?? "";
+				break;
+
 			case "--dangerously-skip-permissions":
 				result.skipPerms = true;
 				break;
@@ -241,8 +248,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				break;
 
 			case "--url": {
-				const val = argv[i + 1];
-				if (val && !val.startsWith("--")) {
+				const val = textValue(argv[i + 1]);
+				if (val) {
 					result.instanceUrl = val;
 					i++;
 				} else {
@@ -255,8 +262,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 			case "--instance": {
 				result.command = "instance";
-				const action = argv[i + 1];
-				if (action && !action.startsWith("--")) {
+				const action = textValue(argv[i + 1]);
+				if (action) {
 					const validActions = [
 						"list",
 						"add",
@@ -443,6 +450,11 @@ Options:
                         A system service owns Tailscale Serve and writes its
                         status to <file>. Conduit verifies it and never runs
                         the Tailscale CLI. Needs a PIN. Persisted in daemon.json
+  --enroll-from '<text>'
+                        Let another Conduit machine's signed-in browsers add
+                        this one without an invitation. Copy the text from
+                        Settings > Server > Paired machines there, or use "off"
+                        to stop. Needs a PIN. Persisted in daemon.json
   -h, --help            Show this help
 `;
 
@@ -460,6 +472,21 @@ export async function externalServeOption(
 			"External Serve needs --external-serve https://<machine>.<tailnet>.ts.net[:port] and --serve-status </absolute/path>, without --tailscale-serve or --no-tailscale-serve.",
 		);
 	return { externalServe: value };
+}
+
+/** Undefined keeps the saved choice and null turns it off. Throws on anything unreadable. */
+export async function enrollFromOption({
+	enrollFrom: text,
+}: ParsedArgs): Promise<{ enrollFrom?: EnrollFrom | null }> {
+	if (text === undefined) return {};
+	if (text === "off") return { enrollFrom: null };
+	const { parseEnrollFrom } = await import("../lib/contracts/worker-pool.js");
+	const enrollFrom = parseEnrollFrom(text);
+	if (!enrollFrom)
+		throw new Error(
+			`--enroll-from needs the quoted text from Settings > Server > Paired machines on the approving machine, or "off".`,
+		);
+	return { enrollFrom };
 }
 
 export function formatUptime(seconds: number): string {

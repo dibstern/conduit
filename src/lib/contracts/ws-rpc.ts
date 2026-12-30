@@ -57,6 +57,7 @@ import {
 	SnapshotBudgetSchema,
 } from "./session-diff.js";
 import { AvatarChoiceSchema, AvatarSchema } from "./user-avatar.js";
+import { WorkerPool, WorkerPoolAction } from "./worker-pool.js";
 import {
 	ProjectWorktreeCleanupSchema,
 	WorktreeBranchRenameError,
@@ -1299,6 +1300,15 @@ export const ManageEnvironment = Rpc.make("ManageEnvironment", {
 		action: EnvironmentAction,
 	}),
 	success: EnvironmentManagement,
+	error: WsRpcError,
+});
+
+/** The pool of machines this one may add to a signed-in browser. */
+export const ManageWorkerPool = Rpc.make("ManageWorkerPool", {
+	payload: Schema.TaggedStruct("ManageWorkerPool", {
+		action: WorkerPoolAction,
+	}),
+	success: WorkerPool,
 	error: WsRpcError,
 });
 
@@ -3872,6 +3882,7 @@ const wsRpcRequests = [
 	GetStatus,
 	GetServerTime,
 	ManageEnvironment,
+	ManageWorkerPool,
 	SetPin,
 	SetKeepAwake,
 	SetKeepAwakeCommand,

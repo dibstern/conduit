@@ -154,6 +154,7 @@ import { subscribeDaemonShell } from "../Services/shell-subscription.js";
 import { Usage } from "../Services/usage.js";
 import type { UserAvatar } from "../Services/user-avatar.js";
 import { WorkerActivity } from "../Services/worker-activity.js";
+import { WorkerPoolTag } from "../Services/worker-pool.js";
 import { EnvironmentAccessTag } from "./environment-access-layer.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
@@ -214,6 +215,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		// The daemon lends its one alert feed; handler-only fixtures get an idle one.
 		const timeline = yield* Effect.serviceOption(FolderTimeline);
 		const environments = yield* Effect.serviceOption(EnvironmentAccessTag);
+		const workerPool = yield* Effect.serviceOption(WorkerPoolTag);
 		const sharedAlerts = yield* Effect.serviceOption(AlertsTag);
 		const alerts = Option.isSome(sharedAlerts)
 			? sharedAlerts.value
@@ -778,17 +780,45 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					});
 					if (
 						caller.kind !== "browser" ||
-						!caller.servedOrigin ||
+						!caller.served ||
 						Option.isNone(environments)
 					)
 						return yield* denied;
-					const host = yield* caller.servedOrigin;
+					const host = (yield* caller.served)?.origin;
 					if (!host) return yield* denied;
 					const result = yield* environments.value.admit(host, (store) =>
 						store.manage(action, host, caller.paired),
 					);
 					if (!result) return yield* denied;
 					return result;
+				}),
+			ManageWorkerPool: ({ action }) =>
+				Effect.gen(function* () {
+					const caller = yield* RpcCaller;
+					const denied = new WsRpcError({
+						message:
+							"The worker pool requires a signed-in browser at this machine's Serve address.",
+					});
+					if (
+						caller.kind !== "browser" ||
+						caller.paired ||
+						!caller.served ||
+						Option.isNone(environments) ||
+						Option.isNone(workerPool)
+					)
+						return yield* denied;
+					const { origin, login: browser } = (yield* caller.served) ?? {};
+					if (!origin || !browser) return yield* denied;
+					const environmentId = yield* environments.value.admit(
+						origin,
+						(store) => store.environmentId,
+					);
+					if (!environmentId) return yield* denied;
+					return yield* workerPool.value
+						.manage(action, { origin, environmentId, browser })
+						.pipe(
+							Effect.mapError(({ message }) => new WsRpcError({ message })),
+						);
 				}),
 			GetServerTime: () =>
 				Effect.map(Clock.currentTimeMillis, (now) => ({ now })),

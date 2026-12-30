@@ -45,6 +45,7 @@ import {
 } from "../contracts/provider-instance.js";
 import { SnapshotBudgetSchema } from "../contracts/session-diff.js";
 import { AvatarChoiceSchema } from "../contracts/user-avatar.js";
+import { EnrollFrom } from "../contracts/worker-pool.js";
 import {
 	DEFAULT_WORKTREE_CLEANUP,
 	ProjectWorktreeCleanupSchema,
@@ -202,6 +203,7 @@ const DaemonConfigFields = {
 	tailscaleServe: Schema.optionalKey(Schema.Boolean),
 	tailscaleServeCleanupPending: Schema.optionalKey(Schema.Boolean),
 	externalServe: Schema.optionalKey(ExternalServe),
+	enrollFrom: Schema.optionalKey(EnrollFrom),
 	debug: Schema.Boolean,
 	keepAwake: Schema.Boolean,
 	avatar: Schema.optionalKey(AvatarChoiceSchema),

@@ -5,6 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { EnrollFrom } from "../lib/contracts/worker-pool.js";
 import { Shutdown } from "../lib/contracts/ws-rpc.js";
 import {
 	type DaemonConfig,
@@ -22,6 +23,7 @@ import { getVersion } from "../lib/version.js";
 import type { CommandContext } from "./cli-command-handlers.js";
 import {
 	DEFAULT_CONFIG_DIR,
+	enrollFromOption,
 	externalServeOption,
 	type ParsedArgs,
 } from "./cli-utils.js";
@@ -48,7 +50,7 @@ export interface ServiceOptions {
 	host?: string;
 	configOverrides?: Partial<
 		Pick<DaemonConfig, "port" | "tls" | "tailscaleServe" | "externalServe">
-	>;
+	> & { enrollFrom?: EnrollFrom | null };
 	environment?: Record<string, string>;
 }
 
@@ -403,7 +405,10 @@ function applyOverrides(
 	saved: DaemonConfig,
 	overrides: ServiceOptions["configOverrides"],
 ): DaemonConfig {
-	const config = { ...saved, ...overrides };
+	const { enrollFrom = saved.enrollFrom, ...given } = overrides ?? {};
+	const config = { ...saved, ...given };
+	if (enrollFrom) config.enrollFrom = enrollFrom;
+	else delete config.enrollFrom;
 	if (overrides?.tailscaleServe === undefined) return config;
 	delete config.externalServe;
 	if (!overrides.tailscaleServe && saved.tailscaleServe)
@@ -697,6 +702,7 @@ export async function handleService(
 						? { tailscaleServe: ctx.args.tailscaleServe }
 						: {}),
 					...(await externalServeOption(ctx.args)),
+					...(await enrollFromOption(ctx.args)),
 				},
 				...(ctx.args.host ? { host: ctx.args.host } : {}),
 				environment: {

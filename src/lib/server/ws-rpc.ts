@@ -333,13 +333,20 @@ export type DaemonRpcName =
 	| "SetLogLevel"
 	| "ResolveSession";
 
+/** The Serve origin a browser came through. Only a signed-in browser has a `login`. */
+export interface ServedHost {
+	readonly origin: string;
+	/** Digest of the sign-in cookie, which names the browser without revealing it. */
+	readonly login?: string;
+}
+
 export class RpcCaller extends Context.Service<
 	RpcCaller,
 	| {
 			readonly kind: "browser";
 			readonly ip: string;
 			readonly secure?: boolean;
-			readonly servedOrigin?: Effect.Effect<string | undefined> | undefined;
+			readonly served?: Effect.Effect<ServedHost | undefined> | undefined;
 			readonly paired?: PairedAccess | undefined;
 	  }
 	| { readonly kind: "cli" }
@@ -373,6 +380,7 @@ export type DaemonRpcHandlers = {
 		K extends
 			| "SetPin"
 			| "ManageEnvironment"
+			| "ManageWorkerPool"
 			| "UpdateMessageSurfacing"
 			| "MarkServer"
 			| "CreateMcpToken"

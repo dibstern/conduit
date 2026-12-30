@@ -17,7 +17,7 @@
 	const lines = $derived(machinesInScope().map((machine) => ({
 		machine,
 		online: machine.phase === "Online",
-		status: machine.drain ? "Draining" : machine.phase,
+		status: machine.drain ? "Draining" : machine.status,
 		startable: machine.phase === "Online" && canStart && machine.rights?.interactive === true,
 	})).filter(({ online, startable, machine }) => !online || startable || machine.drain));
 </script>
@@ -29,8 +29,8 @@
 			{#if !startable}
 				<div role="status" class="flex min-h-[30px] items-center gap-2 px-[10px] text-xs text-text-dimmer">
 					<Icon name={online ? "laptop" : "monitor-off"} size={13} class="shrink-0" />
-					<span class="min-w-0 truncate">{name} · {status}</span>
-					{#if !online && machine.rows.size > 0}<span class="shrink-0">Last known sessions</span>{/if}
+					<span class="min-w-0 truncate">{name}</span>
+					<span class="-ml-1 shrink-0">· {status}</span>
 				</div>
 			{:else}
 				{@const open = opened[machine.id] ?? false}

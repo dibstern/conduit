@@ -124,12 +124,21 @@ const initialExternalServe = (
 	return externalServe && { externalServe };
 };
 
+const initialEnrollFrom = (
+	{ enrollFrom }: DaemonOptions,
+	saved: Partial<DaemonConfig>,
+) => {
+	const chosen = enrollFrom === undefined ? saved.enrollFrom : enrollFrom;
+	return chosen && { enrollFrom: chosen };
+};
+
 const initialServe = (options: DaemonOptions, saved: Partial<DaemonConfig>) => {
 	const tailscaleServeEnabled =
 		options.tailscaleServe ?? saved.tailscaleServe ?? false;
 	return {
 		tailscaleServeEnabled,
 		...initialExternalServe(options, saved),
+		...initialEnrollFrom(options, saved),
 		tailscaleServeCleanupPending:
 			!tailscaleServeEnabled &&
 			(saved.tailscaleServeCleanupPending === true ||

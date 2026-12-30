@@ -391,6 +391,22 @@ unused invitations. Redeemed grants are independent. Paired Admins cannot
 edit their own grant or reset the host identity. The ordinary same-origin
 browser and CLI retain their existing authentication paths.
 
+A worker pool replaces the invitation with a grant signed by the machine that
+serves the app. `Services/worker-pool.ts` is the only owner of
+`worker-pool.json`: the Ed25519 signing key, the approved inventory file and
+origins, and each identity seen while allowed. It rereads the file on every
+`ManageWorkerPool` call. A worker trusts one origin, key and rights ceiling,
+saved from `--enroll-from`. To enroll, the browser gets a one-use challenge
+from the worker, sends only its digest to the app's machine, and returns the
+signed grant to the worker. The grant names the worker's environment and origin,
+the app origin, the browser's sign-in and the challenge, so it works once, there.
+The device's rights are what both machines allow. Revoking such a device also
+blocks its sign-in from enrolling again. `transport/worker-pool.svelte.ts` adds
+and forgets machines as the pool changes. An unreadable inventory changes
+nothing. The inventory alone never authorizes a connection.
+`harness-environment-pool.spec.ts` covers the whole journey and
+`test/integration/daemon/worker-pool.test.ts` the refusals.
+
 With `externalServe` set, a system service owns Tailscale Serve and Conduit
 never runs the Tailscale CLI. `external-serve.ts` verifies the root-written
 status file. `EnvironmentAccess.reachable` guards every HTTP request and

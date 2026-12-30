@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { isDeepStrictEqual } from "node:util";
+import { Record as EffectRecord, Predicate, Schema } from "effect";
 import type { RpcGroup } from "effect/rpc";
 import {
 	BROWSER_STREAM_FORMAT,
@@ -19,8 +20,13 @@ import {
 	serveOrigin,
 	TicketRequest,
 } from "../contracts/environment.js";
+import {
+	type EnrollFrom,
+	EnrollmentExchange,
+} from "../contracts/worker-pool.js";
 import type { WsRpcGroup } from "../contracts/ws-rpc.js";
 import { WS_PROTOCOL_VERSION } from "../shared-types.js";
+import { Challenges, openGrant } from "./enrollment.js";
 
 // An added RPC cannot acquire a remote permission without an explicit decision.
 type Method = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
@@ -110,6 +116,7 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	LogoutCodex: "providers",
 	LogoutCursor: "providers",
 	ManageEnvironment: "manageAccess",
+	ManageWorkerPool: "host",
 	MarkServer: "host",
 	MarkSessionRead: "interactive",
 	MarkSessionSeen: "interactive",
@@ -243,6 +250,8 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 const Device = Schema.Struct({
 	...EnvironmentGrant.fields,
 	verifier: Schema.String,
+	/** The browser an enrollment was granted to. Invited devices have none. */
+	browser: Schema.optional(Schema.String),
 });
 type Device = typeof Device.Type;
 const Stored = Schema.Struct({
@@ -253,6 +262,12 @@ const Stored = Schema.Struct({
 	retired: Schema.optional(
 		Schema.Array(
 			Schema.Struct({ origin: Schema.String, until: Schema.Number }),
+		),
+	),
+	// A revoked browser could otherwise enroll again on its own.
+	revoked: Schema.optional(
+		Schema.Array(
+			Schema.Struct({ browser: Schema.String, until: Schema.Number }),
 		),
 	),
 });
@@ -316,7 +331,15 @@ function tailnet(origin: string) {
 export const pairingPaths: ReadonlySet<string> = new Set([
 	"/environment/descriptor",
 	"/environment/exchange",
+	"/environment/enroll",
 ]);
+/** What both sides allow. */
+function commonRights(a: EnvironmentRights, b: EnvironmentRights) {
+	const [granted, ceiling] = [devicePermissions(a), devicePermissions(b)];
+	return devicePermissions(
+		EffectRecord.map(granted, (allowed, scope) => allowed && ceiling[scope]),
+	);
+}
 function matchesAudience(audience: Invitation["audience"], origin: string) {
 	return "origin" in audience
 		? origin === audience.origin
@@ -335,6 +358,9 @@ export class EnvironmentAccess {
 	private readonly invitations = new Map<string, Invitation>();
 	private readonly pending = new Map<string, Pending>();
 	private readonly clients = new Map<() => void, Device>();
+	private readonly challenges = new Challenges();
+	private own = "";
+	private trust: EnrollFrom | undefined;
 	constructor(dir: string) {
 		this.file = join(dir, "environment-access.json");
 	}
@@ -361,24 +387,25 @@ export class EnvironmentAccess {
 	get environmentId() {
 		return this.read("").environmentId;
 	}
-	bind(origin: string, pinHash: string) {
+	bind(origin: string, pinHash: string, trust?: EnrollFrom) {
+		this.own = origin;
+		this.trust = trust;
 		const binding = digest(JSON.stringify([origin, pinHash]));
 		const state = this.read(binding);
 		if (state.binding !== binding) {
 			this.disconnect();
-			this.save({ environmentId: state.environmentId, binding, devices: [] });
+			this.unpair(state, binding);
 		}
+	}
+	/** Drops every device, but remembers which browsers were turned away. */
+	private unpair({ environmentId, revoked }: Stored, binding: string) {
+		this.save({ environmentId, binding, devices: [], revoked });
 	}
 	invalidate() {
 		this.disconnect();
 		if (!this.state && !existsSync(this.file)) return;
 		const state = this.read("");
-		if (state.binding)
-			this.save({
-				environmentId: state.environmentId,
-				binding: "",
-				devices: [],
-			});
+		if (state.binding) this.unpair(state, "");
 	}
 	disconnect() {
 		this.invitations.clear();
@@ -422,9 +449,13 @@ export class EnvironmentAccess {
 		const retired = this.retiredOrigins().filter(
 			(x) => x.origin !== device.origin,
 		);
-		if (action.kind === "revoke")
-			retired.push({ origin: device.origin, until: device.expiresAt });
-		this.save({ ...state, devices, retired });
+		const revoked = this.revokedBrowsers();
+		if (action.kind === "revoke") {
+			const until = device.expiresAt;
+			retired.push({ origin: device.origin, until });
+			if (device.browser) revoked.push({ browser: device.browser, until });
+		}
+		this.save({ ...state, devices, retired, revoked });
 		return true;
 	}
 	private invite(
@@ -467,7 +498,12 @@ export class EnvironmentAccess {
 			case "revoke":
 				return this.updateGrant(state, action) ? {} : undefined;
 			case "reset":
-				this.save({ ...state, environmentId: randomUUID(), devices: [] });
+				this.save({
+					...state,
+					environmentId: randomUUID(),
+					devices: [],
+					revoked: [],
+				});
 				this.disconnect();
 				return {};
 			case "list":
@@ -497,10 +533,24 @@ export class EnvironmentAccess {
 			origin: host,
 			grants: this.state.devices.filter((x) => this.current(x)).map(visible),
 			invitation: applied.invitation,
+			enrollFrom: this.enrollFrom,
 		};
+	}
+	private revokedBrowsers() {
+		return this.state?.revoked?.filter((x) => x.until > Date.now()) ?? [];
 	}
 	private retiredOrigins() {
 		return this.state?.retired?.filter((x) => x.until > Date.now()) ?? [];
+	}
+	/** Where the worker pool this machine trusts is approved. */
+	private get enrollFrom() {
+		return this.trust?.origin;
+	}
+	private knows(state: Stored, origin: string) {
+		return (
+			origin === this.enrollFrom ||
+			state.devices.some((x) => x.origin === origin && this.current(x))
+		);
 	}
 	private admission(
 		state: Stored,
@@ -512,11 +562,12 @@ export class EnvironmentAccess {
 		if (pairing && method === "POST") return "proof";
 		const pairingPreflight = method === "OPTIONS" && pairing;
 		const approved =
+			this.knows(state, origin) ||
 			[...this.invitations.values()].some(
 				({ audience }) =>
 					("origin" in audience || pairingPreflight) &&
 					matchesAudience(audience, origin),
-			) || state.devices.some((x) => x.origin === origin && this.current(x));
+			);
 		return approved ? "approved" : "denied";
 	}
 	private pair(state: Stored, origin: string, data: unknown, path: string) {
@@ -531,22 +582,70 @@ export class EnvironmentAccess {
 		// Validate the invitation before disclosing the protocol. Only exchange consumes it.
 		if (path === "/environment/descriptor") return {};
 		this.invitations.delete(key);
+		return this.mint(state, origin, invite.rights, data.previousCredential);
+	}
+	/** Saves a new device in place of the one this browser held before. */
+	private mint(
+		state: Stored,
+		origin: string,
+		rights: EnvironmentRights,
+		previousCredential: string | undefined,
+		browser?: string,
+	) {
 		const credential = secret();
-		const device = {
+		const device: Device = {
 			grantId: randomUUID(),
 			origin,
-			rights: invite.rights,
+			rights,
 			expiresAt: Date.now() + 90 * 86400000,
 			version: 1,
 			verifier: digest(credential),
+			browser,
 		};
-		const previous = data.previousCredential && digest(data.previousCredential);
+		const previous = previousCredential && digest(previousCredential);
 		const devices = state.devices.filter(
 			(x) =>
-				this.current(x) && !(x.origin === origin && x.verifier === previous),
+				this.current(x) &&
+				!(x.origin === origin && x.verifier === previous) &&
+				!(browser && x.browser === browser),
 		);
 		this.save({ ...state, devices: [...devices, device] });
 		return { ...visible(device), credential };
+	}
+	/** Null when refused, so the trusted app can read the denial. */
+	private enroll(state: Stored, trust: EnrollFrom, data: unknown) {
+		if (!Schema.is(EnrollmentExchange)(data)) return null;
+		const grant = openGrant(trust.key, data.grant);
+		if (!grant) return null;
+		const { browser, rights, ...bound } = grant;
+		if (
+			!isDeepStrictEqual(bound, {
+				purpose: "conduit.enroll.v1",
+				environmentId: state.environmentId,
+				worker: this.own,
+				app: trust.origin,
+				challenge: digest(data.challenge),
+			}) ||
+			this.revokedBrowsers().some((x) => x.browser === browser) ||
+			// Last, because it uses the challenge up.
+			!this.challenges.take(data.challenge)
+		)
+			return null;
+		return this.mint(
+			state,
+			trust.origin,
+			commonRights(rights, trust.rights),
+			undefined,
+			browser,
+		);
+	}
+	private prove(state: Stored, origin: string, data: unknown, path: string) {
+		const trust = this.trust?.origin === origin ? this.trust : undefined;
+		if (path === "/environment/enroll")
+			return trust && { challenge: this.challenges.issue() };
+		if (trust && Predicate.hasProperty(data, "grant"))
+			return this.enroll(state, trust, data);
+		return this.pair(state, origin, data, path);
 	}
 	private issueTicket(state: Stored, origin: string, data: unknown) {
 		if (
@@ -587,7 +686,7 @@ export class EnvironmentAccess {
 		if (method !== "POST") return;
 		const response =
 			admission === "proof"
-				? this.pair(state, origin, data, path)
+				? this.prove(state, origin, data, path)
 				: this.issueTicket(state, origin, data);
 		return response ? { ...descriptor, ...response } : response;
 	}

@@ -96,6 +96,8 @@ export const EnvironmentManagement = Schema.Struct({
 	grants: Schema.Array(EnvironmentGrant),
 	invitation: Schema.optional(Schema.String),
 	origin: Schema.optional(Schema.String),
+	/** The machine whose browsers can add this one without an invitation. */
+	enrollFrom: Schema.optional(Schema.String),
 });
 export type EnvironmentManagement = typeof EnvironmentManagement.Type;
 export const EnvironmentDescriptor = Schema.Struct({

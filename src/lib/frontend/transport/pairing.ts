@@ -6,6 +6,7 @@ import {
 	PairedDevice,
 	serveOrigin,
 } from "../../contracts/environment.js";
+import { EnrollmentChallenge } from "../../contracts/worker-pool.js";
 import { WS_PROTOCOL_VERSION } from "../../shared-types.js";
 
 export const scopedKey = (environmentId: string, localId: string) =>
@@ -19,6 +20,8 @@ export const Profile = Schema.Struct({
 	...Target.fields,
 	name: Schema.String,
 	grantId: Schema.String.check(Schema.isUUID()),
+	/** The worker pool that added this machine, and so may remove it. */
+	pool: Schema.optionalKey(Schema.String),
 });
 export type Profile = typeof Profile.Type;
 const Invitation = Schema.Struct({
@@ -128,16 +131,53 @@ export async function redeem(
 		signal,
 		invite.portable ? { environmentId, invitation } : undefined,
 	);
+	return exchange(invite, app, signal, {
+		invitation,
+		previousCredential: previousCredential ?? undefined,
+	});
+}
+async function exchange(
+	target: Target,
+	app: string,
+	signal: AbortSignal,
+	proof: object,
+) {
 	const device = Schema.decodeUnknownSync(PairedDevice)(
-		await request(invite, "exchange", signal, {
-			environmentId,
-			invitation,
-			previousCredential: previousCredential ?? undefined,
+		await request(target, "exchange", signal, {
+			environmentId: target.environmentId,
+			...proof,
 		}),
 	);
 	if (device.origin !== app)
 		throw new DOMException("Incorrect app", "Incompatible");
 	return device;
+}
+
+async function sha256(value: string) {
+	const bytes = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(value),
+	);
+	return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace("=", "");
+}
+
+/** `approve` turns the digest of the worker's challenge into a signed grant for it. */
+export async function enroll(
+	target: Target,
+	app: string,
+	signal: AbortSignal,
+	approve: (challenge: string) => Promise<string | undefined>,
+) {
+	const { challenge } = Schema.decodeUnknownSync(EnrollmentChallenge)(
+		await request(target, "enroll", signal, {
+			environmentId: target.environmentId,
+		}),
+	);
+	const grant = await approve(await sha256(challenge));
+	return exchange(target, app, signal, { challenge, grant });
 }
 export async function requestTicket(
 	target: Target,

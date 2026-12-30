@@ -27,6 +27,7 @@ import { foregroundArguments } from "../../../src/bin/cli-service.js";
 import {
 	DEFAULT_OC_PORT,
 	DEFAULT_PORT,
+	enrollFromOption,
 	externalServeOption,
 	HELP_TEXT,
 } from "../../../src/bin/cli-utils.js";
@@ -77,6 +78,28 @@ describe("Tailscale Serve CLI", () => {
 			[...both, "--no-tailscale-serve"],
 		])
 			await expect(read(...argv)).rejects.toThrow("External Serve needs");
+	});
+
+	// Ways the trusted machine can go wrong: leaving the flag out drops the saved one, "off" is
+	// read as an address, or text that is cut short or altered still turns trust on.
+	it("reads the machine to accept browsers from and refuses altered text", async () => {
+		const read = (...argv: string[]) => enrollFromOption(parseArgs(argv));
+		const text = `https://hub.example.ts.net#key=${"k".repeat(43)}&rights=interactive`;
+		expect(await read()).toEqual({});
+		expect(await read("--enroll-from", "off")).toEqual({ enrollFrom: null });
+		expect(await read("--enroll-from", text)).toMatchObject({
+			enrollFrom: {
+				origin: "https://hub.example.ts.net",
+				rights: { interactive: true, administrative: false },
+			},
+		});
+		for (const argv of [
+			["--enroll-from"],
+			["--enroll-from", "https://hub.example.ts.net"],
+			["--enroll-from", text.replace("interactive", "everything")],
+			["--enroll-from", text.replace("kk", "k")],
+		])
+			await expect(read(...argv)).rejects.toThrow("--enroll-from needs");
 	});
 
 	it.each([
@@ -1453,6 +1476,7 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--no-tailscale-serve",
 		"--external-serve",
 		"--serve-status",
+		"--enroll-from",
 		"--dangerously-skip-permissions",
 		"--managed",
 		"--url",

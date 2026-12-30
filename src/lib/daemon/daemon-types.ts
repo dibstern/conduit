@@ -3,6 +3,7 @@
 // and its heavy transitive dependencies.
 
 import type { ExternalServe } from "../contracts/environment.js";
+import type { EnrollFrom } from "../contracts/worker-pool.js";
 import type { LogFormat, LogLevel } from "../logger.js";
 import type { ConnectionHealth } from "../types.js";
 
@@ -19,6 +20,8 @@ export interface DaemonOptions {
 	tailscaleServe?: boolean;
 	/** Replaces tailscaleServe: another service owns Serve and Conduit only verifies it. */
 	externalServe?: ExternalServe;
+	/** The machine whose signed-in browsers may add this one. Null forgets the saved one. */
+	enrollFrom?: EnrollFrom | null;
 	keepAwake?: boolean;
 	/** User-provided keep-awake command (overrides auto-detection). */
 	keepAwakeCommand?: string;

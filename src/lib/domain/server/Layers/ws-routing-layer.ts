@@ -1,5 +1,6 @@
 // Scoped Layer that owns daemon WebSocket upgrade routing.
 
+import { createHash } from "node:crypto";
 import type http from "node:http";
 import type net from "node:net";
 import { Context, Data, Effect, Exit, Layer, Ref } from "effect";
@@ -379,15 +380,25 @@ export const WebSocketRoutingLive: Layer.Layer<
 			resolveRpcContext,
 			daemonHandlers,
 			(req, paired) => {
-				const host = servedHost(req.headers, req.socket.remoteAddress);
+				const origin = servedHost(req.headers, req.socket.remoteAddress);
+				if (!origin) return Effect.succeed(undefined);
 				// Paired sockets authenticated with a ticket for this Serve host.
-				if (paired) return Effect.succeed(host);
+				if (paired) return Effect.succeed({ origin });
 				const cookie = parseCookies(req.headers.cookie ?? "")["relay_session"];
-				if (!host || host !== req.headers.origin || !cookie)
+				if (origin !== req.headers.origin || !cookie)
 					return Effect.succeed(undefined);
-				return auth
-					.validateCookie(cookie)
-					.pipe(Effect.map((valid) => (valid ? host : undefined)));
+				return auth.validateCookie(cookie).pipe(
+					Effect.map((valid) =>
+						valid
+							? {
+									origin,
+									login: createHash("sha256")
+										.update(cookie)
+										.digest("base64url"),
+								}
+							: undefined,
+					),
+				);
 			},
 		);
 

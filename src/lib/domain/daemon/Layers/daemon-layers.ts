@@ -137,6 +137,7 @@ import {
 	SessionOrchestrationLive,
 } from "../Services/session-orchestration.js";
 import { WorkerActivityLive } from "../Services/worker-activity.js";
+import { WorkerPoolLive } from "../Services/worker-pool.js";
 import { WorkingTreeEditsLive } from "../Services/working-tree-edits.js";
 import { WorktreeCleanupQueueLive } from "../Services/worktree-cleanup-service.js";
 import { AccountPictureLive } from "./account-picture-layer.js";
@@ -691,6 +692,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 		CategorySetLive(configDir),
 		AuthManagerFromConfigLive,
 		EnvironmentAccessLive(configDir),
+		WorkerPoolLive(configDir),
 		tlsCertWithDeps,
 		EnsureCertsLive,
 		PushNotificationManagerLive(configDir),

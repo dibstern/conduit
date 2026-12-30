@@ -37,6 +37,7 @@
 		acceptInvitation,
 		discardInvitation,
 	} from "../../transport/environments.svelte.js";
+	import { watchWorkerPool } from "../../transport/worker-pool.svelte.js";
 	import { clickOnLift } from "../../actions/click-on-lift.js";
 	import {
 		uiState,
@@ -349,6 +350,7 @@
 		if (connected) signedIn = true;
 	});
 	$effect(() => (signedIn ? untrack(watchMachines) : undefined));
+	$effect(() => (signedIn ? untrack(watchWorkerPool) : undefined));
 	// The task drawer belongs to the session it was opened from.
 	$effect(() => {
 		void sessionState.currentId;

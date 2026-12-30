@@ -13,6 +13,7 @@ import {
 } from "../../../src/lib/frontend/stores/router.svelte.js";
 import {
 	captureInvitation,
+	enroll,
 	invitationLink,
 	parseInvitation,
 	redeem,
@@ -154,6 +155,57 @@ it("verifies installation before sending any credential and requires a fresh tic
 		await expect(ticket()).rejects.toMatchObject({ name: "Revoked" });
 		fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
 		await expect(ticket()).rejects.toThrow();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+// A machine at an approved address may not be the approved machine. It must get no grant, and
+// the approving machine must see the challenge's digest only, or it could use the grant itself.
+it("asks for an enrollment grant only once the approved machine has answered", async () => {
+	const descriptor = {
+		environmentId: profile.environmentId,
+		protocolVersion: WS_PROTOCOL_VERSION,
+	};
+	const fetcher = vi.fn<typeof fetch>();
+	const approve = vi.fn(async (_digest: string) => "signed");
+	const signal = new AbortController().signal;
+	const add = () => enroll(profile, app, signal, approve);
+	vi.stubGlobal("fetch", fetcher);
+	try {
+		fetcher.mockResolvedValueOnce(
+			Response.json({
+				...descriptor,
+				environmentId: crypto.randomUUID(),
+				challenge: "raw",
+			}),
+		);
+		await expect(add()).rejects.toMatchObject({ name: "Incompatible" });
+		fetcher.mockResolvedValueOnce(new Response(null, { status: 403 }));
+		await expect(add()).rejects.toMatchObject({ name: "Revoked" });
+		expect(approve).not.toHaveBeenCalled();
+
+		const device = {
+			...descriptor,
+			grantId: "grant",
+			version: 1,
+			rights: { interactive: false, administrative: false },
+			expiresAt: Date.now() + 60000,
+			credential: "secret",
+		};
+		const answer = (origin: string) =>
+			fetcher
+				.mockResolvedValueOnce(
+					Response.json({ ...descriptor, challenge: "raw" }),
+				)
+				.mockResolvedValueOnce(Response.json({ ...device, origin }));
+		answer(app);
+		await expect(add()).resolves.toMatchObject({ credential: "secret" });
+		expect(approve).toHaveBeenCalledWith(
+			"10Ob7iR3O8v6LQqXlH7jYiexDRAisaVYR-kollu2v94",
+		);
+		answer("https://other.test.ts.net");
+		await expect(add()).rejects.toMatchObject({ name: "Incompatible" });
 	} finally {
 		vi.unstubAllGlobals();
 	}

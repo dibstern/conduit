@@ -50,6 +50,12 @@ const externalServe = {
 	origin: "https://worker.example.ts.net",
 	statusFile: "/run/conduit-serve/status.json",
 };
+const enrollFrom = {
+	origin: "https://hub.example.ts.net",
+	key: "k".repeat(43),
+	rights: { interactive: false, administrative: false },
+};
+const newer = { ...enrollFrom, key: "n".repeat(43) };
 const absentLaunchd = {
 	code: 113,
 	stdout: "",
@@ -431,6 +437,22 @@ describe.each([
 			}),
 		}).toEqual(expected);
 		expect(stored?.tailscaleServeCleanupPending).toBeFalsy();
+	});
+
+	// An owner must be able to turn trust off, and a plain reinstall must not do it for them.
+	it.each([
+		["keeps the trusted machine", {}, enrollFrom],
+		["adopts a new trusted machine", { enrollFrom: newer }, newer],
+		["stops trusting", { enrollFrom: null }, undefined],
+	])("%s on reinstall", async (_name, configOverrides, expected) => {
+		const { runner, config } = fakeRunner(platform);
+		runner.loadConfig.mockReturnValue(
+			Either.succeed({ ...defaultDaemonConfig(), enrollFrom }),
+		);
+		await runServiceCommand("install", { ...config, configOverrides }, runner);
+		expect(runner.writeDaemonConfig.mock.calls[0]?.[0].enrollFrom).toEqual(
+			expected,
+		);
 	});
 
 	it("cleans up its own mapping when self-managed Serve is turned off", async () => {

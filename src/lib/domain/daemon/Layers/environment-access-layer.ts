@@ -72,22 +72,17 @@ function boundPrivately(config: DaemonSettings, port: number) {
 	return true;
 }
 function active(config: DaemonSettings, port: number) {
-	if (!boundPrivately(config, port)) return;
+	if (!boundPrivately(config, port) || !config.pinHash) return;
+	const { pinHash: pin, enrollFrom } = config;
 	if (config.externalServe)
-		return config.pinHash
-			? { host: config.externalServe.origin, pin: config.pinHash }
-			: undefined;
+		return { host: config.externalServe.origin, pin, enrollFrom };
 	if (
 		!config.tailscaleServeEnabled ||
-		!config.pinHash ||
 		!config.tailscaleServe ||
 		!("url" in config.tailscaleServe)
 	)
 		return;
-	return {
-		host: new URL(config.tailscaleServe.url).origin,
-		pin: config.pinHash,
-	};
+	return { host: new URL(config.tailscaleServe.url).origin, pin, enrollFrom };
 }
 
 // The settings may have changed while the CLI was running.
@@ -221,7 +216,7 @@ export const EnvironmentAccessLive = (dir: string) =>
 						return;
 					}
 					return yield* Effect.try(() => {
-						store.bind(before.host, before.pin);
+						store.bind(before.host, before.pin, before.enrollFrom);
 						return run(store);
 					});
 				}).pipe(

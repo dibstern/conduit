@@ -170,6 +170,65 @@ access on B, sign in there, choose **Refresh devices** and **Revoke device**.
 You can also change a device's access there. Reconnecting a revoked device
 requires another invitation.
 
+#### Add a changing pool of workers
+
+Approve a list of workers once and each one appears in your tab as it starts,
+without an invitation. Your tab's machine, A here, signs each browser in, and
+every worker is set up to trust A. A worker also needs Tailscale Serve and a
+PIN of its own.
+
+1. On A, write the list as JSON. Root or the account Conduit runs as must own
+   the file, and only its owner may be able to write to it:
+
+   ```json
+   {
+     "origins": ["https://worker-*.example.ts.net"],
+     "workers": [
+       {
+         "workerId": "one",
+         "environmentId": "7350fa00-3c4a-4d02-87df-79a67adaecb0",
+         "name": "Worker one",
+         "origin": "https://worker-1.example.ts.net"
+       }
+     ]
+   }
+   ```
+
+   `origins` limits where workers may live. An entry is one exact origin, or
+   has a single `*` in the machine name. `conduit activity` on a worker prints
+   its `environmentId`. The list names machines and grants nothing, so keep
+   credentials out of it.
+2. Open **Settings → Server → Paired machines → Worker pool** in A's tab, enter
+   the file's path and choose **Check file**. Review the file, the allowed
+   addresses, A's key and the most access the browser can get, then choose
+   **Approve worker pool**. The default is reading conversations only.
+3. Choose **Copy worker setup** and start each worker with that option once.
+   It is saved, and `conduit service install` takes it too:
+
+   ```bash
+   conduit serve --tailscale-serve --enroll-from 'https://a.example.ts.net#key=...'
+   ```
+
+The tab reads the list every 30 seconds while it is visible. Keep a sleeping
+worker in the list: it shows as offline with the time it was last seen, and
+reconnects when it wakes. Taking it out of the list removes it from the tab.
+
+A worker that comes back with a different identity at a known address or
+worker ID needs **Approve replacement** first. To change the allowed addresses
+or the access, remove the pool and approve it again, then copy the setup to
+the workers again if the access grew.
+
+To withdraw access:
+
+- **Revoke device** on a worker turns away that browser's current sign-in on A.
+  It is not added again by itself. Anyone who can sign in to A afresh can still
+  join, so also change A's PIN if you no longer trust the person.
+- **Remove worker pool** in A's tab takes the workers out of every browser
+  that uses A. Workers keep the device grants until you revoke them there or
+  they expire after 90 days.
+- `conduit serve --enroll-from off` on a worker stops new browsers joining. It
+  leaves existing devices in place.
+
 #### When a system service owns Tailscale Serve
 
 Use this when Conduit runs under an account that must not control Tailscale.
@@ -306,6 +365,9 @@ Options:
                         A system service owns Tailscale Serve and writes its
                         status to <file>. Conduit verifies it and never runs
                         the Tailscale CLI. Needs a PIN. Persisted in daemon.json
+  --enroll-from <worker setup>|off
+                        Let browsers signed in to another machine add this one
+                        without an invitation; persisted in daemon.json
   -h, --help            Show this help
 ```
 

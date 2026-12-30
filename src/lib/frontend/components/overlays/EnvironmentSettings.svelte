@@ -11,8 +11,10 @@
 	import { useSettings } from "../../stores/settings-target.svelte.js";
 	import { machines, proposeInvitation, pairing } from "../../transport/environments.svelte.js";
 	import { invitationLink } from "../../transport/pairing.js";
+	import { forgetMachine } from "../../transport/worker-pool.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
+	import WorkerPoolSettings from "./WorkerPoolSettings.svelte";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import TextInput from "../ui/TextInput.svelte";
 
@@ -31,6 +33,7 @@
 		administrative: false,
 	});
 	let devices = $state.raw<EnvironmentManagement["grants"]>([]);
+	let enrollFrom = $state<string>();
 	async function manage(action: EnvironmentAction) {
 		busy = true;
 		error = "";
@@ -38,6 +41,7 @@
 		try {
 			const result = await rpc("ManageEnvironment", { action });
 			devices = result.grants;
+			enrollFrom = result.enrollFrom;
 			if (action.kind === "invite" && result.invitation && result.origin) {
 				invite = invitationLink(action.origin, {
 					origin: result.origin,
@@ -61,11 +65,11 @@
 	<div class="flex flex-col gap-3 p-3 text-sm">
 		{#each machines.values() as machine (machine)}
 			<div class="flex flex-col gap-2">
-				<p class="break-all">{machine.profile.origin} · {machine.phase}</p>
+				<p class="break-all">{machine.profile.origin} · {machine.status}</p>
 				<TextInput aria-label="Machine name" value={names[machine.id]??machine.profile.name} oninput={(event)=>names[machine.id]=event.currentTarget.value} maxlength={80}/>
 				<div class="flex flex-wrap gap-2">
 					<Button variant="settings" onclick={()=>machine.rename(names[machine.id]??machine.profile.name)}>Rename machine</Button>
-					<Button variant="settings" tone="error" onclick={()=>{forgotten=machine.profile.origin;machine.forget();}}>Forget machine</Button>
+					<Button variant="settings" tone="error" onclick={()=>{forgotten=machine.profile.origin;forgetMachine(machine);}}>Forget machine</Button>
 				</div>
 				{#if machine.phase === "Online" && machine.rights?.projects}
 					<MachineProjects {machine} />
@@ -76,12 +80,14 @@
 		<TextInput aria-label="Paste invitation" placeholder="Paste invitation from another machine" bind:value={paste} autocomplete="off"/>
 		<Button variant="settings" disabled={!paste} onclick={()=>{proposeInvitation(paste.trim());paste="";}}>Add machine</Button>
 		{#if pairing.error&&!pairing.pending}<p role="alert">{pairing.error}</p>{/if}
+		<WorkerPoolSettings/>
 	</div>
 </SettingsGroup>
 {/if}
 <SettingsGroup title={target ? `Access to ${target.profile.name}` : "Access to this machine"} id="environment-access">
 	<div class="flex flex-col gap-3 p-3 text-sm">
 		<p>Copy a one-use link into Paired machines on your other computer. The first browser to redeem it on this tailnet gets access, including private conversations.</p>
+		{#if enrollFrom}<p>Browsers signed in to {enrollFrom} can add this machine without an invitation. To stop that, run <code>conduit serve --enroll-from off</code>.</p>{/if}
 		<DevicePermissions {rights} inviting disabled={busy} change={(next) => { rights = next; invite = ""; }}/>
 		<label class="flex items-center gap-2"><Checkbox disabled={busy} checked={restrict} onchange={() => { restrict = !restrict; invite = ""; }}/>Restrict to one app</label>
 		{#if restrict}

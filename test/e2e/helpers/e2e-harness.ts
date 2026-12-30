@@ -144,7 +144,7 @@ export interface ReplayHarness {
 	/** Stop the daemon and start a fresh one on the same port, config dir and
 	 *  event store, as a daemon restart would. Open pages reconnect on their own.
 	 *  `whileStopped` runs between the two, e.g. to rewrite the event store. */
-	restart(whileStopped?: () => void): Promise<void>;
+	restart(whileStopped?: () => void | Promise<void>): Promise<void>;
 	stop(): Promise<void>;
 }
 
@@ -328,9 +328,9 @@ export async function createReplayHarness(
 		projectUrl: `/s/${encodeURIComponent(sessionId)}`,
 		...(claudeReplayer ? { claudeReplayer } : {}),
 		eventsDbPath,
-		async restart(whileStopped?: () => void): Promise<void> {
+		async restart(whileStopped?: () => void | Promise<void>): Promise<void> {
 			await project.stop();
-			whileStopped?.();
+			await whileStopped?.();
 			project = await start(appPort);
 		},
 		async stop(): Promise<void> {

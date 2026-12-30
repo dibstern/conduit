@@ -25,6 +25,7 @@ export const daemonOnlyHandlers = {
 	GetStatus: (_request) => daemonRequired("GetStatus"),
 	GetServerTime: (_request) => daemonRequired("GetServerTime"),
 	ManageEnvironment: (_request) => daemonRequired("ManageEnvironment"),
+	ManageWorkerPool: (_request) => daemonRequired("ManageWorkerPool"),
 	SetPin: (_request): Effect.Effect<never, WsRpcError | SetPinRejected> =>
 		daemonRequired("SetPin"),
 	SetKeepAwake: (_request) => daemonRequired("SetKeepAwake"),
@@ -91,6 +92,7 @@ export const daemonOnlyHandlers = {
 	| "GetStatus"
 	| "GetServerTime"
 	| "ManageEnvironment"
+	| "ManageWorkerPool"
 	| "SetPin"
 	| "SetKeepAwake"
 	| "SetKeepAwakeCommand"

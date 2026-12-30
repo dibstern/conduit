@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Clock, Data, Effect, Schema } from "effect";
 import type { ExternalServe } from "../../../contracts/environment.js";
@@ -7,8 +5,8 @@ import {
 	ServeStatusSchema,
 	TailscaleStatusSchema,
 } from "./tailscale-serve-layer.js";
+import { readTrusted, UntrustedFile } from "./trusted-file.js";
 
-const MAX_BYTES = 1024 * 1024;
 const MAX_AGE_MS = 60_000;
 /** Allows for the status writer rounding its clock. */
 const MAX_AHEAD_MS = 5_000;
@@ -36,35 +34,6 @@ const StatusFile = Schema.fromJsonString(
 );
 
 const unverified = (reason: string) => new ExternalServeUnverified({ reason });
-
-/** Another account must not be able to write what Conduit is about to trust. */
-const trustedOwner = (stat: { uid: number; mode: number }) =>
-	(stat.uid === 0 || stat.uid === process.getuid?.()) &&
-	(stat.mode & 0o022) === 0;
-
-async function readTrusted(path: string) {
-	// Without O_NONBLOCK, opening a FIFO waits for a writer that may never come.
-	const file = await open(
-		path,
-		constants.O_RDONLY | constants.O_NONBLOCK,
-	).catch(() => {
-		throw unverified("Conduit can't open the Serve status file.");
-	});
-	try {
-		const stat = await file.stat();
-		if (!stat.isFile() || stat.size > MAX_BYTES)
-			throw unverified(
-				"The Serve status file isn't a regular file under 1 MB.",
-			);
-		if (!trustedOwner(stat))
-			throw unverified(
-				"The Serve status file must be owned by root or Conduit's account, and only its owner may write to it.",
-			);
-		return await file.readFile("utf8");
-	} finally {
-		await file.close();
-	}
-}
 
 const onPort = (entries: object | null | undefined, port: string) =>
 	Object.keys(entries ?? {}).filter((key) => key.endsWith(`:${port}`));
@@ -138,11 +107,13 @@ export const verifyExternalServe = (
 ) =>
 	Effect.gen(function* () {
 		const text = yield* Effect.tryPromise({
-			try: () => readTrusted(statusFile),
+			try: () => readTrusted(statusFile, "Serve status file"),
 			catch: (cause) =>
-				cause instanceof ExternalServeUnverified
-					? cause
-					: unverified("Conduit can't read the Serve status file."),
+				unverified(
+					cause instanceof UntrustedFile
+						? cause.message
+						: "Conduit can't read the Serve status file.",
+				),
 		});
 		const file = yield* Schema.decodeUnknownEffect(StatusFile)(text).pipe(
 			Effect.mapError(() =>

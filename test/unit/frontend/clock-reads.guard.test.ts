@@ -26,6 +26,7 @@ const browserOnly = [
 	"stores/ws-send.svelte.ts",
 	"transport/connection-status.svelte.ts",
 	"transport/session-subscription.svelte.ts",
+	"transport/worker-pool.svelte.ts",
 	"utils/format.ts",
 	"utils/session-prewarm.ts",
 ];
