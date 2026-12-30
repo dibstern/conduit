@@ -1406,7 +1406,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c99cb4f8-1c5d-424f-ac71-7a55122d5820",
+				"providerMessageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva",
 				"providerTaskId": "a881174de78335b2f"
 			},
@@ -1946,7 +1946,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c99cb4f8-1c5d-424f-ac71-7a55122d5820",
+				"providerMessageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva",
 				"providerTaskId": "a881174de78335b2f"
 			},
@@ -1973,7 +1973,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c99cb4f8-1c5d-424f-ac71-7a55122d5820",
+				"providerMessageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva"
 			},
 			"rawSource": {
@@ -2115,7 +2115,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c99cb4f8-1c5d-424f-ac71-7a55122d5820",
+				"providerMessageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva",
 				"providerTaskId": "a881174de78335b2f"
 			},

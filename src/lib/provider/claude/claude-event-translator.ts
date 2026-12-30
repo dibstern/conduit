@@ -2491,7 +2491,14 @@ function withLaunchingMessage(
 		case "tool.running":
 		case "tool.completed":
 			return isRecord(event.data)
-				? { ...event, data: { ...event.data, messageId: ownerMessageId } }
+				? {
+						...event,
+						data: { ...event.data, messageId: ownerMessageId },
+						providerRefs: {
+							...event.providerRefs,
+							providerMessageId: ownerMessageId,
+						},
+					}
 				: event;
 		default:
 			return event;

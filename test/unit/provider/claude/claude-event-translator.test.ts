@@ -254,6 +254,7 @@ describe("ClaudeEventTranslator", () => {
 	// 2. One equal to the last sent goes out again, or one that differs does not.
 	// 3. A command guessed from a task's description is sent as if the provider had stated it.
 	// 4. A message read after the call's result is taken for one already sent.
+	// 5. A message that repeats a call is named as its launching one, in the event or its references.
 	describe("what the main thread reads of a call", () => {
 		const shapes = [
 			{ name: "Bash", input: (command: string) => ({ command }) },
@@ -304,14 +305,14 @@ describe("ClaudeEventTranslator", () => {
 				ctx,
 				makeStreamEvent({ type: "content_block_stop", index: 0 }),
 			);
-		const snapshot = (name: string, input: unknown) =>
+		const snapshot = (name: string, input: unknown, id = "msg-1") =>
 			runTranslate(
 				translator,
 				ctx,
 				partialFake<SDKMessage>({
 					type: "assistant",
 					message: {
-						id: "msg-1",
+						id,
 						type: "message",
 						role: "assistant",
 						content: [block(name, input)],
@@ -426,6 +427,26 @@ describe("ClaudeEventTranslator", () => {
 			expect(inputs().slice(before)).toEqual([
 				["tool.running", expect.stringContaining("first")],
 			]);
+		});
+
+		it.each(
+			shapes,
+		)("names the launching message in all it sends when a later turn repeats a $name call", async ({
+			name,
+			input,
+		}) => {
+			await streamed(name, JSON.stringify(input("first")));
+			await stopped();
+			await result();
+			translator.resetInFlightState();
+			await snapshot(name, input("second"), "msg-2");
+			const sent = sink.events.filter(({ type }) => type.startsWith("tool."));
+			expect(inputs().at(-1)?.[1]).toContain("second");
+			for (const event of sent)
+				expect([
+					dataOf(event)["messageId"],
+					event.providerRefs.providerMessageId,
+				]).toEqual(["msg-1", "msg-1"]);
 		});
 
 		it("a background command follows the description its row started from", async () => {

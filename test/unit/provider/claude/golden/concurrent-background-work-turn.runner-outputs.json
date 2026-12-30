@@ -1394,7 +1394,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -1554,7 +1554,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -1827,7 +1827,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -1989,7 +1989,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -2472,7 +2472,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -2499,7 +2499,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC"
 			},
 			"rawSource": {
@@ -2620,7 +2620,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "43cc0561-4564-499c-819d-a4c4ac760709",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -3008,7 +3008,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
 				"providerTaskId": "ab4839874dc3ac775"
 			},
@@ -3035,7 +3035,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C"
 			},
 			"rawSource": {
@@ -3156,7 +3156,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "c00d947e-cbb9-4c7f-aab3-1f9d7d15dce0",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
 				"providerTaskId": "ab4839874dc3ac775"
 			},
@@ -3423,7 +3423,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
 				"providerTaskId": "b66c4l9s4"
 			},
@@ -3450,7 +3450,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
 			},
 			"rawSource": {
@@ -3514,7 +3514,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "d3361a49-1682-4ff5-99a9-53d6a0f59301",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
 				"providerTaskId": "b66c4l9s4"
 			},
