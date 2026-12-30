@@ -98,6 +98,7 @@ import {
 import { ToolContentServiceLive } from "../../project-services/Services/tool-content-service.js";
 import { PushManagerTag } from "../../server/Services/push-service.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import type { Admission } from "../Services/admission.js";
 import type { CategorySet } from "../Services/category-set.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../Services/daemon-pubsub.js";
@@ -194,6 +195,7 @@ export const makeProjectServicesLive = (options: {
 				| CategorySet
 				| ProviderAdapters
 				| DaemonTurns
+				| Admission
 			>();
 			// What a turn reads from the daemon beyond the project's own parts.
 			const turnShared = yield* Effect.context<

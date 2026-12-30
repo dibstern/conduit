@@ -37,6 +37,10 @@ export const daemonOnlyHandlers = {
 	RetryPageBrowserInstall: (_request) =>
 		daemonRequired("RetryPageBrowserInstall"),
 	Shutdown: (_request) => daemonRequired("Shutdown"),
+	GetActivity: (_request) => daemonRequired("GetActivity"),
+	BeginDrain: (_request) => daemonRequired("BeginDrain"),
+	CancelDrain: (_request) => daemonRequired("CancelDrain"),
+	CheckDrain: (_request) => daemonRequired("CheckDrain"),
 	SetAgent: (_request) => daemonRequired("SetAgent"),
 	RestartWithConfig: (_request) => daemonRequired("RestartWithConfig"),
 	GetInstances: (_request) => daemonRequired("GetInstances"),
@@ -97,6 +101,10 @@ export const daemonOnlyHandlers = {
 	| "SetPageBrowserPath"
 	| "RetryPageBrowserInstall"
 	| "Shutdown"
+	| "GetActivity"
+	| "BeginDrain"
+	| "CancelDrain"
+	| "CheckDrain"
 	| "SetAgent"
 	| "RestartWithConfig"
 	| "GetInstances"

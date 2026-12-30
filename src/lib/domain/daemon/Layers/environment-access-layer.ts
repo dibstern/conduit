@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
-import { Context, Effect, Layer, Stream } from "effect";
+import { type Cause, Context, Effect, Layer, Stream } from "effect";
 import type { ExternalServe } from "../../../contracts/environment.js";
 import { EnvironmentAccess } from "../../../server/environment-access.js";
 import { isLoopbackAddress } from "../../../server/http-utils.js";
@@ -41,6 +41,7 @@ const isLocal = (headers: Headers, peer: string | undefined) =>
 export class EnvironmentAccessTag extends Context.Service<
 	EnvironmentAccessTag,
 	{
+		readonly environmentId: Effect.Effect<string, Cause.UnknownError>;
 		readonly bound: (port: number) => Effect.Effect<void>;
 		/**
 		 * Whether this request may reach Conduit at all. Always true unless another service owns
@@ -248,6 +249,7 @@ export const EnvironmentAccessLive = (dir: string) =>
 			).pipe(Effect.forkScoped());
 			yield* Effect.addFinalizer(() => Effect.sync(() => store.disconnect()));
 			return {
+				environmentId: Effect.try(() => store.environmentId),
 				bound: (p: number) =>
 					Effect.suspend(() => {
 						port = p;

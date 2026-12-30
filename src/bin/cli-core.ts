@@ -14,6 +14,7 @@ import {
 	generateQR,
 	getNetworkAddress,
 	HELP_TEXT,
+	type ParsedArgs,
 	parseArgs,
 } from "./cli-utils.js";
 
@@ -45,6 +46,17 @@ export interface CLIOptions {
 	getNetworkAddress?: () => string | null;
 	getTailscaleIP?: () => string | null;
 }
+
+const OWN_ARGS_HANDLERS: Partial<
+	Record<ParsedArgs["command"], (context: CommandContext) => Promise<void>>
+> = {
+	mcp: async (context) =>
+		(await import("./cli-mcp-command.js")).handleMcp(context),
+	activity: async (context) =>
+		(await import("./cli-worker-command.js")).handleActivity(context),
+	drain: async (context) =>
+		(await import("./cli-worker-command.js")).handleDrain(context),
+};
 
 export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 	const args = parseArgs(argv);
@@ -172,6 +184,8 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 		return;
 	}
 
+	const ownArgsHandler = OWN_ARGS_HANDLERS[args.command];
+	if (ownArgsHandler) return ownArgsHandler(context);
 	switch (args.command) {
 		case "service":
 			return (await import("./cli-service.js")).handleService(context);
@@ -202,8 +216,6 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 			return (await import("./cli-instance-command.js")).handleInstance(
 				context,
 			);
-		case "mcp":
-			return (await import("./cli-mcp-command.js")).handleMcp(context);
 		default:
 			return (await import("./cli-default-command.js")).handleDefault(context);
 	}

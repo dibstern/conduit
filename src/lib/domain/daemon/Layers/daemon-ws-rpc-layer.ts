@@ -88,6 +88,7 @@ import {
 } from "../../project-services/Services/surfacing-feedback.js";
 import { AuthManagerTag } from "../../server/Layers/auth-middleware.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import { Admission, Draining, DrainNotCurrent } from "../Services/admission.js";
 import {
 	BrowserTabs,
 	type BrowserTabsShape,
@@ -152,6 +153,7 @@ import { SessionDirectory } from "../Services/session-directory.js";
 import { subscribeDaemonShell } from "../Services/shell-subscription.js";
 import { Usage } from "../Services/usage.js";
 import type { UserAvatar } from "../Services/user-avatar.js";
+import { WorkerActivity } from "../Services/worker-activity.js";
 import { EnvironmentAccessTag } from "./environment-access-layer.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
@@ -164,6 +166,9 @@ export class DaemonWsRpcHandlersTag extends Context.Service<
 	DaemonWsRpcHandlersTag,
 	DaemonRpcHandlers
 >()("DaemonWsRpcHandlers") {}
+
+const drainNotCurrent = (error: DrainNotCurrent) =>
+	new WsRpcError({ code: "drain-not-current", message: error.message });
 
 export const DaemonWsRpcHandlersLive = Layer.effect(
 	DaemonWsRpcHandlersTag,
@@ -247,6 +252,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		}).pipe(Effect.provide(yield* PersistenceStore));
 		const settings = yield* DaemonSettings;
 		const keepAwake = yield* KeepAwakeTag;
+		const admission = yield* Admission;
+		const workerActivity = yield* WorkerActivity;
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
@@ -696,6 +703,15 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						),
 					),
 				),
+			startWork: (work) =>
+				admission.start(work).pipe(
+					Effect.ensuring(Effect.sync(workerActivity.touched)),
+					Effect.catchIf(
+						(error) => error instanceof Draining,
+						(error) =>
+							new WsRpcError({ code: "draining", message: error.message }),
+					),
+				),
 			SubscribeServerStatus: () =>
 				followList(
 					"serverStatus",
@@ -705,6 +721,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						restartAvailable: getRestartAvailable(),
 						sessionsRevision,
 						restartFailures,
+						drain: admission.drain(),
 					})),
 				),
 			SubscribeDaemonSettings: () =>
@@ -940,6 +957,36 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							: Effect.succeed({ ok: true as const }),
 					),
 				),
+			GetActivity: () => workerActivity.snapshot,
+			// The gate closes first, so the snapshot counts every start it let through.
+			BeginDrain: () =>
+				Effect.gen(function* () {
+					const { id, since } = yield* admission.begin;
+					wake("serverStatus");
+					return {
+						drainId: id,
+						since,
+						activity: yield* workerActivity.snapshot,
+					};
+				}),
+			CancelDrain: ({ drainId }) =>
+				admission
+					.cancel(drainId)
+					.pipe(
+						Effect.mapError(drainNotCurrent),
+						Effect.andThen(Effect.sync(() => wake("serverStatus"))),
+						Effect.as({ ok: true as const }),
+					),
+			CheckDrain: ({ drainId }) =>
+				Effect.gen(function* () {
+					const activity = yield* workerActivity.snapshot;
+					// Read after the snapshot: a cancel during it reopened the gate.
+					if (admission.drain()?.id !== drainId)
+						return yield* Effect.fail(
+							drainNotCurrent(new DrainNotCurrent({ drainId })),
+						);
+					return { safeToStop: activity.idle, activity };
+				}),
 			SetAgent: (request) =>
 				run(
 					Effect.gen(function* () {

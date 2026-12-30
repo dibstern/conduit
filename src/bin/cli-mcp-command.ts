@@ -101,7 +101,7 @@ async function sendTokenRequest(
 
 export async function handleMcp(ctx: CommandContext): Promise<void> {
 	const { args, stdout, stderr, exit, rpcSend, checkDaemon } = ctx;
-	const request = parseTokenRequest(args.mcpArgs ?? []);
+	const request = parseTokenRequest(args.ownArgs ?? []);
 	if (!request) {
 		stderr.write(USAGE);
 		exit(1);

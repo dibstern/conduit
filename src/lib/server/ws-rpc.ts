@@ -425,9 +425,39 @@ export type DaemonRpcHandlers = {
 		readonly DraftListItem[],
 		WsRpcError
 	>;
+	/** Runs a request that starts work, or refuses it while the server drains. */
+	readonly startWork: <A, E, R>(
+		work: Effect.Effect<A, E, R>,
+	) => Effect.Effect<A, E | WsRpcError, R>;
 	/** Told after a session is created in `projectSlug`. */
 	readonly sessionCreated: (projectSlug: string) => Effect.Effect<void>;
 };
+
+/**
+ * The requests that start a provider turn or a process, so a drain refuses them.
+ * Answers, Stops, reads and messages already queued go through: they let the
+ * work in hand finish.
+ */
+const startsWork = [
+	"input.submit",
+	"CreateSession",
+	"ForkSession",
+	"StartSideThread",
+	"CommitHeadMove",
+	"MoveSessionWorkspace",
+	"ContinueSession",
+	"SetGoal",
+	"ResumeGoal",
+	"CreatePty",
+	"StartInstance",
+	"PreWarmSession",
+	"PreWarmDraft",
+	"GenerateRecap",
+	"GenerateGoalSummary",
+	"ExplainAsk",
+	"ProposeCategoryTuning",
+	"ScoreCategorySet",
+] as const satisfies readonly (keyof typeof unaryHandlers)[];
 
 /** The session a routed payload names: its sessionId, or the session its draft key belongs to. */
 const sessionOfPayload = (payload: object) =>
@@ -589,6 +619,21 @@ export const makeRoutedWsRpcServerLayer = <
 							daemonHandlers.sessionCreated(payload.projectSlug),
 						),
 					);
+				Object.assign(
+					handlers,
+					Object.fromEntries(
+						startsWork.map((name) => {
+							const handler = handlers[name] as (
+								payload: unknown,
+							) => Effect.Effect<unknown, unknown, unknown>;
+							return [
+								name,
+								(payload: unknown) =>
+									daemonHandlers.startWork(handler(payload)),
+							];
+						}),
+					),
+				);
 			}
 			const routeStream = <
 				A,

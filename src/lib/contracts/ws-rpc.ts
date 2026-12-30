@@ -1232,6 +1232,9 @@ export class WsRpcError extends Schema.TaggedError<WsRpcError>()("WsRpcError", {
 			"project-mismatch",
 			"ownership-lookup-failed",
 			"prompt-settled",
+			// New work refused while the server drains: nothing started, so retry later.
+			"draining",
+			"drain-not-current",
 		]),
 	),
 }) {}
@@ -1380,6 +1383,85 @@ export const RetryPageBrowserInstall = Rpc.make("RetryPageBrowserInstall", {
 export const Shutdown = Rpc.make("Shutdown", {
 	payload: Schema.TaggedStruct("Shutdown", {}),
 	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+const DrainSchema = Schema.Struct({
+	id: Schema.String,
+	/** Epoch milliseconds when the server stopped taking new work. */
+	since: Schema.Number,
+});
+
+/** Null when that part of the server could not be read, which is never zero. */
+const ActivityCountSchema = Schema.NullOr(Schema.Number);
+
+/**
+ * What the server is doing, for a scheduler that wants to stop its machine.
+ * It holds counts and ids only: no prompt, title, terminal text or credential.
+ */
+export const WorkerActivitySchema = Schema.Struct({
+	environmentId: Schema.NullOr(Schema.String),
+	/** Changes with every server process, so an older snapshot or drain id is void. */
+	generation: Schema.String,
+	observedAt: Schema.Number,
+	/** When a snapshot first found the server idle with nothing started since. */
+	idleSince: Schema.NullOr(Schema.Number),
+	drain: Schema.NullOr(DrainSchema),
+	counts: Schema.Struct({
+		/** Admitted work not stored yet, and sessions handing a message over. */
+		starting: ActivityCountSchema,
+		/** Sessions with a turn running, children included. */
+		running: ActivityCountSchema,
+		queued: ActivityCountSchema,
+		/** Sessions whose background tasks or dev servers outlive their turn. */
+		background: ActivityCountSchema,
+		goals: ActivityCountSchema,
+		questions: ActivityCountSchema,
+		approvals: ActivityCountSchema,
+		terminals: ActivityCountSchema,
+		keepAwake: ActivityCountSchema,
+		/** OpenCode servers Conduit runs. An idle one does not keep the machine up. */
+		managedProcesses: ActivityCountSchema,
+		/** Sessions resuming when their usage limit resets. They wait in the store, so they do not either. */
+		scheduledResumes: ActivityCountSchema,
+	}),
+	/** Every part of the server answered. */
+	complete: Schema.Boolean,
+	/** Complete, with nothing that keeps the machine up. */
+	idle: Schema.Boolean,
+});
+export type WorkerActivity = typeof WorkerActivitySchema.Type;
+
+export const GetActivity = Rpc.make("GetActivity", {
+	payload: Schema.TaggedStruct("GetActivity", {}),
+	success: WorkerActivitySchema,
+	error: WsRpcError,
+});
+
+/** Refuse new work until CancelDrain or a stop. Repeating it returns the same drain. */
+export const BeginDrain = Rpc.make("BeginDrain", {
+	payload: Schema.TaggedStruct("BeginDrain", {}),
+	success: Schema.Struct({
+		drainId: Schema.String,
+		since: Schema.Number,
+		activity: WorkerActivitySchema,
+	}),
+	error: WsRpcError,
+});
+
+export const CancelDrain = Rpc.make("CancelDrain", {
+	payload: Schema.TaggedStruct("CancelDrain", { drainId: Schema.String }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** The last check before a stop. Only the drain in force can be safe to stop. */
+export const CheckDrain = Rpc.make("CheckDrain", {
+	payload: Schema.TaggedStruct("CheckDrain", { drainId: Schema.String }),
+	success: Schema.Struct({
+		safeToStop: Schema.Boolean,
+		activity: WorkerActivitySchema,
+	}),
 	error: WsRpcError,
 });
 
@@ -3800,6 +3882,10 @@ const wsRpcRequests = [
 	SetPageBrowserPath,
 	RetryPageBrowserInstall,
 	Shutdown,
+	GetActivity,
+	BeginDrain,
+	CancelDrain,
+	CheckDrain,
 	SetAgent,
 	RestartWithConfig,
 	GetInstances,
@@ -4450,6 +4536,9 @@ export const ServerStatusSchema = Schema.Struct({
 	// never learns it is stale.
 	restartFailures: Schema.Number.pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(0)),
+	),
+	drain: Schema.NullOr(DrainSchema).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null)),
 	),
 });
 export type ServerStatus = typeof ServerStatusSchema.Type;

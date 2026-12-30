@@ -15,6 +15,9 @@ import type { LogFormat, LogLevel } from "../lib/logger.js";
 export { DEFAULT_CONFIG_DIR, DEFAULT_OC_PORT, DEFAULT_PORT };
 export const DEFAULT_SOCKET_PATH = join(DEFAULT_CONFIG_DIR, "relay.sock");
 
+/** Commands that read the rest of the line themselves. */
+const OWN_ARGS = ["mcp", "activity", "drain"] as const;
+
 export interface ParsedArgs {
 	command:
 		| "default"
@@ -29,7 +32,7 @@ export interface ParsedArgs {
 		| "title"
 		| "instance"
 		| "server"
-		| "mcp"
+		| (typeof OWN_ARGS)[number]
 		| "service"
 		| "help";
 	cwd: string;
@@ -51,7 +54,7 @@ export interface ParsedArgs {
 	/** `server mark <port> --serving|--awaited`; absent when the arguments do not parse. */
 	serverMark?: { port: number; role: "serving" | "awaited" };
 	/** Everything after `mcp`, parsed by the mcp command itself. */
-	mcpArgs?: string[];
+	ownArgs?: string[];
 	noHttps: boolean;
 	tailscaleServe?: boolean;
 	/** Raw flag values; externalServeOption checks them. */
@@ -90,6 +93,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
+		const own = OWN_ARGS.find((command) => command === arg);
+		if (own) {
+			result.command = own;
+			result.ownArgs = argv.slice(i + 1);
+			break;
+		}
 
 		switch (arg) {
 			case "service": {
@@ -297,13 +306,6 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				break;
 			}
 
-			case "mcp": {
-				result.command = "mcp";
-				result.mcpArgs = argv.slice(i + 1);
-				i = argv.length;
-				break;
-			}
-
 			case "--log-level": {
 				const level = LOG_LEVELS.find((valid) => valid === argv[i + 1]);
 				if (level) result.logLevel = level;
@@ -396,6 +398,10 @@ Commands:
   service install       Install a launchd/systemd user service (accepts server options)
   service uninstall     Stop and remove the user service
   service status        Show service state, PID and log paths
+  activity              Print what the server is doing, as JSON
+  drain                 Refuse new work so the machine can stop; prints a drain id
+  drain --check <id>    Exit 0 only when that drain is safe to stop
+  drain --cancel <id>   Take new work again
   doctor                Check registered projects' shell env and tools locally
   server mark <port> --serving|--awaited
                         From an agent's shell: declare a server the session runs

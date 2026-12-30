@@ -332,6 +332,34 @@ reinstall. macOS uses `~/Library/LaunchAgents/dev.conduit.server.plist`, Linux
 uses `~/.config/systemd/user/conduit.service`. Logs are `service.stdout.log`
 and `service.stderr.log` in the config directory, and uninstall keeps them.
 
+### Stop an idle machine safely
+
+If something else powers this machine off, ask Conduit first. These commands
+print JSON and need no token on the machine itself.
+
+```sh
+conduit activity                      # What is running, queued or waiting now
+conduit drain                         # Refuse new work, print the drain id
+conduit drain --check <drain id>      # Exits 0 only when it is safe to stop
+conduit drain --cancel <drain id>     # Take new work again
+```
+
+1. Read `conduit activity` until `idleSince` is old enough for you.
+2. Run `conduit drain`. New messages, launches, terminals and scheduled starts
+   are refused with a "retry later" error. Running work continues, and you can
+   still read, stop and answer sessions.
+3. Repeat `conduit drain --check <drain id>`. Power off when it exits 0, or
+   cancel the drain when you give up.
+
+Turns, child sessions, queued messages, background tasks, active goals, open
+questions, pending approvals, live terminals and keep-awake all keep the
+machine up. An idle OpenCode server and a session waiting for its usage limit
+to reset are reported, but don't.
+
+Treat every other result as busy: a non-zero exit, no answer, `"complete": false`
+or an old `observedAt`. A server restart opens the gate again and voids the
+drain id, so start over.
+
 ## Architecture
 
 ```mermaid

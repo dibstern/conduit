@@ -337,6 +337,12 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 				serversOf(entry?.ledger).length > 0
 			);
 		},
+		/** Every session `hasLiveWork` holds for. */
+		sessionsWithLiveWork(): string[] {
+			return [...views.keys()].filter((sessionId) =>
+				this.hasLiveWork(sessionId),
+			);
+		},
 		/** The live task ids and since when that set has held; undefined while unknown or unread. */
 		liveListOf(
 			sessionId: string,

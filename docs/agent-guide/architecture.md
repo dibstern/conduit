@@ -325,6 +325,39 @@ Bare `conduit` registers the current project over RPC and prints its URL. When
 the server is unavailable it prints guidance to run `conduit serve` or
 `conduit service install` and exits 1.
 
+### Activity and drain
+
+An external scheduler may power the machine off, so it needs to know that
+nothing is running and that nothing new can start. The idle threshold and the
+power operation stay with the scheduler.
+
+`Admission` (`domain/daemon/Services/admission.ts`) is the daemon-wide gate and
+the only owner of drain state. Every new start goes through `Admission.start`,
+which refuses it with `draining` or counts it until it is stored, in one
+synchronous step. The doors are:
+
+- the RPC table: `startsWork` in `server/ws-rpc.ts` names the RPCs that start a
+  turn, session, terminal or server. Add a new one there.
+- launches and sends from MCP and from inside a session, in `session-orchestration.ts`.
+- scheduled starts: the continuation sweep and the limit policies in `daemon-turns.ts`.
+  These wait for the drain to end, and their durable state survives a stop.
+
+Answers, approvals, Stop, reads and inputs already queued still pass, so
+admitted work can finish.
+
+`WorkerActivity` (`domain/daemon/Services/worker-activity.ts`) counts what is
+live. A part that fails or takes over 5s reads `null`, which makes the snapshot
+incomplete and never idle. It compares an event mark from before and after the
+counts, so work that moves while it reads is never idle either. OpenCode servers
+Conduit does not manage are not asked for their terminals.
+
+Drain state is in memory. A restart opens the gate, changes `generation` and
+makes `CheckDrain` answer `drain-not-current` for the old id. `GetActivity`
+needs `read`. `BeginDrain`, `CheckDrain` and `CancelDrain` need `maintenance`,
+and there is no MCP tool for them, so an agent or a drive token can't drain.
+`test/integration/daemon/drain.test.ts` races a browser send and an MCP launch
+against a drain; `harness-drain.spec.ts` covers the banner.
+
 ## Browser Routes
 
 Browser session addresses are `/s/<id>` on the app origin and

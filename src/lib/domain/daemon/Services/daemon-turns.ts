@@ -11,6 +11,7 @@ import {
 } from "effect";
 import * as Failure from "../../../effect/failure-classification.js";
 import { ENV } from "../../../env.js";
+import { Admission } from "./admission.js";
 import { OwnerScopes } from "./owner-scopes.js";
 
 type DispatchFibers = FiberMap.FiberMap<string, void, unknown>;
@@ -55,6 +56,7 @@ export const DaemonTurnsLive = Layer.effect(
 	DaemonTurns,
 	Effect.gen(function* () {
 		const owners = yield* Effect.serviceOption(OwnerScopes);
+		const admission = yield* Effect.serviceOption(Admission);
 		// Sessions without an owner scope (no row, or no daemon) still dispatch.
 		const unowned = yield* FiberMap.make<string, void, unknown>();
 		const held = new Map<string, DispatchFibers>();
@@ -82,9 +84,38 @@ export const DaemonTurnsLive = Layer.effect(
 						: Effect.logError("Continuation sweep failed", projectId, cause),
 				),
 			);
+		const drained = () =>
+			Option.isSome(admission) && admission.value.drain() !== null;
 		const sweepAll = Effect.suspend(() =>
-			Effect.forEach([...attached.keys()], sweep, { discard: true }),
+			Effect.forEach(
+				[...attached.keys()],
+				(projectId) =>
+					// Policies a drain parked run once it is cancelled.
+					waiting.has(projectId) && !drained()
+						? Queue.offer(limits, { projectId })
+						: sweep(projectId),
+				{ discard: true },
+			),
 		);
+		const applyPolicy = (
+			projectId: string,
+			parts: ProjectContinuation,
+			sessionId: string,
+		) => {
+			const policy = parts.applyLimitPolicy(sessionId);
+			if (Option.isNone(admission)) return policy;
+			return admission.value.start(policy).pipe(
+				// The policy may switch account and send, which is a start of its own.
+				Effect.catchTag("Draining", () =>
+					Effect.sync(() =>
+						waiting.set(projectId, [
+							...(waiting.get(projectId) ?? []),
+							sessionId,
+						]),
+					),
+				),
+			);
+		};
 		yield* Effect.forkScoped(
 			Effect.andThen(
 				Effect.logInfo("Continuation sweep started"),
@@ -104,13 +135,16 @@ export const DaemonTurnsLive = Layer.effect(
 						return Effect.void;
 					}
 					if (!parts) return Effect.void;
-					if (sessionId !== undefined) return parts.applyLimitPolicy(sessionId);
+					if (sessionId !== undefined)
+						return applyPolicy(projectId, parts, sessionId);
 					waiting.delete(projectId);
 					// The daemon's first sweep ran before this generation was lent, so a
 					// continuation that fell due while the daemon was down fires now.
 					return Effect.andThen(
 						sweep(projectId),
-						Effect.forEach(parked, parts.applyLimitPolicy, { discard: true }),
+						Effect.forEach(parked, (id) => applyPolicy(projectId, parts, id), {
+							discard: true,
+						}),
 					);
 				}),
 				Effect.forever,

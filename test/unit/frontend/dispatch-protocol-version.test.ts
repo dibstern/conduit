@@ -34,6 +34,7 @@ const status = (overrides: Partial<ServerStatus> = {}): ServerStatus => ({
 	restartAvailable: false,
 	sessionsRevision: 0,
 	restartFailures: 0,
+	drain: null,
 	...overrides,
 });
 

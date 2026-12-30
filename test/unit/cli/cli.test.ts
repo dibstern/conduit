@@ -1431,6 +1431,9 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--access",
 		"--ceiling",
 		"--webhook-url",
+		// `drain`'s flags, parsed by the drain command.
+		"--check",
+		"--cancel",
 		"--foreground",
 		"--status",
 		"--stop",

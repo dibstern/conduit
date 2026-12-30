@@ -54,6 +54,7 @@ import { OpenCodeModelServiceTag } from "../../project-services/Services/service
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import { getPermissionMode } from "../../project-services/Services/session-manager-permission-mode.js";
 import { AccountDirectory } from "./account-directory.js";
+import { Admission, type Draining } from "./admission.js";
 import { allProjects, ProjectRegistryTag } from "./project-registry-service.js";
 import {
 	ProjectServices,
@@ -327,6 +328,7 @@ export interface SessionOrchestrationService {
 		| UnknownProject
 		| UnknownSession
 		| UnknownModel
+		| Draining
 		| SessionDirectoryReadError
 		| ProjectServicesError
 		| SqlError
@@ -372,6 +374,7 @@ export interface SessionOrchestrationService {
 		| DriveRefusal
 		| NeedsAnswer
 		| SteerRefused
+		| Draining
 		| SqlError
 		| Rpc.Error<typeof SubmitInput>
 	>;
@@ -502,6 +505,7 @@ export const SessionOrchestrationLive = Layer.effect(
 		const { readThread } = yield* ProviderAdapters;
 		const commands = yield* BrowserCommands;
 		const bus = yield* SessionEventBusTag;
+		const admission = yield* Admission;
 		// One launch per derived session id at a time, so a racing retry waits and then finds it.
 		const launches = yield* RcMap.make({
 			lookup: (_sessionId: string) => Semaphore.make(1),
@@ -702,28 +706,37 @@ export const SessionOrchestrationLive = Layer.effect(
 					const ids = launchIds(caller, input.clientRequestId);
 					const launch = Effect.gen(function* () {
 						const existing = yield* directory.projectOf(ids.sessionId);
-						if (Option.isNone(existing))
-							yield* createLaunched(
-								caller,
-								input,
-								ids.sessionId,
-								permissionMode,
-							);
 						const projectSlug = Option.getOrElse(
 							existing,
 							() => input.projectSlug,
 						);
 						// input.submit rate-limits before it dedupes, so a retry whose brief is
 						// admitted returns here; one that crashed before the send sends it now.
-						if (!(yield* commands.admitted(projectSlug, ids.inputId)))
-							yield* commands.submitInput(projectSlug, {
-								_tag: "input.submit",
-								sessionId: ids.sessionId,
-								inputId: ids.inputId,
-								text: input.brief,
-								delivery: "queue",
-								originId: originOf(caller),
-							});
+						if (
+							Option.isSome(existing) &&
+							(yield* commands.admitted(projectSlug, ids.inputId))
+						)
+							return ids;
+						// One start for both steps, so a drain never leaves a session without its brief.
+						yield* admission.start(
+							Effect.gen(function* () {
+								if (Option.isNone(existing))
+									yield* createLaunched(
+										caller,
+										input,
+										ids.sessionId,
+										permissionMode,
+									);
+								yield* commands.submitInput(projectSlug, {
+									_tag: "input.submit",
+									sessionId: ids.sessionId,
+									inputId: ids.inputId,
+									text: input.brief,
+									delivery: "queue",
+									originId: originOf(caller),
+								});
+							}),
+						);
 						return ids;
 					});
 					return yield* Effect.scoped(
@@ -800,14 +813,16 @@ export const SessionOrchestrationLive = Layer.effect(
 					const { openQuestions } = yield* state;
 					if (openQuestions)
 						return yield* new NeedsAnswer({ sessionId, ...openQuestions });
-					const sent = yield* commands.submitInput(slug, {
-						_tag: "input.submit",
-						sessionId,
-						inputId,
-						text: message,
-						delivery: steer ? "steer" : "queue",
-						originId: originOf(caller),
-					});
+					const sent = yield* admission.start(
+						commands.submitInput(slug, {
+							_tag: "input.submit",
+							sessionId,
+							inputId,
+							text: message,
+							delivery: steer ? "steer" : "queue",
+							originId: originOf(caller),
+						}),
+					);
 					return sent.ok
 						? { inputId }
 						: yield* new SteerRefused({ reason: sent.reason });

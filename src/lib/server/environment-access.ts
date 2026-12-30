@@ -194,6 +194,10 @@ export const environmentPermissions: Readonly<Record<Method, Permission>> = {
 	SetUsageLimitsSetting: "administrative",
 	SetWorktreeCleanupSetting: "administrative",
 	Shutdown: "maintenance",
+	GetActivity: "read",
+	BeginDrain: "maintenance",
+	CancelDrain: "maintenance",
+	CheckDrain: "maintenance",
 	SnoozeSession: "interactive",
 	StartCodexLogin: "providers",
 	StartCursorLogin: "providers",
@@ -352,6 +356,10 @@ export class EnvironmentAccess {
 			);
 		}
 		return this.state;
+	}
+	/** Survives restarts and new pairings; only a reset replaces it. */
+	get environmentId() {
+		return this.read("").environmentId;
 	}
 	bind(origin: string, pinHash: string) {
 		const binding = digest(JSON.stringify([origin, pinHash]));

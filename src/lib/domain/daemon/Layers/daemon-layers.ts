@@ -83,6 +83,7 @@ import {
 	HttpServerRefTag,
 } from "../../server/Services/http-server-ref.js";
 import { PushNotificationManagerLive } from "../../server/Services/push-service.js";
+import { AdmissionLive } from "../Services/admission.js";
 import { DaemonHandleLive } from "../Services/daemon-handle.js";
 import {
 	DaemonLifecycleContextLive,
@@ -135,6 +136,7 @@ import {
 	SessionOrchestration,
 	SessionOrchestrationLive,
 } from "../Services/session-orchestration.js";
+import { WorkerActivityLive } from "../Services/worker-activity.js";
 import { WorkingTreeEditsLive } from "../Services/working-tree-edits.js";
 import { WorktreeCleanupQueueLive } from "../Services/worktree-cleanup-service.js";
 import { AccountPictureLive } from "./account-picture-layer.js";
@@ -696,6 +698,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 			? Layer.succeed(ProjectShellEnvTag, options.shellEnv)
 			: makeProjectShellEnvLive(),
 		makeAccountResourceScopesLive(),
+		AdmissionLive,
 	).pipe(Layer.provideMerge(foundation));
 
 	const versionCheckLayer = options.versionCheck
@@ -1069,6 +1072,7 @@ const makeDaemonLive = (options: DaemonLiveOptions) => {
 	);
 
 	const withWsProjectRouter = DaemonWsRpcHandlersLive.pipe(
+		Layer.provideMerge(WorkerActivityLive),
 		Layer.provideMerge(withBackground),
 	);
 

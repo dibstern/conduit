@@ -20,6 +20,8 @@
 // reschedules itself, or releasing the hold overrides a later Stop.
 // A pending rewind refuses a future schedule or quota-reset inbox admission;
 // permitting either to schedule must never permit an immediate continuation.
+// A due continuation reached during a drain starts anyway, or is cancelled as
+// refused and never fires once the drain is cancelled.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -53,6 +55,10 @@ import {
 	AccountDirectory,
 	makeAccountDirectory,
 } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
+import {
+	Admission,
+	AdmissionLive,
+} from "../../../../src/lib/domain/daemon/Services/admission.js";
 import { DaemonConfigFile } from "../../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { makeDaemonConfigFromOptions } from "../../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
@@ -348,6 +354,52 @@ it("sweeps due continuations only for its own project", async () => {
 				}),
 				withSwitchServices,
 				withContinuationAdmission,
+				Effect.provide(makeOverridesStateLive()),
+				Effect.provide(persistenceWithBus()),
+			),
+		),
+	);
+});
+
+it("holds a due continuation through a drain and fires it after the drain is cancelled", async () => {
+	const dispatched: string[] = [];
+	await Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { continuation, read } = yield* seed();
+				const admission = yield* Admission;
+				const { id } = yield* admission.begin;
+				const before = yield* read.getSession("s1");
+				yield* continuation.sweepDueContinuations(10);
+				expect(dispatched).toEqual([]);
+				expect(yield* read.getSession("s1")).toEqual(before);
+				yield* admission.cancel(id);
+				yield* continuation.sweepDueContinuations(10);
+				expect(dispatched).toEqual(["s1"]);
+				expect(admission.starting()).toBe(0);
+			}).pipe(
+				Effect.provideService(ConfigTag, config),
+				Effect.provideService(Usage, {
+					readings: Stream.empty,
+					latest: () => Effect.succeed(undefined),
+					turnEnded: () => Effect.void,
+					refresh: () => Effect.succeed([usageReading("claude")]),
+					pickFailover: () => Effect.succeed(undefined),
+				}),
+				Effect.provideService(ProviderTurnServiceTag, {
+					holdUserTurnsForAccountSwitch: () => Effect.void,
+					prepareTurnSession: (input) => Effect.succeed(input.sessionId),
+					sendTurn: (input) =>
+						Effect.sync(() => {
+							dispatched.push(input.sessionId);
+						}),
+					turnFences: () => ({ stopping: false, switching: false }),
+					fenceLifts: Effect.succeed(Stream.never),
+					beginStop: () => Effect.succeed(Effect.void),
+				}),
+				withSwitchServices,
+				withContinuationAdmission,
+				Effect.provide(AdmissionLive),
 				Effect.provide(makeOverridesStateLive()),
 				Effect.provide(persistenceWithBus()),
 			),
