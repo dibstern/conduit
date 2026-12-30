@@ -177,7 +177,18 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
-				"partId": "toolu_0183YenCXWVWywuLKM1XrPva"
+				"partId": "toolu_0183YenCXWVWywuLKM1XrPva",
+				"toolName": "Task",
+				"callId": "toolu_0183YenCXWVWywuLKM1XrPva",
+				"input": {
+					"tool": "Task",
+					"description": "agent F",
+					"prompt": "Run `sleep 25; echo f-done` in Bash, then reply with only: F done.",
+					"subagentType": "general-purpose"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
 			}
 		}
 	},
@@ -274,7 +285,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "0ceb0777-ae5f-482a-86e9-356e7ed6ccaa",
+				"providerMessageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"providerToolUseId": "toolu_0183YenCXWVWywuLKM1XrPva",
 				"providerTaskId": "a881174de78335b2f"
 			},
@@ -282,7 +293,7 @@
 				"kind": "claude.provider-runtime"
 			},
 			"data": {
-				"messageId": "0ceb0777-ae5f-482a-86e9-356e7ed6ccaa",
+				"messageId": "msg_011CfsVnvs4gEQAQWjTSeMsH",
 				"partId": "toolu_0183YenCXWVWywuLKM1XrPva",
 				"metadata": {
 					"description": "agent F",

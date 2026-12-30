@@ -248,20 +248,21 @@ describe("ClaudeEventTranslator", () => {
 		});
 	});
 
-	// hyx7k.5: a task's detail is read from its launching tool row, so the main thread's row takes the
-	// call that says what it launches however late it comes, as a child transcript's does.
-	describe("what a main-thread call launches", () => {
+	// hyx7k.5: the stored row merges every reading of a call, so the main thread reports each input
+	// that differs from the last it sent. The ways that could go wrong:
+	// 1. An input goes out before its call's row exists and is lost, or waits for good.
+	// 2. One equal to the last sent goes out again, or one that differs does not.
+	// 3. A command guessed from a task's description is sent as if the provider had stated it.
+	// 4. A message read after the call's result is taken for one already sent.
+	describe("what the main thread reads of a call", () => {
 		const shapes = [
-			{ name: "Bash", input: (command: unknown) => ({ command }) },
-			{ name: "Monitor", input: (command: unknown) => ({ command }) },
+			{ name: "Bash", input: (command: string) => ({ command }) },
+			{ name: "Edit", input: (file_path: string) => ({ file_path }) },
 			{
 				name: "Agent",
-				input: (subagent_type: unknown) => ({
-					description: "Look",
-					prompt: "Look",
-					subagent_type,
-				}),
+				input: (prompt: string) => ({ description: "Look", prompt }),
 			},
+			{ name: "mcp__db__query", input: (sql: string) => ({ sql }) },
 		];
 		const block = (name: string, input: unknown) => ({
 			type: "tool_use",
@@ -340,69 +341,8 @@ describe("ClaudeEventTranslator", () => {
 					: [[event.type, JSON.stringify(data["input"])] as const];
 			});
 
-		it.each(
-			shapes,
-		)("a later $name call that says it replaces the row's input; a sparse one does not", async ({
-			name,
-			input,
-		}) => {
-			await streamed(name, "{");
-			await stopped();
-			expect(inputs().map(([type]) => type)).toEqual(["tool.started"]);
-			await snapshot(name, input("first"));
-			await snapshot(name, input("first"));
-			await snapshot(name, input("second"));
-			for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
-				await snapshot(name, sparse);
-			expect(inputs()).toEqual([
-				["tool.started", expect.any(String)],
-				["tool.running", expect.stringContaining("first")],
-				["tool.running", expect.stringContaining("second")],
-			]);
-			expect(dataOf(sink.events.at(-1))).toMatchObject({
-				messageId: "msg-1",
-				partId: "toolu-1",
-				callId: "toolu-1",
-			});
-		});
-
-		it.each(
-			shapes,
-		)("a $name call that says it before its row starts is the row's first input", async ({
-			name,
-			input,
-		}) => {
-			await streamed(name, "{");
-			await snapshot(name, input("first"));
-			await stopped();
-			await snapshot(name, input("first"));
-			expect(inputs()).toEqual([
-				["tool.started", expect.stringContaining("first")],
-			]);
-		});
-
-		it("a background command replaces the description its row started from", async () => {
-			ctx = makeCtx({ tasks: taskTable() });
-			await snapshot("Bash", {});
-			await runTranslate(translator, ctx, backgroundShell);
-			expect(inputs()).toEqual([
-				["tool.started", expect.stringContaining("Run the dev server")],
-			]);
-			await snapshot("Bash", {
-				command: "pnpm dev",
-				description: "Run the dev server",
-			});
-			expect(inputs().at(-1)).toEqual([
-				"tool.running",
-				expect.stringContaining("pnpm dev"),
-			]);
-		});
-
-		it("a task's description never replaces the command its call named", async () => {
-			ctx = makeCtx({ tasks: taskTable() });
-			await streamed("Bash", '{"command":"pnpm dev"}');
-			await stopped();
-			await runTranslate(
+		const result = () =>
+			runTranslate(
 				translator,
 				ctx,
 				partialFake<SDKMessage>({
@@ -417,18 +357,101 @@ describe("ClaudeEventTranslator", () => {
 					session_id: "test-session",
 				} as never),
 			);
-			await runTranslate(translator, ctx, backgroundShell);
-			expect(inputs().filter(([type]) => type === "tool.running")).toEqual([]);
+
+		it.each(
+			shapes,
+		)("sends each input of a $name call that differs from the last it sent", async ({
+			name,
+			input,
+		}) => {
+			await streamed(name, JSON.stringify(input("first")));
+			await stopped();
+			const started = inputs().length;
+			await snapshot(name, input("first"));
+			expect(inputs()).toHaveLength(started);
+			await snapshot(name, input("second"));
+			await snapshot(name, input("second"));
+			await snapshot(name, input("first"));
+			expect(inputs().slice(started)).toEqual([
+				["tool.running", expect.stringContaining("second")],
+				["tool.running", expect.stringContaining("first")],
+			]);
+			expect(dataOf(sink.events.at(-1))).toMatchObject({
+				messageId: "msg-1",
+				partId: "toolu-1",
+				callId: "toolu-1",
+			});
 		});
 
-		it("a call that launches nothing keeps the input its row started with", async () => {
-			await streamed("Read", '{"file_path":"/a.ts","offset":10}');
-			await stopped();
-			await snapshot("Read", { file_path: "/a.ts" });
-			await snapshot("Read", {});
-			expect(inputs()).toEqual([
-				["tool.started", expect.stringContaining('"offset":10')],
+		it.each(
+			shapes.flatMap((shape) => [
+				{ ...shape, starts: "its block's stop", start: stopped },
+				{
+					...shape,
+					starts: "the turn's end",
+					start: () => Effect.runPromise(translator.flushPendingTools(ctx)),
+				},
+			]),
+		)("a $name input read before $starts is sent straight after the call's start", async ({
+			name,
+			input,
+			start,
+		}) => {
+			await streamed(name, "{");
+			await snapshot(name, input("first"));
+			expect(
+				sink.events.filter(({ type }) => type.startsWith("tool.")),
+			).toEqual([]);
+			await start();
+			const [started, ...sent] = inputs();
+			expect(started).toEqual([
+				"tool.started",
+				expect.not.stringContaining("first"),
 			]);
+			expect(sent.at(-1)).toEqual([
+				"tool.running",
+				expect.stringContaining("first"),
+			]);
+		});
+
+		it.each(shapes)("sends what a $name call says after its result", async ({
+			name,
+			input,
+		}) => {
+			await streamed(name, JSON.stringify(input("first")));
+			await stopped();
+			await result();
+			const before = inputs().length;
+			await snapshot(name, input("first"));
+			expect(inputs().slice(before)).toEqual([
+				["tool.running", expect.stringContaining("first")],
+			]);
+		});
+
+		it("a background command follows the description its row started from", async () => {
+			ctx = makeCtx({ tasks: taskTable() });
+			await runTranslate(translator, ctx, backgroundShell);
+			expect(inputs()).toEqual([
+				["tool.started", expect.stringContaining("Run the dev server")],
+			]);
+			await snapshot("Bash", {
+				command: "pnpm dev",
+				description: "Run the dev server",
+			});
+			expect(inputs().at(-1)).toEqual([
+				"tool.running",
+				expect.stringContaining("pnpm dev"),
+			]);
+		});
+
+		it("a command guessed from a task's description goes out only with a start", async () => {
+			ctx = makeCtx({ tasks: taskTable() });
+			await streamed("Bash", '{"command":"pnpm dev"}');
+			await stopped();
+			await result();
+			await runTranslate(translator, ctx, backgroundShell);
+			for (const [type, input] of inputs())
+				if (type !== "tool.started") expect(input).toContain("pnpm dev");
 		});
 	});
 

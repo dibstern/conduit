@@ -37,7 +37,6 @@ import {
 	sessionMessageText,
 	stageSessionMessagesToEvents,
 } from "./claude-subagent-materializer.js";
-import { storedToolInput } from "./normalize-tool-input.js";
 import type {
 	ClaudeSessionContext,
 	ClaudeSubagentLivePoller,
@@ -79,7 +78,6 @@ function subagentTranscript(
 			thinkingOffsets: new Map(),
 			toolCompletions: new Set(),
 			toolMessageIds: new Map(),
-			toolInputs: new Map(),
 		};
 		const read =
 			yield* resolveReadClaudeSubagentTranscriptEffect(readTranscript);
@@ -109,7 +107,6 @@ function seedToolPart(
 	cursor: ClaudeSubagentTranscriptCursor,
 	part: TranscriptPart,
 ): void {
-	cursor.toolInputs.set(part.id, storedToolInput(part));
 	// A tool's status is its outcome, which only its completion brings.
 	if (part.status != null) cursor.toolCompletions.add(part.id);
 	cursor.toolMessageIds?.set(part.id, part.messageId);
@@ -553,8 +550,11 @@ function reportChildToolProgressEffect(
 			target.ownerTaskId,
 		);
 		if (!metadata) return;
-		const messageId = decision.tool.issuingMessageId ?? "";
 		const partId = decision.tool.toolUseId;
+		const messageId =
+			childLaunchingMessageId(ctx, target.childSessionId, partId) ??
+			decision.tool.issuingMessageId ??
+			"";
 		yield* sink.push(
 			claudeRuntimeEvent("tool.running", target.childSessionId, {
 				messageId,
@@ -775,15 +775,29 @@ function childLinkEffect(
 		);
 }
 
+/** The message a child's call was launched in, as its transcript was read. */
+function childLaunchingMessageId(
+	ctx: ClaudeSessionContext,
+	childSessionId: string,
+	toolUseId: string,
+): string | undefined {
+	return ctx.subagentTranscripts
+		?.get(childSessionId)
+		?.toolMessageIds?.get(toolUseId);
+}
+
 function childLinkMessageId(
 	ctx: ClaudeSessionContext,
-	decision: OpenChild,
+	{ issuer, issuingMessageId, toolUseId }: OpenChild,
 ): string {
-	return (
-		decision.issuingMessageId ??
-		(decision.issuer.kind === "parent" ? ctx.lastAssistantUuid : undefined) ??
-		""
-	);
+	return issuer.kind === "parent"
+		? (ctx.toolMessageIds?.get(toolUseId) ??
+				issuingMessageId ??
+				ctx.lastAssistantUuid ??
+				"")
+		: (childLaunchingMessageId(ctx, issuer.childSessionId, toolUseId) ??
+				issuingMessageId ??
+				"");
 }
 
 function childLinkRunId(

@@ -14,13 +14,7 @@ import {
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
 import type { ClaudeConfigDir } from "./claude-sdk-env.js";
 import { runSdkInWorker } from "./claude-session-fork.js";
-import { claudeToolFileChanges } from "./claude-tool-file-changes.js";
-import {
-	launches,
-	normalizeToolInput,
-	readToolInput,
-	type ToolInputs,
-} from "./normalize-tool-input.js";
+import { normalizeToolInput } from "./normalize-tool-input.js";
 
 const PROVIDER = "claude" as const;
 
@@ -49,7 +43,6 @@ export interface ClaudeSubagentTranscriptCursor {
 	readonly thinkingOffsets?: Map<string, number>;
 	readonly toolCompletions: Set<string>;
 	readonly toolMessageIds?: Map<string, string>;
-	readonly toolInputs: ToolInputs;
 }
 
 export interface ClaudeSubagentTranscriptStage {
@@ -63,7 +56,6 @@ type MutableClaudeSubagentTranscriptCursor = {
 	thinkingOffsets?: Map<string, number>;
 	toolCompletions: Set<string>;
 	toolMessageIds?: Map<string, string>;
-	toolInputs: ToolInputs;
 };
 
 export const defaultClaudeSubagentSdk: ClaudeSubagentSdk = {
@@ -105,7 +97,6 @@ export function cloneClaudeSubagentTranscriptCursor(
 		thinkingOffsets: new Map(cursor.thinkingOffsets ?? []),
 		toolCompletions: new Set(cursor.toolCompletions),
 		toolMessageIds: new Map(cursor.toolMessageIds ?? []),
-		toolInputs: new Map(cursor.toolInputs),
 	};
 }
 
@@ -123,7 +114,6 @@ export function commitClaudeSubagentTranscriptCursor(
 	replaceMap(getThinkingOffsets(target), getThinkingOffsets(source));
 	replaceSet(target.toolCompletions, source.toolCompletions);
 	replaceMap(getToolMessageIds(target), getToolMessageIds(source));
-	replaceMap(target.toolInputs, source.toolInputs);
 }
 
 export function diffSessionMessagesToEvents(input: {
@@ -159,12 +149,19 @@ function providerRuntimeEvent<K extends ProviderRuntimeEventType>(
 		readonly provider?: typeof PROVIDER;
 		readonly createdAt: number;
 		readonly startOffset?: number;
+		/** The block that says a call again: two that say the same are two events. */
+		readonly repeatedBy?: string;
 	},
 ) {
 	return {
 		eventId: `evt_${createHash("sha256")
 			.update(
-				JSON.stringify([sessionId, type, data, options.startOffset ?? null]),
+				JSON.stringify([
+					sessionId,
+					type,
+					data,
+					options.startOffset ?? options.repeatedBy ?? null,
+				]),
 			)
 			.digest("hex")
 			.slice(0, 24)}`,
@@ -200,8 +197,25 @@ export function stageSessionMessagesToEvents(input: {
 		const role: MessageRole = message.type;
 		const messageId = message.uuid;
 		const content = readContent(message.message);
-		const readBefore = cursor.messageRoles.has(messageId);
-		if (shouldCreateTranscriptMessage(role, content) && !readBefore) {
+		if (
+			shouldCreateTranscriptMessage(role, content) &&
+			!cursor.messageRoles.has(messageId)
+		) {
+			// A call this message says again goes first: once the store holds the message,
+			// a restarted runner knows it has been read.
+			for (const [index, block] of content.entries()) {
+				const call = readToolCall(messageId, block, index);
+				const launchedBy = call && toolMessageIds.get(call.partId);
+				if (!call || !launchedBy || launchedBy === messageId) continue;
+				events.push(
+					providerRuntimeEvent(
+						"tool.running",
+						input.childSessionId,
+						{ messageId: launchedBy, ...call },
+						{ ...eventOptions(), repeatedBy: `${messageId}-${index}` },
+					),
+				);
+			}
 			// An answer belongs to the child's latest prompt, which owns its turn.
 			const parentID = [...cursor.messageRoles]
 				.filter(([, created]) => created === "user")
@@ -230,7 +244,6 @@ export function stageSessionMessagesToEvents(input: {
 				block,
 				index,
 				cursor,
-				readBefore,
 				toolMessageIds,
 				eventOptions,
 				isBackgroundLaunch: input.isBackgroundLaunch,
@@ -297,8 +310,6 @@ function appendContentBlockEvents(input: {
 	readonly block: unknown;
 	readonly index: number;
 	readonly cursor: ClaudeSubagentTranscriptCursor;
-	/** A transcript is read from its start every time, so a message can come again. */
-	readonly readBefore: boolean;
 	readonly toolMessageIds: Map<string, string>;
 	readonly eventOptions: () => { provider: typeof PROVIDER; createdAt: number };
 	readonly isBackgroundLaunch: ((toolUseId: string) => boolean) | undefined;
@@ -369,8 +380,19 @@ function appendContentBlockEvents(input: {
 		return;
 	}
 
-	if (isToolCall(type)) {
-		appendToolCallEvents(input, input.block);
+	const call = readToolCall(input.messageId, input.block, input.index);
+	if (call) {
+		// The row stays with the message that launched it.
+		if (input.toolMessageIds.has(call.partId)) return;
+		input.toolMessageIds.set(call.partId, input.messageId);
+		input.events.push(
+			providerRuntimeEvent(
+				"tool.started",
+				input.sessionId,
+				{ messageId: input.messageId, ...call },
+				input.eventOptions(),
+			),
+		);
 		return;
 	}
 
@@ -385,38 +407,19 @@ function appendContentBlockEvents(input: {
 	}
 }
 
-function appendToolCallEvents(
-	input: Parameters<typeof appendContentBlockEvents>[0],
-	block: Record<string, unknown>,
-): void {
+/** What a tool-call block says of its call, or undefined for any other block. */
+function readToolCall(messageId: string, block: unknown, index: number) {
+	if (!isRecord(block) || !isToolCall(block["type"])) return undefined;
 	const partId =
-		typeof block["id"] === "string"
-			? block["id"]
-			: `${input.messageId}-${input.index}`;
+		typeof block["id"] === "string" ? block["id"] : `${messageId}-${index}`;
 	const name = typeof block["name"] === "string" ? block["name"] : "unknown";
-	const toolInput = normalizeToolInput(name, block["input"]);
-	const { toolInputs } = input.cursor;
-	// The row stays with the message that started it.
-	if (!toolInputs.has(partId))
-		input.toolMessageIds.set(partId, input.messageId);
-	// What a message read before said is no later than what the row shows.
-	if (input.readBefore && launches(toolInputs.get(partId))) return;
-	const type = readToolInput(toolInputs, partId, toolInput);
-	if (!type) return;
-	input.events.push(
-		providerRuntimeEvent(
-			type,
-			input.sessionId,
-			{
-				messageId: input.messageId,
-				partId,
-				toolName: toolInput.tool === "Task" ? "Task" : name,
-				callId: partId,
-				input: toolInput,
-			},
-			input.eventOptions(),
-		),
-	);
+	const input = normalizeToolInput(name, block["input"]);
+	return {
+		partId,
+		toolName: input.tool === "Task" ? "Task" : name,
+		callId: partId,
+		input,
+	};
 }
 
 /** A tool_result ends its tool, unless it is the launch receipt of a task that runs on. */
@@ -435,9 +438,6 @@ function toolResultEvent(
 			{ messageId, partId, result },
 			input.eventOptions(),
 		);
-	const toolInput = input.cursor.toolInputs.get(partId);
-	const fileChanges =
-		toolInput && !failed ? claudeToolFileChanges(toolInput) : [];
 	return providerRuntimeEvent(
 		"tool.completed",
 		input.sessionId,
@@ -446,7 +446,6 @@ function toolResultEvent(
 			partId,
 			result,
 			outcome: failed ? "failed" : "succeeded",
-			...(fileChanges.length > 0 ? { fileChanges } : {}),
 		},
 		input.eventOptions(),
 	);

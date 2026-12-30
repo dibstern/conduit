@@ -65,9 +65,7 @@ describe("ClaudeEventTranslator — normalized tool input", () => {
 				new_string: "new",
 			},
 			failed: false,
-			expected: [
-				{ path: "/src/main.ts", kind: "update", before: "old", after: "new" },
-			],
+			expected: undefined,
 		},
 		{
 			name: "Edit",
@@ -136,7 +134,7 @@ describe("ClaudeEventTranslator — normalized tool input", () => {
 			failed: true,
 			expected: [],
 		},
-	])("records successful $name changes and an empty list for failed edits ($failed)", async ({
+	])("records what a $name result states, an empty list for a failed edit ($failed), else nothing", async ({
 		name,
 		input,
 		result,

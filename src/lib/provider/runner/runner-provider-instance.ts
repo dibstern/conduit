@@ -1914,7 +1914,6 @@ export class RunnerProviderInstance implements ProviderInstance {
 							: undefined);
 					const subagentTranscript = yield* readTranscript?.(
 						output.childSessionId,
-						output.partId,
 					).pipe(
 						Effect.mapError((cause) => sessionFailure(output.type, cause)),
 					) ?? Effect.succeed({ messages: [], parts: [] });

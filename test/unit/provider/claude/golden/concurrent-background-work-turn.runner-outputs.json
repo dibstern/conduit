@@ -176,7 +176,17 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq"
+				"partId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"toolName": "Bash",
+				"callId": "toolu_01M42MfiCrNWfDuPGbsK4dUq",
+				"input": {
+					"tool": "Bash",
+					"command": "sleep 40; echo top-shell-done",
+					"description": "Sleep 40 seconds then print done marker"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
 			}
 		}
 	},
@@ -330,7 +340,18 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC"
+				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"toolName": "Task",
+				"callId": "toolu_01U3biseGLup5XHSnDHKQqtC",
+				"input": {
+					"tool": "Task",
+					"description": "agent A",
+					"prompt": "Start this Bash command in the background (run_in_background: true): sleep 15; echo nested-shell-done. Then run `echo a-working` in the foreground. Then wait for the background command to finish and reply with only: A done.",
+					"subagentType": "general-purpose"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
 			}
 		}
 	},
@@ -461,7 +482,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "6f5c7eb5-094b-4090-8321-7dfd68ab5479",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"providerTaskId": "ab898d312e2e126b5"
 			},
@@ -469,7 +490,7 @@
 				"kind": "claude.provider-runtime"
 			},
 			"data": {
-				"messageId": "6f5c7eb5-094b-4090-8321-7dfd68ab5479",
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"partId": "toolu_01U3biseGLup5XHSnDHKQqtC",
 				"metadata": {
 					"description": "agent A",
@@ -549,7 +570,18 @@
 			},
 			"data": {
 				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
-				"partId": "toolu_015MfEiScHotw8NQSpASo57C"
+				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"toolName": "Task",
+				"callId": "toolu_015MfEiScHotw8NQSpASo57C",
+				"input": {
+					"tool": "Task",
+					"description": "agent B",
+					"prompt": "Run `sleep 20; echo b-done` in the foreground, then reply with only: B done.",
+					"subagentType": "general-purpose"
+				}
+			},
+			"metadata": {
+				"schemaVersion": 2
 			}
 		}
 	},
@@ -688,7 +720,7 @@
 			"providerId": "claude",
 			"sessionId": "session-1",
 			"providerRefs": {
-				"providerMessageId": "1f8d72be-f3e2-469c-a349-0a1b97a3b839",
+				"providerMessageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"providerToolUseId": "toolu_015MfEiScHotw8NQSpASo57C",
 				"providerTaskId": "ab4839874dc3ac775"
 			},
@@ -696,7 +728,7 @@
 				"kind": "claude.provider-runtime"
 			},
 			"data": {
-				"messageId": "1f8d72be-f3e2-469c-a349-0a1b97a3b839",
+				"messageId": "msg_011CfsViaBWMXumNpUgpmz6V",
 				"partId": "toolu_015MfEiScHotw8NQSpASo57C",
 				"metadata": {
 					"description": "agent B",

@@ -75,7 +75,6 @@ function newCursor(): ClaudeSubagentTranscriptCursor {
 	return {
 		messageRoles: new Map(),
 		textOffsets: new Map(),
-		toolInputs: new Map(),
 		toolCompletions: new Set(),
 	};
 }
@@ -420,7 +419,7 @@ describe("Claude subagent transcripts and session establishment", () => {
 	it.each([
 		false,
 		true,
-	])("retains successful child edits across polls and excludes failures (%s)", (failed) => {
+	])("states how a child edit ended across polls and leaves its changes to its row (%s)", (failed) => {
 		const cursor = newCursor();
 		const start = stageSessionMessagesToEvents({
 			childSessionId: "child",
@@ -461,13 +460,8 @@ describe("Claude subagent transcripts and session establishment", () => {
 		expect(completed?.data).toMatchObject({
 			outcome: failed ? "failed" : "succeeded",
 		});
-		if (failed) expect(completed?.data).not.toHaveProperty("fileChanges");
-		else
-			expect(completed?.data).toMatchObject({
-				fileChanges: [
-					{ path: "/src/main.ts", kind: "update", before: "old", after: "new" },
-				],
-			});
+		// What changed follows from the stored row's input.
+		expect(completed?.data).not.toHaveProperty("fileChanges");
 	});
 
 	it("dedupes repeated tool start and completion snapshots", () => {
@@ -513,60 +507,41 @@ describe("Claude subagent transcripts and session establishment", () => {
 		expect(repeatedStage.events).toEqual([]);
 	});
 
-	// hyx7k.5: a task's detail is read from its launching tool row.
-	it.each([
-		{ name: "Bash", input: (command: unknown) => ({ command }) },
-		{ name: "Monitor", input: (command: unknown) => ({ command }) },
-		{
-			name: "Agent",
-			input: (subagent_type: unknown) => ({
-				description: "Look",
-				prompt: "Look",
-				subagent_type,
-			}),
-		},
-	])("a later $name call that says what it launches replaces its row's input; a sparse one or one already read does not", ({
-		name,
-		input,
-	}) => {
-		const cursor = newCursor();
-		const messages: SessionMessage[] = [];
-		const read = (read: readonly SessionMessage[]) => {
-			const stage = stageSessionMessagesToEvents({
+	// hyx7k.5: a restart repeats what it cannot know was stored, so each reading has its own id.
+	it("sends a repeated call's input against its launching message, before the message that repeats it", () => {
+		const says = (n: number, command: string) =>
+			contentMessage("assistant", `m${n}`, [
+				{ type: "tool_use", id: "toolu-1", name: "Bash", input: { command } },
+			]);
+		const messages = ["a", "b", "a", "b"].map((command, n) => says(n, command));
+		const read = (cursor: ClaudeSubagentTranscriptCursor) =>
+			stageSessionMessagesToEvents({
 				childSessionId: "child-session",
-				messages: read,
+				messages,
 				cursor,
 			});
-			commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
-			return stage.events.filter(({ type }) => type.startsWith("tool."));
-		};
-		/** A read of the transcript from its start, one message longer. */
-		const seen = (observed: unknown) => {
-			messages.push(
-				contentMessage("assistant", `sub-assistant-${messages.length}`, [
-					{ type: "tool_use", id: "toolu-1", name, input: observed },
-				]),
-			);
-			return read(messages);
-		};
-		expect(seen(input("first")).map(({ type }) => type)).toEqual([
-			"tool.started",
+		const { events, cursor } = read(newCursor());
+		expect(
+			events.map(({ type, data }) => [
+				type,
+				dataOf({ data })["messageId"],
+				Object(dataOf({ data })["input"])["command"],
+			]),
+		).toEqual([
+			["message.created", "m0", undefined],
+			["tool.started", "m0", "a"],
+			["tool.running", "m0", "b"],
+			["message.created", "m1", undefined],
+			["tool.running", "m0", "a"],
+			["message.created", "m2", undefined],
+			["tool.running", "m0", "b"],
+			["message.created", "m3", undefined],
 		]);
-		expect(seen(input("first"))).toEqual([]);
-		const [replaced, ...more] = seen(input("second"));
-		expect(more).toEqual([]);
-		expect(replaced).toMatchObject({
-			type: "tool.running",
-			data: { partId: "toolu-1", callId: "toolu-1" },
-		});
-		expect(JSON.stringify(replaced?.data)).toContain("second");
-		for (const sparse of [{}, null, input(""), input(42), input(" \n\t ")])
-			expect(seen(sparse)).toEqual([]);
-		// A read can end before the last message seen, whose input is the later one.
-		expect(read(messages.slice(0, 1))).toEqual([]);
-		expect(JSON.stringify(cursor.toolInputs.get("toolu-1"))).toContain(
-			"second",
+		expect(new Set(events.map(({ eventId }) => eventId)).size).toBe(8);
+		expect(read(newCursor()).events.map(({ eventId }) => eventId)).toEqual(
+			events.map(({ eventId }) => eventId),
 		);
+		expect(read(cursor).events).toEqual([]);
 	});
 
 	it("does not create empty user messages for tool_result-only snapshots", () => {

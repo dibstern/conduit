@@ -16,6 +16,7 @@ import type {
 	SessionMessage,
 } from "../../../../src/lib/provider/claude/types.js";
 import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
+import { partialFake } from "../../../helpers/partial-fake.js";
 
 type Raw = Record<string, unknown>;
 
@@ -669,4 +670,39 @@ describe("Claude message ownership", () => {
 			{ kind: "final-read", taskId: "tX", childSessionId: "child:tX" },
 		]);
 	});
+});
+
+// hyx7k.5: every event about a call names the message that launched it.
+it("keeps the first message to state a call as its launching message", () => {
+	const ownership = core();
+	const says = (uuid: string) =>
+		partialFake<SDKMessage>({
+			type: "assistant",
+			uuid,
+			parent_tool_use_id: null,
+			message: {
+				role: "assistant",
+				content: [{ type: "tool_use", id: "call-1", name: "Agent", input: {} }],
+			},
+		} as never);
+	ownership.decide({ kind: "sdk", message: says("launching") });
+	ownership.decide({ kind: "sdk", message: says("repeating") });
+	expect(
+		ownership.decide({
+			kind: "sdk",
+			message: partialFake<SDKMessage>({
+				type: "system",
+				subtype: "task_started",
+				task_id: "task-1",
+				tool_use_id: "call-1",
+				description: "Look",
+				task_type: "local_agent",
+			} as never),
+		}),
+	).toContainEqual(
+		expect.objectContaining({
+			kind: "open-child",
+			issuingMessageId: "launching",
+		}),
+	);
 });

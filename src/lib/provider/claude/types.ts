@@ -57,8 +57,6 @@ export interface ClaudeSubagentTranscriptSnapshot {
 		readonly type: string;
 		readonly text: string | null;
 		readonly status: string | null;
-		/** The input a tool's row holds. */
-		readonly input?: CanonicalToolInput;
 	}[];
 }
 
@@ -192,6 +190,10 @@ export interface ToolInFlight {
 	pendingStart?: boolean;
 	/** Accumulated parsed input from input_json_delta. */
 	bufferedInput?: Record<string, unknown>;
+	/** The call's own input as last sent, before any task metadata. */
+	sentInput?: CanonicalToolInput;
+	/** Inputs its whole messages gave before its start, sent straight after it. */
+	waitingInputs?: CanonicalToolInput[];
 }
 
 export interface ClaudeSubagentLivePoller {

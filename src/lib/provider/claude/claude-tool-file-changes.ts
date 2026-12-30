@@ -3,7 +3,6 @@ import type {
 	CanonicalToolInput,
 	ToolFileChange,
 } from "../../contracts/stored-event.js";
-import { deriveToolFileChanges } from "../../tool-file-changes.js";
 import { isRecord } from "../../utils.js";
 
 const decodePatchHunks = Schema.decodeUnknownOption(
@@ -18,20 +17,20 @@ const decodePatchHunks = Schema.decodeUnknownOption(
 	),
 );
 
+/** The changes a result states. One that states none leaves them to the input its row holds. */
 export function claudeToolFileChanges(
 	input: CanonicalToolInput,
-	result?: unknown,
+	result: unknown,
 ): readonly ToolFileChange[] {
-	const fallback = deriveToolFileChanges(input);
 	if (!isRecord(result) || (input.tool !== "Write" && input.tool !== "Edit"))
-		return fallback;
+		return [];
 	const path =
 		typeof result["filePath"] === "string"
 			? result["filePath"]
 			: input.filePath;
-	if (!path) return fallback;
+	if (!path) return [];
 	const text = resultText(result, path);
-	if (Object.keys(text).length === 0) return fallback;
+	if (Object.keys(text).length === 0) return [];
 	return [
 		{ path, kind: result["type"] === "create" ? "add" : "update", ...text },
 	];

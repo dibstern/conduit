@@ -22,7 +22,7 @@
  * All payloads match the ProviderRuntimeEventPayloadMap types.
  */
 import { randomUUID } from "node:crypto";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Equal } from "effect";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -52,17 +52,10 @@ import {
 } from "./claude-goal-tracker.js";
 import { claudeProviderStateUpdates } from "./claude-runtime-state.js";
 import { claudeToolFileChanges } from "./claude-tool-file-changes.js";
-import {
-	launches,
-	normalizeToolInput,
-	readToolInput,
-	storedToolInput,
-	type ToolInputs,
-} from "./normalize-tool-input.js";
+import { normalizeToolInput } from "./normalize-tool-input.js";
 import { fromSdkPermissionMode } from "./permission-mode-map.js";
 import type {
 	ClaudeSessionContext,
-	ClaudeSubagentTranscriptSnapshot,
 	SDKAssistantMessage,
 	SDKMessage,
 	SDKPartialAssistantMessage,
@@ -445,17 +438,16 @@ function toolResultText(toolName: string, content: unknown): string {
 	);
 }
 
-/** A failed call changed nothing; [] keeps the input fallback away. */
+/** What the result states, or [] for a failed call, which changed nothing. Else the row's input says. */
 function completedFileChanges(
 	tool: ToolInFlight,
 	isError: boolean | undefined,
 	result: unknown,
 ): { readonly fileChanges?: ReturnType<typeof claudeToolFileChanges> } {
 	if (isError) return { fileChanges: [] };
-	const fileChanges = claudeToolFileChanges(
-		normalizeToolInput(tool.toolName, tool.bufferedInput ?? tool.input),
-		result,
-	);
+	const fileChanges = tool.sentInput
+		? claudeToolFileChanges(tool.sentInput, result)
+		: [];
 	return fileChanges.length > 0 ? { fileChanges } : {};
 }
 
@@ -864,11 +856,6 @@ export interface ClaudeEventTranslatorDeps {
 	readonly onBackgroundTask?: (
 		input: BackgroundTaskTransition,
 	) => void | Effect.Effect<void>;
-	/** A call's stored row, for a call this translator has not read. */
-	readonly readStoredCall?: (
-		ctx: ClaudeSessionContext,
-		partId: string,
-	) => Effect.Effect<ClaudeSubagentTranscriptSnapshot, EventSinkError>;
 	readonly logger?: Logger;
 }
 
@@ -886,8 +873,6 @@ export class ClaudeEventTranslator {
 	private readonly lastOutputAt = new WeakMap<ClaudeSessionContext, number>();
 	private bufferedWrites: Effect.Effect<void, EventSinkError>[] | undefined;
 	private announcedMessageIds = new Set<string>();
-	/** The inputs this turn's main thread calls hold, by the rule a child transcript uses. */
-	private readonly toolInputs: ToolInputs = new Map();
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
 	// reads re-count the whole prompt per tool round), so it wildly overstates
@@ -998,7 +983,6 @@ export class ClaudeEventTranslator {
 		this.currentAssistantMessageId = "";
 		this.ledger.endTurn();
 		this.announcedMessageIds.clear();
-		this.toolInputs.clear();
 		this.lastMainRequestUsage = undefined;
 	}
 
@@ -1575,17 +1559,12 @@ export class ClaudeEventTranslator {
 			);
 		if (!tool.pendingStart || !isTaskTool(tool.toolName)) return Effect.void;
 
-		tool.pendingStart = false;
-		const rawInput = enrichTaskInput(
+		// Its block is still streaming, so the start is no repeat and states the input alone.
+		tool.sentInput = normalizeToolInput(
+			tool.toolName,
 			tool.bufferedInput ?? tool.input,
-			metadata,
 		);
-		tool.input = rawInput;
-		tool.bufferedInput = rawInput;
-		return this.pushToolInput(ctx, messageId, tool.itemId, {
-			name: tool.toolName,
-			input: rawInput,
-		});
+		return this.startBufferedTool(ctx, messageId, tool, metadata);
 	}
 
 	/**
@@ -1614,16 +1593,12 @@ export class ClaudeEventTranslator {
 			partialInputJson: "",
 			pendingStart: false,
 		});
-		return this.restoreToolInput(ctx, parentToolUseId).pipe(
-			Effect.andThen((read) =>
-				read
-					? Effect.void
-					: this.pushToolInput(ctx, messageId, parentToolUseId, {
-							name: "Bash",
-							input: { command },
-						}),
-			),
-		);
+		// Only ever with a start, which a row that exists ignores: this command is a guess.
+		return this.pushToolInput(ctx, "tool.started", messageId, {
+			partId: parentToolUseId,
+			name: "Bash",
+			input: normalizeToolInput("Bash", { command }),
+		});
 	}
 
 	/** A task's terminal report ends its tool with the task's outcome (ADR-0017). */
@@ -1785,124 +1760,114 @@ export class ClaudeEventTranslator {
 				return;
 			}
 
-			yield* this.startStoppedToolUse(ctx, tool);
+			// A tool_use block's input is whole at its stop: start it now. It stays
+			// in flight, and completes when its tool_result arrives.
+			if (tool.pendingStart)
+				yield* this.startBufferedTool(
+					ctx,
+					this.currentAssistantMessageId,
+					tool,
+					this.taskMetadataForToolUseId(ctx, tool.itemId),
+				);
 		});
 	}
 
-	/** A tool_use block's input is whole at its stop: start it now. It stays
-	 *  in flight, and completes when its tool_result arrives. */
-	private startStoppedToolUse(
+	/**
+	 * Start a buffered tool's row, a task tool's filled from its task. The event after it says the
+	 * call's own input again, because the row may already exist and ignore the start, and then
+	 * whatever its whole messages have said since.
+	 */
+	private startBufferedTool(
 		ctx: ClaudeSessionContext,
+		messageId: string,
 		tool: ToolInFlight,
+		task?: Record<string, unknown>,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			if (!tool.pendingStart) return;
-			yield* this.pushBufferedToolStart(ctx, tool);
-			yield* this.push(
-				ctx,
-				makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
-					messageId: this.currentAssistantMessageId,
-					partId: tool.itemId,
-				}),
-			);
+			const { itemId: partId, toolName: name } = tool;
+			const streamed = tool.bufferedInput ?? tool.input;
+			tool.pendingStart = false;
+			yield* this.pushToolInput(ctx, "tool.started", messageId, {
+				partId,
+				name,
+				input: normalizeToolInput(
+					name,
+					isTaskTool(name) ? enrichTaskInput(streamed, task) : streamed,
+				),
+			});
+			const inputs = [
+				normalizeToolInput(name, streamed),
+				...(tool.waitingInputs ?? []),
+			];
+			for (const input of inputs)
+				yield* this.sendInput(ctx, messageId, tool, input);
 		});
 	}
 
-	/** Emit a buffered tool's tool.started, a task tool's input filled from its task. */
-	private pushBufferedToolStart(
+	/** Send a started call's input, unless it is the one last sent. */
+	private sendInput(
 		ctx: ClaudeSessionContext,
+		messageId: string,
 		tool: ToolInFlight,
+		input: CanonicalToolInput,
 	): Effect.Effect<void, EventSinkError> {
-		tool.pendingStart = false;
-		const bufferedInput = tool.bufferedInput ?? tool.input;
-		const finalInput = isTaskTool(tool.toolName)
-			? enrichTaskInput(
-					bufferedInput,
-					this.taskMetadataForToolUseId(ctx, tool.itemId),
-				)
-			: bufferedInput;
-		return this.pushToolInput(
+		if (Equal.equals(tool.sentInput, input)) return Effect.void;
+		tool.sentInput = input;
+		return this.pushToolInput(ctx, "tool.running", messageId, {
+			partId: tool.itemId,
+			name: tool.toolName,
+			input,
+		});
+	}
+
+	private pushToolInput(
+		ctx: ClaudeSessionContext,
+		type: "tool.started" | "tool.running",
+		messageId: string,
+		call: {
+			readonly partId: string;
+			readonly name: string;
+			readonly input: CanonicalToolInput;
+		},
+	): Effect.Effect<void, EventSinkError> {
+		return this.push(
 			ctx,
-			this.currentAssistantMessageId,
-			tool.itemId,
-			{ name: tool.toolName, input: finalInput },
+			makeProviderRuntimeEvent(
+				type,
+				ctx.sessionId,
+				{
+					messageId,
+					partId: call.partId,
+					toolName: canonicalToolName(call.name, call.input),
+					callId: call.partId,
+					input: call.input,
+				},
+				{ schemaVersion: 2 },
+			),
 		);
 	}
 
-	/** Whether a call has a row. One this translator has not read takes its input from that row. */
-	private restoreToolInput(
-		ctx: ClaudeSessionContext,
-		partId: string,
-	): Effect.Effect<boolean, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			if (this.toolInputs.has(partId)) return true;
-			const stored = yield* this.deps.readStoredCall?.(ctx, partId) ??
-				Effect.succeed(undefined);
-			const part = stored?.parts.find(({ id }) => id === partId);
-			if (part) this.toolInputs.set(partId, storedToolInput(part));
-			return part !== undefined;
-		});
-	}
-
-	/** Start a call's row, or replace its input once a later reading says what the call launches. */
-	private pushToolInput(
-		ctx: ClaudeSessionContext,
-		messageId: string,
-		partId: string,
-		call: { readonly name: string; readonly input: unknown },
-	): Effect.Effect<void, EventSinkError> {
-		return Effect.suspend(() => {
-			const input = normalizeToolInput(call.name, call.input);
-			const type = readToolInput(this.toolInputs, partId, input);
-			if (!type) return Effect.void;
-			return this.push(
-				ctx,
-				makeProviderRuntimeEvent(
-					type,
-					ctx.sessionId,
-					{
-						messageId,
-						partId,
-						toolName: canonicalToolName(call.name, input),
-						callId: partId,
-						input,
-					},
-					{ schemaVersion: 2 },
-				),
-			);
-		});
-	}
-
-	/** A snapshot can say what a call launches when its stream did not. A row not started yet starts with it. */
-	private readSnapshotCall(
+	/**
+	 * A whole message can correct what its call's stream said. It mostly arrives before the block's
+	 * stop, when the call has no row, so its input waits for the start; the result ends the call.
+	 */
+	private readWholeCall(
 		ctx: ClaudeSessionContext,
 		messageId: string,
 		block: Extract<ContentBlock, { type: "tool_use" }>,
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.suspend(() => {
-			this.rememberToolOwner(ctx, block.id, messageId);
-			const name = conduitOrSdkToolName(block.name);
-			const tool = this.findInFlightTool(block.id, ctx);
-			if (
-				!isRecord(block.input) ||
-				!launches(normalizeToolInput(name, block.input))
-			)
-				return Effect.void;
-			if (tool?.pendingStart) {
-				tool.bufferedInput = block.input;
-				return Effect.void;
-			}
-			return this.restoreToolInput(ctx, block.id).pipe(
-				Effect.andThen((read) =>
-					read
-						? this.pushToolInput(ctx, messageId, block.id, {
-								name,
-								input: block.input,
-							})
-						: Effect.void,
-				),
-			);
-		});
+		const name = conduitOrSdkToolName(block.name);
+		const input = normalizeToolInput(name, block.input);
+		const tool = this.findInFlightTool(block.id, ctx);
+		if (!tool)
+			return this.pushToolInput(ctx, "tool.running", messageId, {
+				partId: block.id,
+				name,
+				input,
+			});
+		if (!tool.pendingStart) return this.sendInput(ctx, messageId, tool, input);
+		(tool.waitingInputs ??= []).push(input);
+		return Effect.void;
 	}
 
 	private handleBlockStart(
@@ -2045,8 +2010,9 @@ export class ClaudeEventTranslator {
 			const content = message.message.content;
 			if (!Array.isArray(content)) return;
 			for (const block of content) {
-				if (block.type === "tool_use")
-					yield* this.readSnapshotCall(ctx, messageId, block);
+				if (block.type !== "tool_use") continue;
+				this.rememberToolOwner(ctx, block.id, messageId);
+				if (mainChain) yield* this.readWholeCall(ctx, messageId, block);
 			}
 
 			// A snapshot block is the earliest block of its kind in this scope
@@ -2415,7 +2381,12 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			for (const [index, tool] of ctx.inFlightTools) {
 				if (!tool.pendingStart) continue;
-				yield* this.pushBufferedToolStart(ctx, tool);
+				yield* this.startBufferedTool(
+					ctx,
+					this.currentAssistantMessageId,
+					tool,
+					this.taskMetadataForToolUseId(ctx, tool.itemId),
+				);
 				ctx.inFlightTools.delete(index);
 			}
 		});

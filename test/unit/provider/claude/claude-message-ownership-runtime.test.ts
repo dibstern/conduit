@@ -641,7 +641,6 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 						type: "tool",
 						text: null,
 						status: "completed",
-						input: { tool: "Bash" as const, command: "ls" },
 					},
 					{
 						id: "t2",
@@ -710,7 +709,6 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 		await apply(ctx, transcriptRoute, { readTranscript });
 		await apply(ctx, transcriptRoute, { readTranscript });
 		expect(readTranscript).toHaveBeenCalledOnce();
-		const noInput = { tool: "Unknown", name: "", raw: {} };
 		expect(ctx.subagentTranscripts?.get("child")).toEqual({
 			messageRoles: new Map([["m1", "assistant"]]),
 			textOffsets: new Map([["m1:0", 5]]),
@@ -721,12 +719,6 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 				["t2", "m1"],
 				["t3", "m1"],
 				["t4", "m1"],
-			]),
-			toolInputs: new Map<string, object>([
-				["t1", { tool: "Bash", command: "ls" }],
-				["t2", noInput],
-				["t3", noInput],
-				["t4", noInput],
 			]),
 		});
 	});
@@ -799,6 +791,50 @@ describe("applyClaudeOwnershipDecisionEffect tool progress", () => {
 			{ tool: { toolUseId: "tool-2" } },
 		);
 		expect(events[0]?.data).toMatchObject({ messageId: "", partId: "tool-2" });
+	});
+
+	// After a restart the ownership learns of the call from the message that repeats it; the child's
+	// restored cursor still knows which one launched it.
+	it("names the message that launched the call, not one that repeats it", async () => {
+		const { ctx, events } = session({
+			subagentTranscripts: new Map([
+				[
+					"child",
+					{
+						messageRoles: new Map(),
+						textOffsets: new Map(),
+						toolCompletions: new Set(),
+						toolMessageIds: new Map([["tool-2", "launching"]]),
+					},
+				],
+			]),
+		});
+		await apply(
+			ctx,
+			route(sdk({ type: "tool_progress", tool_use_id: "t" }), { tool }),
+		);
+		const nested = {
+			kind: "child",
+			childSessionId: "child",
+			taskId: "task-1",
+		};
+		await apply(
+			ctx,
+			openChild({
+				childSessionId: "grandchild",
+				toolUseId: "tool-2",
+				issuer: nested,
+				issuingMessageId: "issuer-msg",
+			}),
+		);
+		expect(
+			events
+				.filter(({ type }) => type === "tool.running")
+				.map(({ data }) => data),
+		).toEqual([
+			expect.objectContaining({ messageId: "launching", partId: "tool-2" }),
+			expect.objectContaining({ messageId: "launching", partId: "tool-2" }),
+		]);
 	});
 
 	it("records a nested task start under its owner, keeping a known clock", async () => {
@@ -970,6 +1006,18 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 			data: { messageId, metadata: { childSessionId: "child" } },
 		});
 		expect(events[1]?.runId).toBe(runId);
+	});
+
+	it("links a parent's child under the stored message that launched it", async () => {
+		const { ctx, events } = session({
+			toolMessageIds: new Map([["tool-1", "launching"]]),
+		});
+		const link = await apply(ctx, openChild({ issuingMessageId: "sdk-uuid" }));
+		await run(link ?? Effect.die("no link"));
+		expect(events[1]?.data).toMatchObject({
+			messageId: "launching",
+			partId: "tool-1",
+		});
 	});
 
 	it("links a nested child on its issuer at once", async () => {

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, type Scope } from "effect";
 import fc from "fast-check";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/providers/provider-runtime-event.js";
@@ -14,19 +14,21 @@ import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effe
 import { ProjectionRunnerEffectTag } from "../../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../../src/lib/persistence/events.js";
-import { ClaudeEventTranslator } from "../../../../src/lib/provider/claude/claude-event-translator.js";
 import { applyClaudeOwnershipDecisionEffect } from "../../../../src/lib/provider/claude/claude-message-ownership-runtime.js";
 import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/claude-sdk-env.js";
 import { stageSessionMessagesToEvents } from "../../../../src/lib/provider/claude/claude-subagent-materializer.js";
+import { normalizeToolInput } from "../../../../src/lib/provider/claude/normalize-tool-input.js";
 import type {
 	ClaudeSessionContext,
-	SDKMessage,
 	SessionMessage,
 } from "../../../../src/lib/provider/claude/types.js";
-import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { EventSink } from "../../../../src/lib/provider/types.js";
 import { ProviderRuntimeIngestionLive } from "../../../helpers/daemon-turns.js";
-import { partialFake } from "../../../helpers/partial-fake.js";
+import {
+	callOf,
+	inputAfter,
+	type ToolReading,
+} from "../../../helpers/tool-input-readings.js";
 
 // Test seams: ownership's route-transcript operation, real runtime ingestion,
 // and the SQLite message/part projections used to serve session history.
@@ -438,7 +440,6 @@ describe("Claude subagent transcripts across session contexts", () => {
 					const cursor = () => ({
 						messageRoles: new Map<string, "user" | "assistant">(),
 						textOffsets: new Map<string, number>(),
-						toolInputs: new Map(),
 						toolCompletions: new Set<string>(),
 					});
 					vi.spyOn(Date, "now").mockReturnValue(1_000);
@@ -498,314 +499,282 @@ describe("Claude subagent transcripts across session contexts", () => {
 	);
 });
 
-// What a thread's cursor holds of its calls can be lost between any two messages: a child's with the
-// process that read it, the main thread's with its translator. The ways that could go wrong:
-// 1. A call stored with an input that launches nothing never gets the one that does.
-// 2. An input the row already shows is written again.
-// 3. An input that a later one replaced comes back.
-// 4. A call's end loses what the call changed, or names another message than its row's.
-describe("a cursor cut between any two messages", () => {
-	const TOOLS = ["Bash", "Monitor", "Agent", "Edit"] as const;
-	type ToolName = (typeof TOOLS)[number];
-	const SAID = ["first", "second", "third", "", null] as const;
-	type Said = (typeof SAID)[number];
-	/** `null` is an input that has not arrived. */
-	const inputOf = (name: ToolName, said: Said) => {
-		if (said === null) return {};
-		if (name === "Agent")
-			return { description: "Look", prompt: "Look", subagent_type: said };
-		if (name === "Edit")
-			return { file_path: "/tmp/ws/a.ts", old_string: "a", new_string: said };
-		return { command: said };
-	};
-	const said = fc.constantFrom(...SAID);
-	const name = fc.constantFrom(...TOOLS);
+// A child's runner can die between any two events, and what its cursor held goes with it. A new one
+// reads the transcript from the start against what the store holds. The ways that could go wrong:
+// 1. A reading of a call is lost, taken for a duplicate, or restored over a later one.
+// 2. A call's event names the message that repeats the call, so its row's message is not the one meant.
+// 3. A message, some text, a call or a result is stored twice, or never.
+// 4. The runner dies after storing the message that repeats a call and before sending its input.
+describe("a child's transcript read across restarts", () => {
+	const call = (n: 0 | 1, { name, args }: ToolReading) => ({
+		call: n,
+		name,
+		args,
+	});
+	// A call often says again what it said before, so a reading can return after another.
+	const returning = (reading: fc.Arbitrary<ToolReading>) =>
+		fc
+			.array(reading, { minLength: 1, maxLength: 2 })
+			.map((said) =>
+				fc.oneof(
+					{ weight: 4, arbitrary: fc.constantFrom(...said) },
+					{ weight: 1, arbitrary: reading },
+				),
+			);
+	const steps = callOf((one) =>
+		callOf((other) =>
+			fc.tuple(returning(one), returning(other)).chain(([first, second]) =>
+				fc.array(
+					fc.oneof(
+						{
+							weight: 5,
+							arbitrary: fc.record({
+								blocks: fc.uniqueArray(
+									fc.oneof(
+										first.map((reading) => call(0, reading)),
+										second.map((reading) => call(1, reading)),
+										fc.record({ text: fc.constantFrom("Looking", "Done") }),
+									),
+									{
+										minLength: 1,
+										maxLength: 3,
+										selector: (block) =>
+											"call" in block ? block.call : "text",
+									},
+								),
+							}),
+						},
+						{
+							weight: 1,
+							arbitrary: fc.record({
+								ends: fc.constantFrom(0 as const, 1 as const),
+							}),
+						},
+					),
+					{ minLength: 1, maxLength: 7 },
+				),
+			),
+		),
+	);
+	type Steps = typeof steps extends fc.Arbitrary<infer T> ? T : never;
 
-	/** Delivers a story whole, then once more for each place its cursor can be cut, and compares. */
-	const sameWhereverCut = <Delivery>(
-		deliveries: (id: string) => readonly Delivery[],
-		thread: (
-			ctx: ClaudeSessionContext,
-			persist: Effect.Success<typeof setup>["persist"],
-		) => (delivery: Delivery) => Effect.Effect<void, unknown>,
-		restored: (ctx: ClaudeSessionContext) => ClaudeSessionContext,
-	) =>
-		Effect.gen(function* () {
-			const { persist, sink, emitted } = yield* setup;
-			const read = yield* ReadQueryEffectTag;
-			let threads = 0;
-			const told = (cut: number | undefined) =>
-				Effect.gen(function* () {
-					const id = `thread-${threads++}`;
-					yield* persist.ensureClaudeSubagentSession({
-						childSessionId: id,
-						parentSessionId: PARENT,
-						providerSessionId: `sdk-${id}`,
-						title: id,
-					});
-					emitted.length = 0;
-					let ctx: ClaudeSessionContext = {
-						...context(sink),
-						sessionId: id,
-						tasks: makeRunnerTaskTable().session(id),
-					};
-					let deliver = thread(ctx, persist);
-					for (const [n, delivery] of deliveries(id).entries()) {
-						if (n === cut) {
-							ctx = restored(ctx);
-							deliver = thread(ctx, persist);
-						}
-						yield* deliver(delivery);
-					}
-					const rows = (yield* read.getSessionMessagesWithParts(id)).flatMap(
-						({ parts }) =>
-							parts
-								.filter(({ type }) => type === "tool")
-								.map((part) => ({
-									id: part.id,
-									message: part.message_id,
-									tool: part.tool_name,
-									input: part.input,
-									status: part.status,
-									result: part.result,
-								})),
-					);
-					const sent = emitted
-						.filter(({ type }) => type.startsWith("tool."))
-						.map(({ type, data }) => ({ type, data }));
-					return JSON.parse(
-						JSON.stringify({ rows, sent }).replaceAll(id, "thread"),
-					);
-				});
-			const unbroken = yield* told(undefined);
-			for (const cut of deliveries("").keys())
-				expect(yield* told(cut), `cut before message ${cut}`).toEqual(unbroken);
-		});
+	const story = (steps: Steps, id: string) => {
+		const read = new Set<number>();
+		return [
+			message("user", `${id}-prompt`, [{ type: "text", text: "go" }]),
+			...steps.flatMap((step, n) => {
+				if ("ends" in step)
+					// Only a call already read ends.
+					return read.has(step.ends)
+						? [
+								message("user", `${id}-${n}`, [
+									{
+										type: "tool_result",
+										tool_use_id: `${id}-call-${step.ends}`,
+										content: `done ${n}`,
+									},
+								]),
+							]
+						: [];
+				for (const block of step.blocks)
+					if ("call" in block) read.add(block.call);
+				return [
+					message(
+						"assistant",
+						`${id}-${n}`,
+						step.blocks.map((block) =>
+							"call" in block
+								? {
+										type: "tool_use",
+										id: `${id}-call-${block.call}`,
+										name: block.name,
+										input: block.args,
+									}
+								: { type: "text", text: block.text },
+						),
+					),
+				];
+			}),
+		];
+	};
 
 	beforeEach(() => vi.spyOn(Date, "now").mockReturnValue(1_000));
 
-	const cutEverywhere = <Story, Delivery>(
+	const property = <Story>(
 		stories: fc.Arbitrary<Story>,
-		deliveries: (story: Story, id: string) => readonly Delivery[],
-		thread: Parameters<typeof sameWhereverCut<Delivery>>[1],
-		restored: Parameters<typeof sameWhereverCut<Delivery>>[2],
+		numRuns: number,
+		told: (
+			story: Story,
+		) => Effect.Effect<
+			void,
+			unknown,
+			Effect.Services<typeof setup> | Scope.Scope
+		>,
 	) =>
 		Effect.promise(() =>
 			fc.assert(
 				fc.asyncProperty(stories, (story) =>
-					Effect.runPromise(
-						withStore(
-							sameWhereverCut((id) => deliveries(story, id), thread, restored),
-						),
-					),
+					Effect.runPromise(withStore(Effect.scoped(told(story)))),
 				),
-				{ numRuns: 40 },
+				{ numRuns },
 			),
 		);
 
 	it.effect(
-		"a child's calls end as the unbroken cursor leaves them",
+		"stores the last usable value of each field, on the message that launched the call",
 		() =>
-			cutEverywhere(
-				fc
-					.array(
+			property(
+				fc.record({
+					steps,
+					// A frame of the child's stream, a read of its transcript from the start, or a frame and
+					// then a read that lacks it; by the process that read the last one, or by a new one.
+					reads: fc.array(
 						fc.record({
-							call: fc.nat(1),
-							says: fc.oneof(
-								{ weight: 4, arbitrary: said },
-								{ weight: 1, arbitrary: fc.constant("ends" as const) },
-							),
-							// A frame of the child's stream, a read of its transcript from the start, or a
-							// frame and then a read that lacks it.
-							read: fc.constantFrom("frame", "whole", "behind"),
+							as: fc.constantFrom("frame", "whole", "behind"),
+							restarted: fc.boolean(),
 						}),
-						{ minLength: 1, maxLength: 7 },
-					)
-					.chain((steps) =>
-						fc.record({
-							// Only a call already read ends.
-							steps: fc.constant(
-								steps.filter(
-									({ call, says }, n) =>
-										says !== "ends" ||
-										steps
-											.slice(0, n)
-											.some(
-												(step) => step.call === call && step.says !== "ends",
-											),
-								),
-							),
-							names: fc.tuple(name, name),
-						}),
+						{ minLength: 8, maxLength: 8 },
 					),
-				({ steps, names }, id) => {
-					const messages = [
-						message("user", `${id}-prompt`, [{ type: "text", text: "go" }]),
-						...steps.map(({ call, says }, n) =>
-							says === "ends"
-								? message("user", `${id}-${n}`, [
-										{
-											type: "tool_result",
-											tool_use_id: `${id}-call-${call}`,
-											content: "done",
-										},
-									])
-								: message("assistant", `${id}-${n}`, [
-										{
-											type: "tool_use",
-											id: `${id}-call-${call}`,
-											name: names[call],
-											input: inputOf(names[call] ?? "Bash", says),
-										},
-									]),
-						),
-					];
-					return messages.flatMap((_, n) => {
-						const read = steps[n - 1]?.read;
-						const whole = messages.slice(0, n + 1);
-						if (read === "whole") return [whole];
-						const frame = messages.slice(n, n + 1);
-						return read === "behind" ? [frame, whole.slice(0, n)] : [frame];
-					});
-				},
-				(ctx) => (messages) =>
-					applyClaudeOwnershipDecisionEffect(undefined, ctx, {
-						kind: "route-transcript",
-						childSessionId: ctx.sessionId,
-						messages,
-					}).pipe(Effect.asVoid),
-				(ctx) => ({ ...ctx, subagentTranscripts: new Map() }),
+				}),
+				60,
+				({ steps, reads }) =>
+					Effect.gen(function* () {
+						const { emitted, sink, feed, parts } = yield* setup;
+						const messages = story(steps, "child");
+						let ctx = context(sink);
+						for (const n of messages.keys()) {
+							const { as, restarted } = reads[n] ?? {
+								as: "frame",
+								restarted: false,
+							};
+							if (restarted) ctx = context(sink);
+							if (as === "whole") yield* feed(ctx, messages.slice(0, n + 1));
+							else yield* feed(ctx, messages.slice(n, n + 1));
+							if (as === "behind") yield* feed(ctx, messages.slice(0, n));
+						}
+						const rows = yield* parts();
+						for (const n of [0, 1]) {
+							const id = `child-call-${n}`;
+							const stated = steps.flatMap((step, at) =>
+								"blocks" in step
+									? step.blocks.flatMap((block) =>
+											"call" in block && block.call === n
+												? [
+														{
+															at,
+															input: normalizeToolInput(block.name, block.args),
+														},
+													]
+												: [],
+										)
+									: [],
+							);
+							const [launch] = stated;
+							const row = rows.find((part) => part.id === id);
+							if (!launch) {
+								expect(row).toBeUndefined();
+								continue;
+							}
+							expect(JSON.parse(row?.input ?? "null")).toEqual(
+								inputAfter(stated.map(({ input }) => input)),
+							);
+							const about = emitted.flatMap((event) => {
+								const data = event.data as Record<string, unknown>;
+								return data["partId"] === id ? [data["messageId"]] : [];
+							});
+							expect(new Set([row?.message_id, ...about])).toEqual(
+								new Set([`child-${launch.at}`]),
+							);
+						}
+					}),
 			),
-		60_000,
+		120_000,
 	);
 
 	it.effect(
-		"the main thread's calls end as the unbroken translator leaves them",
+		"stores what an unbroken runner does when it dies after any one event",
 		() =>
-			cutEverywhere(
-				fc.array(
-					fc.record({
-						name,
-						streamed: said,
-						early: fc.array(said, { maxLength: 1 }),
-						late: fc.array(said, { maxLength: 3 }),
-						backgrounded: fc.boolean(),
-						afterStart: fc.array(said, { maxLength: 2 }),
-						ends: fc.boolean(),
-						startedAgain: fc.boolean(),
-					}),
-					{ minLength: 1, maxLength: 2 },
-				),
-				// A call streams whole or not at all, so nothing cuts it. A turn's calls share one reply,
-				// as the translator names all of a turn's content after its first message.
-				(calls, id) =>
-					calls.flatMap((call, n) => {
-						const toolId = `${id}-call-${n}`;
-						const sdk = (fields: object) =>
-							partialFake<SDKMessage>({
-								parent_tool_use_id: null,
-								uuid: "00000000-0000-0000-0000-000000000003",
-								session_id: "sdk-main",
-								...fields,
-							} as never);
-						const streams = (event: object) =>
-							sdk({ type: "stream_event", event });
-						const block = (input: unknown) => ({
-							type: "tool_use",
-							id: toolId,
-							name: call.name,
-							input,
+			property(steps, 25, (steps) =>
+				Effect.gen(function* () {
+					const { persist, emitted, sink } = yield* setup;
+					const read = yield* ReadQueryEffectTag;
+					const childOf = (id: string) =>
+						persist.ensureClaudeSubagentSession({
+							childSessionId: id,
+							parentSessionId: PARENT,
+							providerSessionId: `sdk-${id}`,
+							title: "Child",
 						});
-						const snapshots = (inputs: readonly Said[]) =>
-							inputs.map((input) =>
-								sdk({
-									type: "assistant",
-									message: {
-										id: `${id}-reply`,
-										type: "message",
-										role: "assistant",
-										content: [block(inputOf(call.name, input))],
-										model: "claude-sonnet-5",
-									},
-								}),
-							);
-						const only = (sent: SDKMessage) => [sent];
-						const taskStarts = sdk({
-							type: "system",
-							subtype: "task_started",
-							task_id: `${id}-task-${n}`,
-							tool_use_id: toolId,
-							description: "Run the dev server",
-							task_type: "local_bash",
-							subagent_type: "local_bash",
+					const deliver = (
+						ctx: ClaudeSessionContext,
+						id: string,
+						messages: readonly SessionMessage[],
+					) =>
+						applyClaudeOwnershipDecisionEffect(undefined, ctx, {
+							kind: "route-transcript",
+							childSessionId: id,
+							messages,
 						});
-						return [
-							[
-								streams({
-									type: "message_start",
-									message: {
-										id: `${id}-reply`,
-										type: "message",
-										role: "assistant",
-									},
-								}),
-								streams({
-									type: "content_block_start",
-									index: 0,
-									content_block: block({}),
-								}),
-								streams({
-									type: "content_block_delta",
-									index: 0,
-									delta: {
-										type: "input_json_delta",
-										partial_json: JSON.stringify(
-											inputOf(call.name, call.streamed),
-										),
-									},
-								}),
-								...snapshots(call.early),
-								streams({ type: "content_block_stop", index: 0 }),
-							],
-							...snapshots(call.late).map(only),
-							...(call.backgrounded ? [[taskStarts]] : []),
-							...snapshots(call.afterStart).map(only),
-							...(call.ends
-								? [
-										[
-											sdk({
-												type: "user",
-												message: {
-													role: "user",
-													content: [
-														{
-															type: "tool_result",
-															tool_use_id: toolId,
-															content: "ok",
-														},
-													],
-												},
-											}),
-										],
-									]
-								: []),
-							...(call.startedAgain ? [[taskStarts]] : []),
-							...snapshots(call.afterStart).map(only),
-						];
-					}),
-				(ctx, persist) => {
-					const translator = new ClaudeEventTranslator({
-						getSink: ({ eventSink }) => eventSink,
-						readStoredCall: ({ sessionId }, partId) =>
-							persist.readClaudeSubagentTranscript(sessionId, partId),
-					});
-					return (sent: readonly SDKMessage[]) =>
-						Effect.forEach(sent, (one) => translator.translate(ctx, one), {
-							discard: true,
-						});
-				},
-				(ctx) => ctx,
+					const stored = (id: string) =>
+						read.getSessionMessagesWithParts(id).pipe(
+							Effect.map((messages) =>
+								messages.map(({ id, role, text, parts }) => ({
+									id,
+									role,
+									text,
+									parts: parts.map((part) => ({
+										id: part.id,
+										type: part.type,
+										text: part.text,
+										tool: part.tool_name,
+										input: part.input,
+										status: part.status,
+										result: part.result,
+									})),
+								})),
+							),
+							Effect.map((rows) =>
+								JSON.parse(JSON.stringify(rows).replaceAll(id, "child")),
+							),
+						);
+					yield* childOf("whole");
+					emitted.length = 0;
+					const ctx = context(sink);
+					for (const one of story(steps, "whole"))
+						yield* deliver(ctx, "whole", [one]);
+					const events = emitted.length;
+					const unbroken = yield* stored("whole");
+					for (let last = 0; last < events; last++) {
+						const id = `cut-${last}`;
+						yield* childOf(id);
+						let left = last;
+						const dying: EventSink = {
+							...sink,
+							push: (event) =>
+								left-- > 0 ? sink.push(event) : Effect.interrupt,
+						};
+						const ctx = context(dying);
+						const messages = story(steps, id);
+						yield* Effect.exit(
+							Effect.forEach(messages, (one) => deliver(ctx, id, [one])),
+						);
+						yield* deliver(context(sink), id, messages);
+						expect(yield* stored(id), `after event ${last}`).toEqual(unbroken);
+					}
+				}),
 			),
-		60_000,
+		120_000,
+	);
+
+	it.effect("restores no tool input", () =>
+		withStore(
+			Effect.gen(function* () {
+				const { persist, sink, feed } = yield* setup;
+				yield* feed(context(sink), transcript("echo", true));
+				const restored = yield* persist.readClaudeSubagentTranscript(CHILD);
+				expect(restored.parts.map(({ id }) => id)).toContain(TOOL);
+				expect(JSON.stringify(restored)).not.toContain("/tmp/example");
+			}),
+		),
 	);
 });

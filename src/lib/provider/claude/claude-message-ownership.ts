@@ -192,7 +192,8 @@ export function createClaudeMessageOwnership(deps: {
 				issuingMessageId?: string,
 			) => {
 				const issuer = issuers.get(toolUseId);
-				const uuid = issuingMessageId ?? issuer?.issuingMessageId;
+				// The row stays with the message that launched the call, whichever says it again.
+				const uuid = issuer?.issuingMessageId ?? issuingMessageId;
 				issuers.set(toolUseId, {
 					...issuer,
 					owner,

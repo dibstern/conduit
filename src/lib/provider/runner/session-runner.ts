@@ -236,8 +236,6 @@ export type SessionOutput =
 			| {
 					readonly type: "read-subagent-transcript";
 					readonly childSessionId: string;
-					/** Reads this part alone. */
-					readonly partId?: string;
 			  }
 			| {
 					readonly type: "ensure-subagent-session";

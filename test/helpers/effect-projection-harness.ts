@@ -53,7 +53,11 @@ export interface EffectProjectionHarness {
 	/** One transcript page, as the browser pages it. */
 	readonly transcriptPage: (
 		sessionId: string,
-		options: { readonly limit: number; readonly before?: string },
+		options: {
+			readonly limit: number;
+			readonly before?: string;
+			readonly previewTools?: boolean;
+		},
 	) => Promise<{
 		readonly messages: MessageWithParts[];
 		readonly hasMore: boolean;
