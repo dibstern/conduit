@@ -2106,6 +2106,44 @@ describe("MessageProjector", () => {
 			});
 		});
 
+		it("a completion the row refuses writes no input", async () => {
+			const call = { messageId: "m1", partId: "tool1" };
+			await project(
+				makeStored("tool.started", "s1", {
+					...call,
+					toolName: "Bash",
+					callId: "call_1",
+					input: { tool: "Bash", command: "ls" },
+				} satisfies ToolStartedPayload),
+			);
+			for (const [n, [result, command]] of (
+				[
+					["done", "ls -a"],
+					["", "ls -b"],
+				] as const
+			).entries())
+				await project(
+					makeStored(
+						"tool.completed",
+						"s1",
+						{
+							...call,
+							result,
+							input: { tool: "Bash", command },
+						} satisfies ToolCompletedPayload,
+						n + 2,
+					),
+				);
+			const row = await queryOne<MessagePartRow>(
+				"SELECT * FROM message_parts WHERE id = ?",
+				["tool1"],
+			);
+			expect(JSON.parse(row?.input ?? "null")).toEqual({
+				tool: "Bash",
+				command: "ls -a",
+			});
+		});
+
 		it("merges completion metadata into existing tool metadata", async () => {
 			await project(
 				makeStored("tool.started", "s1", {

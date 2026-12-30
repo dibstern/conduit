@@ -208,29 +208,64 @@ describe("workspace hint write collection", () => {
 		).toEqual(hintCandidates(["/recorded/final.ts"], "/recorded"));
 	});
 
-	it("reused part ids in different messages must remain different writes", () => {
-		const inputs = tools([
-			{ tool: "Write", filePath: "first.ts", content: "b" },
-		]);
-		inputs.push(
-			stored(
-				"tool.started",
-				{
-					messageId: "m2",
-					partId: "p0",
-					callId: "c2",
-					toolName: "write",
-					input: { tool: "Write", filePath: "second.ts", content: "b" },
-				},
-				2,
-			),
-		);
-		expect(collectWorkspaceHintPaths(inputs, "/recorded")).toEqual(
-			hintCandidates(
-				["/recorded/first.ts", "/recorded/second.ts"],
+	// hyx7k.5: the hint folds a call's events by the rule its stored row follows. The ways it can fail:
+	// a blank repeat clears the call's folder; a repeated start, whose input can be a guess, replaces
+	// it; a call another message repeats counts as a second write.
+	it("a blank repeat or a repeated start leaves a call's folder as it was", () => {
+		const call = { messageId: "m1", partId: "p0" };
+		expect(
+			collectWorkspaceHintPaths(
+				[
+					...tools([
+						{ tool: "Bash", command: "pwd", workingDirectory: "../other" },
+					]),
+					stored(
+						"tool.running",
+						{
+							...call,
+							input: { tool: "Bash", command: "", workingDirectory: " " },
+						},
+						2,
+					),
+					stored(
+						"tool.running",
+						{ ...call, input: { tool: "Write", filePath: "", content: "" } },
+						3,
+					),
+					stored(
+						"tool.started",
+						{
+							...call,
+							callId: "c0",
+							toolName: "Bash",
+							input: { tool: "Bash", command: "cd ../guessed" },
+						},
+						4,
+					),
+				],
 				"/recorded",
 			),
-		);
+		).toEqual(hintCandidates(["/other"], "/recorded"));
+	});
+
+	it("a call that another message repeats is one write", () => {
+		expect(
+			collectWorkspaceHintPaths(
+				[
+					...tools([{ tool: "Write", filePath: "first.ts", content: "b" }]),
+					stored(
+						"tool.running",
+						{
+							messageId: "m2",
+							partId: "p0",
+							input: { tool: "Write", filePath: "second.ts", content: "" },
+						},
+						2,
+					),
+				],
+				"/recorded",
+			),
+		).toEqual(hintCandidates(["/recorded/second.ts"], "/recorded"));
 	});
 
 	it.each([

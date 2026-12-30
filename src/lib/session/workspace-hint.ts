@@ -7,6 +7,7 @@ import type {
 } from "../contracts/stored-event.js";
 import type { SessionWorkspace } from "../domain/project-services/Services/session-workspace.js";
 import { readWorktrees, realWorkspacePath } from "../git/worktrees.js";
+import { mergeToolInput } from "../persistence/merge-tool-input.js";
 
 export interface WorkspaceHintCandidate {
 	readonly path: string;
@@ -25,7 +26,7 @@ function leadingCd(command: string): string | undefined {
 		: undefined;
 }
 
-/** Fold each call once, using its final normalized args and its turn's folder. */
+/** Fold each call once, using the input its row holds and its turn's folder. */
 export function collectWorkspaceHintPaths(
 	events: readonly StoredEvent[],
 	recordedWorkspace: string,
@@ -48,13 +49,17 @@ export function collectWorkspaceHintPaths(
 			event.type !== "tool.completed"
 		)
 			continue;
-		const key = JSON.stringify([event.data.messageId, event.data.partId]);
-		const previous = calls.get(key);
-		if (event.data.input !== undefined)
-			calls.set(key, {
-				input: event.data.input,
-				directory: previous?.directory ?? directory,
-			});
+		const { partId, input } = event.data;
+		const held = calls.get(partId);
+		// A repeated start changes nothing, as on the row.
+		if (input === undefined || (held && event.type === "tool.started"))
+			continue;
+		calls.set(
+			partId,
+			held
+				? { ...held, input: mergeToolInput(held.input, input) }
+				: { input, directory },
+		);
 	}
 	return [...calls.values()].flatMap(({ input, directory: base }) => {
 		let paths: readonly string[];

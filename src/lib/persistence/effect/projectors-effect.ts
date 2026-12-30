@@ -17,6 +17,7 @@ import {
 	settlesToolOutcome,
 } from "../events.js";
 import { type Check, createGoalStuckTracker } from "../goal-stuck-detector.js";
+import { mergeToolInput } from "../merge-tool-input.js";
 import {
 	getSessionStatements,
 	isHumanSentMessage,
@@ -417,16 +418,29 @@ const TOOL_OUTCOME_STATUS = {
 	stopped: "stopped",
 } as const;
 
+/** The `input` column once it takes a later reading; a reading of nothing keeps it. */
+const mergeInputJson = (held: string | null | undefined, later: unknown) =>
+	later === undefined
+		? (held ?? null)
+		: encodeJson(
+				held == null ? later : mergeToolInput(JSON.parse(held), later),
+			);
+
 /**
- * A tool part's stored metadata, and `result` as the part stores it: a tool that may be cut keeps a
- * preview and the full size, and its full output stays on the event.
+ * What a tool event writes over its part: the stored metadata, the part's input once it takes this
+ * reading, and `result` as the part stores it: a tool that may be cut keeps a preview and the full
+ * size, and its full output stays on the event.
  */
-function toolPartResult(partId: string, result: unknown) {
+function toolPartWrite(
+	partId: string,
+	{ result, input }: { readonly result?: unknown; readonly input?: unknown },
+) {
 	return Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const resultJson = encodeJson(result);
 		const [row] = yield* sql<{
 			metadata: string | null;
+			input: string | null;
 			result: string;
 			result_bytes: number | null;
 		}>`
@@ -436,7 +450,7 @@ function toolPartResult(partId: string, result: unknown) {
 					THEN json_extract(result, '$') ELSE result END AS output
 				FROM completed
 			)
-			SELECT mp.metadata,
+			SELECT mp.metadata, mp.input,
 				CASE WHEN mp.type = 'tool'
 					AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
 					AND length(output) > ${PREVIEW_CODE_POINTS}
@@ -450,6 +464,7 @@ function toolPartResult(partId: string, result: unknown) {
 			WHERE mp.id = ${partId}`;
 		return {
 			metadata: row?.metadata ?? null,
+			input: mergeInputJson(row?.input, input),
 			result: row?.result ?? resultJson,
 			bytes: row?.result_bytes ?? null,
 		};
@@ -1132,6 +1147,13 @@ export const makeMessageProjector = defineProjector(() => ({
 						session_id = excluded.session_id, message_id = excluded.message_id,
 						version = excluded.version`;
 				}
+				const heldInputs = new Map(
+					(yield* sql<{ id: string; input: string }>`
+						SELECT id, input FROM message_parts
+						WHERE message_id = ${message.id} AND input IS NOT NULL`).map(
+						({ id, input }) => [id, input],
+					),
+				);
 				for (const [index, part] of message.parts.entries()) {
 					const partTime = part["time"];
 					const time =
@@ -1185,7 +1207,7 @@ export const makeMessageProjector = defineProjector(() => ({
 						 ${typeof part["text"] === "string" ? part["text"] : ""},
 						 ${typeof part["tool"] === "string" ? part["tool"] : null},
 						 ${typeof part["callID"] === "string" ? part["callID"] : null},
-						 ${toolState && "input" in toolState ? encodeJson(toolState.input) : null},
+						 ${mergeInputJson(heldInputs.get(part.id), toolState && "input" in toolState ? toolState.input : undefined)},
 						 ${toolState && "output" in toolState ? encodeJson(toolState.output) : null},
 						 NULL, NULL, NULL, ${index}, ${start}, ${end},
 						 ${
@@ -1510,10 +1532,7 @@ export const makeMessageProjector = defineProjector(() => ({
 				const resumed =
 					getProviderDriver(event.provider)?.reusesSubagentCards === true &&
 					event.data.metadata?.["subagentResumed"] === true;
-				const stored = yield* toolPartResult(
-					event.data.partId,
-					event.data.result,
-				);
+				const stored = yield* toolPartWrite(event.data.partId, event.data);
 				// Version 3 carries a task's outcome on its own tool.completed, never in metadata.
 				const task = settlesToolOutcome(event.metadata)
 					? { metadata: event.data.metadata, outcome: undefined }
@@ -1539,7 +1558,7 @@ export const makeMessageProjector = defineProjector(() => ({
 					SET result = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.result} ELSE result END,
 						result_bytes = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.bytes} ELSE result_bytes END,
 						result_event_seq = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.seq} ELSE result_event_seq END,
-						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input),
+						input = ${stored.input},
 						metadata = ${metadata},
 						background = MAX(background, ${marksBackground(event.data) ? 1 : 0}),
 						-- 5dwwx.4: every tool.running is progress; the tool's silence counts from it.
@@ -1583,10 +1602,7 @@ export const makeMessageProjector = defineProjector(() => ({
 			}
 
 			if (isEventType(event, "tool.completed")) {
-				const stored = yield* toolPartResult(
-					event.data.partId,
-					event.data.result,
-				);
+				const stored = yield* toolPartWrite(event.data.partId, event.data);
 				const settled = settlesToolOutcome(event.metadata);
 				const task = settled
 					? { metadata: event.data.metadata, outcome: undefined }
@@ -1646,7 +1662,7 @@ export const makeMessageProjector = defineProjector(() => ({
 							ELSE ${stored.bytes} END,
 						metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
 						background = MAX(background, ${marksBackground(event.data) ? 1 : 0}),
-						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
+						input = ${stored.input}
 					WHERE id = ${event.data.partId}
 					RETURNING id`;
 				if (admitted && status !== undefined)
