@@ -24,7 +24,14 @@ import { driver, referenceImplementation } from "./harness.js";
 export type Listed = Extract<Unsolicited, { kind: "tasks_snapshot" }>["tasks"];
 export const offList = 60_000;
 export const realOutcomes = new Set(["completed", "failed", "stopped"]);
-export const reasons = new Set(["off list", "process ended", "Run ended"]);
+/** hyx7k.7: how long the provider has to confirm a person's Stop of a task. */
+export const stopWait = 10_000;
+export const reasons = new Set([
+	"off list",
+	"process ended",
+	"Run ended",
+	"stop unconfirmed",
+]);
 
 /** The oracle and the decider in lockstep: every step agrees on its decision and view (3.1). */
 export type TaskProvider = "claude" | "codex";
@@ -242,6 +249,26 @@ export const stop = (
 		verb: "control",
 		control: { kind: "stop", commandId, deadlineAt },
 	});
+/** A person's Stop of running tasks, decided `late` ms after they asked. */
+export const stopTasks = (
+	p: Pair,
+	named: "all" | readonly TaskKey[],
+	late = 0,
+) =>
+	p.step({
+		verb: "control",
+		control: {
+			kind: "stop_tasks",
+			tasks: named,
+			deadlineAt: p.now + stopWait - late,
+		},
+	});
+/** The native session is over: a delete, or a provider that lost it. */
+export const sessionOver = (p: Pair) =>
+	p.step({
+		verb: "settle",
+		settlement: { kind: "session_ended", cause: "native_session_vanished" },
+	});
 export const shown = (view: LedgerView) => {
 	assert(view.tasks.tag !== "unknown", "the session's tasks are Known");
 	return view.tasks.tag === "live"
@@ -299,6 +326,13 @@ export type Action =
 	| { readonly t: "confirm"; readonly older: boolean }
 	/** The main Run: a turn the provider starts, an input's, a Stop, and its end. */
 	| { readonly t: "wake" | "input" | "stop" }
+	/** hyx7k.7: a person stops tasks; `late` as a replay of an old Stop decides it. */
+	| {
+			readonly t: "stopTasks";
+			readonly named: "all" | readonly TaskKey[];
+			readonly late: number;
+	  }
+	| { readonly t: "sessionOver" }
 	| { readonly t: "turnEnd"; readonly outcome: TurnOutcome }
 	/** The main thread waits for nothing more, said at the current query or an earlier one. */
 	| {
@@ -396,18 +430,33 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 	},
 	{
 		weight: 3,
-		arbitrary: fc.constantFrom(1_000, 30_000, offList + 1).map((ms) => ({
-			t: "wait" as const,
-			ms,
-		})),
+		arbitrary: fc
+			.constantFrom(1_000, stopWait - 1, stopWait, 30_000, offList + 1)
+			.map((ms) => ({ t: "wait" as const, ms })),
 	},
 	{
 		weight: 2,
-		arbitrary: fc.constantFrom(1_000, offList + 1).map((ms) => ({
-			t: "down" as const,
-			ms,
-		})),
+		arbitrary: fc
+			.constantFrom(1_000, stopWait, offList + 1)
+			.map((ms) => ({ t: "down" as const, ms })),
 	},
+	{
+		weight: 6,
+		arbitrary: fc.record({
+			t: fc.constant("stopTasks" as const),
+			named: fc.oneof(
+				fc.constant("all" as const),
+				fc.subarray(
+					tasks.flatMap((taskId) =>
+						runIds.map((runId) => keyOf(taskId, runId)),
+					),
+					{ minLength: 1 },
+				),
+			),
+			late: fc.constantFrom(0, 0, 0, stopWait * 2),
+		}),
+	},
+	{ weight: 1, arbitrary: fc.constant({ t: "sessionOver" as const }) },
 	{
 		weight: 4,
 		arbitrary: fc.constantFrom(
@@ -554,7 +603,7 @@ export function checkRunEnds(
 		const withParent =
 			waiter === "parent" && !resumed && parent?.state === "ended";
 		const withMain = waiter === "main" && idle !== undefined;
-		if (run.state === "open") {
+		if (run.state !== "ended") {
 			assert(!withParent, `E5: ${key} outlived the run that waits for it`);
 			assert(!withMain, `E1: ${key} outlived the main thread's idle`);
 			continue;
@@ -562,11 +611,54 @@ export function checkRunEnds(
 		if (before.get(key)?.state === "ended") continue;
 		if (run.reason !== "Run ended") continue;
 		assert(withParent || withMain, `E3, E4, E9: ${key} ended with no cause`);
-		const stopped = withMain ? idle.interrupted : parent?.outcome === "stopped";
+		// K5: one a person had stopped is stopped, whatever its waiter's end gives an open run.
+		const stopped =
+			before.get(key)?.state === "stopping" ||
+			(withMain ? idle.interrupted : parent?.outcome === "stopped");
 		assert.equal(
 			run.outcome,
 			stopped ? "stopped" : "lost",
 			`E2: ${key}'s outcome`,
+		);
+	}
+}
+
+/** K1-K9: what a step may do to each run a person had stopped, whose deadlines are `asked`. */
+export function checkStops(
+	before: ReadonlyMap<string, LedgerTaskRun>,
+	after: ReadonlyMap<string, LedgerTaskRun>,
+	asked: ReadonlyMap<string, number>,
+	alarmAt: number | undefined,
+) {
+	for (const [key, run] of after) {
+		const was = before.get(key);
+		const deadline = asked.get(key);
+		const unconfirmed =
+			run.outcome === "lost" && run.reason === "stop unconfirmed";
+		assert(
+			run.state !== "stopping" || deadline !== undefined,
+			`K1: ${key} is stopping and nobody asked`,
+		);
+		if (deadline === undefined) {
+			assert(!unconfirmed, `K4: ${key} was never asked to stop`);
+			continue;
+		}
+		assert.notEqual(run.state, "open", `K1: ${key} forgot its Stop`);
+		assert(!run.checking, `K2: ${key} is stopping and reads checking`);
+		assert.notEqual(run.outcome, "failed", `K6: stopped ${key} reads failed`);
+		if (run.state === "stopping")
+			assert(
+				alarmAt === undefined || deadline > alarmAt,
+				`K3: ${key} outlived its deadline`,
+			);
+		if (was?.state !== "stopping" || run.state !== "ended") continue;
+		assert(
+			run.outcome !== "lost" || unconfirmed,
+			`K5: stopped ${key} ended lost "${run.reason}"`,
+		);
+		assert(
+			!unconfirmed || (alarmAt !== undefined && deadline <= alarmAt),
+			`K3: ${key} went unconfirmed before its deadline`,
 		);
 	}
 }
@@ -631,7 +723,7 @@ export function checkStep(
 			assert(!later || run.state === "ended", `N2: late ${key} opened`);
 		}
 	}
-	const open = [...after.values()].filter(({ state }) => state === "open");
+	const open = [...after.values()].filter(({ state }) => state !== "ended");
 	assert.equal(
 		new Set(open.map(({ key }) => key.taskId)).size,
 		open.length,
@@ -677,6 +769,8 @@ export function runTrace(
 		| undefined;
 	let queued: string | undefined;
 	const waits = new Map<string, "main" | "parent">();
+	/** hyx7k.7: when each run a person stopped goes unconfirmed. */
+	const asked = new Map<string, number>();
 	let inputs = 0;
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
@@ -700,6 +794,8 @@ export function runTrace(
 		"fresh",
 		"reattach",
 		"reconnect",
+		"stopTasks",
+		"sessionOver",
 	]);
 	const olderLabel = () =>
 		querySeq > 1
@@ -712,7 +808,7 @@ export function runTrace(
 		if (evidence.kind !== "tasks_snapshot") return;
 		unknown = false;
 		const open = [...runs(p.view()).values()].flatMap(({ key, state }) =>
-			state === "open" ? [key.taskId] : [],
+			state === "ended" ? [] : [key.taskId],
 		);
 		marked = evidence.tasks.some(
 			({ key, ambient }) =>
@@ -758,7 +854,7 @@ export function runTrace(
 				detached = false;
 				p.started(labelNow());
 				for (const run of p.view().taskRuns ?? [])
-					assert.notEqual(run.state, "open", `N7: ${id(run.key)} stayed open`);
+					assert.equal(run.state, "ended", `N7: ${id(run.key)} stayed open`);
 				break;
 			case "restart":
 				p.restart();
@@ -794,6 +890,42 @@ export function runTrace(
 			case "stop":
 				if (turn === undefined) continue;
 				stop(p, `stop-${p.endedRuns.length}-${turn.runId}`);
+				break;
+			case "stopTasks": {
+				const { named } = action;
+				const deadline = p.now + stopWait - action.late;
+				const stopped = stopTasks(p, named, action.late);
+				if (stopped.tag === "Rejected") {
+					assert.deepEqual(runs(p.view()), before, "K7: a refused Stop acted");
+					break;
+				}
+				const reached = [...before.values()].filter(
+					({ key, state, backgrounded }) =>
+						state === "open" &&
+						(named === "all"
+							? backgrounded
+							: named.some((other) => id(other) === id(key))),
+				);
+				for (const { key } of reached) asked.set(id(key), deadline);
+				assert.deepEqual(
+					stopped.effects
+						.map(({ effect }) =>
+							effect.kind === "stop_task" ? id(effect.key) : effect.kind,
+						)
+						.sort(),
+					reached.map(({ key }) => id(key)).sort(),
+					"K7, K8: a Stop asks the provider once for each open run it reaches",
+				);
+				silent(() => stopTasks(p, named), "K8: a second Stop");
+				break;
+			}
+			case "sessionOver":
+				sessionOver(p);
+				for (const [key, run] of runs(p.view()))
+					if (before.get(key)?.state !== "ended") {
+						assert.equal(run.state, "ended", `K9: ${key} outlived its session`);
+						assert.equal(run.outcome, "stopped", `K9: ${key}'s outcome`);
+					}
 				break;
 			case "turnEnd":
 				if (queued !== undefined && action.outcome === "error")
@@ -859,6 +991,12 @@ export function runTrace(
 			const key = id(keyOf(frame.task, frame.run));
 			if (!waits.has(key)) waits.set(key, frame.awaitedBy);
 		}
+		checkStops(
+			before,
+			runs(p.view()),
+			asked,
+			action.t === "wait" || action.t === "down" ? p.now : undefined,
+		);
 		checkStep(before, p.view(), {
 			provider,
 			waits,

@@ -356,6 +356,11 @@ describe("[hyx7k.5] the task rows of a turn", () => {
 		[waited, { kind: "running" }],
 		[{ checking: true }, { kind: "running" }],
 		[{ paused: true }, { kind: "paused" }],
+		[{ state: "stopping" }, { kind: "running", stopping: true }],
+		[
+			{ state: "stopping", paused: true },
+			{ kind: "paused", stopping: true },
+		],
 		[
 			{ state: "ended", outcome: "completed" },
 			{ kind: "finished", outcome: "completed" },
@@ -495,6 +500,12 @@ describe("[hyx7k.6] what a Stop names and what closing ends", () => {
 		expect(closing("paused", run("b", "paused", { paused: true }))).toEqual([
 			"paused",
 		]);
+	});
+
+	it("[hyx7k.7] closing still ends a task that is only stopping", () => {
+		expect(
+			closing("working", run("a", "stopping", { state: "stopping" })),
+		).toEqual(["stopping"]);
 	});
 
 	it("what closing ends is unknown while tasks are checked, and with none held", () => {
@@ -981,7 +992,7 @@ function checkHeld(
 				),
 				"F13: a launching call does not find its run",
 			);
-	const open = ledger.filter(({ state }) => state === "open");
+	const open = ledger.filter(({ state }) => state !== "ended");
 	// F14: the turn that made the root's own calls shows every open run once, nested or not.
 	const own = ledger.flatMap((run) =>
 		run.toolCallId !== undefined && isTop(ledger, run) ? [run.toolCallId] : [],
@@ -1109,7 +1120,8 @@ describe.each([
 							children: [...childOf.values()].map((id) => ({
 								id,
 								running: known.runs.some(
-									(each) => each.childSessionId === id && each.state === "open",
+									(each) =>
+										each.childSessionId === id && each.state !== "ended",
 								),
 							})),
 						});

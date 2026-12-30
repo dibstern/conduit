@@ -158,6 +158,7 @@ describe("ActivityRow task actions", () => {
 		[{ state: "open" }, "running", "running"],
 		[{ state: "open", checking: true }, "running", "running"],
 		[{ state: "open", paused: true }, "paused", "paused"],
+		[{ state: "stopping" }, "running", "stopping"],
 		[{ outcome: "completed" }, "completed", "done"],
 		[{ outcome: "failed" }, "failed", "failed"],
 		[{ outcome: "stopped" }, "interrupted", "interrupted"],
@@ -209,6 +210,7 @@ describe("ActivityRow task actions", () => {
 	it.each([
 		[{ state: "open" }, "running", "running"],
 		[{ state: "open", paused: true }, "paused", "paused"],
+		[{ state: "stopping" }, "running", "stopping"],
 		[{ outcome: "completed" }, "completed", "done"],
 		[{ outcome: "failed" }, "failed", "failed"],
 		[
@@ -253,6 +255,25 @@ describe("ActivityRow task actions", () => {
 			),
 		});
 		expect(container.querySelector(".tool-waiting")).not.toBeNull();
+	});
+
+	it("[hyx7k.7] a foreground agent being stopped says so beside its clock, even held on an ask", () => {
+		permissionsState.pendingPermissions = [
+			partialFake<(typeof permissionsState.pendingPermissions)[number]>({
+				sessionId: "child",
+				toolUseId: "inside",
+			}),
+		];
+		const { container } = render(ActivityRow, {
+			props: rowProps(
+				{ ...agent, status: "running", createdAt: 1 },
+				{ ...agentRun, state: "stopping", backgrounded: false },
+			),
+		});
+		expect(container.querySelector(".tool-stopping")?.textContent).toBe(
+			"stopping",
+		);
+		expect(container.querySelector(".tool-waiting")).toBeNull();
 	});
 
 	it("a foreground shell stays an ordinary step", () => {

@@ -365,7 +365,12 @@ export type Control =
 			readonly interactionId: string;
 			readonly answer: unknown;
 	  }
-	| { readonly kind: "stop_tasks"; readonly tasks: "all" | readonly TaskKey[] }
+	/** deadlineAt: when a run it stops that nothing has confirmed ends lost (8.4). */
+	| {
+			readonly kind: "stop_tasks";
+			readonly tasks: "all" | readonly TaskKey[];
+			readonly deadlineAt: number;
+	  }
 	| { readonly kind: "confirm_escalation"; readonly snapshotEntry: number }
 	/** Gap: 8.4 (2870-2899) gives the gate no cancel; a send's held close goes with its send. */
 	| { readonly kind: "dismiss_escalation"; readonly commandId: string }
@@ -794,7 +799,8 @@ export interface LedgerTaskRun {
 	readonly taskType: string;
 	readonly kind: string;
 	readonly description: string;
-	readonly state: "open" | "ended";
+	/** Stopping: a person asked, and the provider has yet to say. It counts as open (F11, F14). */
+	readonly state: "open" | "stopping" | "ended";
 	/** Open but unconfirmed: off its runner's Known list, or that list is Unknown. */
 	readonly checking: boolean;
 	readonly paused: boolean;

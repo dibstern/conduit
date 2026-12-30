@@ -186,7 +186,7 @@ const stopTaskMayAct = (book: Book, key: TaskKey) => {
 	const run = heldRun(book, key);
 	return run === undefined
 		? taskView(book).tag === "unknown"
-		: run.state === "Open";
+		: run.state !== "Ended";
 };
 /** 3.5 mayStillAct; a probe only reads, so its work has always ended (8.3, D31). */
 function mayStillAct(book: Book, send: Send, tx: Tx): boolean {
@@ -265,25 +265,36 @@ const activeWakeRun = (book: Book) =>
 const activeRun = (book: Book) => activeInputRun(book) ?? activeWakeRun(book);
 const sameKey = (a: TaskKey, b: TaskKey) =>
 	a.taskId === b.taskId && a.runId === b.runId;
+/** The runs not yet ended that a Stop names, in its order. */
+const askedRuns = (
+	taskRuns: readonly LedgerTaskRun[],
+	named: "all" | readonly TaskKey[],
+) => {
+	const live = taskRuns.filter((run) => run.state !== "ended");
+	return named === "all"
+		? live.filter((run) => run.backgrounded)
+		: named.flatMap((key) => live.filter((run) => sameKey(run.key, key)));
+};
 /**
- * 8.4 (2862-2864): the keys a Stop tasks issues, or why it issues none. "all" means the live
- * tasks, so it needs them all named: unknown or none issues nothing. While the ledger names only
- * some (hyx7k.14), a person can still stop one of those. The browser handler refuses by this same
+ * 8.4 (2862-2864): the keys a Stop tasks issues, or why it issues none. "all" means the background
+ * runs, so it needs them all named: unknown or none issues nothing. While the ledger names only some
+ * (hyx7k.14), a person can still stop one of those, and one in the foreground. What is stopping
+ * already is asked nothing more, so there may be no keys. The browser handler refuses by this same
  * reading.
  */
 export function stopTaskKeys(
-	tasks: TasksView,
+	{ tasks, taskRuns = [] }: Pick<LedgerView, "tasks" | "taskRuns">,
 	named: "all" | readonly TaskKey[],
 ): readonly TaskKey[] | "unknown" | "none" | "not_live" {
-	if (tasks.tag === "none") return "none";
-	const open = tasks.tasks?.map((task) => task.key);
-	if (open === undefined || (tasks.tag === "unknown" && named === "all"))
-		return "unknown";
-	const keys =
-		named === "all"
-			? open
-			: named.filter((key) => open.some((other) => sameKey(other, key)));
-	return keys.length > 0 ? keys : "not_live";
+	if (named === "all" && tasks.tag === "unknown") return "unknown";
+	const asked = askedRuns(taskRuns, named);
+	const unlisted = tasks.tag === "unknown" && tasks.tasks === undefined;
+	if (asked.length === 0) {
+		if (unlisted) return "unknown";
+		return tasks.tag === "none" ? "none" : "not_live";
+	}
+	const keys = asked.flatMap((run) => (run.state === "open" ? [run.key] : []));
+	return unlisted && keys.length > 0 ? "unknown" : keys;
 }
 /**
  * 8.4 (2870-2899): the snapshot entry a destructive step the browser sends itself (a delete) must
@@ -375,7 +386,7 @@ const runTask = (run: TaskRun): Task =>
 const backgroundRuns = (book: Book, runnerId: string | null) =>
 	book.taskRuns.filter(
 		(run) =>
-			run.runnerId === runnerId && run.state === "Open" && run.backgrounded,
+			run.runnerId === runnerId && run.state !== "Ended" && run.backgrounded,
 	);
 /** 8.4 (hyx7k.14): what a confirm answers for of those runs. A change is a new snapshot to confirm. */
 const confirmable = (book: Book, runnerId: string) =>
@@ -390,10 +401,10 @@ const listKnown = (book: Book, runnerId: string) => {
 	const runner = book.runners.get(runnerId);
 	return runner?.retired === false && runner.tasks === "Known";
 };
-/** A runner's open runs. */
+/** A runner's runs that have not ended. */
 const runnerRuns = (book: Book, runnerId: string) =>
 	book.taskRuns.filter(
-		(run) => run.runnerId === runnerId && run.state === "Open",
+		(run) => run.runnerId === runnerId && run.state !== "Ended",
 	);
 /** 8.3: the run a frame names: its run id's, or with none its runner's latest run of the task. */
 const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
@@ -406,7 +417,7 @@ const namedRun = (book: Book, runnerId: string, key: TaskKey) =>
 				),
 			);
 /**
- * 8.3: a task has one live run, so a later one overtakes the earlier one still open, paused or not.
+ * 8.3: a task has one live run, so a later one overtakes the earlier one that has not ended.
  * One known only by its end from another runner or a retired one changes nothing else (LI7).
  */
 function addRun(
@@ -429,7 +440,7 @@ function addRun(
 	for (const earlier of book.taskRuns)
 		if (
 			overtakes &&
-			earlier.state === "Open" &&
+			earlier.state !== "Ended" &&
 			earlier.key.taskId === key.taskId &&
 			openedBefore(book, earlier.key, key)
 		)
@@ -443,23 +454,30 @@ function foldPause(run: TaskRun, now: number): void {
 		run.pausedMs = (run.pausedMs ?? 0) + now - run.pausedAt;
 	run.pausedAt = undefined;
 }
-/** The ledger ends a run lost, with its reason (F6); a real outcome may still replace it. */
-function loseRun(run: TaskRun, reason: TaskRunReason, now: number): void {
+/**
+ * The ledger ends a run lost, with its reason (F6); a real outcome may still replace that. One a
+ * person had stopped was stopped, whatever ends it, unless its Stop went unconfirmed (hyx7k.7).
+ */
+function loseRun(
+	run: TaskRun,
+	reason: TaskRunReason | undefined,
+	now: number,
+	stopped = run.state === "Stopping",
+): void {
 	foldPause(run, now);
 	run.state = "Ended";
-	run.outcome = "lost";
+	run.outcome = stopped ? "stopped" : "lost";
 	run.reason = reason;
 	run.checking = undefined;
+	run.stopBy = undefined;
 }
 /** 8.3 (hyx7k.15): a foreground run ends with what waited for it: stopped if by a Stop, else lost. */
-function endWithWaiter(run: TaskRun, stopped: boolean, now: number): void {
-	loseRun(run, "Run ended", now);
-	if (stopped) run.outcome = "stopped";
-}
-/** The open foreground runs that the main thread, or that their parent, waits for. */
+const endWithWaiter = (run: TaskRun, stopped: boolean, now: number) =>
+	loseRun(run, "Run ended", now, stopped || run.state === "Stopping");
+/** The foreground runs that the main thread, or that their parent, waits for. */
 const awaitedRuns = (book: Book, by: NonNullable<TaskRun["awaitedBy"]>) =>
 	book.taskRuns.filter(
-		(run) => run.state === "Open" && !run.backgrounded && run.awaitedBy === by,
+		(run) => run.state !== "Ended" && !run.backgrounded && run.awaitedBy === by,
 	);
 /** The main thread waits on nothing: it ends what it waited for, whichever query launched it. */
 function endAwaited(
@@ -1140,6 +1158,7 @@ function deadlines(book: Book): Due[] {
 			});
 	due.push(...permissionTimeouts(book));
 	due.push(...offListAlarms(book));
+	due.push(...stopAlarms(book));
 	return due.sort((a, b) => a.at - b.at || a.opened - b.opened);
 }
 
@@ -1156,23 +1175,43 @@ function offListAlarms(book: Book): (Due & { readonly runnerId: string })[] {
 					{
 						...run.checking,
 						runnerId: run.runnerId,
-						fire: (fact, step) => endOffList(book, fact, step, run),
+						fire: (fact, step) => endUnheard(book, fact, step, run, "off list"),
 					},
 				]
 			: [],
 	);
 }
 
-/** The off-list alarm ends its run lost "off list", and its task's rows once no run of it is open. */
-function endOffList(book: Book, fact: Fact, step: Step, run: TaskRun): void {
-	loseRun(run, "off list", fact.now);
+/** 8.4 (hyx7k.7): a person's Stop resolves by its deadline, whatever its runner's list says. */
+const stopAlarms = (book: Book): Due[] =>
+	book.taskRuns.flatMap((run) =>
+		run.stopBy === undefined
+			? []
+			: [
+					{
+						...run.stopBy,
+						fire: (fact, step) =>
+							endUnheard(book, fact, step, run, "stop unconfirmed"),
+					},
+				],
+	);
+
+/** An alarm ends a run nothing was heard of, and its task's rows once no run of it is left. */
+function endUnheard(
+	book: Book,
+	fact: Fact,
+	step: Step,
+	run: TaskRun,
+	reason: "off list" | "stop unconfirmed",
+): void {
+	loseRun(run, reason, fact.now, false);
 	book.snapshotEntry++;
 	openRetireGate(book);
 	const { taskId } = run.key;
 	if (
 		!step.delisted.includes(taskId) &&
 		!book.taskRuns.some(
-			(other) => other.key.taskId === taskId && other.state === "Open",
+			(other) => other.key.taskId === taskId && other.state !== "Ended",
 		)
 	)
 		step.delisted.push(taskId);
@@ -1631,7 +1670,7 @@ function effectOutcome(
 			if (send.effect.kind === "end_session") {
 				seal(tx);
 				tx.ended ??= "evidence";
-				sessionEnd(book, send.seq);
+				sessionEnd(book, send.seq, fact.now, send.runnerId);
 				return changed;
 			}
 			break;
@@ -1718,7 +1757,12 @@ function effectOutcome(
  * 3.4 session end: covers every transmission issued before `before` and the next start is fresh.
  * An end_session success covers only what issued before it (CONTRACT.md 535-537).
  */
-function sessionEnd(book: Book, before: number): boolean {
+function sessionEnd(
+	book: Book,
+	before: number,
+	now: number,
+	runnerId?: string | null,
+): boolean {
 	let moved = book.freshSince !== book.seq;
 	book.freshSince = book.seq;
 	book.coveredBefore = Math.max(book.coveredBefore, before);
@@ -1756,13 +1800,27 @@ function sessionEnd(book: Book, before: number): boolean {
 			wake.ended = "session_ended";
 			moved = true;
 		}
-	// 3.10: session end resolves every interaction.
-	for (const interaction of book.interactions)
-		if (!interaction.resolved) {
-			interaction.resolved = true;
-			moved = true;
-		}
-	return moved;
+	return endSessionWork(book, now, runnerId) || moved;
+}
+
+/**
+ * Session end resolves every interaction (3.10) and ends its Task Runs, or its one runner's,
+ * stopped (8.4, hyx7k.7).
+ */
+function endSessionWork(
+	book: Book,
+	now: number,
+	runnerId?: string | null,
+): boolean {
+	const asked = book.interactions.filter(({ resolved }) => !resolved);
+	for (const interaction of asked) interaction.resolved = true;
+	const over = book.taskRuns.filter(
+		(run) =>
+			run.state !== "Ended" &&
+			(runnerId === undefined || run.runnerId === runnerId),
+	);
+	for (const run of over) loseRun(run, undefined, now, true);
+	return asked.length + over.length > 0;
 }
 
 /** An answer resolved to its send and transmission (3.4). */
@@ -2420,9 +2478,13 @@ const listOrder = (
 	Number(a.runId === undefined) - Number(b.runId === undefined) ||
 	Number(openedBefore(book, b, a)) - Number(openedBefore(book, a, b));
 
+/** 8.3: a list omits a foreground run and a paused one, and a stopped one waits on its Stop (8.4). */
+const belongsOnList = (run: TaskRun) =>
+	run.state === "Open" && run.backgrounded && run.pausedAt === undefined;
+
 /**
  * 8.3 (hyx7k.4): a runner's latest list. A run it names takes its facts and stops checking; a
- * background run it omits starts, unless paused. Returns whether it has an entry the ledger cannot
+ * run it omits starts, if it belongs on one. Returns whether it has an entry the ledger cannot
  * name: a bare task id of no open run, unless ambient (hyx7k.14).
  */
 function listRuns(
@@ -2448,7 +2510,7 @@ function listRuns(
 	}
 	if (fresh) restartChecks(book, runnerId, receivedAt);
 	for (const run of runnerRuns(book, runnerId))
-		if (!named.has(run) && run.backgrounded && run.pausedAt === undefined)
+		if (!named.has(run) && belongsOnList(run))
 			run.checking ??= offListCheck(book, receivedAt);
 	return unnamed;
 }
@@ -2579,14 +2641,14 @@ function startRun(
 		})?.key;
 }
 
-/** Only an open run pauses. Its pause clock runs until the provider reports its own total. */
+/** Only a run that has not ended pauses. Its pause clock runs until the provider reports its own total. */
 function updateRun(
 	run: TaskRun,
 	now: number,
 	event: Extract<TaskRunEvent, { readonly tag: "updated" }>,
 ): void {
 	run.backgrounded ||= event.backgrounded ?? false;
-	if (run.state === "Open" && event.paused === true) {
+	if (run.state !== "Ended" && event.paused === true) {
 		run.pausedAt ??= now;
 		run.checking = undefined;
 	} else if (event.paused === false) foldPause(run, now);
@@ -2595,7 +2657,8 @@ function updateRun(
 
 /**
  * C: a real outcome is final (F3), and lost yields to one; a run the ledger never saw is recorded
- * ended (F12). An end that changes nothing leaves the wake's task attribution alone; one that
+ * ended (F12). Codex reports a command it terminated as failed, so of a run a person had stopped that
+ * says stopped (hyx7k.7). An end that changes nothing leaves the wake's task attribution alone; one that
  * applies is the latest ended task, a wake Run's wakeTask when its turn_started names none (8.3).
  */
 function endRun(
@@ -2606,12 +2669,15 @@ function endRun(
 	own: boolean,
 ): void {
 	if (run.outcome === undefined || run.outcome === "lost") {
+		const asked = run.state === "Stopping" || run.reason === "stop unconfirmed";
 		foldPause(run, now);
 		run.state = "Ended";
-		run.outcome = event.outcome;
+		run.outcome =
+			asked && event.outcome === "failed" ? "stopped" : event.outcome;
 		run.error = event.error;
 		run.reason = undefined;
 		run.checking = undefined;
+		run.stopBy = undefined;
 		book.lastNotified = run.key;
 	}
 	if (own) mergeReport(run, event);
@@ -3455,7 +3521,7 @@ function settle(
 		case "session_ended": {
 			// L5, 8.4 (CONTRACT.md 2884-2885): session_ended ends the latest label's scope.
 			// 3.4: the native session ends at this fact and covers every send issued before it.
-			const moved = sessionEnd(book, book.seq);
+			const moved = sessionEnd(book, book.seq, fact.now);
 			const runner = currentRunner(book);
 			const decided = book.lostDecided.size;
 			if (runner?.retired === false) decideLostWork(book, runner);
@@ -3630,6 +3696,32 @@ function commit(
 	return changed;
 }
 
+/** 8.4 (hyx7k.7): each open run a Stop names is Stopping until the provider's word or `deadlineAt`. */
+function stopRuns(
+	book: Book,
+	step: Step,
+	tasks: "all" | readonly TaskKey[],
+	deadlineAt: number,
+): Outcome {
+	const keys = stopTaskKeys(
+		{ tasks: taskView(book), ...taskRunsView(book) },
+		tasks,
+	);
+	if (keys === "not_live") return rejected("no live task named (8.4)");
+	if (typeof keys === "string")
+		return rejected(`stop_tasks with tasks ${keys} (8.4)`);
+	if (keys.length === 0) return noop("what it names is stopping already (8.4)");
+	for (const key of keys) {
+		const run = heldRun(book, key);
+		if (run?.state !== "Open") continue;
+		run.state = "Stopping";
+		run.checking = undefined;
+		run.stopBy = { at: deadlineAt, opened: book.entry };
+		issueTokened(book, step, { kind: "stop_task", key });
+	}
+	return changed;
+}
+
 function control(
 	book: Book,
 	fact: Fact,
@@ -3677,15 +3769,8 @@ function control(
 			deliverAnswer(book, interaction, command.answer, command.commandId);
 			return changed;
 		}
-		case "stop_tasks": {
-			const keys = stopTaskKeys(taskView(book), command.tasks);
-			if (keys === "not_live") return rejected("no live task named (8.4)");
-			if (typeof keys === "string")
-				return rejected(`stop_tasks with tasks ${keys} (8.4)`);
-			for (const key of keys)
-				issueTokened(book, step, { kind: "stop_task", key });
-			return changed;
-		}
+		case "stop_tasks":
+			return stopRuns(book, step, command.tasks, command.deadlineAt);
 		case "confirm_escalation": {
 			// 8.4, D45: a confirm answers only the gate's current snapshot; its end_session step
 			// issues at the confirm, addressed then (L2).
@@ -4188,6 +4273,11 @@ const isChecking = (book: Book, run: TaskRun) =>
 	run.state === "Open" &&
 	(run.checking !== undefined || !listKnown(book, run.runnerId));
 
+const viewStates = {
+	Open: "open",
+	Stopping: "stopping",
+	Ended: "ended",
+} as const;
 function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 	return {
 		key: run.key,
@@ -4202,7 +4292,7 @@ function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 			ambient: run.ambient,
 		}).kind,
 		description: run.description,
-		state: run.state === "Open" ? "open" : "ended",
+		state: viewStates[run.state],
 		checking: isChecking(book, run),
 		paused: run.pausedAt !== undefined,
 		pausedMs: run.pausedMs ?? 0,
@@ -4221,17 +4311,37 @@ const taskRunsView = (book: Book) =>
 		? {}
 		: { taskRuns: book.taskRuns.map((run) => taskRunView(book, run)) };
 
-/** 8.7: a task's latest run, which a server writing to its output file links to. */
-export const latestTaskRun = (
-	state: SessionLedgerState,
-	taskId: string,
-): TaskKey | undefined => {
+const latestRunOf = (state: SessionLedgerState, taskId: string) => {
 	const book = bookOf(state);
 	return latestOf(
 		book,
 		book.taskRuns.filter((run) => run.key.taskId === taskId),
-	)?.key;
+	);
 };
+
+/** 8.7: a task's latest run, which a server writing to its output file links to. */
+export const latestTaskRun = (
+	state: SessionLedgerState,
+	taskId: string,
+): TaskKey | undefined => latestRunOf(state, taskId)?.key;
+
+/**
+ * 8.4 (hyx7k.7): the provider stops a task by its id alone, and a later run can hold that id by the
+ * time a Stop is sent (Codex names a command by its process id, which is used again). So it goes
+ * only while its own run is the task's latest and has not ended by a report. One lost unconfirmed
+ * may still be running: a daemon that starts after its deadline sends the Stop still.
+ */
+export function stopStillWanted(
+	state: SessionLedgerState,
+	key: TaskKey,
+): boolean {
+	const run = latestRunOf(state, key.taskId);
+	return (
+		run !== undefined &&
+		sameKey(run.key, key) &&
+		(run.state !== "Ended" || run.reason === "stop unconfirmed")
+	);
+}
 
 export function viewLedger(state: SessionLedgerState): LedgerView {
 	const book = bookOf(state);

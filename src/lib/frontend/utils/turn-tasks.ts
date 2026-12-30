@@ -219,7 +219,7 @@ export function launchStatus(state: LaunchState): string {
 	switch (state.kind) {
 		case "running":
 		case "paused":
-			return state.kind;
+			return state.stopping ? "stopping" : state.kind;
 		case "finished":
 			if (state.outcome === "completed") return "done";
 			return state.reason === undefined
@@ -238,8 +238,9 @@ export function launchMeta(
 	took?: number | undefined,
 ): string {
 	const time = elapsed(task, now) ?? took;
+	const status = launchStatus(task.state);
 	return [
-		task.state.kind === "running" ? "" : launchStatus(task.state),
+		status === "running" ? "" : status,
 		time === undefined ? "" : fmtDuration(time),
 	]
 		.filter(Boolean)

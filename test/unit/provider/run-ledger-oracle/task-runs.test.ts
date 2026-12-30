@@ -10,13 +10,12 @@
  *       says an earlier frame twice and the second must write nothing; "restart" refolds and must
  *       change nothing.
  * - F5  an unchanged task list writes events: "repeat" says lists twice too.
- * - F6  a run ends lost without a reason: every lost run names one of the reasons this ticket can
- *       produce (off list, process ended).
+ * - F6  a run ends lost without a reason: every lost run names one of the ledger's reasons.
  * - F7  the Restart Note misfires: an off-list loss records no lost work (the unit case).
  * - F8  the wake Run's start limits: out of scope here (.10).
  * - F9  the alarm fires while a runner's tasks are Unknown: no off-list loss while the trace's
  *       model holds the runner Unknown, and alarmAt omits its runs (the unit case).
- * - F10 a process dies while Stopping: Stopping is .7; out of scope.
+ * - F10 a process dies while Stopping: K5.
  * - F11 the session reads working with only paused, ambient or monitoring runs, or idle while a work
  *       run is open: session-activity-view tests.
  * - F12 the order the provider reports a run's outcome and other facts in changes its final outcome:
@@ -130,6 +129,24 @@
  * - M11 while marked, a person cannot stop a run they can see, or "all" stops only the named ones.
  * - M12 a stop an earlier build asked for, of a task no run was kept for, is taken as done while the
  *       runner's tasks are unknown, or never ends; or a held run's end leaves its stop acting.
+ *
+ * conduit-test-hyx7k.7: a stop resolves within 10 seconds. Written before the code:
+ * - K1  a Stop leaves its run open, or something the provider says after it opens the run again.
+ * - K2  a Stopping run reads checking, keeps its off-list alarm, or a list that omits it arms one.
+ * - K3  its deadline never fires, fires early, waits for a list, or is lost to a restart; or one that
+ *       passed while the daemon was down does not fire at the next start.
+ * - K4  a run nobody stopped ends "stop unconfirmed", or a stopped one the deadline ends has another
+ *       reason, or its task's rows are left running.
+ * - K5  a Stopping run that something else ends (its process, its session, a later run of its task, the
+ *       main thread's idle, its parent) reads lost.
+ * - K6  a failed report after a Stop, before or after the deadline, reads failed or leaves it lost; a
+ *       completed one does not read completed; or a report changes a run already stopped.
+ * - K7  a named Stop misses a foreground run, reaches one nobody named, or a later run of its task;
+ *       "all" reaches a foreground run.
+ * - K8  a second Stop asks the provider again, moves the deadline, or reads as refused.
+ * - K9  the end of a session leaves a run open or lost, or an earlier runner's end reaches a later one's.
+ * - K10 a paused run cannot be stopped, or its paused time is lost or runs on.
+ * - K11 a session with only a Stopping background run ends unasked, or a Stop makes a confirm stale.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -140,6 +157,7 @@ import type { SDKMessage } from "../../../../src/lib/provider/claude/types.js";
 import * as decider from "../../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import type {
 	LedgerCommand,
+	SendToken,
 	TaskKey,
 	Unsolicited,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
@@ -161,10 +179,13 @@ import {
 	runIds,
 	runs,
 	runTrace,
+	sessionOver,
 	shown,
 	snapshot,
 	start,
 	stop,
+	stopTasks,
+	stopWait,
 	task,
 	tasks,
 	terminal,
@@ -994,11 +1015,9 @@ describe("[hyx7k.14] a list entry the ledger cannot name marks its runner", () =
 		const p = pair();
 		task(p, "r1:1", ...start("a", "r1"));
 		list(p, "r1:1", [plain, keyOf("a", "r1")]);
-		const stopTasks = (tasks: "all" | readonly TaskKey[]) =>
-			p.step({ verb: "control", control: { kind: "stop_tasks", tasks } });
-		expect(stopTasks("all").tag).toBe("Rejected");
-		expect(stopTasks([plain]).tag).toBe("Rejected");
-		const stopped = stopTasks([keyOf("a", "r1")]);
+		expect(stopTasks(p, "all").tag).toBe("Rejected");
+		expect(stopTasks(p, [plain]).tag).toBe("Rejected");
+		const stopped = stopTasks(p, [keyOf("a", "r1")]);
 		assert(stopped.tag === "Accepted");
 		expect(stopped.effects).toMatchObject([
 			{ effect: { kind: "stop_task", key: keyOf("a", "r1") } },
@@ -1044,7 +1063,10 @@ describe("[hyx7k.14] a list entry the ledger cannot name marks its runner", () =
 		reattach(false);
 		observe({ kind: "task_event", key, event: start("a", "r1")[1] });
 		observe({ kind: "tasks_snapshot", tasks: listed([key]) });
-		step({ verb: "control", control: { kind: "stop_tasks", tasks: [key] } });
+		step({
+			verb: "control",
+			control: { kind: "stop_tasks", tasks: [key], deadlineAt: 10_100 },
+		});
 		// The records of a build that kept no Task Runs hold the stop alone.
 		if (!held) {
 			const empty = decider.initialSessionLedgerState("s1", "claude");
@@ -1394,6 +1416,264 @@ describe("[hyx7k.12] Codex background commands: item ids carry no order", () => 
 		task(p, "r1:1", ...command(first));
 		task(p, "r1:1", ...command(again));
 		expect([...runs(p.view()).keys()]).toEqual(["7/call_z"]);
+	});
+});
+
+describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
+	const a = keyOf("a", "r1");
+	const unconfirmed = {
+		state: "ended",
+		outcome: "lost",
+		reason: "stop unconfirmed",
+	};
+	const one = (more: Parameters<typeof start>[2] = {}, p = pair()) => {
+		task(p, "r1:1", ...start("a", "r1", more));
+		return p;
+	};
+	const runA = (p: Pair) => runs(p.view()).get("a/r1");
+	const lose = (p: Pair) =>
+		p.step({
+			verb: "settle",
+			settlement: { kind: "process_lost", runnerId: "r1", retiredAt: p.now },
+		});
+
+	it.each([
+		"open",
+		"checking",
+		"paused",
+		"foreground",
+	])("K1, K2, K7: a named Stop of a run that is %s leaves it stopping, not checking, until its deadline", (how) => {
+		const p = one({ backgrounded: how !== "foreground" });
+		if (how === "checking") list(p, "r1:1", []);
+		if (how === "paused") task(p, "r1:1", a, update({ paused: true }));
+		const stopped = stopTasks(p, [a]);
+		assert(stopped.tag === "Accepted");
+		expect(stopped.effects).toMatchObject([
+			{ effect: { kind: "stop_task", key: a } },
+		]);
+		expect(runA(p)).toMatchObject({
+			state: "stopping",
+			checking: false,
+			paused: how === "paused",
+		});
+		expect(p.alarmAt).toBe(p.now + stopWait);
+		p.advance(stopWait - 1);
+		expect(runA(p)?.state).toBe("stopping");
+		const due = p.advance(1);
+		assert(due.tag === "Accepted");
+		expect(due.delisted).toEqual(["a"]);
+		expect(runA(p)).toMatchObject(unconfirmed);
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it.each([
+		{ outcome: "completed", reads: "completed" },
+		{ outcome: "stopped", reads: "stopped" },
+		{ outcome: "failed", reads: "stopped" },
+	] as const)("K3, K6: a report of $outcome reads $reads in time, after the deadline, and after a daemon start past it", ({
+		outcome,
+		reads,
+	}) => {
+		for (const provider of ["claude", "codex"] as const)
+			for (const when of ["in time", "after", "after a daemon start"]) {
+				const p = one({}, pair(provider));
+				stopTasks(p, [a]);
+				if (when === "after") p.advance(stopWait);
+				if (when === "after a daemon start") p.daemonStart(stopWait);
+				if (when !== "in time") expect(runA(p)).toMatchObject(unconfirmed);
+				if (when === "after a daemon start") p.started("r1:1", true);
+				task(p, "r1:1", a, end(outcome));
+				expect(runA(p)).toMatchObject({ state: "ended", outcome: reads });
+				expect(runA(p)).not.toHaveProperty("reason");
+				// F3: a real outcome is final.
+				task(p, "r1:1", a, end("completed"));
+				expect(runA(p)?.outcome).toBe(reads);
+			}
+	});
+
+	it("K1: a task that completed before its Stop was decided is not stopped", () => {
+		const p = one();
+		task(p, "r1:1", ...start("b", "r1"));
+		task(p, "r1:1", a, end("completed"));
+		expect(stopTasks(p, [a]).tag).toBe("Rejected");
+		expect(runA(p)).toMatchObject({ state: "ended", outcome: "completed" });
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it.each<{
+		by: string;
+		more?: Parameters<typeof start>[2];
+		ends(p: Pair): void;
+	}>([
+		{ by: "its process", ends: lose },
+		{ by: "its session", ends: sessionOver },
+		{
+			by: "a later run of its task",
+			ends: (p) => task(p, "r1:1", ...start("a", "r2")),
+		},
+		{ by: "the main thread's idle", more: byMain, ends: (p) => idle(p) },
+		{
+			by: "its parent's end",
+			more: under("p"),
+			ends: (p) => task(p, "r1:1", keyOf("p", "r1"), end("completed")),
+		},
+	])("K5: a Stopping run ended by $by is stopped, which is final; one ended by its deadline first stays unconfirmed", ({
+		more,
+		ends,
+	}) => {
+		for (const first of ["end", "deadline"]) {
+			const p = pair();
+			task(p, "r1:1", ...start("p", "r1"));
+			task(p, "r1:1", ...start("a", "r1", more));
+			stopTasks(p, [a]);
+			if (first === "deadline") p.advance(stopWait);
+			ends(p);
+			if (first === "deadline") {
+				expect(runA(p)).toMatchObject(unconfirmed);
+				continue;
+			}
+			expect(runA(p)).toMatchObject({ state: "ended", outcome: "stopped" });
+			p.advance(stopWait);
+			task(p, "r1:1", a, end("completed"));
+			expect(runA(p)?.outcome).toBe("stopped");
+		}
+	});
+
+	it("K7: a Stop naming an earlier run of a process id used again leaves the later one alone", () => {
+		const p = one({}, pair("codex"));
+		stopTasks(p, [a]);
+		task(p, "r1:1", ...start("a", "r2"));
+		expect(stopTasks(p, [a]).tag).toBe("Rejected");
+		p.advance(stopWait);
+		expect(runs(p.view()).get("a/r2")?.state).toBe("open");
+	});
+
+	it("K7, K8: all stops what is open in the background, once, and leaves what is stopping alone", () => {
+		const p = one();
+		task(p, "r1:1", ...start("b", "r1"));
+		task(p, "r1:1", ...start("f", "r1", foreground));
+		stopTasks(p, [a]);
+		const { alarmAt } = p;
+		p.advance(1_000);
+		const all = stopTasks(p, "all");
+		assert(all.tag === "Accepted");
+		expect(all.effects).toMatchObject([{ effect: { key: keyOf("b", "r1") } }]);
+		expect(p.alarmAt).toBe(alarmAt);
+		expect(runs(p.view()).get("f/r1")?.state).toBe("open");
+		for (const named of ["all", [a]] as const) {
+			expect(stopTasks(p, named)).toMatchObject({
+				tag: "Accepted",
+				effects: [],
+				alarmAt,
+			});
+			expect(p.events).toBe(0);
+		}
+		p.advance(stopWait - 1_000);
+		expect(runA(p)).toMatchObject(unconfirmed);
+		expect(runs(p.view()).get("b/r1")?.state).toBe("stopping");
+	});
+
+	it("K2, K3: a list that omits a Stopping run, or tasks turning Unknown, leave its deadline be", () => {
+		const p = one();
+		stopTasks(p, [a]);
+		const { alarmAt } = p;
+		list(p, "r1:1", []);
+		p.observe("r1:2", { kind: "activity" });
+		expect(p.view().tasks.tag).toBe("unknown");
+		expect(runA(p)).toMatchObject({ state: "stopping", checking: false });
+		expect(p.alarmAt).toBe(alarmAt);
+		p.advance(stopWait);
+		expect(runA(p)).toMatchObject(unconfirmed);
+	});
+
+	it("K9: ending the session ends its runner's runs stopped, and leaves a later runner's alone", () => {
+		for (const replaced of [false, true]) {
+			const p = one();
+			p.step({
+				verb: "control",
+				control: { kind: "end", commandId: "end", deadlineAt: null },
+			});
+			p.step({
+				verb: "control",
+				control: {
+					kind: "confirm_escalation",
+					snapshotEntry: p.view().pendingConfirm?.snapshotEntry ?? 0,
+				},
+			});
+			if (replaced) {
+				p.started("r2:1");
+				task(p, "r2:1", ...start("b", "r1"));
+			}
+			p.step({
+				verb: "observe",
+				observation: {
+					tag: "Answer",
+					token: "end:1" as SendToken,
+					kind: "effect_outcome",
+					outcome: { tag: "succeeded" },
+					transmission: { commandId: "end", transmission: 1 },
+				},
+			});
+			expect(runA(p)).toMatchObject({
+				state: "ended",
+				outcome: replaced ? "lost" : "stopped",
+			});
+			if (replaced) expect(runs(p.view()).get("b/r1")?.state).toBe("open");
+		}
+	});
+
+	it("K9: a session its provider lost ends every run stopped, with no work to report lost", () => {
+		const p = one();
+		task(p, "r1:1", ...start("f", "r1", foreground));
+		sessionOver(p);
+		for (const run of p.view().taskRuns ?? []) {
+			expect(run).toMatchObject({ state: "ended", outcome: "stopped" });
+			expect(run).not.toHaveProperty("reason");
+		}
+		expect(p.view().lostWork).toEqual([]);
+	});
+
+	it("K10: a paused run's paused time ends when its stop does", () => {
+		const p = one();
+		task(p, "r1:1", a, update({ paused: true }));
+		p.advance(2_000);
+		stopTasks(p, [a]);
+		p.advance(3_000);
+		task(p, "r1:1", a, end("stopped"));
+		expect(runA(p)).toMatchObject({
+			outcome: "stopped",
+			paused: false,
+			pausedMs: 5_000,
+		});
+	});
+
+	it("K11: ending the session still asks for a Stopping run; the Stop leaves that confirm good, and its deadline does not", () => {
+		const ending = (p: Pair) =>
+			p.step({
+				verb: "control",
+				control: { kind: "end", commandId: "end", deadlineAt: null },
+			});
+		const answer = (p: Pair, snapshotEntry = 0) =>
+			p.step({
+				verb: "control",
+				control: { kind: "confirm_escalation", snapshotEntry },
+			});
+		for (const passed of [false, true]) {
+			const p = one();
+			stopTasks(p, [a]);
+			ending(p);
+			const asked = p.view().pendingConfirm;
+			expect(asked?.tasks).toMatchObject({ tag: "live", tasks: [{ key: a }] });
+			if (passed) p.advance(stopWait);
+			expect(answer(p, asked?.snapshotEntry).tag).toBe(
+				passed ? "Rejected" : "Accepted",
+			);
+		}
+		const p = one();
+		ending(p);
+		const asked = p.view().pendingConfirm?.snapshotEntry;
+		stopTasks(p, [a]);
+		expect(answer(p, asked).tag).toBe("Accepted");
 	});
 });
 

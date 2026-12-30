@@ -72,7 +72,7 @@ const loadSession = (sessionId: string) =>
 	);
 
 /**
- * 8.7: the one open Task Run in this directory whose command a process of the server's chain runs,
+ * 8.7: the one Task Run not ended in this directory whose command a process of the server's chain runs,
  * bare or under a shell's -c; none when several match. Only Codex runs carry a cwd.
  */
 const runServing = (
@@ -81,7 +81,7 @@ const runServing = (
 ) => {
 	const [only, another] = (view.taskRuns ?? []).filter(
 		(run) =>
-			run.state === "open" &&
+			run.state !== "ended" &&
 			run.cwd === cwd &&
 			chain.some(
 				(command) =>

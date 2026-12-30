@@ -231,8 +231,8 @@ export const taskGroup = (taskType: string | undefined): TaskGroup =>
 export type LaunchOutcome = "completed" | "failed" | "interrupted";
 
 export type LaunchState =
-	| { readonly kind: "running" }
-	| { readonly kind: "paused" }
+	/** One a Stop was asked for runs, or waits paused, until it ends. */
+	| { readonly kind: "running" | "paused"; readonly stopping?: true }
 	| {
 			readonly kind: "finished";
 			readonly outcome: LaunchOutcome;
@@ -240,7 +240,11 @@ export type LaunchState =
 	  };
 
 function launchState(run: RootTaskRun): LaunchState {
-	if (run.state !== "ended") return { kind: run.paused ? "paused" : "running" };
+	if (run.state !== "ended")
+		return {
+			kind: run.paused ? "paused" : "running",
+			...(run.state === "stopping" ? { stopping: true } : {}),
+		};
 	const kind = "finished";
 	switch (run.outcome) {
 		case "failed":

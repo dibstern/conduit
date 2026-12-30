@@ -245,8 +245,8 @@ processTest.describe("Claude background work", () => {
 		},
 	);
 
-	// Stop all stops the tasks, not the turn (conduit-test-va96.2). Recorded
-	// replay has no stopTask replies, so the stop, the row clearing and the
+	// Stop all stops the tasks, not the turn (conduit-test-va96.2). The
+	// replayer never reports a stop, so the stop, the row clearing and the
 	// sidebar leaving Working are proven in harness-background-task-stop.spec.ts.
 });
 

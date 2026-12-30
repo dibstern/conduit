@@ -2095,3 +2095,14 @@ the Stop's acceptance has two owners: the stopping map holds only the	pointer
 Seam: provider-turn-service's Stop entry (stopping map, startStop,	pointer
 review round 6: 1 material finding (Sol gpt-6.1-sol xhigh on 68a2a168)	pointer
 stopping, journal replay, a key passed to a new runner, and background work	history
+readonly tasks: "all" | readonly TaskKey[]; readonly deadlineAt: number } // deadlineAt: a stopped	unrelated
+{ kind: "stop_tasks"; tasks: "all" | readonly TaskKey[]; deadlineAt: number }	unrelated
+once, stopped when it was Stopping, else lost, reason "off list" either way	unrelated
+that has not ended ends: stopped when it was Stopping or the	unrelated
+background Task Runs that have not ended (Stopping,	unrelated
+**A stopped run is Stopping until it ends, within 10 seconds.**	unrelated
+asks for to Stopping, which clears its checking, and issues one `stop_task` for it.	unrelated
+One already Stopping is asked nothing more and its deadline	unrelated
+Its deadline is `deadlineAt`: when the Stop was recorded plus a Run's own stop wait	unrelated
+not one that moves to Stopping, which is live work either way	unrelated
+`process_started` settlements; and the decision that raises	pointer

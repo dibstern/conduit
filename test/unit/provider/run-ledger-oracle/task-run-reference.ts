@@ -17,11 +17,21 @@ export interface RunFact {
 	readonly says:
 		| RunEvent
 		| ({ readonly tag: "listed" } & ListEntry)
+		/** hyx7k.7: a person's Stop reached it while it was open. */
+		| { readonly tag: "stopping" }
 		/** The ledger's own verdict. */
 		| {
 				readonly tag: "lost";
-				readonly reason: "off list" | "process ended" | "Run ended";
-				/** hyx7k.15: a Stop's end reached what waited for it, so it is stopped, which is final. */
+				/** hyx7k.7: the end of its session gives none. */
+				readonly reason?:
+					| "off list"
+					| "process ended"
+					| "Run ended"
+					| "stop unconfirmed";
+				/**
+				 * hyx7k.15: a Stop's end reached what waited for it, so it is stopped, which is final. So is
+				 * one a person had stopped, unless nothing confirmed that in time (hyx7k.7).
+				 */
 				readonly stopped?: boolean;
 		  };
 }
@@ -32,6 +42,8 @@ export interface TaskRunRec {
 	readonly openedAt: number;
 	readonly facts: RunFact[];
 	checking?: { readonly at: number; readonly opened: number };
+	/** hyx7k.7: when its Stop goes unconfirmed. */
+	stopBy?: { readonly at: number; readonly opened: number };
 }
 
 interface Said {
@@ -43,7 +55,10 @@ interface Said {
 
 export function foldTaskRun({ facts }: TaskRunRec) {
 	const own = facts.filter((fact) => fact.own).map(({ says }) => says);
-	const described = own.map((says): Said => (says.tag === "lost" ? {} : says));
+	const described = own.map(
+		(says): Said =>
+			says.tag === "lost" || says.tag === "stopping" ? {} : says,
+	);
 	const last = <Name extends keyof Said>(name: Name) =>
 		described
 			.map((said) => said[name])
@@ -54,10 +69,17 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 	const end = lost?.stopped
 		? undefined
 		: said.find((says) => says.tag === "ended");
+	const open = end === undefined && lost === undefined;
+	// hyx7k.7: only an open run is asked to stop, so whatever ended it came after.
+	const asked = said.some((says) => says.tag === "stopping");
 	return {
-		open: end === undefined && lost === undefined,
+		open,
+		stopping: open && asked,
 		outcome:
-			end?.outcome ??
+			// Codex reports a command it terminated as failed.
+			(asked && end?.outcome === "failed"
+				? ("stopped" as const)
+				: end?.outcome) ??
 			(lost && (lost.stopped ? ("stopped" as const) : ("lost" as const))),
 		reason: end === undefined ? lost?.reason : undefined,
 		taskType: last("taskType") ?? "",

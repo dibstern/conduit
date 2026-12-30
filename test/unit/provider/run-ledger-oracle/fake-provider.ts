@@ -5073,7 +5073,7 @@ export class FakeProvider {
 						interactionId: this.interaction(snapshot, action.index),
 						answer: { allow: action.input % 2 === 0 },
 					},
-					{ kind: "stop_tasks", tasks: "all" },
+					{ kind: "stop_tasks", tasks: "all", deadlineAt: now + 1_000 },
 					{
 						kind: "confirm_escalation",
 						snapshotEntry:
@@ -5646,6 +5646,7 @@ export class FakeProvider {
 					verb: "control",
 					control: {
 						kind: "stop_tasks",
+						deadlineAt: now + 1_000,
 						tasks:
 							action.variant % 3 === 0
 								? "all"

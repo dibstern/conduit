@@ -427,10 +427,17 @@ describe("[32.2.5] plain Run path differential", () => {
 							}),
 						),
 					fc.constantFrom<LedgerCommand>(
-						{ verb: "control", control: { kind: "stop_tasks", tasks: "all" } },
 						{
 							verb: "control",
-							control: { kind: "stop_tasks", tasks: [shell.key] },
+							control: { kind: "stop_tasks", tasks: "all", deadlineAt: 10_000 },
+						},
+						{
+							verb: "control",
+							control: {
+								kind: "stop_tasks",
+								tasks: [shell.key],
+								deadlineAt: 10_000,
+							},
 						},
 					),
 				),
@@ -2660,7 +2667,10 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 			control: { kind: "native_command", commandId, text },
 		});
 	const stopTasks = (d: Driver, tasks: "all" | readonly TaskKey[]) =>
-		d.step({ verb: "control", control: { kind: "stop_tasks", tasks } });
+		d.step({
+			verb: "control",
+			control: { kind: "stop_tasks", tasks, deadlineAt: d.now + 10_000 },
+		});
 	const snapshot = (d: Driver, tasks: Snapshot["tasks"], label = "r1:1") =>
 		unsolicited(d, { kind: "tasks_snapshot", tasks }, label);
 	/** A native command's receipt at `now`, unsolicited under its label (D61). */
@@ -3625,7 +3635,7 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 			});
 		});
 
-		it("end-session: end_session issues only at the confirm, addressed then, and process_lost records lost work once", () => {
+		it("end-session: end_session issues only at the confirm, addressed then, and what the ended session was running is stopped, not lost (hyx7k.7)", () => {
 			agreed("claude", (d) => {
 				snapshot(d, [shell]);
 				end(d);
@@ -3637,8 +3647,8 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 				]);
 				settle(d, { kind: "session_ended", cause: "native_session_vanished" });
 				lose(d, "r1");
-				lose(d, "r1");
-				expect(d.view().lostWork).toEqual([lostShell]);
+				expect(d.view().taskRuns).toMatchObject([{ outcome: "stopped" }]);
+				expect(d.view().lostWork).toEqual([]);
 			});
 			agreed("claude", (d) => {
 				snapshot(d, [shell]);
@@ -3695,6 +3705,7 @@ describe("[32.2.12] core destructive confirm and lost work: the bead's acceptanc
 		it("process loss: unplanned loss records lost work without asking, unknown for a reattached label", () => {
 			agreed("claude", (d) => {
 				snapshot(d, [shell]);
+				lose(d, "r1");
 				lose(d, "r1");
 				expect(d.view().pendingConfirm).toBeUndefined();
 				expect(d.view().lostWork).toEqual([lostShell]);
@@ -4012,7 +4023,7 @@ describe("[32.2.13] core Codex policy: the bead's acceptance criteria", () => {
 			});
 			const stopped = step(d, {
 				verb: "control",
-				control: { kind: "stop_tasks", tasks: "all" },
+				control: { kind: "stop_tasks", tasks: "all", deadlineAt: 10_000 },
 			});
 			expect(stopped.issued).toMatchObject([
 				{ tag: "Tokened", effect: { kind: "stop_task", key: shell.key } },

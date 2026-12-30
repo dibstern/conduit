@@ -10,6 +10,8 @@ export const STOP_ABORT_WAIT_MS =
 	process.env["NODE_ENV"] === "test"
 		? Number(process.env["CONDUIT_TEST_STOP_ABORT_WAIT_MS"] ?? 30_000)
 		: 30_000;
+/** 8.4: how long a stopped Task Run waits for its provider's word, within a Run's own Stop deadline. */
+export const STOP_TASK_WAIT_MS = Math.min(STOP_ABORT_WAIT_MS, 10_000);
 
 export const DURABLE_COMMAND_RECEIPT_STATUSES = [
 	"accepted",

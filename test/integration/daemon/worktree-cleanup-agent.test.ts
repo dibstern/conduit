@@ -2,6 +2,7 @@
  * Failure modes, recorded before implementation:
  * - Settled idle agents remain live, or checkout removal runs before stop ends.
  * - Settling interrupts foreground turns or live background work.
+ * - Work that was asked to stop but is still going no longer counts, so its worktree goes (hyx7k.7).
  * - Turn/background completion does not request another cleanup run.
  * - Off disables agent stops.
  * - A message racing stop is lost, forks its conversation, or uses a dying runner.
@@ -26,6 +27,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type { WorktreeCleanup } from "../../../src/lib/contracts/worktree.js";
@@ -403,7 +405,10 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 		await browser.close();
 	}, 90_000);
 
-	it("stops only after live background work ends and requests cleanup", async () => {
+	it.each([
+		"running",
+		"stopping",
+	])("stops only after live background work that is %s ends and requests cleanup", async (state) => {
 		const { fixture, create, settle, sweep } = await start();
 		const session = await create("settled during background work");
 		const browser = await fixture.connect(session.sessionId);
@@ -424,8 +429,24 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 					mark["kind"] === "background-work" && mark["phase"] === "started",
 			),
 		).toBe(true);
+		// The fake SDK never answers this task's stop, so only the release or the deadline ends it.
+		if (state === "stopping") {
+			const cursor = browser.frames.length;
+			await Effect.runPromise(
+				browser.rpc.StopTasks({ sessionId: session.sessionId, tasks: "all" }),
+			);
+			await browser.waitFor(
+				(message) =>
+					message["type"] === "session_shown" &&
+					message["id"] === session.sessionId &&
+					(message["tasks"] as { state: string }[]).some(
+						(run) => run.state === "stopping",
+					),
+				cursor,
+			);
+		}
 		await settle(session.sessionId);
-		await sweep("settled with live background work");
+		await sweep(`settled with background work that is ${state}`);
 		expect(alive(runner.pid)).toBe(true);
 		expect(stopCommands(fixture, session.sessionId)).toEqual([]);
 		writeFileSync(

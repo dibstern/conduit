@@ -10,6 +10,7 @@ import {
 	stopTaskKeys,
 	viewLedger,
 } from "../provider/run-ledger/run-ledger-decider.js";
+import type { LedgerView } from "../provider/run-ledger/run-ledger-model.js";
 import { nativePolicies } from "../provider/run-ledger/run-ledger-policy-adapters.js";
 import { stopTaskIds } from "../root-tasks.js";
 
@@ -28,13 +29,25 @@ const refusalWords = (tasks: "all" | readonly string[]) => ({
 			: "Those background tasks are not running",
 });
 
+/** The runs of those tasks that have not ended, in the tasks' order. */
+const keysOf = (
+	{ taskRuns = [] }: Pick<LedgerView, "taskRuns">,
+	taskIds: readonly string[],
+) =>
+	taskIds.flatMap((taskId) =>
+		taskRuns
+			.filter(({ key, state }) => state !== "ended" && key.taskId === taskId)
+			.map(({ key }) => key),
+	);
+
 /**
  * Stop tasks (CONTRACT.md 8.4, 2860-2867): one stop_task per task through the Run Ledger, never
  * touching a turn. The decision reads the ledger in the write that appends the request, so "all" is
- * the live tasks then, and a named task brings the open ones beneath it, which a browser cannot be
- * sure it holds. A rejection appends nothing; its reason is decide's own (`stopTaskKeys`, 2864). The
- * reply is the decision, every task id it asks to stop: a task leaves only when a later snapshot
- * drops it, and a stop that fails, however late, is a timeline notice (the arm's, 2866).
+ * the live tasks then, and a named task, one its turn waits for included, brings the open ones
+ * beneath it, which a browser cannot be sure it holds. A rejection appends nothing; its reason is
+ * decide's own (`stopTaskKeys`, 2864). What it names may be stopping already: that appends nothing
+ * and refuses nothing. The rows show each run stopping until it ends, and a stop that fails, however
+ * late, is a timeline notice (the arm's, 2866).
  */
 export const stopTasks = (
 	sessionId: string,
@@ -59,25 +72,21 @@ export const stopTasks = (
 						message: "This session's provider has no background tasks",
 					});
 				// The browser names task ids; decide's own reading says what that issues or why not.
-				const view = viewLedger(ledger.state).tasks;
-				const keysOf = (taskIds: readonly string[]) =>
-					taskIds.flatMap((taskId) =>
-						(view.tasks ?? [])
-							.map((task) => task.key)
-							.filter((key) => key.taskId === taskId),
-					);
+				const view = viewLedger(ledger.state);
 				const keys = stopTaskKeys(
 					view,
-					tasks === "all" ? "all" : keysOf(tasks),
+					tasks === "all" ? "all" : keysOf(view, tasks),
 				);
 				if (typeof keys === "string")
 					return yield* new StopTasksRefused({
 						message: refusalWords(tasks)[keys],
 					});
+				if (keys.length === 0) return;
 				const stopped =
 					tasks === "all"
-						? keys
+						? tasks
 						: keysOf(
+								view,
 								stopTaskIds(
 									(yield* loadRoots([sessionId])).roots.flatMap(
 										({ runs }) => runs,
@@ -90,12 +99,11 @@ export const stopTasks = (
 						canonicalEvent(
 							"tasks.stop_requested",
 							sessionId,
-							{ tasks: tasks === "all" ? "all" : stopped },
+							{ tasks: stopped },
 							{ provider: session.provider, createdAt: now },
 						),
 					]),
 				);
-				return stopped.map(({ taskId }) => taskId);
 			}),
 		);
 	});

@@ -3,7 +3,7 @@
 // audit):
 // 1. the browser action calls the provider directly, so the ledger issues no stop_task;
 // 2. "all" reads the browser's list, not the ledger's latest snapshot;
-// 8. a task counts as finished at the SDK's reply, not when a later snapshot drops it;
+// 8. a task counts as finished at the SDK's reply, not at its own report;
 // 9. an SDK rejection drops the task, retries on its own, or shows nothing;
 // 10. one effect for several tasks, or several per task;
 // 11. Stop tasks interrupts or ends the foreground turn;
@@ -153,7 +153,7 @@ describe("Stop tasks through the Run Ledger", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 			),
-		).toEqual({ ok: true, tasks: listedIds });
+		).toEqual({ ok: true });
 		// test-waits-allow polling: the fake SDK reports each stopTask call only through sdk-proof.ndjson.
 		await vi.waitFor(
 			() => expect(stopMarks(fixture, "requested").sort()).toEqual(allIds),
@@ -223,7 +223,7 @@ describe("Stop tasks through the Run Ledger", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [shell.task_id] }),
 			),
-		).toEqual({ ok: true, tasks: [shell.task_id] });
+		).toEqual({ ok: true });
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 		const shown = await vi.waitFor(async () => {
 			const shown = (await browser.history(sessionId)).flatMap((message) =>
@@ -340,7 +340,7 @@ describe("Stop tasks refuses what it cannot stop, with its reason", () => {
 					tasks: [shell.task_id, "no-such-task"],
 				}),
 			),
-		).toEqual({ ok: true, tasks: [shell.task_id] });
+		).toEqual({ ok: true });
 		const mixed = read(fixture, sessionId);
 		expect(mixed.outbox.map((row) => row.taskId)).toEqual([shell.task_id]);
 		// The reply is the decision; the runner's stop reaches the SDK after it (CONTRACT.md 8.4).
@@ -397,7 +397,7 @@ describe("Stop tasks refuses what it cannot stop, with its reason", () => {
 // Stop tasks follow-ups (82tn.32.42; lane 3242 audit). How it could fail:
 // 1. Stop tasks during a wake Run interrupts the wake, or issues nothing;
 // 2. a stop the SDK rejects after its task ended on its own shows a failure for a task that is gone;
-// 3. a second Stop tasks while the first is in flight is refused, or issues nothing;
+// 3. a second Stop tasks while the first is in flight is refused, or sends a second stop (hyx7k.7);
 // 4. tasks still being read are not refused (unreachable in a Claude flow; the refusal is decide's own);
 // 5. a stop in flight across a daemon restart is lost, or sent more than once again;
 // 6. a stop that fails after the browser stopped waiting is never shown.
@@ -441,31 +441,43 @@ describe("Stop tasks while other work is in flight", () => {
 			patient,
 		);
 
-	it("issues a second Stop tasks while the first is in flight, one more stop per task", async () => {
+	it("a second Stop tasks while the first is in flight changes nothing", async () => {
 		const fixture = await ProcessHarness.start({ restartProof: true });
 		harness = fixture;
 		const browser = await fixture.connect();
 		await browser.followSessions();
 		const { sessionId, turn, queryId } = await startTurn(fixture, browser);
+		// Another browser on the same session: it says what the ledger says, whoever pressed Stop.
+		const other = await fixture.connect(sessionId);
 		hold(fixture);
 		const first = Effect.runPromise(
 			browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 		);
 		await requested(fixture, 4);
-		const second = Effect.runPromise(
-			browser.rpc.StopTasks({ sessionId, tasks: "all" }),
-		);
-		await requested(fixture, 8);
+		for (const client of [browser, other])
+			await client.waitFor(
+				(message) =>
+					message["type"] === "session_shown" &&
+					message["id"] === sessionId &&
+					(message["tasks"] as { state: string }[]).filter(
+						({ state }) => state === "stopping",
+					).length === 4,
+			);
+		const again = [
+			await Effect.runPromise(
+				browser.rpc.StopTasks({ sessionId, tasks: "all" }),
+			),
+			await Effect.runPromise(
+				other.rpc.StopTasks({ sessionId, tasks: ["task-stop-shell"] }),
+			),
+		];
 		unhold(fixture);
-		expect([await first, await second]).toEqual([
-			{ ok: true, tasks: listedIds },
-			{ ok: true, tasks: listedIds },
-		]);
+		expect([await first, ...again]).toEqual(Array(3).fill({ ok: true }));
 		// test-waits-allow polling: each outcome reaches only the store.
 		const issued = await vi.waitFor(() => {
 			const issued = read(fixture, sessionId);
 			expect(issued.outbox.map((row) => row.status)).toEqual(
-				Array(8).fill("completed"),
+				Array(4).fill("completed"),
 			);
 			return issued;
 		}, patient);
@@ -473,13 +485,11 @@ describe("Stop tasks while other work is in flight", () => {
 			outbox: issued.outbox,
 			requested: stopMarks(fixture, "requested"),
 		};
-		expect(issued.outbox.map((row) => row.taskId).sort()).toEqual(
-			[...allIds, ...allIds].sort(),
-		);
-		expect(new Set(issued.outbox.map((row) => row.token)).size).toBe(8);
+		expect(issued.outbox.map((row) => row.taskId).sort()).toEqual(allIds);
+		expect(stopMarks(fixture, "requested").sort()).toEqual(allIds);
 		expect(
 			issued.events.filter((event) => event.type === "tasks.stop_requested"),
-		).toHaveLength(2);
+		).toHaveLength(1);
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, "task-stop-confirm-all"), "release");
 		await rowTasks(browser, sessionId, cursor)(0);
@@ -541,7 +551,7 @@ describe("Stop tasks while other work is in flight", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [shell.task_id] }),
 			),
-		).toEqual({ ok: true, tasks: [shell.task_id] });
+		).toEqual({ ok: true });
 		await requested(fixture, 1);
 		unhold(fixture);
 		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
@@ -619,9 +629,9 @@ describe("Stop tasks while other work is in flight", () => {
 			shell.task_id,
 			shell.task_id,
 		]);
-		const cursor = after.frames.length;
 		writeFileSync(join(fixture.root, "task-stop-confirm-all"), "release");
-		await rowTasks(after, sessionId, cursor)(3);
+		// From this connection's first message: under load the stop's deadline may come first.
+		await rowTasks(after, sessionId, 0)(3);
 		turnUntouched(fixture, queryId);
 		writeFileSync(join(fixture.root, "task-stop-release-result"), "release");
 	});
@@ -655,7 +665,7 @@ describe("Stop tasks while other work is in flight", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: "all" }),
 			),
-		).toEqual({ ok: true, tasks: ["b66c4l9s4", "ab4839874dc3ac775"] });
+		).toEqual({ ok: true });
 		// test-waits-allow polling: each outcome reaches only the store.
 		const issued = await vi.waitFor(() => {
 			const issued = read(fixture, sessionId);

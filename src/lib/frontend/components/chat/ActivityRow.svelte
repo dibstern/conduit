@@ -251,7 +251,9 @@
 					<!-- The time and quiet time never wrap: the subject truncates first. -->
 					<span class="ml-auto flex shrink-0 items-center gap-[6px] whitespace-nowrap font-mono text-mono-time text-text-dimmer">
 						<time class="activity-time">{runningClock.elapsed}</time>
-						{#if runningClock.waiting}
+						{#if launch && launchStatus(launch.state) === "stopping"}
+							<span>·</span><span class="tool-stopping">stopping</span>
+						{:else if runningClock.waiting}
 							<span>·</span><span class="tool-waiting">waiting</span>
 						{:else if runningClock.quietMinutes !== undefined && runningClock.quietMinutes >= 60}
 							<Badge variant="warning" size="xs" shape="pill" class="tool-quiet font-mono">quiet {runningClock.quietMinutes}m</Badge>

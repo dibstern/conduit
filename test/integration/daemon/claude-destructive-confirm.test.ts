@@ -12,6 +12,7 @@
 // 19. the list shown and the snapshot entry come from different reads;
 // 13, 14. a confirmed close leaves no timeline entry, or a close with no tasks leaves one.
 // 24. a delete with tasks live ends them unasked, or a stale confirm deletes.
+// 30. a delete while every task is only Stopping ends them unasked (hyx7k.7).
 // 25. a refresh with tasks live ends them unasked, waits for the turn, or shows no ask.
 // 25-27. a send on a switched account is refused, or on confirm the old process closes twice, not
 // at all, or the message is lost, doubled, or sent on the old account.
@@ -901,6 +902,35 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		proof["delete confirmed"] = {
 			closed: closedQueries(fixture, queryId).length,
 		};
+	});
+
+	it("a session with only Stopping background work reads working and still asks before a delete (hyx7k.7)", async () => {
+		const { fixture, browser } = await start({
+			CONDUIT_TEST_STOP_ABORT_WAIT_MS: "60000",
+		});
+		const { sessionId, queryId } = await startTurn(fixture, browser);
+		await endTurn(fixture, browser, sessionId);
+		const from = browser.frames.length;
+		// The fake SDK keeps every task until its confirm marker, so each stays Stopping.
+		await Effect.runPromise(browser.rpc.StopTasks({ sessionId, tasks: "all" }));
+		const stopping = await row(browser, sessionId, from, (message) =>
+			(message["tasks"] as { state: string }[]).every(
+				({ state }) => state === "stopping",
+			),
+		);
+		proof["only stopping"] = {
+			tasks: stopping["tasks"],
+			background: stopping["background"],
+		};
+		expect(stopping["tasks"]).toHaveLength(taskStopFixture.length);
+		expect(stopping["background"]).toBe("working");
+		expect(
+			await Effect.runPromise(
+				Effect.flip(browser.rpc.DeleteSession({ sessionId })),
+			),
+		).toMatchObject({ _tag: "DeleteNeedsConfirm" });
+		expect(sessionRows(fixture, sessionId)).toHaveLength(1);
+		expect(closedQueries(fixture, queryId)).toEqual([]);
 	});
 
 	// 2880 "a confirm must match": a task that starts after the delete's check is one the user never saw.

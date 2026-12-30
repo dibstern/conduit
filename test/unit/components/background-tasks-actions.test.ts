@@ -41,7 +41,6 @@ import {
 	deleteAsking,
 	nestTasks,
 	stopBackgroundTasks,
-	stoppingTasks,
 } from "../../../src/lib/frontend/components/session/background-tasks.svelte.js";
 import { instanceState } from "../../../src/lib/frontend/stores/instance.svelte.js";
 import {
@@ -116,9 +115,7 @@ afterEach(() => {
 	resetSessionSubscription();
 	world.instances = [];
 	instanceState.providerCapabilities = {};
-	stoppingTasks.clear();
 	world.rpc.mockReset();
-	vi.useRealTimers();
 });
 
 describe("nestTasks", () => {
@@ -196,60 +193,36 @@ describe("stopBackgroundTasks", () => {
 		expect(world.rpc).not.toHaveBeenCalled();
 	});
 
-	it("stops all at the child's root, marking every listed task until the window ends", async () => {
-		vi.useFakeTimers();
+	it("stops all at the child's root", async () => {
 		world.rpc.mockResolvedValue({ ok: true });
 		row("root");
 		holds("root", listed, "working", "child");
 		await stopBackgroundTasks("child");
-		expect(world.rpc).toHaveBeenCalledWith("StopTasks", {
-			sessionId: "root",
-			tasks: "all",
-		});
-		expect([...stoppingTasks]).toEqual(["agent", "nested", "other"]);
-		vi.advanceTimersByTime(9_999);
-		expect(stoppingTasks.size).toBe(3);
-		vi.advanceTimersByTime(1);
-		expect(stoppingTasks.size).toBe(0);
-	});
-
-	it("marks what the server says one task's stop reaches until the window ends", async () => {
-		vi.useFakeTimers();
-		world.rpc.mockResolvedValue({ ok: true, tasks: ["unheld", "agent"] });
-		row("root");
-		holds("root", listed);
-		await stopBackgroundTasks("root", "agent");
-		expect([...stoppingTasks]).toEqual(["agent", "unheld"]);
-		vi.advanceTimersByTime(10_000);
-		expect(stoppingTasks.size).toBe(0);
+		expect(world.rpc.mock.calls).toEqual([
+			["StopTasks", { sessionId: "root", tasks: "all" }],
+		]);
 	});
 
 	it("names the one task and nothing beneath it, and still sends an unlisted id", async () => {
-		// A paired computer's older server does not say what else it stops.
 		world.rpc.mockResolvedValue({ ok: true });
 		row("root");
 		holds("root", listed);
 		await stopBackgroundTasks("root", "agent");
 		await stopBackgroundTasks("root", "finished");
-		row("bare");
-		await stopBackgroundTasks("bare");
 		expect(world.rpc.mock.calls).toEqual([
 			["StopTasks", { sessionId: "root", tasks: ["agent"] }],
 			["StopTasks", { sessionId: "root", tasks: ["finished"] }],
-			["StopTasks", { sessionId: "bare", tasks: "all" }],
 		]);
-		expect([...stoppingTasks]).toEqual(["agent", "finished"]);
 	});
 
 	it.each([
 		["agent", "Failed to stop background task"],
 		[undefined, "Failed to stop background tasks"],
-	])("clears the marks and toasts when stopping %s is refused", async (taskId, title) => {
+	])("toasts when stopping %s is refused", async (taskId, title) => {
 		world.rpc.mockRejectedValue(new Error("refused"));
 		row("root");
 		holds("root", listed);
 		await stopBackgroundTasks("root", taskId);
-		expect(stoppingTasks.size).toBe(0);
 		expect(lastToast()).toBe(title);
 	});
 });

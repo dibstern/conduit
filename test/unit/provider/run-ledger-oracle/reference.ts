@@ -535,17 +535,35 @@ function knownList(world: World, runnerId: string): boolean {
 }
 function endLost(
 	run: TaskRunRec,
-	reason: "off list" | "process ended",
+	reason:
+		| "off list"
+		| "process ended"
+		| "Run ended"
+		| "stop unconfirmed"
+		| undefined,
 	now: number,
+	// hyx7k.7: whatever ends a run a person had stopped, it was stopped.
+	stopped = foldTaskRun(run).stopping,
 ) {
-	run.facts.push({ at: now, own: true, says: { tag: "lost", reason } });
+	run.facts.push({
+		at: now,
+		own: true,
+		says: { tag: "lost", ...(reason && { reason }), stopped },
+	});
 	delete run.checking;
+	delete run.stopBy;
 }
 /** hyx7k.15: what waited for a foreground run stopped: by a Stop it is stopped, else it is lost. */
-function endWithWaiter(run: TaskRunRec, stopped: boolean, now: number) {
-	const says = { tag: "lost", reason: "Run ended", stopped } as const;
-	run.facts.push({ at: now, own: true, says });
-	delete run.checking;
+const endWithWaiter = (run: TaskRunRec, stopped: boolean, now: number) =>
+	endLost(run, "Run ended", now, stopped || foldTaskRun(run).stopping);
+/** hyx7k.7: ending a session ends its runs stopped: all of them, or those of the runner it closed. */
+function endSessionRuns(world: World, now: number, runnerId?: string | null) {
+	for (const run of world.taskRuns)
+		if (
+			foldTaskRun(run).open &&
+			(runnerId === undefined || run.runnerId === runnerId)
+		)
+			endLost(run, undefined, now, true);
 }
 /** hyx7k.15: what waits for an open run: nothing does once it is in the background. */
 function waiterOf(run: TaskRunRec) {
@@ -1531,9 +1549,10 @@ function listedRuns(
 		else name(run, entry);
 	}
 	for (const run of world.taskRuns) {
-		const { open, backgrounded, pausedAt } = foldTaskRun(run);
+		const { open, stopping, backgrounded, pausedAt } = foldTaskRun(run);
 		if (
 			open &&
+			!stopping &&
 			backgrounded &&
 			pausedAt === undefined &&
 			run.runnerId === runnerId &&
@@ -1674,6 +1693,7 @@ function giveEvidence(
 		if (!run.facts.some(({ says }) => says.tag === "ended"))
 			world.lastNotified = run.key;
 		delete run.checking;
+		delete run.stopBy;
 	}
 	run.facts.push({
 		at: step.now,
@@ -2293,6 +2313,7 @@ function effectOutcome(
 				seal(tx);
 				endWork(tx, "evidence");
 				sessionEnd(world, send.seq, "session_ended");
+				endSessionRuns(world, step.now, send.runnerId);
 				return changed;
 			}
 			break;
@@ -3076,13 +3097,17 @@ function deadlines(world: World, step: Step): Due[] {
 				},
 			});
 	// hyx7k.4 (8.3): an off-list check waits while its list is Unknown (F9).
+	// hyx7k.7 (8.4): a Stop nothing confirmed by its deadline ends its run whatever its list is.
 	for (const run of world.taskRuns) {
-		const { checking } = run;
-		if (checking === undefined || !knownList(world, run.runnerId)) continue;
+		const { stopBy } = run;
+		const checking = knownList(world, run.runnerId) ? run.checking : undefined;
+		const deadline = stopBy ?? checking;
+		if (deadline === undefined) continue;
 		due.push({
-			...checking,
+			...deadline,
 			fire: () => {
-				endLost(run, "off list", step.now);
+				if (stopBy) endLost(run, "stop unconfirmed", step.now, false);
+				else endLost(run, "off list", step.now);
 				relist(world);
 				const { taskId } = run.key;
 				const stillOpen = world.taskRuns.some(
@@ -3150,22 +3175,35 @@ function control(
 		}
 		case "stop_tasks": {
 			const tasks = taskView(world);
-			// hyx7k.14: "all" needs every task named; one a person names needs only its own run.
-			if (
-				tasks.tag === "none" ||
-				tasks.tasks === undefined ||
-				(tasks.tag === "unknown" && command.tasks === "all")
-			)
-				return rejected(`stop_tasks with tasks ${tasks.tag} (8.4)`);
-			const open = tasks.tasks.map((task) => task.key);
-			const keys =
+			// hyx7k.14: "all" needs every task named. hyx7k.7: "all" means those in the background; a run
+			// a person names is one of theirs that has not ended, in the foreground too.
+			if (command.tasks === "all" && tasks.tag === "unknown")
+				return rejected("stop_tasks with tasks unknown (8.4)");
+			const live = world.taskRuns.filter((run) => foldTaskRun(run).open);
+			const named =
 				command.tasks === "all"
-					? open
-					: command.tasks.filter((key) =>
-							open.some((other) => sameKey(other, key)),
+					? live.filter((run) => foldTaskRun(run).backgrounded)
+					: command.tasks.flatMap((key) =>
+							live.filter((run) => sameKey(run.key, key)),
 						);
-			if (keys.length === 0) return rejected("no live task named (8.4)");
-			for (const key of keys) fold1(world, step, { kind: "stop_task", key });
+			if (named.length === 0) return rejected("no live task named (8.4)");
+			// A second Stop of a run already stopping asks nothing more and moves no deadline.
+			if (named.every((run) => foldTaskRun(run).stopping))
+				return noop("what it names is stopping already (8.4)");
+			// 8.4: nothing can be sent while no list says which tasks are live.
+			if (tasks.tag === "unknown" && tasks.tasks === undefined)
+				return rejected("stop_tasks with tasks unknown (8.4)");
+			for (const run of named) {
+				if (foldTaskRun(run).stopping) continue;
+				run.facts.push({
+					at: step.now,
+					own: true,
+					says: { tag: "stopping" },
+				});
+				delete run.checking;
+				run.stopBy = { at: command.deadlineAt, opened: world.step };
+				fold1(world, step, { kind: "stop_task", key: run.key });
+			}
 			return changed;
 		}
 		case "confirm_escalation": {
@@ -3441,6 +3479,7 @@ function settle(
 		}
 		case "session_ended": {
 			sessionEnd(world, world.seq, "session_ended");
+			endSessionRuns(world, step.now);
 			// L5, 8.4 (CONTRACT.md 2884-2885): session_ended ends the latest label's scope; an
 			// end_session success ends no label's scope.
 			const label = currentLabel(world);
@@ -3884,7 +3923,7 @@ export function viewLedger(state: ReferenceState): LedgerView {
 			? {}
 			: {
 					taskRuns: world.taskRuns.map((item) => {
-						const { open, ...run } = foldTaskRun(item);
+						const { open, stopping, ...run } = foldTaskRun(item);
 						return {
 							key: item.key,
 							...(run.parent === undefined ? {} : { parent: run.parent }),
@@ -3900,10 +3939,15 @@ export function viewLedger(state: ReferenceState): LedgerView {
 								ambient: run.ambient,
 							}).kind,
 							description: run.description,
-							state: open ? ("open" as const) : ("ended" as const),
+							state: stopping
+								? ("stopping" as const)
+								: open
+									? ("open" as const)
+									: ("ended" as const),
 							// An open run is checking while off its list or while that list is Unknown.
 							checking:
 								open &&
+								!stopping &&
 								(item.checking !== undefined ||
 									!knownList(world, item.runnerId)),
 							paused: run.pausedAt !== undefined,

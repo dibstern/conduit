@@ -4,7 +4,8 @@
 // session lists background agents beside shells in its tasks row and
 // pull-down, nests an agent's tasks under it, reads as Working
 // while they run (8.2: agents and shells are work, CONTRACT.md 2778-2781). Task stops cross the real process runner in
-// harness-background-task-stop.spec.ts; recorded replay has no stopTask replies.
+// harness-background-task-stop.spec.ts; the replayer takes a stop and never reports it, as an
+// unanswering provider would, so a stop's deadline is proven here (conduit-test-hyx7k.7).
 // Spec: conduit-test-i7fy.8.
 //
 // Replays a captured trace (no model call): concurrent-background-work, a 40s
@@ -372,6 +373,171 @@ test.describe("Claude running tasks", () => {
 			expect.soft(reloaded.breathing, "launching steps breathing").toBe(0);
 		} finally {
 			await steps.write("running-tasks-report.json");
+		}
+	});
+});
+
+// The ways this can fail: a Stop shows nothing until the provider answers; one surface or browser
+// says stopping and another running; a count drops at the Stop; a stop nobody confirms reads
+// stopping for good, or as if it had stopped; a later report cannot correct it.
+test.describe("A stop the provider never confirms", () => {
+	test.use({
+		startHarness: false,
+		harnessOptions: {
+			claudeReplay: {
+				turns: ["concurrent-background-work-turn"],
+				plan: { holdAfterResult: true },
+				subagentReads: true,
+			},
+		},
+	});
+
+	test("reads stopping everywhere, ends lost at its deadline, and takes the provider's later word", async ({
+		page,
+		harness,
+	}, testInfo) => {
+		// test-waits-allow timeout-override: a daemon restart, two pages and a real stop deadline.
+		test.setTimeout(120_000);
+		await harness.restart({
+			// Shorter than the ten real seconds, long enough to read every surface.
+			serviceEnvironment: { CONDUIT_TEST_STOP_ABORT_WAIT_MS: "8000" },
+		});
+		const sessionId = await (await harness.connect()).createSession();
+		const url = `${harness.baseUrl}/s/${sessionId}?p=process-test`;
+		const replayer = harness.claudeReplayer;
+		if (!replayer) throw new Error("no Claude replayer");
+		const other = await page.context().newPage();
+		const surfaces: Record<string, unknown> = {};
+		const launchedRow = (on: Page) =>
+			on
+				.locator(".turn-activity")
+				.first()
+				.locator(".tool-item[data-tool-id]")
+				.filter({ hasText: "agent B" })
+				.locator(".launch-meta");
+		const listed = (list: Locator) =>
+			list.getByTestId("background-task").filter({ hasText: "agent B" });
+		const tasksRow = (on: Page) =>
+			on.getByRole("button", { name: /^\d+ background tasks?(:|$)/ });
+		const shot = async (step: string) => {
+			const path = testInfo.outputPath(`${step}.png`);
+			await page.screenshot({ path, animations: "disabled" });
+			await testInfo.attach(`${step}.png`, { path, contentType: "image/png" });
+		};
+		/** Agent B's run as the ledger holds it. */
+		const run = () => {
+			const db = new DatabaseSync(harness.daemonStorePath(), {
+				readOnly: true,
+			});
+			try {
+				return db
+					.prepare(
+						`SELECT json_extract(value_json, '$.state') AS state,
+							json_extract(value_json, '$.outcome') AS outcome,
+							json_extract(value_json, '$.reason') AS reason
+						FROM run_ledger_records
+						WHERE session_id = ? AND kind = 'taskRun'
+							AND json_extract(value_json, '$.description') = 'agent B'`,
+					)
+					.get(sessionId);
+			} finally {
+				db.close();
+			}
+		};
+		try {
+			const app = new AppPage(page);
+			await app.goto(url);
+			await app.sendMessage("Launch the background work");
+			await replayer.held();
+			await new AppPage(other).goto(url);
+			await openStepLogs(page);
+			await openStepLogs(other);
+			const turn = page.locator(".turn-activity").first();
+			const badge = page.getByTestId("turn-tasks-badge");
+			await turn.getByRole("tab", { name: /^Tasks/ }).click();
+			const inTab = turn.getByTestId("turn-task").filter({
+				has: page
+					.getByTestId("turn-task-title")
+					.getByText("agent B", { exact: true }),
+			});
+			await expect(badge).toHaveText(/^\s*4\s+running\s*$/);
+			await tasksRow(other).click();
+			const pulldown = listed(other.getByTestId("background-tasks-panel"));
+			await expect(pulldown).toBeVisible();
+
+			await inTab.getByTestId("turn-task-stop").click();
+			await expect(inTab.getByTestId("turn-task-detail")).toContainText(
+				"stopping",
+			);
+			await page.mouse.move(0, 0);
+			await shot("stopping");
+			await expect(pulldown.getByTestId("background-task-stopping")).toHaveText(
+				"stopping",
+			);
+			await expect(launchedRow(other)).toContainText(/^stopping/);
+			surfaces["stopping"] = {
+				run: run(),
+				turnTasksTab: await inTab.innerText(),
+				pulldown: await pulldown.innerText(),
+				launchingRow: await launchedRow(other).innerText(),
+			};
+			// A Stopping run is still open: no count moves.
+			await expect(badge).toHaveText(/^\s*4\s+running\s*$/);
+			await expect(tasksRow(other)).toHaveAccessibleName(
+				/^4 background tasks: /,
+			);
+			await pulldown.getByRole("button", { name: "Open agent B" }).click();
+			const drawer = listed(other.getByTestId("task-drawer"));
+			await expect(drawer.getByTestId("background-task-stopping")).toHaveText(
+				"stopping",
+			);
+			surfaces["drawer"] = await drawer.innerText();
+			expect(run()).toMatchObject({ state: "Stopping" });
+
+			// Its deadline passes unanswered.
+			await expect(badge).toHaveText(/^\s*3\s+running\s*$/, {
+				timeout: 15_000,
+			});
+			await expect(drawer).toHaveCount(0);
+			await expect(launchedRow(other)).toContainText(
+				"interrupted: stop unconfirmed",
+			);
+			await turn.getByTestId("turn-tasks-finished").click();
+			await expect(inTab.getByTestId("turn-task-time")).toContainText(
+				"interrupted: stop unconfirmed",
+			);
+			await page.mouse.move(0, 0);
+			await shot("ended-stop-unconfirmed");
+			surfaces["ended"] = {
+				run: run(),
+				turnTasksTab: await inTab.innerText(),
+				launchingRow: await launchedRow(other).innerText(),
+			};
+			expect(run()).toEqual({
+				state: "Ended",
+				outcome: "lost",
+				reason: "stop unconfirmed",
+			});
+
+			// The agent had been running all along, and says so when it finishes.
+			replayer.release();
+			await expect(launchedRow(other)).toContainText(/^done/, {
+				timeout: 60_000,
+			});
+			surfaces["laterReport"] = {
+				run: run(),
+				launchingRow: await launchedRow(other).innerText(),
+			};
+			expect(run()).toMatchObject({ state: "Ended", outcome: "completed" });
+		} finally {
+			replayer.release();
+			const path = testInfo.outputPath("stop-unconfirmed.json");
+			writeFileSync(path, JSON.stringify({ sessionId, surfaces }, null, 2));
+			await testInfo.attach("stop-unconfirmed.json", {
+				path,
+				contentType: "application/json",
+			});
+			await other.close();
 		}
 	});
 });

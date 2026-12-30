@@ -53,6 +53,8 @@
 // 34. a lost process's notice is missing, comes twice, or names another process's lost work;
 // 35. a rebuild from the event log forgets that the current list has such an entry.
 // 36. beside such an entry the browser's Stop of a named run is refused, or its Stop all is not.
+// Stopping (8.4, conduit-test-hyx7k.7). How it could fail:
+// 37. a Stop starts no alarm, or one that is not ten seconds from when it was recorded.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1809,6 +1811,47 @@ describe("Run Ledger arm", () => {
 					]);
 				}),
 			),
+		);
+
+		it.effect(
+			"ends a run lost when ten seconds pass its Stop unheard (37)",
+			() =>
+				withStore(
+					Effect.gen(function* () {
+						const commit = yield* makeCommitAndSignal;
+						// The stored request names no deadline, so one an older conduit wrote folds the same.
+						yield* commit([
+							session,
+							...claude("started", 1001),
+							...claude("listed", 1002),
+							canonicalEvent(
+								"tasks.stop_requested",
+								"s1",
+								{ tasks: [{ taskId: "shell-1", runId: "run-rn" }] },
+								at(1003, {}, "claude"),
+							),
+						]);
+						const shown = Effect.map(
+							loadLedgerView("s1"),
+							(view) => view?.taskRuns,
+						);
+						expect(yield* shown).toMatchObject([{ state: "stopping" }]);
+						expect((yield* ledgerRows).sessions).toMatchObject([
+							{ alarm_at: 11_003 },
+						]);
+						yield* commit([
+							canonicalEvent(
+								"evidence.alarm_fired",
+								"s1",
+								{ alarmAt: 11_003 },
+								at(11_003, {}, "claude"),
+							),
+						]);
+						expect(yield* shown).toMatchObject([
+							{ state: "ended", outcome: "lost", reason: "stop unconfirmed" },
+						]);
+					}),
+				),
 		);
 
 		it.effect("tells of each lost process's work once, as its own (34)", () =>

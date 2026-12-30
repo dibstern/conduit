@@ -24,6 +24,10 @@
 //     Run's rows end lost with the old label (819ve.22);
 // 26. a daemon that comes back to a live Codex runner whose list has not changed leaves the command
 //     checking, or loses it (hyx7k.12: the runner host confirms, whatever its provider).
+// 27. a terminated command, which Codex reports as failed, ends failed although it was stopped; one
+//     that never reports stays stopping for good, or ends as if it had stopped (hyx7k.7);
+// 28. a failed report after the stop's deadline is ignored, or records failed, the more so when the
+//     daemon was down at the deadline and never fired it (hyx7k.7).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -309,6 +313,13 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					.filter(Boolean)
 					.join(" ");
 			}),
+			/** Each Task Run as the ledger holds it now, as `state outcome reason` (hyx7k.7). */
+			taskRuns: db
+				.prepare(
+					"SELECT concat_ws(' ', json_extract(value_json, '$.state'), json_extract(value_json, '$.outcome'), json_extract(value_json, '$.reason')) FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun' ORDER BY id",
+				)
+				.pluck()
+				.all(sessionId) as string[],
 			confirmations: db
 				.prepare(
 					"SELECT count(*) FROM events WHERE session_id = ? AND type = 'evidence.tasks_confirmed'",
@@ -368,6 +379,7 @@ describe("Codex background terminals", () => {
 	const followUps: Record<string, unknown>[] = [];
 	const toolRows: Record<string, unknown>[] = [];
 	const childLabels: Record<string, unknown>[] = [];
+	const stops: Record<string, unknown>[] = [];
 	const failedListLabels: Record<string, unknown>[] = [];
 
 	const writeTrace = (trace: TraceRow[]) =>
@@ -408,6 +420,10 @@ describe("Codex background terminals", () => {
 		writeFileSync(
 			"test-results/82tn-45-codex-terminals.json",
 			`${JSON.stringify({ ticket: "conduit-test-82tn.45", proofs: toolRows }, null, 2)}\n`,
+		);
+		writeFileSync(
+			"test-results/hyx7k-7-codex-late-stop.json",
+			`${JSON.stringify({ ticket: "conduit-test-hyx7k.7", proofs: stops }, null, 2)}\n`,
 		);
 		writeFileSync(
 			"test-results/819ve-15-codex-child-label.json",
@@ -634,7 +650,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true, tasks: [PROCESS] });
+		).toEqual({ ok: true });
 		const row = await rowTasks(
 			browser,
 			sessionId,
@@ -646,13 +662,14 @@ describe("Codex background terminals", () => {
 		// test-waits-allow polling: list calls and stop replies reach only the capture and the outbox.
 		await vi.waitFor(() => {
 			expect(captured(LIST).length).toBeGreaterThanOrEqual(lists + 2);
-			const { outbox, taskFacts } = read(fixture, sessionId);
+			const { outbox, taskFacts, taskRuns } = read(fixture, sessionId);
 			expect(outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
-			// The provider says failed; naming it stopped is hyx7k.7's.
+			// Codex says failed; the ledger knows it was stopped (hyx7k.7).
 			expect(taskFacts).toEqual([
 				`started ${PROCESS} call_fixture`,
 				`ended ${PROCESS} call_fixture failed`,
 			]);
+			expect(taskRuns).toEqual(["Ended stopped"]);
 		});
 		const ledger = await runEnded(fixture, sessionId);
 		expect(captured(TERMINATE).map((row) => row.message?.params)).toEqual([
@@ -665,9 +682,72 @@ describe("Codex background terminals", () => {
 			row: row["tasks"],
 			terminate: captured(TERMINATE).map((row) => row.message?.params),
 			outbox: ledger.outbox,
+			taskRuns: ledger.taskRuns,
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
 			listCalls: captured(LIST).length,
+		});
+	});
+
+	it.each([
+		{ daemon: "up", name: "late-stop" },
+		{ daemon: "down", name: "late-stop-restart" },
+	])("ends a stop Codex never reports as lost, with the daemon $daemon at its deadline, then stopped at its late failed report (hyx7k.7)", async ({
+		daemon,
+		name,
+	}) => {
+		let held = 0;
+		const { fixture, browser, sessionId, restart } = await start(
+			name,
+			terminalTrace((turn) => {
+				held = turn.at + 1;
+				return [
+					...terminate(turn.at, turn.threadId, true),
+					...listed(turn.at + 1, 903, turn.threadId, []),
+					late(turn.at + 2, turn, "failed", 137),
+				];
+			}),
+			{ CONDUIT_TEST_STOP_ABORT_WAIT_MS: "4000" },
+		);
+		writeFileSync(gatePath, String(held));
+		await submit(browser, sessionId);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
+		await runEnded(fixture, sessionId);
+		await Effect.runPromise(
+			browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
+		);
+		// test-waits-allow polling: the stop's answer reaches only the outbox.
+		const stopping = await vi.waitFor(() => {
+			const ledger = read(fixture, sessionId);
+			expect(ledger.outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
+			return ledger;
+		});
+		// The list without it is no end, and starts no alarm of its own.
+		expect(stopping.taskRuns).toEqual(["Stopping"]);
+		const client = daemon === "down" ? await restart() : browser;
+		const ended = (as: string) =>
+			// test-waits-allow polling: how a Task Run ended is the ledger's own record.
+			vi.waitFor(
+				() => {
+					const ledger = read(fixture, sessionId);
+					expect(ledger.taskRuns).toEqual([as]);
+					return ledger;
+				},
+				{ timeout: TIMEOUT, interval: 100 },
+			);
+		const lost = await ended("Ended lost stop unconfirmed");
+		await rowTasks(client, sessionId, (tasks) => tasks.length === 0);
+		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
+		const stopped = await ended("Ended stopped");
+		expect(captured(TERMINATE)).toHaveLength(1);
+		expect(stopped.errors).toEqual([]);
+		stops.push({
+			daemon,
+			stopping: stopping.taskRuns,
+			atDeadline: lost.taskRuns,
+			afterReport: stopped.taskRuns,
+			taskFacts: stopped.taskFacts,
+			outbox: stopped.outbox,
 		});
 	});
 
@@ -683,7 +763,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true, tasks: [PROCESS] });
+		).toEqual({ ok: true });
 		const failure = {
 			message: await failedStopNotice(browser, sessionId),
 		};
@@ -1101,7 +1181,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true, tasks: [PROCESS] });
+		).toEqual({ ok: true });
 		const failure = {
 			message: await failedStopNotice(browser, sessionId),
 		};
@@ -1135,6 +1215,7 @@ describe("Codex background terminals", () => {
 				...terminate(turn.at, turn.threadId, false),
 				...listed(turn.at + 1, 903, turn.threadId, []),
 			]),
+			{ CONDUIT_TEST_STOP_ABORT_WAIT_MS: "2000" },
 		);
 		await submit(browser, sessionId);
 		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
@@ -1146,7 +1227,7 @@ describe("Codex background terminals", () => {
 			await Effect.runPromise(
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
-		).toEqual({ ok: true, tasks: [PROCESS] });
+		).toEqual({ ok: true });
 		const row = await rowTasks(
 			browser,
 			sessionId,
@@ -1156,6 +1237,8 @@ describe("Codex background terminals", () => {
 		const ledger = read(fixture, sessionId);
 		expect(captured(TERMINATE)).toHaveLength(1);
 		expect(ledger.outbox).toEqual([{ status: "completed", taskId: PROCESS }]);
+		// No finish was ever heard, so the ledger does not claim one (hyx7k.7).
+		expect(ledger.taskRuns).toEqual(["Ended lost stop unconfirmed"]);
 		expect(ledger.snapshots.at(-1)).toEqual([]);
 		expect(ledger.errors).toEqual([]);
 		followUps.push({

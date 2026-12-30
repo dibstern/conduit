@@ -323,7 +323,8 @@ const LostMarker = Schema.Struct({
  * 8.3 (hyx7k.4): one provider Task Run, keyed by task id and the provider's run id, owned by the
  * runner that started it. Checking is the off-list alarm: an Open run its runner's Known list
  * omits ends lost "off list" at `checking.at` unless a list names it again first. `pausedMs` is the
- * paused time before `pausedAt`. `parent` is its parent task's latest run when its start came.
+ * paused time before `pausedAt`. Stopping is a person's Stop awaiting the provider's word: unconfirmed
+ * at `stopBy.at`, it ends lost (hyx7k.7). `parent` is its parent task's latest run when its start came.
  * `awaitedBy` says what waits for a foreground run: the main thread, or its parent.
  */
 const TaskRun = Schema.Struct({
@@ -342,7 +343,8 @@ const TaskRun = Schema.Struct({
 	pausedMs: optional(Schema.Number),
 	pausedAt: optional(Schema.Number),
 	checking: optional(At),
-	state: mutable(Schema.Literals(["Open", "Ended"])),
+	stopBy: optional(At),
+	state: mutable(Schema.Literals(["Open", "Stopping", "Ended"])),
 	outcome: optional(TaskRunOutcome),
 	reason: optional(TaskRunReason),
 	error: optional(Schema.String),

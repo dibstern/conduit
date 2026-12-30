@@ -70,6 +70,7 @@ describe("segmentAppearance", () => {
 
 	it.each([
 		{ state: { kind: "running" }, expected: LIVE },
+		{ state: { kind: "running", stopping: true }, expected: LIVE },
 		{ state: { kind: "paused" }, expected: { tone: "shell", running: false } },
 		{
 			state: { kind: "finished", outcome: "failed" },

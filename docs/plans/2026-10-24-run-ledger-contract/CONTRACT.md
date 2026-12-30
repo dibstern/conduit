@@ -741,7 +741,7 @@ For a runner-held send these chains are never stored: they are a view over the h
 
 - Deadlines are data on the obligation they bound. They are not sends and carry no token.
 - Each deadline is tagged by its owner (a Run's Settling, a probe, a delivery recovery, a native
-  command, a stop's work, L6, a permission's timeout, D65) with a required target; a stop's target is its session row, so it
+  command, a stop's work, L6, a permission's timeout, D65, a stopped Task Run, 8.4) with a required target; a stop's target is its session row, so it
   carries no field (3.13).
 - Derived deadlines: the stop's is R2's `deadlineAt`, which U2 fires for its owner runs, and the
   ledger stop deadline's is the opening commit's `stop.deadlineAt`, which the ledger's alarm fires
@@ -1416,7 +1416,7 @@ export type Control =
   | { readonly kind: "end"; readonly commandId: string; readonly deadlineAt: number | null } // deadlineAt: the commit's payload.stop.deadlineAt; null for a commit L6 does not fold (no stop, or U2's retire), which opens and joins no deadline (L6)
   | { readonly kind: "run_now"; readonly commandId: string; readonly inputId: string; readonly deadlineAt: number | null } // the interrupt main's `interruptForInput` asks for (5.1, D58); deadlineAt as stop's (L6)
   | { readonly kind: "answer"; readonly commandId: string; readonly interactionId: string; readonly answer: unknown }
-  | { readonly kind: "stop_tasks"; readonly tasks: "all" | readonly TaskKey[] }
+  | { readonly kind: "stop_tasks"; readonly tasks: "all" | readonly TaskKey[]; readonly deadlineAt: number } // deadlineAt: a stopped Task Run's own (8.4)
   | { readonly kind: "confirm_escalation"; readonly snapshotEntry: number }
   | { readonly kind: "native_command"; readonly commandId: string; readonly text: string };
 
@@ -2898,7 +2898,7 @@ At startup, in one recovery pass:
 // Settlement additions
 | { kind: "process_started"; label: Label; reattached: boolean }
 // Control additions
-| { kind: "stop_tasks"; tasks: "all" | readonly TaskKey[] }
+| { kind: "stop_tasks"; tasks: "all" | readonly TaskKey[]; deadlineAt: number }
 | { kind: "confirm_escalation"; snapshotEntry: number }
 | { kind: "native_command"; commandId: string; text: string }
 // Effect additions
@@ -2930,7 +2930,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   `turn/completed` arriving before its own `item/completed` starts one, already backgrounded, with the
   command and its working directory. The task id is the process id, which is also the stop handle, and
   the run id is the command's item id. Its late `item/completed` ends it: completed at exit 0, else
-  failed, a terminated one (exit -1 or 137) included until conduit-test-hyx7k.7. The runner hands each
+  failed, a terminated one (exit -1 or 137) included, which the ledger records as stopped when a person
+  had stopped it (8.4). The runner hands each
   start and end to its spool as it reads the frame that shows it, waiting for neither a list nor the
   daemon, so a list that fails or never comes holds none back (8.3). The runner lists
   only those commands, though Codex also lists one whose turn still runs. A subagent thread's commands
@@ -2996,7 +2997,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - Per-task evidence (`evidence.task_event`) has authority over **Task Runs**, keyed `{taskId, runId}`: a
   `started` with a run id opens one (with none it opens nothing), `updated` changes only
   one the ledger holds, open or ended, and `ended` ends it with the provider's outcome, which is
-  final; a lost run yields to it. The ledger alone decides a Task Run's state, outcome and reason. An
+  final; a lost run yields to it, and `failed` of a run a person had stopped records stopped (8.4). The ledger alone decides a Task Run's state, outcome and reason. An
   open background Task Run its label's `Known` list omits, with no outcome yet, is **checking**, not gone: it
   still counts as open work, and ends lost, reason "off list", only when its 60 s alarm fires with
   no outcome. The 60 s count from when the daemon received the list or confirmation, which it stamps
@@ -3017,8 +3018,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   mark, so its idle runner can be retired and one with a live task cannot. Accepted: it never
   confirms, so after a daemon restart one that sends no list stays `Unknown` until it exits.
 - **A task has one live run.** A resume keeps the task id under a new run id, so it opens a new Task
-  Run. When a later run of the task opens, an earlier one still open, paused or not, ends lost at
-  once, reason "off list"; a late real outcome still replaces that. A later run the ledger learns of
+  Run. When a later run of the task opens, an earlier one that has not ended, paused or not, ends at
+  once, stopped when it was Stopping, else lost, reason "off list" either way; a late real outcome still replaces that. A later run the ledger learns of
   only by an end from another runner or a retired one is recorded and ends no other (LI7).
   Whether Claude reports an end for a paused run it resumes is not known from a trace: Claude Code
   2.1.337 pauses only a `local_workflow`, from its terminal, and the SDK has no request for it. Its
@@ -3031,13 +3032,13 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   when its current query's stream ends, `interrupted` when a Stop ended the query. A run's start says who waits for it (`awaitedBy`), only when
   the provider says its caller does: `main` when the main thread's own tool call launched it, else
   `parent` when it names one. `main` wins, because a subagent the main thread resumed keeps its first parent. At an idle
-  each open run of that runner awaited by `main` ends: stopped when the idle is `interrupted`, which a
-  result says of itself, else lost, reason "Run ended" either way. One awaited by `parent` ends when that
-  Task Run has ended: stopped when it was, else lost. A run of a resumed task, one the ledger holds
+  each run of that runner awaited by `main` that has not ended ends: stopped when it was Stopping or the
+  idle is `interrupted`, which a result says of itself, else lost, reason "Run ended" either way. One
+  awaited by `parent` ends when that Task Run has ended: stopped when either was stopped, else lost. A run of a resumed task, one the ledger holds
   an earlier run of, does not, because the parent it names may not be what resumed it. Nobody waits for a run once it is in the background: it,
   and everything under it, runs on. The rule names no turn, so an idle that was missed, or that came
   before a late start, is made good by the next.
-  Nothing else here ends a run. A Run or wake that Conduit ends itself (3.8) says Conduit stopped waiting, not
+  Nothing else here ends a run; a Stop's deadline and the session's end do (8.4). A Run or wake that Conduit ends itself (3.8) says Conduit stopped waiting, not
   that the provider stopped. A run whose start names no waiter, such as a workflow or its agents'
   shells, stays open until its own end, its off-list alarm once a list has named it, or its process's.
 - **A child's Run ends with its Task Run.** A Claude subagent's main Run is a record in its own
@@ -3069,8 +3070,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   - State is guarded. The first real outcome is final, lost yields to a real outcome, and nothing
     reopens a run.
   - Every other fact (description, type, ambient, backgrounded, paused, paused total) is last to
-    arrive wins, from the run's own runner, and still applies after the run ended. Only an open run
-    pauses. A fact that changes nothing writes nothing.
+    arrive wins, from the run's own runner, and still applies after the run ended. Only a run that
+    has not ended pauses. A fact that changes nothing writes nothing.
   - A list replaces its runner's previous one. A run id it names that the ledger does not hold opens
     a run, a background run it omits is checking, and an unchanged list writes nothing.
   - A frame with no run id names its runner's latest run of the task, open or ended, and changes
@@ -3134,14 +3135,32 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   newer `querySeq` is `Unknown` until its first list or confirmation, for a provider that reports
   tasks: the host drops its task cache on query replacement
   (8.3). `"all"` means its live tasks. It is rejected, issuing nothing, when tasks are unknown or
-  none, or when the provider has none. A stop that names a run works under the mark, and is refused
-  while `Unknown`. `stop_task` runs through the SDK's
+  none, or when the provider has none. A stop that names a run works under the mark, is refused
+  while `Unknown`, and reaches any run that has not ended, a foreground one included. `stop_task` runs through the SDK's
   `stopTask(taskId)` or Codex `thread/backgroundTerminals/terminate(processId)`. A failed stop is a
   diagnostic, with no retries. A `stop_task` is never probed: its work is its task (3.5), so it
   may still act only while that task is live or unknown, which the task term already counts: until its
   Task Run ends, or, when the ledger holds none (a stop an earlier build issued), until neither
   marker is set. With
   transport Issued, Unknown or Sent it stays live that long (the 3.5 table).
+- **A stopped run is Stopping until it ends, within 10 seconds.** `stop_tasks` moves each open run it
+  asks for to Stopping, which clears its checking, and issues one `stop_task` for it. The run stays in
+  every task list and counts as open work. One already Stopping is asked nothing more and its deadline
+  does not move; a Stop that finds only those is a no-op, not a rejection.
+  - Its deadline is `deadlineAt`: when the Stop was recorded plus a Run's own stop wait, at most 10 s.
+    It is one of the ledger's deadlines (3.7), so one that came due while the daemon was down fires at
+    its start. It reads no list, so tasks that are `Unknown` do not hold it back.
+  - What ends it: a completed outcome, completed; a stopped or failed one, stopped, because Codex
+    reports a command it terminated as failed; its deadline, lost, reason "stop unconfirmed"; and
+    whatever else ends an open run (the main thread's idle, its parent's end, a later run of its task,
+    its process's end), stopped, with that rule's reason.
+  - After "stop unconfirmed" a late stopped or failed outcome records stopped and a completed one
+    completed. The reason says a person had stopped it, so no other record is kept.
+  - A provider stops a task by its id alone, so a `stop_task` is sent only while its run is its task's
+    latest and no report has ended it: a Codex process id can be another command's by then. One that
+    ended "stop unconfirmed" is still sent, by a daemon that was down past the deadline.
+  - A session's end, `session_ended` or its `end_session` succeeding, ends each run that has not ended
+    stopped, with no reason.
 - **Confirm gate (L3).** A destructive step (an ignored interrupt, restart, retirement, end-session, an
   ignored interrupt while paused) with tasks live or unknown waits with a pending confirm. The
   stop's deadline step never destroys on its own. A confirm must match the latest `snapshotEntry`; a
@@ -3164,7 +3183,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   confirm. `PendingConfirm`'s labels,
   tasks and `snapshotEntry` are views of now.
 - `snapshotEntry` is the 1-based count of changes to what the task view reads (D45): a background run
-  that starts, ends, pauses, resumes or is renamed, or a foreground one moved to the background; a
+  that starts, ends, pauses, resumes or is renamed, or a foreground one moved to the background, but
+  not one that moves to Stopping, which is live work either way; a
   list that changes a run, the mark or `Unknown`; a confirmation that ends `Unknown` (8.3);
   `process_started` settlements; and the decision that raises the current process's
   latest `querySeq` (a query replacement, after which tasks are unknown).
@@ -3202,7 +3222,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - A process that dies before confirming a native command: the tracker reloads from the transcript and
   re-sends first on the next launch, only if the confirmed status does not already match.
 
-<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view) -->
+<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped) -->
 
 ### 8.5 Native command issue
 

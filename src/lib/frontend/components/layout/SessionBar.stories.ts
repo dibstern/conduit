@@ -51,10 +51,7 @@ import type {
 	OpenCodeInstance,
 	SessionInfo,
 } from "../../types.js";
-import {
-	stoppingTasks,
-	tasksPanel,
-} from "../session/background-tasks.svelte.js";
+import { tasksPanel } from "../session/background-tasks.svelte.js";
 import { sideThreadsPanel } from "../session/side-threads.svelte.js";
 import SessionBarPhoneFrame from "./__fixtures__/SessionBarPhoneFrame.svelte";
 
@@ -3026,8 +3023,6 @@ const stopDesktopTask = fn((_payload: unknown) => ({ ok: true }));
 export const DesktopTaskControls: Story = {
 	args: { width: "full" },
 	beforeEach: () => {
-		// The Dark run's Stops leave its task ids pending for the Light run.
-		stoppingTasks.clear();
 		sessionViewState.compact = false;
 		seedClaudeHeader();
 		instanceState.instances = instanceState.instances.map((instance) => ({

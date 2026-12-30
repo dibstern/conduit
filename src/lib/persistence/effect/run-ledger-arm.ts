@@ -21,6 +21,7 @@ import type {
 } from "../../contracts/stored-event.js";
 import { ENV } from "../../env.js";
 import { inputIdFromOpenCodeMessageId } from "../../provider/opencode/opencode-input-message-id.js";
+import { STOP_TASK_WAIT_MS } from "../../provider/orchestration-command-contracts.js";
 import {
 	decide,
 	endSessionStep,
@@ -803,7 +804,11 @@ export const commandFor = (
 			case "tasks.stop_requested":
 				return {
 					verb: "control",
-					control: { kind: "stop_tasks", tasks: event.data.tasks },
+					control: {
+						kind: "stop_tasks",
+						tasks: event.data.tasks,
+						deadlineAt: event.createdAt + STOP_TASK_WAIT_MS,
+					},
 				};
 			// 8.4, D45: the browser's confirm; decide rejects one older than the latest snapshot.
 			case "escalation.confirmed":
@@ -1381,7 +1386,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					: undefined;
 				const stillLive = view.taskRuns?.find(
 					({ key, state }) =>
-						state === "open" &&
+						state !== "ended" &&
 						key.taskId === stopKey?.taskId &&
 						key.runId === stopKey.runId,
 				);

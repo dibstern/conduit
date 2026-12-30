@@ -1019,6 +1019,56 @@ describe("PortWatcher over a memory process table", () => {
 	);
 
 	it.live(
+		"[hyx7k.7] a Codex command that is stopping still links its server, and still makes two alike ambiguous",
+		() =>
+			watch((host, commit) =>
+				Effect.gen(function* () {
+					const commands = codexCommands(commit);
+					yield* commands.open;
+					yield* commands.started("52", "call_a", "pnpm dev", "/work/801");
+					yield* commands.started("56", "call_e", "pnpm twin", "/work/831");
+					yield* commands.started("57", "call_f", "pnpm twin", "/work/831");
+					yield* commit([
+						canonicalEvent(
+							"tasks.stop_requested",
+							"c1",
+							{
+								tasks: [
+									{ taskId: "52", runId: "call_a" },
+									{ taskId: "57", runId: "call_f" },
+								],
+							},
+							{ provider: "codex", createdAt: 100 },
+						),
+					]);
+					const servers = [
+						codexServer(801, 4000, "pnpm dev"),
+						codexServer(831, 4003, "pnpm twin"),
+					];
+					host.show({
+						procs: servers.flatMap(({ procs }) => procs),
+						listeners: servers.map(({ listener }) => listener),
+					});
+					yield* eventsUntil(2);
+					return yield* serversOf("c1");
+				}),
+			).pipe(
+				Effect.tap((servers) =>
+					Effect.sync(() => {
+						expect(
+							new Map(servers.map(({ key, taskKey }) => [key.port, taskKey])),
+						).toEqual(
+							new Map([
+								[4000, { taskId: "52", runId: "call_a" }],
+								[4003, undefined],
+							]),
+						);
+					}),
+				),
+			),
+	);
+
+	it.live(
 		"33: a server seen before its command's Task Run opens is linked once it does, and keeps that link when the run ends",
 		() =>
 			watch((host, commit) =>

@@ -77,7 +77,44 @@ describe("BackgroundTaskList drill-in", () => {
 		expect(screen.getByText("Review the router")).toBeTruthy();
 	});
 
-	it("offers no stop for an agent its caller waits on, which the server would refuse", () => {
+	it.each([
+		true,
+		false,
+	])("[hyx7k.7] says a run is stopping, backgrounded %s, from its state alone", (backgrounded) => {
+		const { container } = render(BackgroundTaskList, {
+			props: {
+				tasks: [
+					rootTaskRun("agent", "run", { state: "stopping", backgrounded }),
+					rootTaskRun("agent", "later", { description: "Again" }),
+				],
+				onstop: vi.fn(),
+			},
+		});
+		expect(
+			screen
+				.getAllByTestId("background-task-stopping")
+				.map((each) => each.closest("li")?.textContent?.includes("agent run")),
+		).toEqual([true]);
+		expect(
+			screen.getByRole("button", {
+				name: "Stopping background task agent run",
+			}),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Stop background task Again" }),
+		).toBeTruthy();
+		expect(container.querySelectorAll("li")).toHaveLength(2);
+	});
+
+	it("[hyx7k.7] says a run is stopping where nothing can be stopped", () => {
+		render(BackgroundTaskList, {
+			props: { tasks: [rootTaskRun("agent", "run", { state: "stopping" })] },
+		});
+		expect(screen.getByTestId("background-task-stopping")).toBeTruthy();
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("offers no stop for an agent its caller waits on: its turn's Stop ends it", () => {
 		render(BackgroundTaskList, {
 			props: {
 				tasks: [rootTaskRun("agent", "run", { backgrounded: false })],

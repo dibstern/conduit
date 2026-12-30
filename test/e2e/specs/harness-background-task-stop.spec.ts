@@ -1,11 +1,11 @@
 // Per-task stop travels from the real UI through the server and separate
 // Claude runner. The fake SDK holds its confirmation and the foreground
 // result independently, so removal and turn completion cannot race assertions.
-// Recorded-query replay has no stopTask control, so this uses the process
-// harness rather than pretending a replayed task was killed.
+// Recorded-query replay takes a stop and never reports it, so this uses the
+// process harness rather than pretending a replayed task was killed.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { Effect } from "effect";
@@ -20,7 +20,7 @@ import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
 
 const foreground = "task-stop-foreground";
-const [shell, agent, nested] = taskStopFixture;
+const [shell, agent, nested, unrelated] = taskStopFixture;
 
 test.use({ harnessOptions: { restartProof: true } });
 
@@ -594,74 +594,66 @@ test("Stop all works after the foreground result and leaves the same query usabl
 	}
 });
 
-test("a real failure keeps the row, duplicate clients and finished IDs are harmless", async ({
+test("a failed stop is noticed and its row reads stopping, a second client's press changes nothing, and finished IDs are refused", async ({
 	page,
 	harness,
 }, testInfo) => {
 	const { browser, sessionId, queryId, chat } = await startTurn(page, harness);
 	const second = await page.context().newPage();
 	const steps = recorder(page, harness, testInfo);
-	const failGate = join(harness.root, `task-stop-fail-${shell.task_id}`);
-	try {
-		writeFileSync(failGate, "fail");
-		await page
+	const row = (on: Page, name: string) =>
+		on
 			.getByTestId("background-tasks-panel")
-			.getByRole("button", {
-				name: `Stop background task ${shell.description}`,
-				exact: true,
-			})
+			.getByRole("button", { name, exact: true });
+	const all = taskStopFixture.map((task) => task.description);
+	const without = (...gone: { description: string }[]) =>
+		all.filter((name) => !gone.some((task) => task.description === name));
+	try {
+		await new AppPage(second).goto(`${harness.baseUrl}/s/${sessionId}`);
+		await second
+			.getByRole("button", { name: /^\d+ background tasks?(:|$)/ })
 			.click();
+		release(harness, `task-stop-fail-${shell.task_id}`);
+		await row(page, `Stop background task ${shell.description}`).click();
 		// 8.4 (2866): a failed stop is a timeline notice, shown whenever it lands.
 		await expect(
 			page.getByText("Could not stop sleep 600 (shell); it is still running", {
 				exact: true,
 			}),
 		).toBeVisible();
-		await expectTasks(
-			page,
-			taskStopFixture.map((task) => task.description),
-		);
-		await steps.record("failure-notice-row-retained");
-		unlinkSync(failGate);
-		await new AppPage(second).goto(`${harness.baseUrl}/s/${sessionId}`);
-		await second
-			.getByRole("button", { name: /^\d+ background tasks?(:|$)/ })
-			.click();
-		await page
-			.getByTestId("background-tasks-panel")
-			.getByRole("button", {
-				name: `Stop background task ${shell.description}`,
-				exact: true,
-			})
-			.click();
-		await second
-			.getByTestId("background-tasks-panel")
-			.getByRole("button", {
-				name: `Stop background task ${shell.description}`,
-				exact: true,
-			})
-			.click();
+		// Its run stays Stopping until its deadline, on every client.
+		for (const client of [page, second])
+			await expect(
+				row(client, `Stopping background task ${shell.description}`),
+			).toBeVisible();
+		await expectTasks(page, all);
+		await steps.record("failure-notice-row-stopping");
+
+		await row(page, `Stop background task ${unrelated.description}`).click();
+		await expect(
+			row(second, `Stopping background task ${unrelated.description}`),
+		).toBeVisible();
+		expect(
+			await Effect.runPromise(
+				browser.rpc.StopTasks({ sessionId, tasks: [unrelated.task_id] }),
+			),
+		).toEqual({ ok: true });
 		await expect
 			.poll(() => requestedIds(harness))
-			.toEqual([shell.task_id, shell.task_id, shell.task_id]);
-		await expectTasks(
-			page,
-			taskStopFixture.map((task) => task.description),
-		);
-		await steps.record("duplicate-clients-await-confirmation");
-		release(harness, `task-stop-confirm-${shell.task_id}`);
-		const remaining = taskStopFixture
-			.filter((task) => task !== shell)
-			.map((task) => task.description);
-		await expectTasks(page, remaining);
-		await expectTasks(second, remaining);
-		const callsBeforeFinishedStop = requestedIds(harness);
+			.toEqual([shell.task_id, unrelated.task_id]);
+		await steps.record("second-press-changes-nothing");
+		release(harness, `task-stop-confirm-${unrelated.task_id}`);
+		// Nobody confirmed the shell's stop, so its deadline ends it too.
+		for (const client of [page, second])
+			await expectTasks(client, without(unrelated, shell));
 		// The ledger no longer lists it, so the stop is refused with its reason and nothing is sent.
 		const finished = await Effect.runPromise(
-			Effect.flip(browser.rpc.StopTasks({ sessionId, tasks: [shell.task_id] })),
+			Effect.flip(
+				browser.rpc.StopTasks({ sessionId, tasks: [unrelated.task_id] }),
+			),
 		);
 		expect(finished.message).toBe("That background task is not running");
-		expect(requestedIds(harness)).toEqual(callsBeforeFinishedStop);
+		expect(requestedIds(harness)).toEqual([shell.task_id, unrelated.task_id]);
 		await expect(second.locator('[role="alert"]')).toHaveCount(0);
 		assertTurnUntouched(harness, queryId);
 		await steps.record("finished-id-refused");

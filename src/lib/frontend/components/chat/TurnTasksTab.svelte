@@ -1,7 +1,7 @@
 <!--
   A turn's Tasks tab: the tasks it launched that have not finished, grouped by kind; the finished ones wait behind a toggle. The
   arrow opens a task. Stop ends the task and the tasks it started; the row
-  stays until the provider's next snapshot drops it. Tapping a row opens it in
+  reads stopping until the run ends. Tapping a row opens it in
   place, one at a time: its usage, prompt, what it is doing now and the tasks
   it started, each with its own Stop.
 -->
@@ -13,7 +13,7 @@
 	import { TASK_GROUP_LOOKS, taskKind } from "../../utils/task-kinds.js";
 	import { elapsed, launchMeta, launchStatus, type TurnTask, type TurnTasks } from "../../utils/turn-tasks.js";
 	import { fmtDuration, fmtTokens } from "../../utils/turns.js";
-	import { openTask, stopBackgroundTasks, stoppingTasks } from "../session/background-tasks.svelte.js";
+	import { openTask, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import TaskPrompt from "./TaskPrompt.svelte";
@@ -69,15 +69,15 @@
 	{@const paused = task.state.kind === "paused"}
 	{@const status = launchStatus(task.state)}
 	{@const time = elapsed(task, clock.now)}
-	{@const stopping = stoppingTasks.has(task.taskId)}
-	{@const stoppable = canStop && (paused || (task.state.kind === "running" && task.backgrounded))}
+	{@const stopping = status === "stopping"}
+	{@const stoppable = canStop && (paused || stopping || (task.state.kind === "running" && task.backgrounded))}
 	{@const stopLabel = stopping ? `Stopping ${task.title}, ${kindText(task)}` : `Stop ${task.title}, ${kindText(task)}, ${status}`}
 	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} tabindex="-1" use:landTurnTarget={{ pending, target: { kind: "task", id: task.id }, ack: onland, scroll: onreveal }} class="focus:bg-selection focus:outline-none {isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {ended ? 'text-text-secondary' : ''}">
 		<div class="grid items-center gap-[10px] px-[10px] {isOpen ? 'grid-cols-[16px_minmax(0,1fr)] bg-[color-mix(in_srgb,var(--hue)_9%,transparent)]' : ended ? 'grid-cols-[16px_minmax(0,1fr)_22px]' : 'grid-cols-[16px_minmax(0,1fr)_auto]'}">
 			{#if task.state.kind === "finished"}
 				<span class={OUTCOME_TONE[task.state.outcome]}><Icon name={TASK_GROUP_LOOKS[task.kind.group].icon.icon} size={12} /></span>
 			{:else}
-				<i role="img" aria-label={stopping ? "stopping" : status} class="mx-auto size-[7px] rounded-full bg-current {paused ? 'text-text-dimmer' : 'task-pulse text-accent'}"></i>
+				<i role="img" aria-label={status} class="mx-auto size-[7px] rounded-full bg-current {paused ? 'text-text-dimmer' : 'task-pulse text-accent'}"></i>
 			{/if}
 			<Button variant="ghost" size="content" layout="flow" tone="inherit" hoverFill="none" class="grid w-full min-w-0 items-center gap-[10px] text-left {ended ? 'min-h-[30px]' : 'min-h-[34px]'} {ended ? (isOpen ? 'grid-cols-[minmax(0,1fr)_auto_13px]' : 'grid-cols-[minmax(0,1fr)_auto]') : isOpen ? 'grid-cols-[minmax(0,1fr)_50px_13px]' : 'grid-cols-[minmax(0,1fr)_50px]'}" data-testid="turn-task-toggle" aria-expanded={isOpen} onclick={() => { if (isOpen && ended) onfinished(true); onopen(isOpen ? null : task.id); }}>
 				{#if ended}
@@ -90,7 +90,7 @@
 							<b class="font-medium" style:color={task.kind.hue}>{kindText(task)}</b>
 							{#if task.kind.group === "shell" && task.detail}<code class="font-mono text-[11px] text-text-muted">{task.detail}</code>
 							{:else if task.kind.group === "workflow" && task.detail}{task.detail}{/if}
-							{#if paused}· paused{:else if task.step}· {task.step}{/if}
+							{#if stopping || paused}· {status}{:else if task.step}· {task.step}{/if}
 						</span>
 					</span>
 					<span data-testid="turn-task-time" class="text-right font-mono text-[11px] text-text-dimmer">{time === undefined ? "" : fmtDuration(time)}</span>
@@ -145,12 +145,12 @@
 							<ul class="m-0 list-none p-0">
 								{#each task.nested as nested (runKey(nested.key))}
 									{@const kind = taskKind(nested)}
-									{@const nestedStopping = stoppingTasks.has(nested.key.taskId)}
+									{@const nestedStopping = nested.state === "stopping"}
 									<li data-testid="turn-task-nested" class="flex h-[26px] min-w-0 items-center gap-[7px] text-[12px]">
 										<span class="flex shrink-0" style:color={kind.hue}><Icon name={kind.icon} size={12} /></span>
 										<span data-testid="turn-task-nested-title" class="truncate">{nested.description}</span>
 										{#if nested.detail}<code class="shrink-3 truncate font-mono text-[11px] text-text-muted">{nested.detail}</code>{/if}
-										{#if nested.paused}<span class="shrink-0 text-text-dimmer">paused</span>{/if}
+										{#if nestedStopping || nested.paused}<span class="shrink-0 text-text-dimmer">{nestedStopping ? "stopping" : "paused"}</span>{/if}
 										{#if canStop}
 											<Button variant="ghost" size="content" tone="inherit" icon="square" iconSize={9} iconOnly touchTarget loading={nestedStopping} class="ml-auto size-[22px] shrink-0 rounded-full bg-chip text-status-red" data-testid="turn-task-nested-stop" ariaLabel={nestedStopping ? `Stopping ${nested.description}, ${kind.label}` : `Stop ${nested.description}, ${kind.label}`} onclick={() => { void stopBackgroundTasks(sessionId ?? null, nested.key.taskId); }} />
 										{/if}

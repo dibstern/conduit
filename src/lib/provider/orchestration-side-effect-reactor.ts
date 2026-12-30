@@ -94,9 +94,10 @@ import { resolveTurnImages } from "./resolve-turn-images.js";
 import {
 	fenceHolds,
 	inputPlacement,
+	stopStillWanted,
 	viewLedger,
 } from "./run-ledger/run-ledger-decider.js";
-import type { Evidence } from "./run-ledger/run-ledger-model.js";
+import { type Evidence, TaskKey } from "./run-ledger/run-ledger-model.js";
 import { RunnerProviderInstance } from "./runner/runner-provider-instance.js";
 import {
 	classify,
@@ -115,6 +116,7 @@ import { planSwitchHandoff } from "./switch-handoff.js";
 import type {
 	EventSink,
 	ProviderCall,
+	ProviderInstance,
 	ResolvedSendTurnInput,
 	SendTurnInput,
 	TurnResult,
@@ -1652,6 +1654,26 @@ export class ProviderSideEffectReactor {
 		});
 	}
 
+	/** A Stop goes only while the ledger still wants it (8.4). */
+	private stopTaskRequest(
+		sessionId: string,
+		key: TaskKey,
+		instance: ProviderInstance,
+		call: ProviderCall | undefined,
+	) {
+		return loadLedger(sessionId).pipe(
+			Effect.provideService(SqlClient.SqlClient, this.options.sql),
+			Effect.mapError(storeFailure("stopLedgerView")),
+			Effect.map((ledger) =>
+				ledger && stopStillWanted(ledger.state, key)
+					? instance
+							.stopTaskEffect?.(sessionId, key.taskId, call)
+							.pipe(Effect.as(undefined))
+					: undefined,
+			),
+		);
+	}
+
 	/**
 	 * The executor of the ledger's three effects (CONTRACT.md 3.12, 2.1 row 216), one provider call
 	 * per type: claim, call, then set the status and append its effect_outcome in one write. A
@@ -1686,7 +1708,7 @@ export class ProviderSideEffectReactor {
 							Schema.Struct({ kind: Schema.Literal("cancel_request") }),
 							Schema.Struct({
 								kind: Schema.Literal("stop_task"),
-								key: Schema.Struct({ taskId: Schema.String }),
+								key: TaskKey,
 							}),
 						]),
 					}),
@@ -1734,9 +1756,12 @@ export class ProviderSideEffectReactor {
 								),
 							).pipe(Effect.as(undefined))
 						: effect.kind === "stop_task"
-							? instance
-									.stopTaskEffect?.(claimed.session_id, effect.key.taskId, call)
-									.pipe(Effect.as(undefined))
+							? yield* this.stopTaskRequest(
+									claimed.session_id,
+									effect.key,
+									instance,
+									call,
+								)
 							: (instance.probeEffect?.(
 									claimed.session_id,
 									effect.target,

@@ -78,6 +78,17 @@ describe("a run's row reads its progress from its launching tool call", () => {
 		expect(elapsed(row({}, { pausedMs: 62_000 }), T + 72_000)).toBe(10_000);
 	});
 
+	it("[hyx7k.7] says a stopping run is stopping, its time and step as they were", () => {
+		const stopping = row({ currentStep: "Bash" }, { state: "stopping" });
+		expect(launchMeta(stopping, T + 5_000)).toBe("stopping · 5s");
+		expect(stopping.step).toBe("Bash");
+		const paused = row(
+			{},
+			{ state: "stopping", paused: true, pausedAt: T + 10_000 },
+		);
+		expect(launchMeta(paused, T + 60_000)).toBe("stopping · 10s");
+	});
+
 	it.each([
 		[
 			"the last tool when the step only repeats the task",
