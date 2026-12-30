@@ -115,6 +115,7 @@ it("stops and pushes after ten live stuck verdicts, restarting the count after u
 	});
 	const run = project.run;
 	const goalPushes = () => pushes.filter((push) => push.type === "goal_stuck");
+	// A message sent before the stopped turn has closed can stop it again as itself.
 	const stops = () =>
 		run(
 			Effect.gen(function* () {
@@ -122,7 +123,8 @@ it("stops and pushes after ten live stuck verdicts, restarting the count after u
 				return yield* sql<{
 					command_id: string;
 				}>`SELECT json_extract(metadata, '$.commandId') AS command_id
-			FROM events WHERE session_id = ${sessionId} AND type = 'interrupt.requested' ORDER BY sequence`;
+			FROM events WHERE session_id = ${sessionId} AND type = 'interrupt.requested'
+			AND json_extract(metadata, '$.commandId') LIKE 'goal-stuck:%' ORDER BY sequence`;
 			}),
 		);
 	const send = async (text: string) => {
