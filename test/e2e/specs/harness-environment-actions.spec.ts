@@ -87,6 +87,7 @@ test("interactive B follows host picks, defaults and drafts through an A outage"
 		.configure({ soft: true })
 		.poll(() => log.count("B", "GetModels"), { timeout: 4000 })
 		.toBeGreaterThan(before);
+	await page.getByRole("button", { name: / · Online/ }).click();
 	await page.getByRole("button", { name: "New session on e2e-replay" }).click();
 	const mode = page.locator(
 		'[data-testid="permission-mode-badge"]:visible, [data-testid="composer-word-approvals"]:visible',
@@ -181,6 +182,7 @@ test("queued input stays on its original machine across same-ID selection", asyn
 		await expect(app.messages).not.toContainText(
 			"Hello, reply with just the word pong",
 		);
+		await page.getByRole("button", { name: / · Online/ }).click();
 		const launch = page.getByRole("button", {
 			name: "New session on e2e-replay",
 		});
@@ -317,18 +319,22 @@ for (const tag of ["CreateSession", "input.submit"]) {
 			await signIn(page);
 			await page.getByRole("button", { name: "Pair machine" }).click();
 			const row = page.getByTestId("paired-session");
-			if (tag === "CreateSession")
+			if (tag === "CreateSession") {
+				await page.getByRole("button", { name: / · Online/ }).click();
 				await page
 					.getByRole("button", { name: "New session on e2e-replay" })
 					.click();
-			else await row.click();
+			} else await row.click();
 			const app = new AppPage(page);
 			await app.sendMessage("single admission");
 			await expect(page.locator("html")).toHaveAttribute("data-lost", tag);
 			await expect
 				.poll(() => log.count("B", "SubscribeShell"))
 				.toBeGreaterThanOrEqual(2);
-			await expect(row.first()).toContainText("Interactive");
+			await expect(row.first().getByTestId("session-computer")).toHaveAttribute(
+				"data-access",
+				"interactive",
+			);
 			expect(admissions(a.eventsDbPath)).toHaveLength(0);
 			expect(admissions(b.eventsDbPath)).toMatchObject([{ n: 1 }]);
 			expect(log.count("B", tag)).toBe(1);

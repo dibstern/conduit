@@ -675,7 +675,7 @@
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
 			"lib.frontend.stores.session.svelte.applyFamilyChange": 17,
-			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
+			"lib.frontend.stores.session.svelte.getSettledSessionCount": 11,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.settleReadMarks": 5
 		},

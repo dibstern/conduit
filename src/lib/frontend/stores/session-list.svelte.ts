@@ -11,17 +11,24 @@ import { type FeedStatus, supervise } from "../transport/supervise.js";
 import type { SessionInfo } from "../types.js";
 import { flushPendingSeen } from "../utils/attention.js";
 import { sidebarSearch } from "./environment-search.svelte.js";
+import { sessionRef } from "./environment-session.svelte.js";
 import { projectState } from "./project-state.svelte.js";
+import {
+	clockLead,
+	getRemoteSessions,
+	getRemoteSettledCount,
+} from "./remote-sessions.svelte.js";
 import { saveShell } from "./saved-shell.js";
 import {
 	clearSessionSearch,
 	DAEMON_SESSION_PAGE_SIZE,
 	getFilteredSessions,
 	getSettledSessionCount,
-	loadMoreSearchResults,
+	lastChangedAt,
 	searchSessions,
 	sessionState,
 } from "./session.svelte.js";
+import { getSessionScope } from "./session-scope.js";
 import { accountSnapshotChangedListeners } from "./ws-listeners.js";
 
 /** Paint the device's saved sidebar rows until the live snapshot lands. */
@@ -57,27 +64,48 @@ const searchQuery: SearchQuery = {
 		return sessionState.searchResults ?? [];
 	},
 	get hasMore() {
-		return sessionState.searchHasMore;
+		return sidebarSearch.hasMore;
 	},
 	get loading() {
-		return sessionState.searchLoading;
+		return sidebarSearch.loading;
 	},
 	get ready() {
 		return sidebarSearch.ready;
 	},
-	loadMore: () => loadMoreSearchResults(),
+	loadMore: () => sidebarSearch.next(),
 	clear: () => clearSessionSearch(),
 };
 
 // The count and list read the same array until its dependencies change.
-const rows = $derived.by(() => getFilteredSessions());
+const rows = $derived.by(() => {
+	const local = getFilteredSessions();
+	const remote = getRemoteSessions();
+	if (remote.length === 0) return local;
+	const all = [...local, ...remote];
+	// Search keeps each computer's own order: hits page in independently, so one
+	// combined order would shift rows already on screen.
+	if (currentSearchQuery() !== null) return all;
+	return all
+		.map((row) => ({ row, changedAt: lastChangedAt(row) - clockLead(row.id) }))
+		.sort((a, b) => b.changedAt - a.changedAt)
+		.map(({ row }) => row);
+});
+const settledCount = $derived.by(() => {
+	const remote = getRemoteSettledCount();
+	if (sessionRef(getSessionScope() ?? "")) return remote;
+	const local = getSettledSessionCount();
+	return {
+		count: local.count + remote.count,
+		exact: local.exact && remote.exact,
+	};
+});
 
 export const sessionList: SessionListView = {
 	get rows() {
 		return rows;
 	},
 	get settledCount() {
-		return getSettledSessionCount();
+		return settledCount;
 	},
 	get settled() {
 		return (
@@ -204,7 +232,7 @@ export function stopFollowingSessionList(): void {
 }
 
 export function currentSearchQuery(): SearchQuery | null {
-	return sessionState.searchResults === null ? null : searchQuery;
+	return sidebarSearch.groups.length === 0 ? null : searchQuery;
 }
 
 /** Only paged search needs a fresh read; browse rows follow the shell feed. */

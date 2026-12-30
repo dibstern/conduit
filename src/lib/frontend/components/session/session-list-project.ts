@@ -2,8 +2,10 @@ import {
 	PROJECT_PALETTE,
 	type ProjectColor,
 } from "../../../contracts/project-color.js";
-import { projectState } from "../../stores/project.svelte.js";
-import { projectDisplayName } from "../../stores/project-state.svelte.js";
+import {
+	findProject,
+	projectDisplayName,
+} from "../../stores/project-state.svelte.js";
 import type { SessionInfo } from "../../types.js";
 
 export { projectDisplayName };
@@ -35,9 +37,7 @@ export const PROJECT_SWATCHES = [
 ];
 
 export function projectAccent(slug: string | null): string {
-	return projectColor(
-		projectState.projects.find((project) => project.slug === slug)?.color,
-	);
+	return projectColor(slug === null ? undefined : findProject(slug)?.color);
 }
 
 export function getProjectAccent(session: SessionInfo): string {

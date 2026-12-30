@@ -4,6 +4,7 @@
 // chip and the typed text from ever disagreeing.
 
 import {
+	computerName,
 	machineFor,
 	machines,
 	scopedId,
@@ -64,7 +65,8 @@ export function getSessionScopeLabel(scope: string | null): string {
 	if (scope === null) return "All projects";
 	const ref = sessionRef(scope);
 	if (!ref) return projectDisplayName(scope);
-	return `${machineFor(ref)?.profile.name ?? "Unavailable"} · ${ref.id}`;
+	const machine = machineFor(ref);
+	return `${machine ? computerName(machine) : "Unavailable"} · ${ref.id}`;
 }
 
 /** Pushes a history entry, so browser back undoes a scope change. */

@@ -31,6 +31,29 @@ export function machineFor(ref: Owner) {
 	const machine = machines.get(ref.environmentId);
 	return machine?.profile.grantId === ref.grantId ? machine : undefined;
 }
+/**
+ * The name to show for a paired computer. One nobody renamed is known by its
+ * full address, which shortens to the host's first part, with the port when
+ * another server would otherwise read the same.
+ */
+export function computerName(machine: Machine): string {
+	const { origin, name } = machine.profile;
+	if (name !== new URL(origin).host) return name;
+	const short = shortHost(origin);
+	const shared = [
+		location.origin,
+		...Array.from(machines.values(), (other) => other.profile.origin),
+	].some((other) => other !== origin && shortHost(other) === short);
+	const { port } = new URL(origin);
+	return shared && port ? `${short}:${port}` : short;
+}
+function shortHost(origin: string): string {
+	const { hostname } = new URL(origin);
+	// An IP address has no shorter form.
+	return /^[\d.]+$|^\[/.test(hostname)
+		? hostname
+		: (hostname.split(".")[0] ?? hostname);
+}
 export function allowsTool(
 	key: string | undefined,
 	permission: keyof EnvironmentRights,

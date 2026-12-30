@@ -1,6 +1,9 @@
 import { getBrowserClientId } from "../../stores/client-identity.js";
 import { serverNow } from "../../stores/clock.svelte.js";
-import { sessionRef } from "../../stores/environment-session.svelte.js";
+import {
+	allowsTool,
+	sessionRef,
+} from "../../stores/environment-session.svelte.js";
 import {
 	messageSurfacing,
 	sessionJevEnabled,
@@ -542,13 +545,37 @@ function currentSnoozePreset(session: SessionInfo, now: number) {
 				Math.abs(preset.until - session.snoozedUntil) < 60_000),
 	)?.id;
 }
+
+/** What another computer lets a paired browser do; the rest only its own server accepts. */
+const PAIRED_COMMANDS = new Set([
+	"session-ctx-settle",
+	"session-ctx-unsettle",
+	"session-ctx-snooze",
+	"session-ctx-unsnooze",
+	"session-ctx-pin",
+	"session-ctx-unpin",
+	"session-ctx-mark-read",
+	"session-ctx-mark-unread",
+	"session-ctx-archive",
+	"session-ctx-select",
+]);
+
+function pairedCommands(id: string, items: SessionCommand[]): SessionCommand[] {
+	if (!allowsTool(id, "interactive")) return [];
+	// Deleting first inspects the session's worktrees, which needs file access.
+	const files = allowsTool(id, "files");
+	return items.filter(
+		({ testId }) =>
+			PAIRED_COMMANDS.has(testId) || (files && testId === "session-ctx-delete"),
+	);
+}
+
 export function getSessionCommands(
 	session: SessionInfo,
 	now: number,
 	host: SessionCommandHost,
 	snoozePlacement: "center" | "sheet",
 ): SessionCommand[] {
-	if (sessionRef(session.id)) return [];
 	const actions = getSessionActionState(session, now);
 	const items: SessionCommand[] = [];
 	// The server records snoozedAt after the client chooses the preset's time.
@@ -749,5 +776,5 @@ export function getSessionCommands(
 			},
 		},
 	);
-	return items;
+	return sessionRef(session.id) ? pairedCommands(session.id, items) : items;
 }

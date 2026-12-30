@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { DraftListItem, SessionInfo } from "../../types.js";
 	import { effectiveWorkingDirectory, workspacePlacement } from "../../../session/session-workspace.js";
-	import { projectState } from "../../stores/project.svelte.js";
+	import { allowsTool, sessionRef } from "../../stores/environment-session.svelte.js";
+	import { findProject } from "../../stores/project-state.svelte.js";
+	import { sessionComputer } from "../../stores/remote-sessions.svelte.js";
 	import type { SessionProjection } from "../../stores/session.svelte.js";
 	import { isSessionSnoozed, isSessionWoken, sessionState } from "../../stores/session.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
@@ -11,8 +13,8 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { touch } from "../../utils/attention.js";
-	import { setSessionStatusFilter, type SessionStatusFilter } from "../../stores/session-scope.js";
-	import { setDraftsTrayOpen, setSessionGroupOpen, setSettledShelfOpen, setSnoozedShelfOpen, uiState } from "../../stores/ui.svelte.js";
+	import { getSessionScope, setSessionStatusFilter, type SessionStatusFilter } from "../../stores/session-scope.js";
+	import { setDraftsTrayOpen, setSessionGroupOpen, setSettledShelfOpen, setSnoozedShelfOpen, showToast, uiState } from "../../stores/ui.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
 	import { toggleSessionRead } from "../../utils/session-read.js";
 	import { openSnoozePicker } from "../../stores/snooze-picker.svelte.js";
@@ -86,12 +88,20 @@
 	const settledMore = $derived(Math.max(settledCount.count - Math.min(arrangement.settled.length, 2), 0));
 	let snoozedExpanded = $state(false);
 
+	const scopedToComputer = $derived(sessionRef(getSessionScope() ?? "") !== undefined);
+
 	function handleSwitchSession(session: SessionInfo) {
-		touch(session, "sidebar-pick");
-		const projectSlug = session.projectSlug;
-		if (projectSlug && isSessionWoken(session, sessionState.now)) {
-			rpc("UnsnoozeSession", { sessionId: session.id, originId: getBrowserClientId() })
-				.catch(toastFailure("Couldn't clear the wake"));
+		const computer = sessionComputer(session.id);
+		if (computer?.access === "offline") {
+			showToast(`${computer.name} is offline`);
+			return;
+		}
+		if (allowsTool(session.id, "interactive")) {
+			touch(session, "sidebar-pick");
+			if (session.projectSlug && isSessionWoken(session, sessionState.now)) {
+				rpc("UnsnoozeSession", { sessionId: session.id, originId: getBrowserClientId() })
+					.catch(toastFailure("Couldn't clear the wake"));
+			}
 		}
 		if (session.id !== sessionState.currentId) selection.open(session.id);
 	}
@@ -125,10 +135,13 @@
 	{#snippet sessionRow(s: SessionInfo, underProject = false, inPinnedGroup = false)}
 		{@const settled = s.pinnedAt == null && s.settledAt != null}
 		{@const snoozed = !settled && s.pinnedAt == null && isSessionSnoozed(s, sessionState.now)}
-		{@const primary = projectState.projects.find((project) => project.slug === s.projectSlug)?.folders[0]}
+		{@const primary = findProject(s.projectSlug)?.folders[0]}
 		{@const workingDirectory = primary && effectiveWorkingDirectory(primary, workspacePlacement(s))}
+		{@const computer = sessionComputer(s.id)}
 		<SessionItem
 			session={s}
+			{computer}
+			computerNamed={underProject || scopedToComputer}
 			pinned={s.pinnedAt != null}
 			{inPinnedGroup}
 			{settled}
@@ -149,14 +162,16 @@
 			onholdchange={(id) => { heldSessionId = id; }}
 			onswitchsession={() => handleSwitchSession(s)}
 			{ontoggleselection}
-			{oncontextmenu}
-			onsettle={(_id, next) => sessionCommandActions.settle(s, next)}
-			onmarkread={(_id) => { void toggleSessionRead(s); }}
-			onpin={(_id, next) => { void sessionCommandActions.pin(s, next); }}
-			onsnooze={() => openSnoozePicker(s, "center")}
-			onunsnooze={() => { void sessionCommandActions.unsnooze(s); }}
-			oncommitsnooze={() => sessionCommandActions.commitTomorrow(s)}
-			onrenamestart={() => onrenamestart(s.id)}
+			{...(allowsTool(s.id, "interactive") && {
+				oncontextmenu,
+				onsettle: (_id: string, next: boolean) => sessionCommandActions.settle(s, next),
+				onmarkread: () => { void toggleSessionRead(s); },
+				onpin: (_id: string, next: boolean) => { void sessionCommandActions.pin(s, next); },
+				onsnooze: () => openSnoozePicker(s, "center"),
+				onunsnooze: () => { void sessionCommandActions.unsnooze(s); },
+				oncommitsnooze: () => sessionCommandActions.commitTomorrow(s),
+			})}
+			{...(!computer && { onrenamestart: () => onrenamestart(s.id) })}
 			{onrenameend}
 		/>
 	{/snippet}
@@ -287,7 +302,7 @@
 					key={(node) => node.slug}
 					label={(node) => node.title}
 					ariaLabel="Projects"
-					onreorder={(next) => setProjectOrder(next.map((node) => node.slug))}
+					onreorder={(next) => setProjectOrder(next.map((node) => node.slug).filter((slug) => !sessionRef(slug)))}
 					row={projectHeader}
 					details={projectRows}
 				/>

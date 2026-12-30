@@ -8,7 +8,13 @@ import {
 import { DEFAULT_TERMINAL_KEYS } from "../../contracts/terminal-keys.js";
 import type { ProjectMutationResponse } from "../transport/ws-rpc.js";
 import type { ProjectInfo } from "../types.js";
-import { presentFields, scopedId } from "./environment-session.svelte.js";
+import {
+	localId,
+	machineFor,
+	presentFields,
+	scopedId,
+	sessionRef,
+} from "./environment-session.svelte.js";
 import {
 	DRAFT_PROJECT_PARAM,
 	getCurrentSearchParams,
@@ -19,12 +25,18 @@ import {
 
 // The shell feed owns projects and the new-session preference.
 
+/** A project on this server, or on the paired computer a scoped slug names. */
+export function findProject(slug: string): ProjectInfo | undefined {
+	const ref = sessionRef(slug);
+	if (!ref) return projectState.projects.find((p) => p.slug === slug);
+	const project = machineFor(ref)?.projects.find((p) => p.slug === ref.id);
+	return project && presentFields(project);
+}
+
 export function projectDisplayName(slug: string): string {
-	if (slug === SCRATCH_PROJECT_SLUG) return SCRATCH_PROJECT_TITLE;
-	return (
-		projectState.projects.find((project) => project.slug === slug)?.title ||
-		slug
-	);
+	const local = localId(slug);
+	if (local === SCRATCH_PROJECT_SLUG) return SCRATCH_PROJECT_TITLE;
+	return findProject(slug)?.title || local;
 }
 
 export const projectState = $state({

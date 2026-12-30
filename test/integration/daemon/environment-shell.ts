@@ -179,10 +179,28 @@ export async function verifyShell(input: {
 		setSessionScope(projectSlug);
 		expect(routerState.search).not.toContain(first.profile.grantId);
 		expect(getSessionScope()).toBe(projectSlug);
-		expect(getSessionScopeLabel(projectSlug)).toContain(first.profile.name);
+		expect(getSessionScopeLabel(projectSlug)).toMatch(/^b · /);
 		setSessionScope(null);
 		expect(getSessionScopeLabel(null)).toBe("All projects");
 		expect(getSessionScopeLabel(slug)).toBe(slug);
+		const { getRemoteSessions, getRemoteSettledCount, sessionComputer } =
+			await import(
+				"../../../src/lib/frontend/stores/remote-sessions.svelte.js"
+			);
+		const { sidebarSearch } = await import(
+			"../../../src/lib/frontend/stores/environment-search.svelte.js"
+		);
+		const { getSessionCommands } = await import(
+			"../../../src/lib/frontend/components/session/session-commands.js"
+		);
+		const { setSessionStatusFilter } = await import(
+			"../../../src/lib/frontend/stores/session-scope.js"
+		);
+		expect(sessionComputer("paired-root")).toBeUndefined();
+		expect(sessionComputer(pairedRoot)).toMatchObject({
+			name: "b",
+			access: "read-only",
+		});
 		const { viewedCursor, localCursor, openCursorLogin } = await import(
 			"../../../src/lib/frontend/stores/cursor-auth.svelte.js"
 		);
@@ -472,6 +490,54 @@ export async function verifyShell(input: {
 			}),
 		).rejects.toBeDefined();
 		const next = scopedId(second.profile, "paired-root");
+		const nextSlug = scopedId(second.profile, slug);
+		expect(sessionComputer(next)?.access).toBe("interactive");
+		expect(getRemoteSettledCount()).toEqual({ count: 0, exact: true });
+		await rpc("SetSessionSettled", {
+			sessionId: next,
+			settled: true,
+		});
+		const settledRow = () =>
+			getRemoteSessions().find((row) => row.id === next && row.settledAt);
+		// test-waits-allow polling: The row arrives on the shell feed, independently of the reply.
+		await expect.poll(settledRow).toBeDefined();
+		const row = settledRow();
+		if (!row) throw new Error("The settled session left the list");
+		const menu = (session: typeof row) =>
+			getSessionCommands(
+				session,
+				Date.now(),
+				{ rename: vi.fn() },
+				"center",
+			).map((command) => command.testId);
+		expect(menu(row)).toContain("session-ctx-unsettle");
+		expect(menu(row)).not.toContain("session-ctx-rename");
+		// An id from the replaced pairing no longer reaches the computer.
+		expect(menu({ ...row, id: pairedRoot })).toEqual([]);
+		const settledIn = (scope: string | null) => {
+			setSessionScope(scope);
+			return getRemoteSettledCount();
+		};
+		const search = {
+			kind: "search",
+			query: "owned",
+			roots: true,
+			limit: 30,
+			includeArchived: false,
+			scope: null,
+		} as const;
+		for (const searching of [false, true]) {
+			if (searching) await sidebarSearch.start(search);
+			expect(settledIn(null)).toEqual({ count: 1, exact: true });
+			expect(settledIn(nextSlug)).toEqual({ count: 1, exact: true });
+			expect(settledIn(slug)).toEqual({ count: 0, exact: true });
+			setSessionScope(null);
+			expect(getRemoteSessions().map(({ id }) => id)).toContain(next);
+		}
+		setSessionStatusFilter("needs-you");
+		expect(getRemoteSettledCount()).toEqual({ count: 0, exact: true });
+		setSessionStatusFilter(null);
+		sidebarSearch.clear();
 		noteSessionChanged(next);
 		setRightPaneView("files");
 		noteSessionChanged(null);
