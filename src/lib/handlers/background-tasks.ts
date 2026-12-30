@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import { SessionInboxTag } from "../domain/project-services/Services/session-inbox.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
+import { loadRoots } from "../persistence/effect/root-tasks-store.js";
 import { loadLedger } from "../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../persistence/events.js";
 import {
@@ -10,6 +11,7 @@ import {
 	viewLedger,
 } from "../provider/run-ledger/run-ledger-decider.js";
 import { nativePolicies } from "../provider/run-ledger/run-ledger-policy-adapters.js";
+import { stopTaskIds } from "../root-tasks.js";
 
 /** A Stop tasks the ledger would reject; shown as is. */
 export class StopTasksRefused extends Data.TaggedError("StopTasksRefused")<{
@@ -18,10 +20,11 @@ export class StopTasksRefused extends Data.TaggedError("StopTasksRefused")<{
 
 /**
  * Stop tasks (CONTRACT.md 8.4, 2860-2867): one stop_task per task through the Run Ledger, never
- * touching a turn. The decision reads the ledger in the write that appends the request, so "all"
- * is the live tasks then. A rejection appends nothing; its reason is decide's own (`stopTaskKeys`,
- * 2864) in words a person reads. The reply is the decision: a task leaves only when a later snapshot drops it, and
- * a stop that fails, however late, is a timeline notice (the arm's, 2866).
+ * touching a turn. The decision reads the ledger in the write that appends the request, so "all" is
+ * the live tasks then, and a named task brings the open ones beneath it, which a browser cannot be
+ * sure it holds. A rejection appends nothing; its reason is decide's own (`stopTaskKeys`, 2864) in
+ * words a person reads. The reply is the decision: a task leaves only when a later snapshot drops
+ * it, and a stop that fails, however late, is a timeline notice (the arm's, 2866).
  */
 export const stopTasks = (
 	sessionId: string,
@@ -47,13 +50,15 @@ export const stopTasks = (
 					});
 				// The browser names task ids; decide's own reading says what that issues or why not.
 				const view = viewLedger(ledger.state).tasks;
+				const keysOf = (taskIds: readonly string[]) =>
+					taskIds.flatMap((taskId) =>
+						(view.tasks ?? [])
+							.map((task) => task.key)
+							.filter((key) => key.taskId === taskId),
+					);
 				const keys = stopTaskKeys(
 					view,
-					tasks === "all"
-						? "all"
-						: (view.tasks ?? [])
-								.map((task) => task.key)
-								.filter((key) => tasks.includes(key.taskId)),
+					tasks === "all" ? "all" : keysOf(tasks),
 				);
 				if (typeof keys === "string")
 					return yield* new StopTasksRefused({
@@ -67,12 +72,23 @@ export const stopTasks = (
 									: "Those background tasks are not running",
 						}[keys],
 					});
+				const stopped =
+					tasks === "all"
+						? "all"
+						: keysOf(
+								stopTaskIds(
+									(yield* loadRoots([sessionId])).roots.flatMap(
+										({ runs }) => runs,
+									),
+									keys.map(({ taskId }) => taskId),
+								),
+							);
 				yield* project(
 					yield* store.appendBatch([
 						canonicalEvent(
 							"tasks.stop_requested",
 							sessionId,
-							{ tasks: tasks === "all" ? "all" : keys },
+							{ tasks: stopped },
 							{ provider: session.provider, createdAt: now },
 						),
 					]),

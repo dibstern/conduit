@@ -213,7 +213,7 @@ describe("stopBackgroundTasks", () => {
 		expect(stoppingTasks.size).toBe(0);
 	});
 
-	it("stops a task's subtree, children first, and still sends an unlisted id", async () => {
+	it("names the one task and nothing beneath it, and still sends an unlisted id", async () => {
 		world.rpc.mockResolvedValue(undefined);
 		row("root");
 		holds("root", listed);
@@ -222,11 +222,11 @@ describe("stopBackgroundTasks", () => {
 		row("bare");
 		await stopBackgroundTasks("bare");
 		expect(world.rpc.mock.calls).toEqual([
-			["StopTasks", { sessionId: "root", tasks: ["nested", "agent"] }],
+			["StopTasks", { sessionId: "root", tasks: ["agent"] }],
 			["StopTasks", { sessionId: "root", tasks: ["finished"] }],
 			["StopTasks", { sessionId: "bare", tasks: "all" }],
 		]);
-		expect([...stoppingTasks]).toEqual(["nested", "agent", "finished"]);
+		expect([...stoppingTasks]).toEqual(["agent", "finished"]);
 	});
 
 	it.each([

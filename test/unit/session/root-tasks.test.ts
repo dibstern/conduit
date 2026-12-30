@@ -458,21 +458,16 @@ describe("[hyx7k.6] what a Stop names and what closing ends", () => {
 	const runs = [agent, nested, deep, shell];
 
 	it("names a task alone, or its subtree with the deepest first", () => {
-		expect(stopTaskIds(runs, "shell")).toEqual(["shell"]);
-		expect(stopTaskIds(runs, "agent")).toEqual(["deep", "nested", "agent"]);
-	});
-
-	it("names a task the root no longer holds open, so the server says it has finished", () => {
-		expect(stopTaskIds(runs, "gone")).toEqual(["gone"]);
-		expect(stopTaskIds([ended("done", "r1")], "done")).toEqual(["done"]);
+		expect(stopTaskIds(runs, ["shell"])).toEqual(["shell"]);
+		expect(stopTaskIds(runs, ["agent"])).toEqual(["deep", "nested", "agent"]);
 	});
 
 	it("reaches past a parent that ended, and names a resumed task once", () => {
 		expect(
-			stopTaskIds([agent, { ...nested, state: "ended" }, deep], "agent"),
+			stopTaskIds([agent, { ...nested, state: "ended" }, deep], ["agent"]),
 		).toEqual(["deep", "agent"]);
 		expect(
-			stopTaskIds([ended("agent", "r0", { openedAt: 0 }), agent], "agent"),
+			stopTaskIds([ended("agent", "r0", { openedAt: 0 }), agent], ["agent"]),
 		).toEqual(["agent"]);
 	});
 

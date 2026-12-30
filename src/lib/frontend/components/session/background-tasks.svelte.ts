@@ -7,7 +7,6 @@ import {
 	activeTasks,
 	openTasks,
 	runTree,
-	stopTaskIds,
 	tasksClosingEnds,
 } from "../../../root-tasks.js";
 import { backgroundTaskText } from "../../../shared-types.js";
@@ -142,8 +141,8 @@ function clearStopping(ids: readonly string[]): void {
 }
 
 /**
- * Stop tasks (CONTRACT.md 8.4): the selected task's live subtree, or "all", which the server reads
- * from its own latest snapshot. Rows leave only when the provider's next snapshot drops them; a
+ * Stop tasks (CONTRACT.md 8.4): the selected task, or "all". The server adds the open tasks beneath
+ * it, since this browser may not hold them all. Rows leave only when the provider's next snapshot drops them; a
  * rejection shows the server's reason, and a stop the provider fails arrives as a timeline notice.
  * A Child Session's tasks belong to its root's runtime, so the stop goes there.
  */
@@ -153,17 +152,17 @@ export async function stopBackgroundTasks(
 ): Promise<void> {
 	if (!sessionId) return;
 	const root = rootOf(sessionId);
-	const runs = sessionRuns(root);
-	const tasks = taskId ? stopTaskIds(runs, taskId) : "all";
-	const ids =
-		tasks === "all"
-			? openTasks(runs)
-					.filter((task) => task.backgrounded)
-					.map(({ key }) => key.taskId)
-			: tasks;
+	const ids = taskId
+		? [taskId]
+		: openTasks(sessionRuns(root))
+				.filter((task) => task.backgrounded)
+				.map(({ key }) => key.taskId);
 	for (const id of ids) stoppingTasks.add(id);
 	try {
-		await rpc("StopTasks", { sessionId: root, tasks });
+		await rpc("StopTasks", {
+			sessionId: root,
+			tasks: taskId ? [taskId] : "all",
+		});
 		// A row that outlives the window offers Stop again; sending it twice is harmless.
 		setTimeout(() => clearStopping(ids), STOP_PENDING_MS);
 	} catch (error) {

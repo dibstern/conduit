@@ -261,7 +261,7 @@ function launchState(run: RootTaskRun): LaunchState {
 }
 
 /** A shell its agent waits on is an ordinary step; an agent is a task either way. */
-const isTask = (run: RootTaskRun): boolean =>
+const isTask = (run: Pick<RootTaskRun, "backgrounded" | "taskType">): boolean =>
 	run.backgrounded || taskGroup(run.taskType) === "subagent";
 
 export interface TaskRow extends TurnRow {
@@ -320,26 +320,28 @@ export const activeRuns = <
 export const activeTasks = (runs: readonly RootTaskRun[]): RootTaskRun[] =>
 	activeRuns(runs).filter(isTask);
 
+type Task = Pick<RootTaskRun, "state" | "backgrounded" | "taskType">;
+
 /** What stopping every task stops: a paused or ambient one ends with its session's process too. */
-export const openTasks = (runs: readonly RootTaskRun[]): RootTaskRun[] =>
+export const openTasks = <Run extends Task>(runs: readonly Run[]): Run[] =>
 	runs.filter((run) => run.state !== "ended" && isTask(run));
 
-/** The task ids stopping `taskId` names: the open tasks beneath it, the latest first, then itself. */
-export function stopTaskIds(
-	runs: readonly RootTaskRun[],
-	taskId: string,
-): [string, ...string[]] {
-	const tops = runs.filter(
-		(run) => run.state !== "ended" && run.key.taskId === taskId,
-	);
-	const beneath = openTasks(runTree(runs).under(tops))
-		.reverse()
-		.map(({ key }) => key.taskId);
-	const [first = taskId, ...rest] = new Set([
-		...beneath.filter((id) => id !== taskId),
+/**
+ * The task ids stopping `named` stops, from every run of their root, the ended ones that others were
+ * started under included: the open tasks beneath each, the latest first, then itself.
+ */
+export function stopTaskIds<Run extends Nested & Task>(
+	runs: readonly Run[],
+	named: readonly string[],
+): string[] {
+	const tree = runTree(runs);
+	const withBeneath = named.flatMap((taskId) => [
+		...openTasks(tree.under(runs.filter((run) => run.key.taskId === taskId)))
+			.reverse()
+			.map(({ key }) => key.taskId),
 		taskId,
 	]);
-	return [first, ...rest];
+	return [...new Set(withBeneath)];
 }
 
 /** The tasks closing a session ends; undefined while the server cannot say. */
