@@ -474,6 +474,18 @@ for (const transcriptOnlySubagents of [false, true]) {
 				expect(layout.whiteSpace).toBe("nowrap");
 				expect(layout.textOverflow).toBe("ellipsis");
 				expect(layout.fullWidth).toBeGreaterThan(layout.width);
+				// A child run starts after its task is listed; it links the agent's session and shells.
+				await expect
+					.poll(() =>
+						snapshots.tasks
+							.filter((task) => !task.childSessionId && !task.parentTaskId)
+							.map((task) => task.description)
+							.sort(),
+					)
+					.toEqual([
+						"Sleep 40 seconds then print done marker",
+						"Unjoinable workflow",
+					]);
 				await report.record("sparse-observations-later-turn", snapshots.tasks);
 				const original = snapshots.tasks;
 				snapshots.clear();

@@ -167,6 +167,10 @@ test.describe("Claude task drill-in", () => {
 			// The pull-down: agents open their tasks, shells only read.
 			await tasksRow.click();
 			await expect(panel).toBeVisible();
+			// An agent's session joins its task once its child run starts, after the task is listed.
+			await expect(
+				panel.getByRole("button", { name: /^Open agent [AB]$/ }),
+			).toHaveCount(2);
 			const listed = await steps.record("pulldown");
 			const agents = listed.rows.filter((row) => row.kind === "subagent");
 			const shells = listed.rows.filter((row) => row.kind === "shell");
