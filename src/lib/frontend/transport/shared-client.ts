@@ -46,6 +46,7 @@ import {
 import {
 	connectionState,
 	markControlSocketOpen,
+	pinPageLeft,
 	trackControlSocket,
 } from "./connection-status.svelte.js";
 import {
@@ -479,10 +480,15 @@ function transportLayer(
 	onCreate: (socket: WebSocket) => void,
 	opened: () => boolean,
 ) {
-	const checkedUrl = Effect.promise(async () => {
-		if (opened()) await redialBuildCheck();
-		return url;
-	});
+	// Opening a socket is uninterruptible, and this wait can last as long as the
+	// PIN page. No socket exists yet, so closing the client may cut it short.
+	const checkedUrl = Effect.interruptible(
+		Effect.promise(async () => {
+			await pinPageLeft();
+			if (opened()) await redialBuildCheck();
+			return url;
+		}),
+	);
 	return dial
 		? Layer.effect(Socket.Socket, pairedSocket(dial, trafficClass, onCreate))
 		: Layer.effect(Socket.Socket, Socket.makeWebSocket(checkedUrl)).pipe(

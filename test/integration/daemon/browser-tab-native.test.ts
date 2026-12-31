@@ -263,7 +263,11 @@ it("says where a tab only you have used landed and whether that page may be fram
 		expect(popup).toMatchObject({ driver: "user" });
 		expect(popup).toHaveProperty("yours", null);
 		const login = await pageOf(popup.tabId);
-		await Promise.all([login.waitForEvent("close"), login.click("button")]);
+		// The click closes its own page, which can reject the click. The close is what counts.
+		await Promise.all([
+			login.waitForEvent("close"),
+			login.click("button").catch(() => {}),
+		]);
 		expect(await account.title()).toBe("Signed in");
 		await drive(agents, "agent");
 		await project.run(

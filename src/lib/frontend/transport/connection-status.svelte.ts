@@ -1,4 +1,4 @@
-import { replaceRoute } from "../stores/router.svelte.js";
+import { getCurrentRoute, replaceRoute } from "../stores/router.svelte.js";
 import { wsDebugLog } from "../stores/ws-debug.svelte.js";
 import type { ConnectionStatus } from "../types.js";
 import type { Machine } from "./environments.svelte.js";
@@ -76,6 +76,24 @@ function redirectIfPinRequired(): void {
 		.catch(() => {
 			// Daemon unreachable: keep redialing.
 		});
+}
+
+/**
+ * Resolves once the PIN page is not showing. The server rejects every dial
+ * made from it, and nothing on it needs a socket.
+ */
+export async function pinPageLeft(): Promise<void> {
+	const showing = () => getCurrentRoute().page === "auth";
+	if (!showing()) return;
+	let stop: (() => void) | undefined;
+	await new Promise<void>((resolve) => {
+		stop = $effect.root(() => {
+			$effect(() => {
+				if (!showing()) resolve();
+			});
+		});
+	});
+	stop?.();
 }
 
 /** Called once the PIN is accepted. */

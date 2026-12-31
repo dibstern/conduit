@@ -668,19 +668,23 @@ describe("in-process Claude session runner", () => {
 				description: "Audit auth",
 				task_type: "explore",
 			},
-			{
-				type: "system",
-				subtype: "background_tasks_changed",
-				session_id: "sdk-parent",
-				uuid: "00000000-0000-0000-0000-000000000501",
-				tasks: [
-					{
-						task_id: "background-1",
-						task_type: "local_bash",
-						description: "Watch tests",
-					},
-				],
-			} as unknown as SDKMessage,
+			// The same list again: it says nothing new, so it is reported once.
+			...["501", "502"].map(
+				(id) =>
+					({
+						type: "system",
+						subtype: "background_tasks_changed",
+						session_id: "sdk-parent",
+						uuid: `00000000-0000-0000-0000-000000000${id}`,
+						tasks: [
+							{
+								task_id: "background-1",
+								task_type: "local_bash",
+								description: "Watch tests",
+							},
+						],
+					}) as unknown as SDKMessage,
+			),
 			makeSuccessResult({ session_id: "sdk-parent" }),
 		]);
 		const deps = {

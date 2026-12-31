@@ -82,9 +82,12 @@ interface Store {
 const copyColumn = (name: string) =>
 	`CASE WHEN json_valid(p.row_json) THEN json_extract(p.row_json, '$.${name}') END`;
 
+// The unary + keeps SQLite from matching rows by type or source_table, which nearly every row
+// shares: it would read the whole table into a temporary index instead of using a run's or
+// parent's own index.
 const STORES: readonly Store[] = [
 	{
-		rows: "message_parts p JOIN messages m ON m.id = p.message_id WHERE p.type = 'tool'",
+		rows: "message_parts p JOIN messages m ON m.id = p.message_id WHERE +p.type = 'tool'",
 		id: "p.id",
 		session: "m.session_id",
 		column: (name) => `p.${name}`,
@@ -92,7 +95,7 @@ const STORES: readonly Store[] = [
 	// A copy's column reads NULL when its JSON is malformed; run_id and parent_tool_id match the
 	// expression indexes of migration 0123.
 	{
-		rows: `history_off_head p WHERE p.source_table = 'message_parts' AND ${copyColumn("type")} = 'tool'`,
+		rows: `history_off_head p WHERE +p.source_table = 'message_parts' AND ${copyColumn("type")} = 'tool'`,
 		id: "p.row_key",
 		session: "p.session_id",
 		column: copyColumn,

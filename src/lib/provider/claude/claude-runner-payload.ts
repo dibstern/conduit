@@ -1007,20 +1007,40 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		});
 	}
 	private runStreamEffect(ctx: ClaudeSessionContext) {
+		// This query's list as last sent. Each one sent is a stored event, so a repeat is not.
+		let sentList: string | undefined;
 		const translator = new ClaudeEventTranslator({
 			getSink: (ctx) => ctx.eventSink,
 			...(this.deps.readGoalStatus
 				? { readGoalStatus: this.deps.readGoalStatus }
 				: {}),
 			onBackgroundTasks: (tasks) =>
-				this.pushEvidenceEffect(ctx, "evidence.tasks_snapshot", {
-					label: "",
-					tasks: tasks.map(({ id, runId, type, description, ambient }) => ({
-						key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
-						taskType: type,
-						description,
-						ambient: ambient === true,
-					})),
+				Effect.suspend(() => {
+					const listed = tasks.map(
+						({ id, runId, type, description, ambient }) => ({
+							key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
+							taskType: type,
+							description,
+							ambient: ambient === true,
+						}),
+					);
+					const list = JSON.stringify(listed);
+					if (list === sentList || !ctx.eventSink) return Effect.void;
+					return ctx.eventSink
+						.push(
+							claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
+								label: "",
+								tasks: listed,
+							}),
+						)
+						.pipe(
+							Effect.andThen(
+								Effect.sync(() => {
+									sentList = list;
+								}),
+							),
+							Effect.ignore,
+						);
 				}),
 		});
 		return FiberMap.run(
@@ -3309,7 +3329,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			| "evidence.turn_started"
 			| "evidence.turn_ended"
 			| "evidence.main_thread_idle"
-			| "evidence.tasks_snapshot"
 			| "evidence.task_event",
 	>(
 		ctx: ClaudeSessionContext,
