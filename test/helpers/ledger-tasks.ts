@@ -1,28 +1,25 @@
 import type { SessionActivity } from "../../src/lib/domain/daemon/Services/session-activity.js";
 import { canonicalEvent } from "../../src/lib/persistence/events.js";
-import type { BackgroundTaskTransition } from "../../src/lib/provider/claude/claude-event-translator.js";
 import { ledgerTask } from "../../src/lib/provider/run-ledger/run-ledger-model.js";
-
-type Snapshot = Extract<BackgroundTaskTransition, { kind: "snapshot" }>;
-/** `firstSeenAt` is when the task's run opened; without one, when it is published. */
-type Transition =
-	| Exclude<BackgroundTaskTransition, Snapshot>
-	| (Omit<Snapshot, "tasks"> & {
-			readonly tasks: readonly (Snapshot["tasks"][number] & {
-				readonly firstSeenAt?: number;
-			})[];
-	  });
+import type { ListedTask } from "../../src/lib/provider/runner/runner-task-table.js";
 
 /**
- * Publishes what the Run Ledger's arm would after folding this Claude transition: a snapshot's
- * tasks as open background Task Runs, each in its own run, and an end as none.
+ * Publishes what the Run Ledger's arm would once these tasks are listed: each as an open background
+ * Task Run, in its own run. `firstSeenAt` is when the run opened; without one, when it is published.
  */
 export const publishLedgerTasks = (
 	background: SessionActivity["background"],
-	transition: Transition,
+	{
+		sessionId,
+		tasks,
+	}: {
+		readonly sessionId: string;
+		readonly tasks: readonly (ListedTask & {
+			readonly firstSeenAt?: number;
+		})[];
+	},
 	at = Date.now(),
 ): boolean => {
-	const tasks = transition.kind === "snapshot" ? transition.tasks : [];
 	const snapshot = tasks.map(({ id, type, ...display }) => ({
 		key: { taskId: id, runId: `${id}-run` },
 		taskType: type,
@@ -31,12 +28,12 @@ export const publishLedgerTasks = (
 	}));
 	const listed = snapshot.map(ledgerTask);
 	return background.publish(
-		transition.sessionId,
+		sessionId,
 		tasks.length === 0
 			? { tag: "none" }
 			: {
 					tag: "live",
-					label: `${transition.sessionId}-runner:1`,
+					label: `${sessionId}-runner:1`,
 					tasks: listed,
 				},
 		{

@@ -3,8 +3,10 @@
  * drives them. The ledger's own properties read it (task-runs.test.ts), and so does everything the
  * ledger's view feeds, so both see what a provider can say.
  */
+
 import fc from "fast-check";
 import { assert } from "vitest";
+import type { ProcessEndCause } from "../../../../src/lib/contracts/stored-event.js";
 import * as decider from "../../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import type {
 	Decision,
@@ -26,12 +28,18 @@ export const offList = 60_000;
 export const realOutcomes = new Set(["completed", "failed", "stopped"]);
 /** hyx7k.7: how long the provider has to confirm a person's Stop of a task. */
 export const stopWait = 10_000;
+/** Why a run ends lost. */
 export const reasons = new Set([
 	"off list",
 	"process ended",
 	"Run ended",
 	"stop unconfirmed",
 ]);
+/** hyx7k.8: why a process Conduit asked to end is gone, which stops its runs. */
+export const askedCauses = [
+	"runner exited idle",
+	"Conduit ended the process",
+] as const;
 
 /** The oracle and the decider in lockstep: every step agrees on its decision and view (3.1). */
 export type TaskProvider = "claude" | "codex";
@@ -271,6 +279,27 @@ export const stopTasks = (
 			deadlineAt: p.now + stopWait - late,
 		},
 	});
+/** hyx7k.8: the provider process of a query is gone: asked, or killed. */
+export const queryEnds = (p: Pair, asked: boolean, label = "r1:1") =>
+	p.step({
+		verb: "settle",
+		settlement: { kind: "query_ended", label, asked },
+	});
+/** The runner is gone, and why; an event from before hyx7k.8 does not say. */
+export const processLost = (
+	p: Pair,
+	cause?: ProcessEndCause,
+	runnerId = "r1",
+) =>
+	p.step({
+		verb: "settle",
+		settlement: {
+			kind: "process_lost",
+			runnerId,
+			retiredAt: p.now,
+			...(cause && { cause }),
+		},
+	});
 /** The native session is over: a delete, or a provider that lost it. */
 export const sessionOver = (p: Pair) =>
 	p.step({
@@ -357,9 +386,15 @@ export type Action =
 	| Frame
 	/** Said at an earlier query; `replaced`: by the process a fresh one replaced, once there is one. */
 	| { readonly t: "older"; readonly frame: Frame; readonly replaced: boolean }
+	| { readonly t: "raise" | "reattach" | "reconnect" | "restart" }
+	/** hyx7k.8: the query's process is gone, told at its own label or once the next one is known. */
 	| {
-			readonly t: "raise" | "reattach" | "reconnect" | "fresh" | "restart";
+			readonly t: "queryEnds";
+			readonly asked: boolean;
+			readonly older: boolean;
 	  }
+	/** Another process serves the session. The old one's loss, and why, comes first where it is told. */
+	| { readonly t: "fresh"; readonly cause?: ProcessEndCause | undefined }
 	/** The provider says an earlier frame twice more; counted back from the latest. */
 	| { readonly t: "repeat"; readonly back: number }
 	/** The host confirms, at the current query or an earlier one. */
@@ -516,9 +551,23 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 			{ t: "raise" as const },
 			{ t: "reattach" as const },
 			{ t: "reconnect" as const },
-			{ t: "fresh" as const },
 			{ t: "restart" as const },
 		),
+	},
+	{
+		weight: 2,
+		arbitrary: fc.record({
+			t: fc.constant("queryEnds" as const),
+			asked: fc.boolean(),
+			older: fc.nat(3).map((n) => n === 0),
+		}),
+	},
+	{
+		weight: 1,
+		arbitrary: fc.record({
+			t: fc.constant("fresh" as const),
+			cause: fc.constantFrom(undefined, "process ended", ...askedCauses),
+		}),
 	},
 	{
 		weight: 4,
@@ -620,10 +669,23 @@ export const replacedArb: fc.Arbitrary<Action[]> = fc
 			{ minLength: 5 },
 		);
 	});
+/** hyx7k.8: a replaced query's end, then the next query's first fact, which may be anything. */
+export const replacingArb: fc.Arbitrary<Action[]> = fc
+	.tuple(
+		fc.boolean(),
+		fc.constantFrom({ t: "raise" as const }, { t: "reattach" as const }),
+		fc.array(actionArb, { maxLength: 3 }),
+	)
+	.map(([asked, next, after]) => [
+		{ t: "queryEnds", asked, older: false },
+		next,
+		...after,
+	]);
 export const traceArb = fc
 	.array(
 		fc.oneof(
 			{ weight: 6, arbitrary: actionArb.map((action) => [action]) },
+			{ weight: 1, arbitrary: replacingArb },
 			{ weight: 1, arbitrary: turnArb },
 			{ weight: 1, arbitrary: replacedArb },
 		),
@@ -788,6 +850,27 @@ export function checkStops(
 	}
 }
 
+/** Q1, Q2, Q4, Q5: a process's end leaves no run of its runner open, and each says why it ended. */
+export function checkProcessEnd(
+	before: ReadonlyMap<string, LedgerTaskRun>,
+	after: ReadonlyMap<string, LedgerTaskRun>,
+	cause: ProcessEndCause,
+) {
+	for (const [key, run] of after) {
+		const was = before.get(key);
+		if (was === undefined || was.state === "ended") {
+			assert.deepEqual(run, was, `Q4: ${key} had already ended`);
+			continue;
+		}
+		const lost = cause === "process ended" && was.state === "open";
+		assert.deepEqual(
+			[run.state, run.outcome, run.reason],
+			["ended", lost ? "lost" : "stopped", cause],
+			`Q1, Q2: ${key} after its process ended`,
+		);
+	}
+}
+
 /** Checks every generated step: F2, F3, F6, F9, N1, N2, N4, N5, N7, N8, N19, E1-E5, E7, E9. */
 export function checkStep(
 	before: ReadonlyMap<string, LedgerTaskRun>,
@@ -882,6 +965,8 @@ export function runTrace(
 	let unknown = false;
 	/** hyx7k.14: the current query's last list had an entry naming no open run, not ambient. */
 	let marked = false;
+	/** hyx7k.8: the current query is over, so the next one starts with nothing. */
+	let over = false;
 	/** The daemon started and the runner has yet to reattach, which precedes anything it says. */
 	let detached = false;
 	const said: Frame[] = [];
@@ -964,15 +1049,36 @@ export function runTrace(
 		switch (action.t) {
 			case "raise":
 				querySeq++;
-				unknown = true;
+				unknown = !over;
 				marked = false;
+				over = false;
 				p.observe(labelNow(), { kind: "activity" });
 				break;
 			case "reattach":
 				querySeq++;
 				marked = false;
+				over = false;
 				reconnect();
 				break;
+			case "queryEnds": {
+				const label = action.older ? olderLabel() : labelNow();
+				if (label === undefined) continue;
+				queryEnds(p, action.asked, label);
+				if (label.startsWith(`r${runner}:`))
+					checkProcessEnd(
+						before,
+						runs(p.view()),
+						action.asked ? "Conduit ended the process" : "process ended",
+					);
+				else assert.deepEqual(runs(p.view()), before, "Q8: a retired runner");
+				if (label === labelNow()) {
+					unknown = false;
+					marked = false;
+					over = true;
+				}
+				silent(() => queryEnds(p, action.asked, label), "Q4: a query's end");
+				break;
+			}
 			case "reconnect":
 				reconnect();
 				break;
@@ -982,7 +1088,12 @@ export function runTrace(
 				querySeq = 1;
 				unknown = false;
 				marked = false;
+				over = false;
 				detached = false;
+				if (action.cause !== undefined) {
+					processLost(p, action.cause);
+					checkProcessEnd(before, runs(p.view()), action.cause);
+				}
 				p.started(labelNow());
 				for (const run of p.view().taskRuns ?? []) {
 					assert.equal(run.state, "ended", `N7: ${id(run.key)} stayed open`);
@@ -1078,7 +1189,7 @@ export function runTrace(
 					if (held.has(key))
 						assert.deepEqual(
 							[run.state, run.outcome, run.reason],
-							["ended", "stopped", undefined],
+							["ended", "stopped", "Conduit ended the process"],
 							`K14: ${key} outlived the end_session issued after it`,
 						);
 					else if (run.reason !== "Run ended")

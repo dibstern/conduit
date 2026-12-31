@@ -1684,9 +1684,12 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	/**
 	 * Opens the replay plan's holds, as the in-process replayer does: the runner
 	 * appends each hold it reaches to claude-replay-hold.reached and waits until
-	 * the test has released as many.
+	 * the test has released as many. `fail` throws in place of the held line, as
+	 * the SDK's stream does when its Claude process is killed.
 	 */
-	get claudeReplayer(): { held(): Promise<void>; release(): void } | undefined {
+	get claudeReplayer():
+		| { held(): Promise<void>; release(): void; fail(): void }
+		| undefined {
 		if (!this.claudeReplay?.plan) return undefined;
 		const lines = (file: string) =>
 			existsSync(file)
@@ -1708,6 +1711,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 					check();
 				}),
 			release: () => appendFileSync(`${hold}.released`, "release\n"),
+			fail: () => appendFileSync(`${hold}.released`, "fail\n"),
 		};
 	}
 

@@ -228,7 +228,12 @@ export type RunnerMessage = { readonly querySeq?: number } & (
 			readonly revision: number;
 	  }
 	| { readonly type: "upgrade-cancel" | "upgrade-activate" }
-	| { readonly type: "idle-exit" | "idle-exit-ack" }
+	| {
+			readonly type: "idle-exit";
+			/** It retires itself after a run it could not finish; an older runner never says so. */
+			readonly retiring?: true;
+	  }
+	| { readonly type: "idle-exit-ack" }
 	| {
 			readonly type: "settled-commands" | "settled-commands-ack";
 			readonly tokens: readonly SendToken[];
@@ -408,6 +413,11 @@ export const runnerIdleFailure = (): SessionFailure => ({
 	code: "runner_idle_exit",
 	retryable: true,
 });
+
+/** An older host's frame has no flag, and reads as idle. */
+export const idleExitReason = (
+	frame: Extract<RunnerMessage, { readonly type: "idle-exit" }>,
+) => (frame.retiring ? "Retiring" : "Idle");
 
 export type RunnerRefusalReason = "exiting" | "retiring" | "interrupted";
 

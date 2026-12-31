@@ -13,6 +13,7 @@ import type {
 	ClaudeSessionContext,
 	QuestionResolver,
 } from "../../../../src/lib/provider/claude/types.js";
+import { makeRunnerTaskTable } from "../../../../src/lib/provider/runner/runner-task-table.js";
 import type { TurnResult } from "../../../../src/lib/provider/types.js";
 import { makeTestClaudeProviderInstance } from "../../../helpers/claude-provider-instance.js";
 import {
@@ -64,6 +65,13 @@ function makeFakeSessionContext(
 		...overrides,
 	};
 }
+
+/** One background task, as Claude lists it. */
+const runningTask = () => {
+	const tasks = makeRunnerTaskTable().open("sess-1");
+	tasks.list([{ id: "task", type: "local_bash", description: "Build" }]);
+	return tasks;
+};
 
 function collectTurnFailure(
 	deferred: Deferred.Deferred<TurnResult, Error>,
@@ -356,7 +364,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 				currentTurnId: "previous-input",
 				currentRunId: "previous-run",
 				turnInFlight: true,
-				liveBackgroundTaskCount: 1,
+				tasks: runningTask(),
 				messageOwnershipPermit: ownership,
 			});
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
@@ -402,7 +410,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			const ctx = makeFakeSessionContext("sess-1", {
 				currentRunId: activeRun,
 				turnInFlight: true,
-				liveBackgroundTaskCount: 1,
+				tasks: runningTask(),
 				messageOwnershipPermit: placement,
 			});
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
@@ -428,7 +436,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			const ctx = makeFakeSessionContext("sess-1", {
 				turnInFlight: true,
 				currentRunId: "run-1",
-				liveBackgroundTaskCount: 1,
+				tasks: runningTask(),
 			});
 			vi.mocked(ctx.query.interrupt).mockImplementationOnce(() =>
 				Effect.runPromise(Deferred.await(ack)).then(() => undefined),
@@ -458,7 +466,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			const ctx = makeFakeSessionContext("sess-1", {
 				currentRunId: "run-1",
 				turnInFlight: true,
-				liveBackgroundTaskCount: 1,
+				tasks: runningTask(),
 			});
 			vi.mocked(ctx.query.interrupt).mockImplementationOnce(() =>
 				Effect.runPromise(Deferred.await(ack)).then(() => undefined),
@@ -499,7 +507,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 				currentTurnId: "shared-input",
 				currentRunId: "run-new",
 				turnInFlight: true,
-				liveBackgroundTaskCount: 1,
+				tasks: runningTask(),
 			});
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
@@ -881,22 +889,6 @@ describe("ClaudeProviderInstance lifecycle", () => {
 	});
 
 	describe("endSessionEffect()", () => {
-		it("reports an empty task list on terminal disposal", async () => {
-			const instance = makeTestClaudeProviderInstance({});
-			const eventSink = createMockEventSink();
-			const ctx = makeFakeSessionContext("sess-end", { eventSink });
-			setClaudeRuntimeSessionForTest(instance, "sess-end", ctx);
-
-			await Effect.runPromise(instance.endSessionEffect("sess-end"));
-			expect(
-				vi
-					.mocked(eventSink.push)
-					.mock.calls.flatMap(([event]) =>
-						event.type === "evidence.tasks_snapshot" ? [event.data] : [],
-					),
-			).toEqual([{ label: "", tasks: [] }]);
-		});
-
 		it("closes query and removes session from map", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const ctx = makeFakeSessionContext("sess-end");

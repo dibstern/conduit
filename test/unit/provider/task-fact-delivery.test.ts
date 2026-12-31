@@ -314,11 +314,11 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 			return result;
 		}).pipe(Effect.scoped, Effect.runPromise);
 
-	/** The first connection's confirmation is output 1, so the last fact is output `length + 1`. */
+	/** The first connection's confirmation is output 1, then each fact and each replaced query's end. */
 	const sameAtEveryCut = async (
 		run: readonly Fact[],
 		how: Omit<Cut, "at">,
-		queries?: number[],
+		queries = [0],
 	) => {
 		const start = Date.now();
 		const {
@@ -328,7 +328,7 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 		} = await deliver(run, start, undefined, queries);
 		expect(whole.facts).toHaveLength(run.length);
 		expect(whole.runs?.length).toBeGreaterThan(0);
-		for (let at = 1; at <= run.length + 1; at++) {
+		for (let at = 1; at <= run.length + queries.length; at++) {
 			const {
 				types: _,
 				alarmAt: _alarm,
@@ -362,28 +362,29 @@ describe("a live runner's task facts reach the ledger once each, in order (F15)"
 	});
 
 	// The captured run's query is replaced with a shell in the background and one in the foreground.
-	// The next starts with an empty list, as the payload reports it, and runs its own tasks.
+	// Its end is a fact of its own, before the next query's first (hyx7k.8), and ends what it left.
 	it.each(
 		losses.filter(({ back }) => back === "after the rest"),
 	)("ends two queries' runs the same with the $drops lost at every output, once $when, until the second has reported", async (how) => {
 		const first = recorded("task-runs-send-message-resume").slice(0, 12);
-		const second: readonly Fact[] = [
-			{ type: "evidence.tasks_snapshot", data: { label: "", tasks: [] } },
-			...recorded("task-runs-resume-turn"),
-		];
-		const { runs } = await sameAtEveryCut([...first, ...second], how, [
+		const second = recorded("task-runs-resume-turn");
+		const { runs, tasks } = await sameAtEveryCut([...first, ...second], how, [
 			0,
 			first.length,
 		]);
-		// The first query's runs reported no end: only the background ones left a list.
+		expect(tasks).toEqual({ tag: "none" });
 		expect(
 			runs
-				?.filter(({ state }) => state === "open")
-				.map(({ description, checking }) => [description, checking]),
+				?.filter(({ reason }) => reason === "Conduit ended the process")
+				.map(({ description, state, outcome }) => [
+					description,
+					state,
+					outcome,
+				]),
 		).toEqual([
-			["long sleep", true],
-			["count one", true],
-			["Create directory two and sleep 4 seconds", false],
+			["long sleep", "ended", "stopped"],
+			["count one", "ended", "stopped"],
+			["Create directory two and sleep 4 seconds", "ended", "stopped"],
 		]);
 	});
 

@@ -374,6 +374,18 @@ describe("[hyx7k.5] the task rows of a turn", () => {
 			{ kind: "finished", outcome: "interrupted" },
 		],
 		[
+			{
+				state: "ended",
+				outcome: "stopped",
+				reason: "Conduit ended the process",
+			},
+			{
+				kind: "finished",
+				outcome: "interrupted",
+				reason: "Conduit ended the process",
+			},
+		],
+		[
 			{ state: "ended", outcome: "lost", reason: "off list" },
 			{ kind: "finished", outcome: "interrupted", reason: "off list" },
 		],

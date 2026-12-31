@@ -119,8 +119,10 @@ export interface CodexRunnerDeps {
 	readonly daemonConfigDir: string;
 	readonly environment?: () => Readonly<Record<string, string | undefined>>;
 	readonly onAbandonedRun?: (inputId: string) => void;
-	/** The host's query count (CONTRACT 6.1): each app-server child after the first is a replacement; true for one. */
-	readonly queryStarted?: (child: object) => boolean;
+	/** The host's query count (CONTRACT 6.1): each app-server child after the first is a replacement. */
+	readonly queryStarted?: (child: object) => void;
+	/** That child's end, asked for by Conduit or not (8.3). */
+	readonly queryEnded?: (child: object, asked: boolean) => void;
 	/** The host's task table: the terminals each thread lists hold the runner (8.3). */
 	readonly tasks?: RunnerTaskTable;
 	/** The daemon's PortWatcher, reached over the runner socket (8.7 Declared). */
@@ -1149,8 +1151,10 @@ export class CodexRunnerPayload implements RunnerPayload {
 						Effect.catch((cause) => {
 							if (active.state.settled) return Effect.fail(cause);
 							const failure = turnFailure(cause);
-							if (failure.code === "provider_unavailable" && current.child)
+							if (failure.code === "provider_unavailable" && current.child) {
 								current.child.dead = true;
+								this.childEnded(input.sessionId, current.child);
+							}
 							return apply(
 								failCodexTurn(
 									active.state,
@@ -1715,6 +1719,10 @@ export class CodexRunnerPayload implements RunnerPayload {
 			}
 			if (session.child) yield* Scope.close(session.child.scope, Exit.void);
 			session.child = undefined;
+			// Only their own app-server could report the old one's terminals.
+			session.terminals.sent = undefined;
+			session.terminals.commands.clear();
+			session.terminals.rows.clear();
 			const scope = yield* Scope.fork(this.scope);
 			return yield* Effect.gen({ self: this }, function* () {
 				const { env } = yield* prepareCodexAccount(
@@ -1797,15 +1805,16 @@ export class CodexRunnerPayload implements RunnerPayload {
 					dead: false,
 					unclaimed: [],
 				};
-				yield* Effect.addFinalizer(() =>
-					Queue.offer(updates, {
+				yield* Effect.addFinalizer(() => {
+					this.childEnded(input.sessionId, child);
+					return Queue.offer(updates, {
 						failure: new AppServerExited({
 							code: null,
 							signal: null,
 							stderrTail: "Codex runner closed the app-server",
 						}),
-					}),
-				);
+					});
+				});
 				yield* Stream.runForEach(client.notifications, (notification) =>
 					Effect.gen({ self: this }, function* () {
 						const decoded = decodeNotification(notification);
@@ -1926,8 +1935,9 @@ export class CodexRunnerPayload implements RunnerPayload {
 					}),
 				).pipe(
 					Effect.catch((failure) =>
-						Effect.gen(function* () {
+						Effect.gen({ self: this }, function* () {
 							child.dead = true;
+							this.childEnded(input.sessionId, child);
 							yield* session.subagents
 								?.interrupt("error", turnFailure(failure).message)
 								.pipe(Effect.ignore) ?? Effect.void;
@@ -2094,7 +2104,13 @@ export class CodexRunnerPayload implements RunnerPayload {
 				session.forkSource = undefined;
 				session.controllerPid = process.pid;
 				session.child = child;
-				yield* this.childOpened(input.sessionId, session, client, child, scope);
+				yield* this.childStarted(
+					input.sessionId,
+					session,
+					client,
+					child,
+					scope,
+				);
 				return child;
 			}).pipe(
 				Effect.provideService(Scope.Scope, scope),
@@ -2103,34 +2119,31 @@ export class CodexRunnerPayload implements RunnerPayload {
 		}).pipe(session.opening.withPermits(1));
 	}
 
-	/**
-	 * 8.2 (CONTRACT.md 2792): re-read on reconnect; terminals of one that has gone are gone with it.
-	 * 6.1, L5: a child replacing another is a new query, so its set carries a raised label and ends
-	 * the old one's scope (819ve.15). A new app-server runs no terminals yet, so that set is empty,
-	 * as a replacing Claude query's is (8.3), and goes before open returns with no list to fail
-	 * (819ve.22; a failed list sends nothing, 2817): the next turn's send is on the old label, so
-	 * its rows must follow the raise. The old terminals' rows wait for no finish: only their own
-	 * app-server could report one.
-	 */
-	private childOpened(
+	/** 6.1, 8.2 (CONTRACT.md 2792): the host counts it, and what its thread runs is read again. */
+	private childStarted(
 		sessionId: string,
 		session: CodexSession,
 		client: AppServerClient,
-		child: object,
+		child: CodexChild,
 		scope: Scope.Scope,
 	) {
-		const refresh = this.refreshTerminals(
+		this.deps.queryStarted?.(child);
+		return this.refreshTerminals(
 			sessionId,
 			session,
 			listTerminals(client),
-		).pipe(Effect.forkIn(scope), Effect.asVoid);
-		if (!this.deps.queryStarted?.(child)) return refresh;
-		session.terminals.sent = undefined;
-		session.terminals.commands.clear();
-		session.terminals.rows.clear();
-		return this.refreshTerminals(sessionId, session, () =>
-			Effect.succeed([]),
-		).pipe(Effect.andThen(refresh));
+		).pipe(Effect.forkIn(scope));
+	}
+
+	/**
+	 * 8.3: the app-server is gone and its terminals with it, by itself or closed by Conduit. The host
+	 * sends its end once.
+	 */
+	private childEnded(sessionId: string, child: CodexChild) {
+		const asked = !child.dead;
+		child.dead = true;
+		this.deps.tasks?.session(sessionId).end();
+		this.deps.queryEnded?.(child, asked);
 	}
 
 	/**
@@ -2186,6 +2199,8 @@ export class CodexRunnerPayload implements RunnerPayload {
 					if (!threadId) return undefined;
 					const { commands } = session.terminals;
 					const terminals = yield* read(threadId);
+					// Answered by an app-server that has ended since: none of these runs on.
+					if (session.child?.dead !== false) return undefined;
 					const listed = listedCommands(terminals);
 					// Every terminal needs the runner, one whose turn still runs too (8.3).
 					if (table) {
@@ -2196,7 +2211,6 @@ export class CodexRunnerPayload implements RunnerPayload {
 								description,
 							})),
 						);
-						table.markListsKnown();
 					}
 					const tasks = outlivedCommands(commands, listed);
 					const sent = JSON.stringify(tasks);

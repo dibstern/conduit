@@ -163,6 +163,11 @@ describe("ActivityRow task actions", () => {
 		[{ outcome: "failed" }, "failed", "failed"],
 		[{ outcome: "stopped" }, "interrupted", "interrupted"],
 		[
+			{ outcome: "stopped", reason: "runner exited idle" },
+			"interrupted",
+			"interrupted: runner exited idle",
+		],
+		[
 			{ outcome: "lost", reason: "process ended" },
 			"interrupted",
 			"interrupted: process ended",

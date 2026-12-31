@@ -1605,7 +1605,9 @@ export const saveProject = (input: SaveProjectInput) =>
 						// Reopening reattaches these runners, and a runner answers one
 						// connection at a time, so stop them while the project is closed.
 						mainChanged
-							? stopRegisteredRunners(existing.folders[0], configDir).pipe(
+							? stopRegisteredRunners(existing.folders[0], configDir, {
+									_tag: "Explicit",
+								}).pipe(
 									Effect.catchCause((cause) =>
 										Effect.logWarning(
 											`Failed to stop old project runners after saving ${slug}: ${formatOpenFailure(cause)}`,

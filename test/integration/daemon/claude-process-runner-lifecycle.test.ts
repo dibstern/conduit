@@ -124,6 +124,10 @@ function snapshot(harness: ProcessHarness, sessionId: string) {
 	}
 }
 
+const isProcessEnd = (event: { type: string }) =>
+	event.type === "evidence.query_ended" ||
+	event.type === "evidence.process_lost";
+
 function started(harness: ProcessHarness) {
 	const runner = harness.marks
 		.filter((mark) => mark.kind === "runner-started")
@@ -1045,6 +1049,13 @@ describe("built-dist Claude runner lifecycle", () => {
 		expect(state.events.some((event) => event.type === "turn.error")).toBe(
 			false,
 		);
+		// hyx7k.8: the exit closed its own query, and only the exit tells why the runner went.
+		expect(state.events.filter(isProcessEnd)).toEqual([
+			{
+				type: "evidence.process_lost",
+				data: expect.objectContaining({ cause: "runner exited idle" }),
+			},
+		]);
 	});
 
 	it("exits after the idle window, resets it on activity, and respawns on send", async () => {

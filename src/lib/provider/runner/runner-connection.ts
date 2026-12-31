@@ -15,6 +15,7 @@ import {
 import type { SendToken } from "../run-ledger/run-ledger-model.js";
 import type { ProcessStart } from "./process-table.js";
 import {
+	idleExitReason,
 	RUNNER_PROTOCOL_VERSION,
 	type RunnerMessage,
 	RunnerSocket,
@@ -60,6 +61,7 @@ const labelled = [
 	"evidence.turn_started",
 	"evidence.turn_ended",
 	"evidence.main_thread_idle",
+	"evidence.query_ended",
 	"evidence.tasks_snapshot",
 	"evidence.tasks_confirmed",
 	"evidence.task_event",
@@ -148,7 +150,7 @@ export const connectRunner = (options: {
 		replay?: Effect.Effect<void, SessionFailure>,
 	) => Effect.Effect<void, SessionFailure>;
 	readonly onClose: (failure: SessionFailure) => void;
-	readonly onIdleExit?: () => void;
+	readonly onIdleExit?: (reason: "Idle" | "Retiring") => void;
 	readonly onCommandAccepted?: (sinkId: string) => void;
 	readonly onCommandReply?: (
 		reply: Extract<RunnerMessage, { readonly type: "command-reply" }>,
@@ -261,7 +263,7 @@ export const connectRunner = (options: {
 						return;
 					}
 					if (message.type === "idle-exit") {
-						options.onIdleExit?.();
+						options.onIdleExit?.(idleExitReason(message));
 						connection.write({ type: "idle-exit-ack" });
 						return;
 					}

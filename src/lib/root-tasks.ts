@@ -227,7 +227,7 @@ const GROUP_OF: Readonly<Record<string, TaskGroup>> = {
 export const taskGroup = (taskType: string | undefined): TaskGroup =>
 	GROUP_OF[taskType ?? ""] ?? "other";
 
-/** A stopped run and a lost one were both cut short; a lost one says why. */
+/** A stopped run and a lost one were both cut short; one the ledger ended says why. */
 export type LaunchOutcome = "completed" | "failed" | "interrupted";
 
 export type LaunchState =
@@ -250,7 +250,11 @@ function launchState(run: RootTaskRun): LaunchState {
 		case "failed":
 			return { kind, outcome: "failed" };
 		case "stopped":
-			return { kind, outcome: "interrupted" };
+			return {
+				kind,
+				outcome: "interrupted",
+				...(run.reason === undefined ? {} : { reason: run.reason }),
+			};
 		case "lost":
 			return { kind, outcome: "interrupted", reason: run.reason ?? "lost" };
 		default:

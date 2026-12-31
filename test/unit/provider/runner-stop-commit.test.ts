@@ -574,7 +574,7 @@ it.effect(
 );
 
 it.effect(
-	"a retiring refusal on a Running runner raises an Exited stop whose commit carries the Refused release",
+	"a retiring refusal on a Running runner raises a Retiring stop whose commit carries the Refused release",
 	() =>
 		run(
 			Effect.gen(function* () {
@@ -604,7 +604,11 @@ it.effect(
 					1,
 				);
 				expect(yield* f.retired("runner")).toEqual([
-					{ retired_at: 0, stop_reason: '{"_tag":"Exited"}', role: "serving" },
+					{
+						retired_at: 0,
+						stop_reason: '{"_tag":"Retiring"}',
+						role: "serving",
+					},
 				]);
 				expect(
 					yield* f.sql<{

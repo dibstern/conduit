@@ -12,6 +12,11 @@
 //   none of them ever reports an outcome.
 // - foreground-agent-backgrounded: an agent started in the foreground and
 //   moved to the background mid-run (its task_updated at line 34).
+// - both of those cut off by the Claude process dying inside its live runner:
+//   the stream throws, as the SDK's does when its CLI is killed. How that could
+//   go wrong (conduit-test-hyx7k.8): the rows run on, or read off list a minute
+//   later; the foreground one reads Run ended; the turn settles twice or never;
+//   the runner dies with it; the next query's tasks end with the old one's.
 //
 // The report lists every launching row at each step, live and reloaded, with
 // a screenshot per step.
@@ -286,7 +291,7 @@ test.describe("Claude launching rows", () => {
 			},
 		});
 
-		test("rows with no outcome read No longer listed after a restart", async ({
+		test("rows with no outcome read lost with their process after a restart", async ({
 			page,
 			harness,
 		}, testInfo) => {
@@ -347,13 +352,13 @@ test.describe("Claude launching rows", () => {
 				await expect
 					.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
 					.toContain("ok, still here.");
-				// The stopped runner reports an empty task list before its scope is lost,
-				// so each row ends delisted (first cause wins, conduit-test-819ve).
-				const delisted = { state: "ended", nested: "" };
+				// Nobody asked for the runner's end, so its tasks are lost and say why (F9,
+				// F10; conduit-test-hyx7k.8).
+				const lost = { state: "interrupted", nested: "" };
 				const restarted = await recordWhen(steps, page, "after-restart", {
-					[SHELL]: delisted,
-					[AGENT_A]: delisted,
-					[AGENT_B]: delisted,
+					[SHELL]: lost,
+					[AGENT_A]: lost,
+					[AGENT_B]: lost,
 				});
 				await expect.poll(childStatuses).toEqual(["idle", "idle"]);
 				statusReport.push({ step: "after-restart", statuses: childStatuses() });
@@ -362,7 +367,7 @@ test.describe("Claude launching rows", () => {
 				for (const id of [SHELL, AGENT_A, AGENT_B])
 					expect
 						.soft(restarted[id]?.meta, id)
-						.toMatch(/^no longer listed( · |$)/);
+						.toMatch(/^interrupted: process ended( · |$)/);
 				await page.reload();
 				await expect
 					.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
@@ -372,7 +377,7 @@ test.describe("Claude launching rows", () => {
 					page,
 					"after-restart-reloaded",
 					{
-						[SHELL]: delisted,
+						[SHELL]: lost,
 					},
 				);
 				for (const id of [SHELL, AGENT_A, AGENT_B])
@@ -389,6 +394,140 @@ test.describe("Claude launching rows", () => {
 				});
 			}
 		});
+	});
+
+	test.describe("process killed", () => {
+		for (const { name, turn, message, running, prompt } of [
+			{
+				name: "background",
+				turn: "concurrent-background-work-turn",
+				// The parent's turn is over; nothing it launched is.
+				message: 112,
+				running: [SHELL, AGENT_A, AGENT_B],
+				prompt: "Launch the background work",
+			},
+			{
+				name: "foreground",
+				turn: "foreground-agent-backgrounded-turn",
+				// Agent F still runs in the foreground, inside its open turn.
+				message: 32,
+				running: [AGENT_F],
+				prompt: "Run agent F in the foreground",
+			},
+		] as const)
+			test.describe(name, () => {
+				test.use({
+					harnessOptions: {
+						claudeReplay: {
+							turns: [turn, "concurrent-background-work-after-restart-turn"],
+							plan: { holdBefore: { turn: 1, message } },
+							subagentReads: true,
+						},
+					},
+				});
+
+				test(`${name} rows read process ended at once when the Claude process dies in a live runner`, async ({
+					page,
+					harness,
+				}, testInfo) => {
+					const sessionId = await (await harness.connect()).createSession();
+					const app = new AppPage(page);
+					const chat = new ChatPage(page);
+					const replayer = harness.claudeReplayer;
+					if (!replayer) throw new Error("no Claude replayer");
+					const steps = recorder(page, testInfo);
+					const facts = () => {
+						const db = new DatabaseSync(harness.daemonStorePath(), {
+							readOnly: true,
+						});
+						try {
+							return db
+								.prepare(
+									"SELECT sequence, type, data FROM events WHERE session_id = ? AND (type LIKE 'evidence.%' OR type LIKE 'turn.%') ORDER BY sequence",
+								)
+								.all(sessionId)
+								.map((row) => ({
+									sequence: Number(row["sequence"]),
+									type: String(row["type"]),
+									data: JSON.parse(String(row["data"])) as Record<
+										string,
+										unknown
+									>,
+								}));
+						} finally {
+							db.close();
+						}
+					};
+					try {
+						await app.goto(`${harness.baseUrl}/s/${sessionId}?p=process-test`);
+						await app.sendMessage(prompt);
+						await replayer.held();
+						if (name === "foreground") await chat.expandTurnActivity();
+						await recordWhen(
+							steps,
+							page,
+							`${name}-running`,
+							Object.fromEntries(
+								running.map((id) => [id, { state: "running" }]),
+							),
+						);
+						const runners = harness.remainingRunnerPids();
+						expect(runners).toHaveLength(1);
+
+						replayer.fail();
+						// Well inside the off-list minute, and with no Stop or next send.
+						const ended = await recordWhen(
+							steps,
+							page,
+							`${name}-ended`,
+							Object.fromEntries(
+								running.map((id) => [id, { state: "interrupted" }]),
+							),
+						);
+						for (const id of running)
+							expect
+								.soft(ended[id]?.meta, id)
+								.toMatch(/^interrupted: process ended( · |$)/);
+						await chat.waitForStreamingComplete();
+						expect(harness.remainingRunnerPids()).toEqual(runners);
+
+						// The runner lives on: the next prompt opens a new query in it.
+						await app.sendMessage("Reply with only: ok, still here.");
+						await expect
+							.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
+							.toContain("ok, still here.");
+						await chat.waitForStreamingComplete();
+						expect(harness.remainingRunnerPids()).toEqual(runners);
+						const after = await steps.record(`${name}-next-turn`);
+						for (const id of running)
+							expect.soft(after[id], id).toEqual(ended[id]);
+
+						const seen = facts();
+						const at = (type: string) =>
+							seen.flatMap((fact, index) =>
+								fact.type === type ? [index] : [],
+							);
+						// One end, unasked, before the settlement of the turn it cut off.
+						expect(at("evidence.query_ended")).toHaveLength(1);
+						const [end = -1] = at("evidence.query_ended");
+						expect(seen[end]?.data).toMatchObject({ asked: false });
+						expect(at("evidence.process_lost")).toEqual([]);
+						if (name === "foreground") {
+							const errors = at("turn.error");
+							expect(errors).toHaveLength(1);
+							expect(errors[0]).toBeGreaterThan(end);
+						}
+					} finally {
+						const path = testInfo.outputPath(`${name}-facts.json`);
+						writeFileSync(path, JSON.stringify(facts(), null, 2));
+						await testInfo.attach(`${name}-facts.json`, {
+							path,
+							contentType: "application/json",
+						});
+						await steps.write(`${name}-process-killed-report.json`);
+					}
+				});
+			});
 	});
 
 	test.describe("backgrounded mid-run", () => {

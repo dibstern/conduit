@@ -472,6 +472,7 @@ export const makeClaudeRunnerLaunch = (
 							onAbandonedRun: (inputId) =>
 								callbacks.retireAfterCommand?.(inputId),
 							onQueryStarted: callbacks.queryStarted,
+							onQueryEnded: callbacks.queryEnded,
 							onNativeSessionId: (_sessionId, nativeId) => {
 								if (nativeId === resumeSessionId) return;
 								resumeSessionId = nativeId;

@@ -394,7 +394,9 @@ export async function startForegroundDaemon(
 						yield* Effect.validate(
 							registered,
 							({ project }) =>
-								stopRegisteredRunners(project.folders[0], configDir),
+								stopRegisteredRunners(project.folders[0], configDir, {
+									_tag: "Explicit",
+								}),
 							{ concurrency: 4 },
 						).pipe(
 							Effect.orDie,

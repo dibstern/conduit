@@ -833,29 +833,16 @@ function taskIdentity(source: {
 	};
 }
 
-/**
- * Claude's background task list as the translator hands it on. Driven by the SDK's level
- * signal (`background_tasks_changed`, the full live set) rather than start/finish pairs, so a
- * missed finish can't leave a task live.
- */
-export type BackgroundTaskTransition =
-	| {
-			readonly sessionId: string;
-			readonly kind: "snapshot";
-			readonly tasks: readonly ListedTask[];
-	  }
-	| {
-			// The query ended: its stream's tasks end with it.
-			readonly sessionId: string;
-			readonly kind: "session-ended";
-	  };
-
 export interface ClaudeEventTranslatorDeps {
 	readonly getSink: (ctx: ClaudeSessionContext) => EventSink | undefined;
 	readonly readGoalStatus?: ReadClaudeGoalStatus;
-	readonly onBackgroundTask?: (
-		input: BackgroundTaskTransition,
-	) => void | Effect.Effect<void>;
+	/**
+	 * Claude's background task list: the SDK's level signal (`background_tasks_changed`, the full
+	 * live set) rather than start/finish pairs, so a missed finish can't leave a task live.
+	 */
+	readonly onBackgroundTasks?: (
+		tasks: readonly ListedTask[],
+	) => Effect.Effect<void>;
 	readonly logger?: Logger;
 }
 
@@ -1323,13 +1310,7 @@ export class ClaudeEventTranslator {
 		return Effect.suspend(() => {
 			const tasks = listedTasks(message);
 			ctx.tasks?.list(tasks);
-			return (
-				this.deps.onBackgroundTask?.({
-					sessionId: ctx.sessionId,
-					kind: "snapshot",
-					tasks,
-				}) ?? Effect.void
-			);
+			return this.deps.onBackgroundTasks?.(tasks) ?? Effect.void;
 		});
 	}
 

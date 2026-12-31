@@ -1,5 +1,14 @@
-import { Clock, Context, Data, type Deferred, Effect, Schema } from "effect";
+import {
+	Clock,
+	Context,
+	Data,
+	type Deferred,
+	Effect,
+	Option,
+	Schema,
+} from "effect";
 import type { SqlClient } from "effect/sql";
+import type { ProcessEndCause } from "../../contracts/stored-event.js";
 import {
 	appendUnprojected,
 	flushPendingWrites,
@@ -19,23 +28,60 @@ import { type StoreFault, toStoreFault } from "./send-settlement.js";
 import type { SessionOutputReply } from "./session-runner.js";
 
 export type RunnerRole = "serving" | "candidate";
-export type StopReason =
-	| {
-			readonly _tag:
-				| "Explicit"
-				| "ProjectRemoved"
-				| "Idle"
-				| "Exited"
-				| "CandidateAbandoned";
-	  }
+/** Why a runner was stopped. Its row's `stop_reason` is the one owner; nothing else guesses it. */
+export const StopReason = Schema.Union([
+	Schema.Struct({
+		_tag: Schema.Literals([
+			"Explicit",
+			"ProjectRemoved",
+			"Idle",
+			"Exited",
+			// The runner retired itself after a run it abandoned.
+			"Retiring",
+			// A survivor that recovery could not reach; nobody asked for its end.
+			"Unreachable",
+			"CandidateAbandoned",
+		]),
+	}),
 	// A restart's orphan ends the native session too, but no user asked (6.3).
-	| { readonly _tag: "EndSession"; readonly orphan?: true }
-	| {
-			readonly _tag: "Superseded";
-			readonly successor: string;
-			/** The successor's hello querySeq, its process_started label (6.1). */
-			readonly successorQuerySeq?: number;
-	  };
+	Schema.Struct({
+		_tag: Schema.Literal("EndSession"),
+		orphan: Schema.optionalKey(Schema.Literal(true)),
+	}),
+	Schema.Struct({
+		_tag: Schema.Literal("Superseded"),
+		successor: Schema.String,
+		/** The successor's hello querySeq, its process_started label (6.1). */
+		successorQuerySeq: Schema.optionalKey(Schema.Number),
+	}),
+]);
+export type StopReason = typeof StopReason.Type;
+const StoredStopReason = Schema.fromJsonString(StopReason);
+export const decodeStopReason = Schema.decodeUnknownEffect(StoredStopReason);
+
+/** 8.3: what a runner's stop reason says of the runs its process took with it. */
+const processEndCause = (reason: StopReason): ProcessEndCause => {
+	switch (reason._tag) {
+		case "Idle":
+			return "runner exited idle";
+		case "Exited":
+		case "Unreachable":
+			return "process ended";
+		case "Explicit":
+		case "ProjectRemoved":
+		case "EndSession":
+		case "Superseded":
+		case "Retiring":
+		case "CandidateAbandoned":
+			return "Conduit ended the process";
+	}
+};
+/** A row retired with no StopReason (commitRetirement) names no cause. */
+const storedCause = (stopReason: string) =>
+	Option.match(Schema.decodeUnknownOption(StoredStopReason)(stopReason), {
+		onNone: () => ({}),
+		onSome: (reason) => ({ cause: processEndCause(reason) }),
+	});
 export interface RunnerRow {
 	readonly runnerId: string;
 	readonly sessionId: string;
@@ -465,8 +511,9 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 				session_id: string;
 				runner_id: string;
 				retired_at: number;
+				stop_reason: string;
 				provider: string;
-			}>`SELECT runner.session_id, runner.runner_id, runner.retired_at, session.provider
+			}>`SELECT runner.session_id, runner.runner_id, runner.retired_at, runner.stop_reason, session.provider
 				FROM claude_runner_cursors runner JOIN sessions session ON session.id = runner.session_id
 				WHERE runner.runner_id IN ${sql.in(runnerIds)} AND runner.retired_at IS NOT NULL
 				AND COALESCE(session.project_id, '') <> '' ORDER BY runner.rowid`.pipe(
@@ -475,7 +522,11 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 						canonicalEvent(
 							"evidence.process_lost",
 							row.session_id,
-							{ runnerId: row.runner_id, retiredAt: row.retired_at },
+							{
+								runnerId: row.runner_id,
+								retiredAt: row.retired_at,
+								...storedCause(row.stop_reason),
+							},
 							{ provider: row.provider, createdAt: row.retired_at },
 						),
 					),
@@ -558,10 +609,7 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 		 * Role, successor and candidates are read here, so the in-memory
 		 * registry never decides who serves.
 		 */
-		const requestStopMutation = (
-			target: StopTarget,
-			reason: StopReason = { _tag: "Explicit" },
-		) =>
+		const requestStopMutation = (target: StopTarget, reason: StopReason) =>
 			Effect.gen(function* () {
 				const retiredAt = yield* Clock.currentTimeMillis;
 				const [existingRaw] = yield* rawRunner(target.runnerId);
@@ -719,10 +767,7 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 			runners,
 			/** Retirement and slot promotion share dispatch's writer lock. */
 			requestStopMutation,
-			requestStop: (
-				target: StopTarget,
-				reason: StopReason = { _tag: "Explicit" },
-			) =>
+			requestStop: (target: StopTarget, reason: StopReason) =>
 				Effect.gen(function* () {
 					let committed = { _tag: "Ignored" } as StopCommit;
 					yield* flushPendingWrites(

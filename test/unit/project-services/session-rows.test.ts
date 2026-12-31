@@ -396,7 +396,6 @@ describe("Session Rows read paths", () => {
 					]);
 					publishLedgerTasks(activity.background, {
 						sessionId,
-						kind: "snapshot",
 						tasks: [{ id: "task", type: "local_bash", description: "Build" }],
 					});
 					activity.compactions.observe([

@@ -1065,7 +1065,7 @@
 			"lib.persistence.effect.projectors-effect.settleRunCommands": 12
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
-			"lib.persistence.effect.run-ledger-arm.commandFor": 103,
+			"lib.persistence.effect.run-ledger-arm.commandFor": 101,
 			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 67
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
@@ -1156,15 +1156,14 @@
 		},
 		"src/lib/provider/claude/claude-runner-payload.ts": {
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 97,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 29,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 95,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 26,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 91,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.enqueueTurnEffect": 35,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleCommandLifecycleEffect": 19,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleStreamFailureEffect": 18,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.hasDemandEffect": 11,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.interruptSessionEffect": 94,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.launchIdleEffect": 22,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.interruptSessionEffect": 92,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.launchIdleEffect": 21,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.nativeCommandMessageEffect": 16,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnEffect": 10,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnLocalEffect": 33,
@@ -1227,7 +1226,7 @@
 		},
 		"src/lib/provider/claude/claude-warmed-query.ts": {
 			"lib.provider.claude.claude-warmed-query.inheritedSettingsFingerprint": 13,
-			"lib.provider.claude.claude-warmed-query.makeClaudeWarmedQueryOwner": 28
+			"lib.provider.claude.claude-warmed-query.makeClaudeWarmedQueryOwner": 27
 		},
 		"src/lib/provider/claude/normalize-tool-input.ts": {
 			"lib.provider.claude.normalize-tool-input.normalizeToolInput": 17
@@ -1571,7 +1570,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 142
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 140
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20
@@ -1598,11 +1597,11 @@
 			"lib.provider.run-ledger.run-ledger-decider.retire": 23,
 			"lib.provider.run-ledger.run-ledger-decider.retryPending": 20,
 			"lib.provider.run-ledger.run-ledger-decider.sessionEnd": 18,
-			"lib.provider.run-ledger.run-ledger-decider.settle": 53,
+			"lib.provider.run-ledger.run-ledger-decider.settle": 52,
 			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
 			"lib.provider.run-ledger.run-ledger-decider.taskView": 11,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
-			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 76,
+			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 74,
 			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 34,
 			"lib.provider.run-ledger.run-ledger-decider.wakeEnd": 12
 		},
@@ -1658,7 +1657,7 @@
 		"src/lib/provider/runner/runner-host.ts": {
 			"lib.provider.runner.runner-host.decideRunnerRole": 13,
 			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
-			"lib.provider.runner.runner-host.runSessionRunner": 266
+			"lib.provider.runner.runner-host.runSessionRunner": 264
 		},
 		"src/lib/provider/runner/runner-idle.ts": {
 			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 25
@@ -1702,9 +1701,9 @@
 		"src/lib/provider/runner/runner-retirement.ts": {
 			"lib.provider.runner.runner-retirement.decideRunnerKill": 39,
 			"lib.provider.runner.runner-retirement.decideRunnerStop": 28,
-			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 107,
+			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 106,
 			"lib.provider.runner.runner-retirement.makeRunnerRunLifecycle": 60,
-			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 238,
+			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 236,
 			"lib.provider.runner.runner-retirement.runRunnerKill": 13,
 			"lib.provider.runner.runner-retirement.stopRegisteredRunners": 19
 		},
@@ -1730,7 +1729,7 @@
 			"lib.provider.runner.runner-sink-bindings.RunnerSinkBindings.withdrawInteraction": 4
 		},
 		"src/lib/provider/runner/runner-spool.ts": {
-			"lib.provider.runner.runner-spool.RunnerSpool.emit": 21,
+			"lib.provider.runner.runner-spool.RunnerSpool.emit": 15,
 			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
 		},
 		"src/lib/provider/runner/runner-starter.ts": {

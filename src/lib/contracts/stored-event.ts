@@ -577,6 +577,14 @@ function live<S extends Schema.Top>(payload: S) {
 	return { status: "live", payload } as const;
 }
 
+/** 8.3 (hyx7k.8): why a provider process is gone. The first is a crash; Conduit asked for the others. */
+export const ProcessEndCause = Schema.Literals([
+	"process ended",
+	"runner exited idle",
+	"Conduit ended the process",
+]);
+export type ProcessEndCause = typeof ProcessEndCause.Type;
+
 /**
  * One Task Run's provider evidence (CONTRACT 8.3, hyx7k.4, hyx7k.12): a Claude task_started,
  * task_updated or task_notification frame, or a Codex command outliving its turn or ending after it,
@@ -1429,8 +1437,21 @@ export const CanonicalEvents = {
 			reattached: Schema.Boolean,
 		}),
 	),
+	/** `cause` comes from the runner's own stop reason; an event from before hyx7k.8 has none. */
 	"evidence.process_lost": live(
-		Schema.Struct({ runnerId: Schema.String, retiredAt: Schema.Number }),
+		Schema.Struct({
+			runnerId: Schema.String,
+			retiredAt: Schema.Number,
+			cause: Schema.optionalKey(ProcessEndCause),
+		}),
+	),
+	/**
+	 * The provider process behind a runner's query is gone (8.3, hyx7k.8), said once per query, before
+	 * anything that end causes. `asked`: Conduit closed or replaced it, or a Stop ended it. The daemon
+	 * stamps its label.
+	 */
+	"evidence.query_ended": live(
+		Schema.Struct({ label: Schema.String, asked: Schema.Boolean }),
 	),
 	"evidence.alarm_fired": live(Schema.Struct({ alarmAt: Schema.Number })),
 	/** The daemon started with this session's off-list alarm waiting on its runner's list (8.3). */
@@ -1509,8 +1530,8 @@ export const CanonicalEvents = {
 		}),
 	),
 	/**
-	 * The main thread waits on nothing (8.3): a turn of it ended, or its query did. `interrupted`
-	 * says that end was a Stop's. It names no turn and ends the runs the main thread waited for.
+	 * The main thread waits on nothing (8.3): a turn of it ended. `interrupted` says that end was a
+	 * Stop's. It names no turn and ends the runs the main thread waited for.
 	 */
 	"evidence.main_thread_idle": live(
 		Schema.Struct({ label: Schema.String, interrupted: Schema.Boolean }),
@@ -1691,6 +1712,10 @@ export const TurnEndedPayloadSchema =
 	CanonicalEvents["evidence.turn_ended"].payload;
 export const MainThreadIdlePayloadSchema =
 	CanonicalEvents["evidence.main_thread_idle"].payload;
+export const QueryEndedPayloadSchema =
+	CanonicalEvents["evidence.query_ended"].payload;
+export const CommandReceiptPayloadSchema =
+	CanonicalEvents["evidence.command_receipt"].payload;
 export const TasksConfirmedPayloadSchema =
 	CanonicalEvents["evidence.tasks_confirmed"].payload;
 export const TasksSnapshotPayloadSchema =

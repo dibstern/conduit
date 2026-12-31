@@ -296,7 +296,7 @@ export type NativeCommandRec = typeof NativeCommandRec.Type;
 /**
  * L1: a runner retired before it started has no label. `tasks` is Unknown until its latest label
  * lists or confirms them (8.4, D44). `unnamed` marks that its current list has an entry the ledger
- * cannot name, which is not ambient (hyx7k.14).
+ * cannot name, which is not ambient (hyx7k.14). `over`: the latest label's query is over (hyx7k.8).
  */
 const Runner = Schema.Union([
 	Schema.Struct({
@@ -304,6 +304,7 @@ const Runner = Schema.Union([
 		latest: mutable(Label),
 		tasks: mutable(Schema.Literals(["Unknown", "Known"])),
 		unnamed: optional(Schema.Literal(true)),
+		over: optional(Schema.Literal(true)),
 	}),
 	Schema.Struct({
 		retired: Schema.Literal(true),
@@ -349,6 +350,8 @@ const TaskRun = Schema.Struct({
 	state: mutable(Schema.Literals(["Open", "Stopping", "Ended"])),
 	outcome: optional(TaskRunOutcome),
 	reason: optional(TaskRunReason),
+	/** The query its provider process served last, when that process's end ended it. */
+	lostOn: optional(Schema.String),
 	error: optional(Schema.String),
 });
 export type TaskRun = typeof TaskRun.Type;

@@ -316,7 +316,9 @@ export async function createReplayHarness(
 		await project.stop();
 		if (processReplayer)
 			await Effect.runPromise(
-				stopRegisteredRunners(options.projectDir ?? process.cwd(), configDir),
+				stopRegisteredRunners(options.projectDir ?? process.cwd(), configDir, {
+					_tag: "Explicit",
+				}),
 			);
 	};
 	// A failed setup returns no harness to stop, so it undoes the link itself.

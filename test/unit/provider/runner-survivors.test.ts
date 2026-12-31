@@ -1271,7 +1271,9 @@ it.effect(
 						}),
 				);
 				const stopping = yield* Effect.forkChild(
-					Effect.result(stopRegisteredRunners(f.root, f.root)),
+					Effect.result(
+						stopRegisteredRunners(f.root, f.root, { _tag: "Explicit" }),
+					),
 				);
 				yield* TestClock.adjust("6 seconds");
 				const result = yield* Fiber.join(stopping);
@@ -2093,7 +2095,7 @@ for (const first of ["send", "Stop"] as const)
 										.pipe(Effect.result, Effect.forkChild)
 								: undefined;
 						yield* TestClock.adjust(0);
-						if (first === "Stop") f.runner.onIdleExit?.();
+						if (first === "Stop") f.runner.onIdleExit?.("Idle");
 						const stopping = yield* f.stop.pipe(
 							Effect.result,
 							Effect.forkChild,
@@ -2367,7 +2369,7 @@ it.effect(
 					(id, command, canWrite) => {
 						if (command.type === "send-turn" && exiting) {
 							exiting = false;
-							f.runner.onIdleExit?.();
+							f.runner.onIdleExit?.("Idle");
 						}
 						return write(id, command, canWrite);
 					},
@@ -2398,12 +2400,34 @@ it.effect(
 		),
 );
 
-// An idle exit the runner reports as a failure commits Exited, not Idle. Its
+// What the runner says of its exit is its loss's cause (hyx7k.8): it was idle, or it
+// retired itself after a run it could not finish.
+for (const [reason, cause] of [
+	["Idle", "runner exited idle"],
+	["Retiring", "Conduit ended the process"],
+] as const)
+	it.effect(
+		`a runner that says ${reason === "Idle" ? "it is idle" : "it retires itself"} is lost with "${cause}"`,
+		() =>
+			run(
+				Effect.gen(function* () {
+					const f = yield* stopIntentFixture;
+					f.exitOnSignal();
+					f.runner.onIdleExit?.(reason);
+					yield* TestClock.adjust("12 seconds");
+					expect(
+						yield* f.sql`SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'evidence.process_lost'`,
+					).toEqual([{ cause }]);
+				}),
+			),
+	);
+
+// An idle exit the runner reports as a failure is an Idle stop, not a crash. Its
 // sendless owners still lost their runner: process lost (3.8 reason 2.3), and
 // a crash keeps its own code.
 for (const exit of ["idle", "crash"] as const)
 	it.effect(
-		`32.2.15 a runner's ${exit} exit that commits Exited ends a sendless owner process lost`,
+		`32.2.15 a runner's ${exit} exit read as a failure ends a sendless owner process lost`,
 		() =>
 			run(
 				Effect.gen(function* () {
@@ -2429,6 +2453,11 @@ for (const exit of ["idle", "crash"] as const)
 							type: "turn.error",
 							code: exit === "idle" ? "runner_stopped" : "provider_error",
 						},
+					]);
+					expect(
+						yield* f.sql`SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'evidence.process_lost'`,
+					).toEqual([
+						{ cause: exit === "idle" ? "runner exited idle" : "process ended" },
 					]);
 				}),
 			),
@@ -2461,7 +2490,7 @@ it.effect(
 						.dispatch("late-run")
 						.pipe(Effect.result, Effect.forkChild);
 					yield* TestClock.adjust(0);
-					f.runner.onIdleExit?.();
+					f.runner.onIdleExit?.("Idle");
 					yield* TestClock.adjust(0);
 					expect(idleSends(f, "late-run")).toEqual([]);
 					yield* Deferred.succeed(release, undefined);
@@ -2494,7 +2523,7 @@ it.effect(
 				yield* f.sql`CREATE TRIGGER fail_stop_commit BEFORE INSERT ON claude_runner_cursors
 		WHEN NEW.retired_at IS NOT NULL BEGIN INSERT INTO stop_commit_check VALUES ('missing'); END`;
 				f.exitOnSignal();
-				f.runner.onIdleExit?.();
+				f.runner.onIdleExit?.("Idle");
 				yield* TestClock.adjust(0);
 				// Held while the stop retries: the closed gate keeps it unwritten.
 				const sending = yield* f
@@ -2547,7 +2576,7 @@ it.effect(
 					(id, command, canWrite) => {
 						if (command.type === "send-turn" && exiting) {
 							exiting = false;
-							f.runner.onIdleExit?.();
+							f.runner.onIdleExit?.("Idle");
 						}
 						return write(id, command, (refusal) => {
 							const open = canWrite?.(refusal) ?? true;
@@ -4880,7 +4909,7 @@ it.effect(
 				f.respond((connection, command) => {
 					if (!announced) {
 						announced = true;
-						connection.onIdleExit?.();
+						connection.onIdleExit?.("Idle");
 						return Effect.fail<RunnerCommandFailure>({
 							...runnerFailure("pre-write idle", "No socket write was called"),
 							delivery: { _tag: "NotSent" },

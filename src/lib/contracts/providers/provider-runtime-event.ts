@@ -62,6 +62,8 @@ export const PROVIDER_RUNTIME_EVENT_TYPES = [
 	"evidence.turn_ended",
 	// The Claude main thread waits on nothing (CONTRACT 8.3); the daemon stamps its label.
 	"evidence.main_thread_idle",
+	// A runner's query is over (CONTRACT 8.3); the daemon stamps its label.
+	"evidence.query_ended",
 	// A Claude runner's background task set (CONTRACT 8.2, 8.3); the daemon stamps its label.
 	"evidence.tasks_snapshot",
 	// A runner's confirmation that its list stands (CONTRACT 8.3); the daemon stamps its label.

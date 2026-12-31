@@ -8,7 +8,7 @@ import {
 	type RunnerSocket,
 	runnerFailure,
 } from "./runner-protocol.js";
-import type { RunnerMember } from "./runner-receipts.js";
+import type { RunnerMember, StopReason } from "./runner-receipts.js";
 import type { currentPendingSendOwner } from "./runner-recovery.js";
 import type {
 	RunnerSourceDelivery,
@@ -187,6 +187,10 @@ export const canUseControlConnection = (state: RunnerEntryLifecycle) =>
 	countsTowardDemand(state) &&
 	hasVerifiedIdentity(state) &&
 	!isRecovering(state);
+/** Why a runner that closed its own connection went. */
+export const ownEnd = (state: RunnerEntryLifecycle): StopReason => ({
+	_tag: state.idleExiting ? "Idle" : "Exited",
+});
 export const mustDrainBeforeSend = (state: RunnerEntryLifecycle) =>
 	state.failure !== undefined || state.idleExiting || state.end !== undefined;
 

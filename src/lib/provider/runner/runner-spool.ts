@@ -10,6 +10,20 @@ import type {
 type OutputFrame = Extract<RunnerMessage, { type: "output" }>;
 
 /** The live runner owns the spool. It never opens Conduit's event store. */
+/**
+ * Cleanup, the idle tail and a query's end must not hold the next SDK enqueue. Each notice remains
+ * retained until its durable acknowledgement.
+ */
+const isNotice = (output: SessionOutput) =>
+	output.type === "release-sink" ||
+	(output.type === "event" &&
+		(output.event.type === "evidence.query_ended" ||
+			(output.event.type === "session.status" &&
+				typeof output.event.data === "object" &&
+				output.event.data !== null &&
+				"status" in output.event.data &&
+				output.event.data.status === "idle")));
+
 export class RunnerSpool {
 	private sequence = 0;
 	private connection: RunnerSocket | undefined;
@@ -127,19 +141,9 @@ export class RunnerSpool {
 		querySeq = this.querySeq(),
 	): Effect.Effect<SessionOutputReply, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
-			// Cleanup and the idle tail must not hold the next SDK enqueue.
-			// Both notices remain retained until their durable acknowledgement.
-			const notification =
-				output.type === "release-sink" ||
-				(output.type === "event" &&
-					output.event.type === "session.status" &&
-					typeof output.event.data === "object" &&
-					output.event.data !== null &&
-					"status" in output.event.data &&
-					output.event.data.status === "idle");
 			// Deferred construction may yield. Allocate the sequence only once
 			// waiter registration and frame writing can run without interruption.
-			const waiter = notification
+			const waiter = isNotice(output)
 				? undefined
 				: yield* Deferred.make<SessionOutputReply, SessionFailure>();
 			const sequence = ++this.sequence;

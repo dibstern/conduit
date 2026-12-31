@@ -55,6 +55,11 @@
 // 36. beside such an entry the browser's Stop of a named run is refused, or its Stop all is not.
 // Stopping (8.4, conduit-test-hyx7k.7). How it could fail:
 // 37. a Stop starts no alarm, or one that is not ten seconds from when it was recorded.
+// A provider process's end (8.3, conduit-test-hyx7k.8). How they could fail:
+// 38. its query's end is not folded, or the cause is dropped, so what Conduit ended reads lost;
+// 39. a loss stored before it had a cause no longer decodes, or reads as something else;
+// 40. a run it ended is logged without its reason, or again when its runner is lost after it;
+// 41. the lost-work notice comes twice for the two, or for work Conduit ended itself.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,7 +67,10 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Logger, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
-import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
+import type {
+	EventPayloadMap,
+	ProcessEndCause,
+} from "../../../src/lib/contracts/stored-event.js";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
 import { stopTasks } from "../../../src/lib/handlers/background-tasks.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
@@ -1632,6 +1640,140 @@ describe("Run Ledger arm", () => {
 				}),
 			),
 	);
+
+	describe("a provider process's end (hyx7k.8)", () => {
+		const runnerLost = (cause?: ProcessEndCause) =>
+			canonicalEvent(
+				"evidence.process_lost",
+				"s1",
+				{ runnerId: "rn", retiredAt: 1010, ...(cause ? { cause } : {}) },
+				at(1010, {}, "claude"),
+			);
+		const queryEnded = (asked: boolean) =>
+			canonicalEvent(
+				"evidence.query_ended",
+				"s1",
+				{ label: "rn:1", asked },
+				at(1005, {}, "claude"),
+			);
+		const asked = "Conduit ended the process";
+		it.effect.each<
+			readonly [string, readonly CanonicalEvent[], string, string]
+		>([
+			["its query dies", [queryEnded(false)], "lost", "process ended"],
+			["Conduit ends its query", [queryEnded(true)], "stopped", asked],
+			[
+				"its runner dies",
+				[runnerLost("process ended")],
+				"lost",
+				"process ended",
+			],
+			[
+				"its runner exits idle",
+				[runnerLost("runner exited idle")],
+				"stopped",
+				"runner exited idle",
+			],
+			["Conduit ends its runner", [runnerLost(asked)], "stopped", asked],
+			[
+				"its runner is lost in an event from before causes",
+				[runnerLost()],
+				"lost",
+				"process ended",
+			],
+			[
+				"its query dies, then Conduit ends its runner",
+				[queryEnded(false), runnerLost(asked)],
+				"lost",
+				"process ended",
+			],
+			[
+				"Conduit ends its query, then its runner dies",
+				[queryEnded(true), runnerLost("process ended")],
+				"stopped",
+				asked,
+			],
+		])(
+			"ends its open run once, with its reason logged, when %s (38-41)",
+			([_name, ends, outcome, reason]) =>
+				withStore(
+					Effect.gen(function* () {
+						const commit = yield* makeCommitAndSignal;
+						const sql = yield* SqlClient.SqlClient;
+						const logged: unknown[] = [];
+						yield* Effect.forEach(
+							[
+								makeSessionCreatedEvent("s1", {
+									provider: "claude",
+									createdAt: 1000,
+								}),
+								canonicalEvent(
+									"evidence.process_started",
+									"s1",
+									{ runnerId: "rn", label: "rn:1", reattached: false },
+									at(1001, {}, "claude"),
+								),
+								canonicalEvent(
+									"evidence.task_event",
+									"s1",
+									{
+										label: "rn:1",
+										key: { taskId: "t1", runId: "a" },
+										event: {
+											tag: "started",
+											taskType: "local_agent",
+											description: "Review",
+											backgrounded: true,
+											ambient: false,
+										},
+									},
+									at(1002, {}, "claude"),
+								),
+								...ends,
+							],
+							(event) => commit([event]),
+						).pipe(
+							Effect.provide(
+								Logger.layer([
+									Logger.make(({ message }) => void logged.push(message)),
+								]),
+							),
+						);
+						const view = yield* loadLedgerView("s1");
+						expect(view?.taskRuns).toMatchObject([
+							{ key: { taskId: "t1" }, state: "ended", outcome, reason },
+						]);
+						expect(
+							logged.filter(
+								(message) =>
+									Array.isArray(message) &&
+									String(message[0]).startsWith("Task Run ended"),
+							),
+						).toEqual([
+							[
+								`Task Run ended ${outcome}`,
+								{ sessionId: "s1", key: { taskId: "t1", runId: "a" }, reason },
+							],
+						]);
+						expect(
+							yield* sql`SELECT part.text FROM message_parts part JOIN messages message ON message.id = part.message_id
+								WHERE message.session_id = 's1' AND message.kind = 'notice'`,
+						).toEqual(
+							outcome === "lost"
+								? [{ text: "Background work ended: (subagent): Review" }]
+								: [],
+						);
+						// Stored rows decode to what was written, whether or not they name a cause.
+						const store = yield* EventStoreEffectTag;
+						expect(
+							(yield* store.readBySession("s1"))
+								.slice(-ends.length)
+								.map(({ type, data }) => ({ type, data })),
+						).toEqual(ends.map(({ type, data }) => ({ type, data })));
+					}),
+				),
+		);
+	});
 
 	describe("beside a list entry the ledger cannot name (hyx7k.14)", () => {
 		const claude = (

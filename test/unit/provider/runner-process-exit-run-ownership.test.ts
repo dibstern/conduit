@@ -311,7 +311,7 @@ it("preserves an unaccepted reservation when idle exit retries on a replacement"
 								if (command.type !== "send-turn")
 									return Effect.succeed(undefined);
 								if (child === children[0]) {
-									options.onIdleExit?.();
+									options.onIdleExit?.("Idle");
 									queueMicrotask(() => {
 										child.exitCode = 0;
 										child.emit("exit", 0, null);

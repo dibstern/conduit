@@ -152,7 +152,6 @@ describe("automatic settlement sweep", () => {
 				const { background } = yield* makeSessionActivity;
 				publishLedgerTasks(background, {
 					sessionId: "background",
-					kind: "snapshot",
 					tasks: [{ id: "task1", type: "local_agent", description: "Audit" }],
 				});
 				const ports = {
@@ -185,7 +184,6 @@ describe("automatic settlement sweep", () => {
 				).toBe(0);
 				publishLedgerTasks(background, {
 					sessionId: "background",
-					kind: "snapshot",
 					tasks: [],
 				});
 				viewers.clear();

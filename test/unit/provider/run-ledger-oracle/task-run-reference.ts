@@ -22,12 +22,16 @@ export interface RunFact {
 		/** The ledger's own verdict. */
 		| {
 				readonly tag: "lost";
-				/** hyx7k.7: the end of its session gives none. */
-				readonly reason?:
+				readonly reason:
 					| "off list"
 					| "process ended"
 					| "Run ended"
-					| "stop unconfirmed";
+					| "stop unconfirmed"
+					/** hyx7k.8: its process went because Conduit asked it to. */
+					| "runner exited idle"
+					| "Conduit ended the process";
+				/** hyx7k.8: the query it was on when its process went. */
+				readonly query?: string;
 				/**
 				 * hyx7k.15: a Stop's end reached what waited for it, so it is stopped, which is final. So is
 				 * one a person had stopped, unless nothing confirmed that in time (hyx7k.7).
@@ -84,6 +88,7 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 				: end?.outcome) ??
 			(lost && (lost.stopped ? ("stopped" as const) : ("lost" as const))),
 		reason: end === undefined ? lost?.reason : undefined,
+		query: lost?.query,
 		taskType: last("taskType") ?? "",
 		subagentType: last("subagentType"),
 		description: last("description") ?? "",

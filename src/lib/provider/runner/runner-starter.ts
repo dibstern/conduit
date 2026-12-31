@@ -326,6 +326,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 					entry
 						? stops.retirementFor(entry)
 						: stops.retirementForIdentity(record.identity),
+					{ _tag: "Unreachable" },
 				);
 				if (!alreadyRetired)
 					log.warn(
@@ -547,7 +548,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 				// An orphan's session is gone or already served. EndSession is not
 				// role-gated, so the commit stops whatever row it reads.
 				yield* stops
-					.stopRunner(entry, undefined, "stop", {
+					.stopRunner(entry, {
 						_tag: "EndSession",
 						orphan: true,
 					})
@@ -578,7 +579,9 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 				);
 			// The reconciler retries and logs the Stop commit.
 			runFork(
-				stops.stopRunner(entry, undefined, "failure").pipe(Effect.ignore),
+				stops
+					.stopRunner(entry, Entry.ownEnd(entry.lifecycle))
+					.pipe(Effect.ignore),
 			);
 		};
 
@@ -1536,11 +1539,11 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 							});
 						upgrade(sessionId, entry);
 					},
-					onIdleExit: () => {
+					onIdleExit: (reason) => {
 						Entry.transition(entry, { _tag: "IdleExit" });
 						runFork(
 							stops
-								.requestStop(stops.retirementFor(entry), { _tag: "Idle" })
+								.requestStop(stops.retirementFor(entry), { _tag: reason })
 								.pipe(Effect.ignore),
 						);
 						if (process.env["NODE_ENV"] === "test" && process.connected)
@@ -2047,7 +2050,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 				Effect.suspend(() =>
 					stops.closing
 						? Effect.void
-						: stops.stopRunner(entry, undefined, "stop", {
+						: stops.stopRunner(entry, {
 								_tag: "CandidateAbandoned",
 							}),
 				).pipe(Effect.ignore),
@@ -2470,12 +2473,12 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								yield* Deferred.fail(entry.ready, failure);
 								stopUnawaited(
 									Effect.gen(function* () {
-										yield* stops.stopRunner(entry, undefined, "failure");
+										yield* stops.stopRunner(entry, { _tag: "Exited" });
 										if (stops.pidAlive(registration.pid, registration))
 											return yield* retireSurvivor(entry, failure);
 										Entry.transition(entry, { _tag: "Recovered" });
 										Entry.transition(entry, { _tag: "Fail", failure });
-										yield* stops.stopRunner(entry);
+										yield* stops.stopRunner(entry, { _tag: "Exited" });
 									}),
 								);
 								return;
@@ -2499,7 +2502,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 										_tag: "Fail",
 										failure: abandonedFailure,
 									});
-									stopUnawaited(stops.stopRunner(entry, undefined, "failure"));
+									stopUnawaited(stops.stopRunner(entry, { _tag: "Exited" }));
 									return;
 								}
 								// Detach this registration so admission can create its replacement.
@@ -2548,7 +2551,9 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 										),
 									});
 									entry.connection?.destroy();
-									stopUnawaited(stops.stopRunner(entry));
+									stopUnawaited(
+										stops.stopRunner(entry, { _tag: "Unreachable" }),
+									);
 								});
 							}),
 						);

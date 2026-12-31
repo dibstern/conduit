@@ -812,11 +812,15 @@ export const makeRunnerDispatch = (options: RunnerDispatchOptions) => {
 					);
 					if (!row?.running) return;
 				}
-				yield* stops.stopRunner(entry, commandId, "stop", {
-					_tag: command.control?.projectRemoved
-						? "ProjectRemoved"
-						: "EndSession",
-				});
+				yield* stops.stopRunner(
+					entry,
+					{
+						_tag: command.control?.projectRemoved
+							? "ProjectRemoved"
+							: "EndSession",
+					},
+					commandId,
+				);
 				return;
 			}
 			if (

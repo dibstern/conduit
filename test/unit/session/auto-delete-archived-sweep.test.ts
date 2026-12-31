@@ -237,7 +237,6 @@ describe("archived tree retention", () => {
 					const activity = yield* SessionActivityTag;
 					publishLedgerTasks(activity.background, {
 						sessionId: "background-agent",
-						kind: "snapshot",
 						tasks: [
 							{ id: "live", type: "local_agent", description: "Still working" },
 						],

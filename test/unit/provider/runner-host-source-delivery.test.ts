@@ -623,6 +623,11 @@ for (const { name, mode } of [
 									},
 								]);
 								expect(payload.admittedInputs).toEqual([]);
+								// A runner that retires itself says so, so its end is no idle exit.
+								if (mode === "refusal-exiting")
+									expect(
+										receivedFrames.filter(({ type }) => type === "idle-exit"),
+									).toMatchObject([{ type: "idle-exit", retiring: true }]);
 								expect(
 									receivedFrames.filter(
 										(frame) =>

@@ -573,6 +573,21 @@ const wakeEnd = (
 	};
 };
 
+/**
+ * 3.10 (CONTRACT.md 1007-1014): a runner's answer from main, its control-outbox commit's commandId;
+ * the ledger's own timeout answer carries the commandId it issued, so it folds as a repeat. A
+ * timeout recorded before the ledger owned it names its row after the event, as
+ * enqueueCommittedControlAnswers does.
+ */
+const answerCommandId = (
+	{ eventId, metadata }: StoredEvent,
+	providerProcessId: string | undefined,
+) =>
+	metadata.commandId ??
+	(metadata.source === "permission-timeout" && providerProcessId !== undefined
+		? `legacy-answer:${eventId}`
+		: undefined);
+
 export const commandFor = (
 	event: StoredEvent,
 	provider: ProviderKind,
@@ -866,11 +881,12 @@ export const commandFor = (
 			case "evidence.process_lost":
 				return {
 					verb: "settle",
-					settlement: {
-						kind: "process_lost",
-						runnerId: event.data.runnerId,
-						retiredAt: event.data.retiredAt,
-					},
+					settlement: { kind: "process_lost", ...event.data },
+				};
+			case "evidence.query_ended":
+				return {
+					verb: "settle",
+					settlement: { kind: "query_ended", ...event.data },
 				};
 			case "evidence.alarm_fired":
 				return {
@@ -982,17 +998,10 @@ export const commandFor = (
 				const opencode =
 					getProviderDriver(provider)?.runsOpenCodeServer === true;
 				const { id: interactionId, providerProcessId } = event.data;
-				// 3.10 (CONTRACT.md 1007-1014): a runner's answer from main, its control-outbox commit's
-				// commandId; the ledger's own timeout answer carries the commandId it issued, so it folds
-				// as a repeat. A timeout recorded before the ledger owned it names its row after the
-				// event, as enqueueCommittedControlAnswers does. First wins. OpenCode's resolves natively.
+				// First wins. OpenCode's resolves natively.
 				const commandId = opencode
 					? undefined
-					: (event.metadata.commandId ??
-						(event.metadata.source === "permission-timeout" &&
-						providerProcessId !== undefined
-							? `legacy-answer:${event.eventId}`
-							: undefined));
+					: answerCommandId(event, providerProcessId);
 				if (event.type === "permission.resolved" && commandId !== undefined)
 					return {
 						verb: "control",
@@ -1091,6 +1100,7 @@ const FOLDED = [
 	"native_command.requested",
 	"evidence.process_started",
 	"evidence.process_lost",
+	"evidence.query_ended",
 	"evidence.alarm_fired",
 	"evidence.daemon_started",
 	"evidence.effect_outcome",

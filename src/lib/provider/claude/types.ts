@@ -328,8 +328,6 @@ export interface ClaudeSessionContext {
 	nativeReply?: SDKMessage | undefined;
 	/** The native command the CLI started last: the input a synthetic reply answers. */
 	nativeStarted?: string | undefined;
-	/** Number of live tasks in the latest filtered SDK snapshot, including monitors. */
-	liveBackgroundTaskCount?: number;
 	/** Input whose Stop kept the query live for background tasks or a pending steer. */
 	interruptInputId?: string | undefined;
 	/** The terminal result covers the interrupted input. Set only while translating it. */

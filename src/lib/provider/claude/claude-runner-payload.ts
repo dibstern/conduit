@@ -88,7 +88,6 @@ import type {
 import { claudeApiModelId } from "./claude-api-model-id.js";
 import type { ClaudeCapabilitiesService } from "./claude-capabilities-service.js";
 import {
-	type BackgroundTaskTransition,
 	ClaudeEventTranslator,
 	claudeTaskRunEvidence,
 	isInterruptedResult,
@@ -296,8 +295,9 @@ export type ClaudeSessionRunnerDeps = Pick<
 	) => void;
 	readonly prepareQuery?: (input: ClaudePreWarmSessionInput) => Promise<void>;
 	/** Each SDK query this runner creates, as its output names it (CONTRACT 6.1). */
-	/** True when the query replaced an earlier one of this runner. */
-	readonly onQueryStarted?: (query: Query) => boolean;
+	readonly onQueryStarted?: (query: Query) => void;
+	/** That query's end, asked for by Conduit or not (CONTRACT 8.3). */
+	readonly onQueryEnded?: (query: Query, asked: boolean) => void;
 };
 
 export interface ClaudeProviderRuntimeState {
@@ -574,7 +574,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			const ctx = yield* getSession(this.stateRef, sessionId);
 			return (
 				(yield* this.hasActiveTurnsEffect(sessionId)) ||
-				(ctx?.liveBackgroundTaskCount ?? 0) > 0 ||
+				holdsQuery(ctx) ||
 				(ctx?.approvalResolvers.size ?? 0) > 0 ||
 				(ctx?.questionResolvers.size ?? 0) > 0 ||
 				this.hasPendingSubagentFinalizers(sessionId)
@@ -933,7 +933,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				launched = ctx;
 				warmed.bindContext(ctx);
 				yield* setSession(this.stateRef, sessionId, ctx);
-				if (warmed.replaced) yield* this.beginReplacingQueryEffect(ctx);
 				yield* this.runStreamEffect(ctx);
 				yield* warmed.promptQueue
 					.enqueue(nativeCommandMessage(commandId, text))
@@ -1009,8 +1008,16 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			...(this.deps.readGoalStatus
 				? { readGoalStatus: this.deps.readGoalStatus }
 				: {}),
-			onBackgroundTask: (transition) =>
-				this.recordBackgroundTaskEffect(transition),
+			onBackgroundTasks: (tasks) =>
+				this.pushEvidenceEffect(ctx, "evidence.tasks_snapshot", {
+					label: "",
+					tasks: tasks.map(({ id, runId, type, description, ambient }) => ({
+						key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
+						taskType: type,
+						description,
+						ambient: ambient === true,
+					})),
+				}),
 		});
 		return FiberMap.run(
 			this.streamFibers,
@@ -1101,75 +1108,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			}).pipe(Effect.ignore),
 			{ onlyIfMissing: true },
 		).pipe(Effect.asVoid);
-	}
-
-	/**
-	 * A replacing query is a new CLI process, which lists no background tasks at startup (sdk.d.ts
-	 * background_tasks_changed): its record starts over, and its set starts empty under its own
-	 * label. The host keeps that set and replays it on attach, settling a reattach after a replaced
-	 * query (CONTRACT.md 2805, 2810-2814).
-	 */
-	private beginReplacingQueryEffect(
-		ctx: ClaudeSessionContext,
-	): Effect.Effect<void> {
-		return Effect.suspend(() => {
-			ctx.tasks?.begin();
-			return this.publishTasksEffect(ctx, []);
-		});
-	}
-
-	/**
-	 * Every task set the runner publishes goes through here: each settles a replaced query's
-	 * lists (8.3), as each snapshot settled main's idle.
-	 */
-	private publishTasksEffect(
-		ctx: ClaudeSessionContext,
-		tasks: ProviderRuntimeEventPayloadMap["evidence.tasks_snapshot"]["tasks"],
-	): Effect.Effect<void> {
-		const sink = ctx.eventSink;
-		if (!sink) return Effect.void;
-		return Effect.suspend(() => {
-			this.tasks.markListsKnown();
-			return sink
-				.push(
-					claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
-						label: "",
-						tasks,
-					}),
-				)
-				.pipe(Effect.ignore);
-		});
-	}
-
-	/** `ended`: the context of a query that has just ended, already gone from the session map. */
-	private recordBackgroundTaskEffect(
-		transition: BackgroundTaskTransition,
-		ended?: ClaudeSessionContext,
-	): Effect.Effect<void> {
-		return Effect.gen({ self: this }, function* () {
-			const ctx =
-				ended ?? (yield* getSession(this.stateRef, transition.sessionId));
-			const tasks = transition.kind === "snapshot" ? transition.tasks : [];
-			// Ambient tasks hold neither the query nor the runner, as on main (runner-idle.ts).
-			if (ctx)
-				ctx.liveBackgroundTaskCount = tasks.filter(
-					(task) => !task.ambient,
-				).length;
-			// 8.2, 8.3: the ledger's task set, labelled by the daemon. A query's end clears its
-			// stream's tasks (CONTRACT.md 2825-2826), so it reports an empty set; its record only
-			// ends, so the provider's lists alone decide which tasks it delisted.
-			if (transition.kind === "session-ended") ctx?.tasks?.end();
-			if (ctx)
-				yield* this.publishTasksEffect(
-					ctx,
-					tasks.map(({ id, runId, type, description, ambient }) => ({
-						key: { taskId: id, ...(runId === undefined ? {} : { runId }) },
-						taskType: type,
-						description,
-						ambient: ambient === true,
-					})),
-				);
-		});
 	}
 
 	/**
@@ -1272,10 +1210,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			const ctx = yield* getSession(this.stateRef, sessionId);
 			if (ctx) this.invalidateSourceDelivery(ctx);
 			yield* removeSession(this.stateRef, sessionId);
-			yield* this.recordBackgroundTaskEffect(
-				{ sessionId, kind: "session-ended" },
-				ctx,
-			);
 			yield* this.sinks.releaseSinkEffect(ctx?.eventSink);
 			for (const steer of ctx?.placedSteers?.values() ?? [])
 				yield* this.sinks.releaseSinkEffect(steer.eventSink);
@@ -1599,7 +1533,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 									previous.stopped ||
 									input.abortSignal.aborted ||
 									(yield* hasPendingTurn(this.stateRef, sessionId)) ||
-									(previous.liveBackgroundTaskCount ?? 0) > 0 ||
+									holdsQuery(previous) ||
 									previous.approvalResolvers.size > 0 ||
 									previous.questionResolvers.size > 0 ||
 									this.hasPendingSubagentFinalizers(sessionId) ||
@@ -1857,8 +1791,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							new ClaudeBoundaryError({ operation: "Claude SDK", cause }),
 					}));
 				activeQuery = query;
-				const replaced =
-					warmed?.replaced ?? this.deps.onQueryStarted?.(query) ?? false;
+				if (!warmed) this.deps.onQueryStarted?.(query);
 				if (launchInput.clearInheritedGoal)
 					yield* Effect.tryPromise({
 						try: () => query.initializationResult(),
@@ -1889,8 +1822,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						}),
 					)
 					.pipe(Effect.ignore);
-				// A first query is already empty.
-				if (replaced) yield* this.beginReplacingQueryEffect(ctx);
 
 				streamFiber = yield* this.runStreamEffect(ctx);
 			});
@@ -2408,7 +2339,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				),
 			),
 		).pipe(
-			// Fallback must follow this query's session-ended acknowledgement.
+			// Fallback must follow this query's end.
 			// A hung finalizer fails the send rather than releasing fallback early.
 			Effect.tap((result) =>
 				result.nativeResumeRejected && streamFiber
@@ -2479,21 +2410,36 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					(ctx.resumeFallbackAllowed &&
 						!ctx.queryInitialized &&
 						isClaudeResumeFailure(err))
-						? this.handleStreamFailureEffect(ctx, translator, err)
+						? Effect.fail(err)
 						: this.finishStreamOutputEffect(ctx, translator).pipe(
-								Effect.matchEffect({
-									onFailure: (limitError) =>
-										this.handleStreamFailureEffect(ctx, translator, limitError),
-									onSuccess: () =>
-										this.handleStreamFailureEffect(ctx, translator, err),
-								}),
+								Effect.andThen(Effect.fail(err)),
 							),
+				),
+				// 8.3: after all the query said, before what its end causes; an interrupted read too.
+				Effect.ensuring(Effect.sync(() => this.reportQueryEnd(ctx))),
+				Effect.andThen(
+					Effect.suspend(() =>
+						!ctx.stopped && ctx.turnInFlight && ctx.currentRunId
+							? Effect.fail(new Error("SDK stream ended without result"))
+							: Effect.void,
+					),
+				),
+				Effect.catch((err) =>
+					this.handleStreamFailureEffect(ctx, translator, err),
 				),
 				Effect.ensuring(
 					this.finalizeStreamConsumerEffect(ctx).pipe(Effect.ignore),
 				),
 			);
 		});
+	}
+
+	private reportQueryEnd(ctx: ClaudeSessionContext): void {
+		ctx.tasks?.end();
+		this.deps.onQueryEnded?.(
+			ctx.query,
+			ctx.stopped || ctx.interruptInputId !== undefined,
+		);
 	}
 
 	private consumeStreamLoopEffect(
@@ -2616,12 +2562,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				);
 			}
 			yield* this.finishStreamOutputEffect(ctx, translator);
-			if (!ctx.stopped && ctx.turnInFlight && ctx.currentRunId)
-				yield* this.handleStreamFailureEffect(
-					ctx,
-					translator,
-					new Error("SDK stream ended without result"),
-				);
 		});
 	}
 
@@ -3254,21 +3194,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				}
 			}
 		}).pipe(
-			// Once this stream ends, its background tasks can never report
-			// completion, even after an interrupt: the next turn starts a new
-			// query. A newer query that already replaced this one went through
-			// removeSession, which cleared it; don't wipe the newer query's tasks.
 			Effect.ensuring(
 				Effect.gen({ self: this }, function* () {
 					const current = yield* getSession(this.stateRef, ctx.sessionId);
-					if (current === undefined || current === ctx) {
+					if (current === undefined || current === ctx)
 						ctx.turnInFlight = false;
-						yield* this.reportStreamEndIdleEffect(ctx);
-						yield* this.recordBackgroundTaskEffect(
-							{ sessionId: ctx.sessionId, kind: "session-ended" },
-							ctx,
-						);
-					}
 					yield* this.endMessageOwnershipEffect(ctx);
 					const active = yield* getSession(this.stateRef, ctx.sessionId);
 					if (active === undefined || active === ctx)
@@ -3358,6 +3288,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			| "evidence.turn_started"
 			| "evidence.turn_ended"
 			| "evidence.main_thread_idle"
+			| "evidence.tasks_snapshot"
 			| "evidence.task_event",
 	>(
 		ctx: ClaudeSessionContext,
@@ -3396,16 +3327,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					interrupted: isInterruptedResult(message),
 				})
 			: Effect.void;
-	}
-
-	/** Until a query's end is its own fact (hyx7k.8), nothing waits in one that ended. */
-	private reportStreamEndIdleEffect(
-		ctx: ClaudeSessionContext,
-	): Effect.Effect<void> {
-		return this.pushEvidenceEffect(ctx, "evidence.main_thread_idle", {
-			label: "",
-			interrupted: ctx.stopped || ctx.interruptInputId !== undefined,
-		});
 	}
 
 	/** 2.1 row 215: a wake's turn_ended, at the first clear of the turnInFlight its turn_started set. */
@@ -3475,8 +3396,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						(yield* pendingIntakes(this.stateRef, sessionId)).size > 0;
 					if (foreground || !(yield* isCurrentSession(this.stateRef, ctx)))
 						return Effect.void;
-					if (!ctx.turnInFlight && (ctx.liveBackgroundTaskCount ?? 0) > 0)
-						return Effect.void;
+					if (!ctx.turnInFlight && holdsQuery(ctx)) return Effect.void;
 					// Stop captured no foreground run. Notification activity can still
 					// hold the query, but cannot reopen its completed durable owner.
 					const runId = ctx.acceptedOutputOwner?.runId;
@@ -3609,7 +3529,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 							[...waiters.values()].some((w) => !named(w.unplaced?.runId))
 						)
 							return Effect.void;
-						if ((ctx.liveBackgroundTaskCount ?? 0) > 0) return Effect.void;
+						if (holdsQuery(ctx)) return Effect.void;
 						// Notification activity may remain after the foreground terminal.
 						// Dispose it without emitting another terminal for that turn.
 						yield* this.disposeSessionEffect(ctx, "Stopped by the user");
@@ -4048,6 +3968,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	protected getPermissionBridge(): ClaudePermissionBridge {
 		return this.permissionBridge;
 	}
+}
+
+/** Does the provider list a live task that this query must stay up for? An ambient one it need not. */
+function holdsQuery(ctx: ClaudeSessionContext | undefined): boolean {
+	return ctx?.tasks?.listed?.some((task) => !task.ambient) === true;
 }
 
 /** A result's outcome, as the translator reads it: interrupted, error, else completed. */

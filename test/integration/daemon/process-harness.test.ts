@@ -327,16 +327,16 @@ describe("foreground daemon process harness", () => {
 			const ending = browser.frames.length;
 			writeFileSync(join(harness.root, "restart-background-change"), "finish");
 			await settle("ended", same(none), ending);
-			// Failure modes (lane audit 193-196): 193. the new query keeps the ended query's
-			// certainty instead of starting Unknown under its own label; 194. the new query lists
-			// nothing, so the session reads as checking until a task starts; 195. the host confirms
-			// under the ended query's label, which the ledger ignores, so a reattach reads as
-			// checking for good; 196. the new query's list carries the replaced one's
-			// tasks. The SDK lists nothing when a CLI process starts (sdk.d.ts
-			// background_tasks_changed), so a new query's list is empty under its own label.
+			// Failure modes (lane audit 193-196): 193. the new query keeps the ended query's label;
+			// 194. the new query lists nothing, so the session reads as checking until a task starts;
+			// 195. the host confirms under the ended query's label, which the ledger ignores, so a
+			// reattach reads as checking for good; 196. the new query keeps the replaced one's tasks.
+			// The SDK lists nothing when a CLI process starts (sdk.d.ts
+			// background_tasks_changed), so a new query starts Known and empty by the old one's end
+			// (hyx7k.8).
 			const sending = browser.frames.length;
 			await browser.send(sessionId, "second query");
-			// The row the turn ended on: the new query's empty list has settled it, not checking.
+			// The row the turn ended on: the old query's end has settled it, not checking.
 			states["second-query"] = stateOf(
 				await browser.waitFor(
 					(message) =>
@@ -480,7 +480,6 @@ describe("foreground daemon process harness", () => {
 	it.each([
 		"replace",
 		"clear",
-		"end",
 	] as const)("keeps the latest background state when the SDK emits %s while the server is down", async (change) => {
 		harness = await ProcessHarness.start({ restartProof: true });
 		let browser = await harness.connect();
@@ -588,4 +587,68 @@ describe("foreground daemon process harness", () => {
 			);
 		}
 	}, 60_000);
+
+	// hyx7k.8. How it could fail: the query's end waits in no spool, so the task reads as running or
+	// checking for good; the end is refused because the reattached runner is still Unknown; the
+	// runner keeps its background hold for a query that is gone.
+	it("ends a query's tasks when the query ends while the server is down", async () => {
+		harness = await ProcessHarness.start({ restartProof: true });
+		let browser = await harness.connect();
+		const sessionId = await browser.createSession("Detached query end");
+		await browser.send(sessionId, "restart-background-work");
+		await harness.waitForMark((mark) => mark.kind === "background-work");
+		expect((await sessionBackground(browser, sessionId)).tasks).toMatchObject([
+			{ id: "restart-background-task" },
+		]);
+		const runner = harness.marks.find((mark) => mark.kind === "runner-started");
+		if (runner?.kind !== "runner-started")
+			throw new Error("Missing background runner proof");
+		await harness.kill();
+		writeFileSync(join(harness.root, "restart-background-change"), "end");
+		// test-waits-allow polling: with no server, the runner's spool is all that shows the end.
+		const evidence = await vi.waitFor(
+			() => {
+				const types = readAppendedText(`${runner.socketPath}.spool`)
+					.trim()
+					.split("\n")
+					.filter(Boolean)
+					.map((line) => JSON.parse(line) as RunnerMessage)
+					.flatMap((frame) =>
+						frame.type === "output" &&
+						frame.output.type === "event" &&
+						frame.output.event.type.startsWith("evidence.")
+							? [frame.output.event.type]
+							: [],
+					);
+				expect(types).toContain("evidence.query_ended");
+				return types;
+			},
+			{ timeout: 5000 },
+		);
+		// The provider listed nothing and named no idle main thread, so neither does the runner.
+		expect(evidence).toEqual(["evidence.query_ended"]);
+		expect(() => process.kill(runner.pid, 0)).not.toThrow();
+		await harness.restart();
+		browser = await harness.connect(sessionId);
+		// test-waits-allow polling: the backlog lands with no frame of its own to await.
+		await vi.waitFor(
+			async () => {
+				expect(await sessionBackground(browser, sessionId)).toEqual({
+					background: "idle",
+					tasks: [],
+				});
+			},
+			{ timeout: 5000 },
+		);
+		expect(runsOf(await readRoot(browser, sessionId), sessionId)).toMatchObject(
+			[
+				{
+					key: { taskId: "restart-background-task" },
+					outcome: "lost",
+					reason: "process ended",
+				},
+			],
+		);
+		expect(() => process.kill(runner.pid, 0)).not.toThrow();
+	});
 });

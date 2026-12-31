@@ -7,6 +7,7 @@ import type { ProviderRuntimeEvent } from "../contracts/providers/provider-runti
 import {
 	type CanonicalEvent,
 	type CanonicalToolInput,
+	CommandReceiptPayloadSchema,
 	canonicalEvent,
 	type EventId,
 	type EventMetadata,
@@ -16,6 +17,7 @@ import {
 	type MessageSnapshotPayload,
 	PermissionAskedDetailsSchema,
 	type PermissionDecision,
+	QueryEndedPayloadSchema,
 	QuestionAskedDetailsSchema,
 	RunnerWriteOrigin,
 	RunStartedPayloadSchema,
@@ -664,16 +666,22 @@ export function translateProviderRuntimeEventToDomain(
 				),
 			);
 
+		case "evidence.query_ended":
+			return singleEvent(
+				event,
+				state,
+				"evidence.query_ended",
+				decodeEvidence(
+					QueryEndedPayloadSchema,
+					event.data,
+					"Invalid query end",
+				),
+			);
+
 		case "evidence.command_receipt": {
 			const commandId = stringField(data["commandId"]);
 			const receipt = data["state"];
-			if (
-				!commandId ||
-				(receipt !== "queued" &&
-					receipt !== "started" &&
-					receipt !== "completed" &&
-					receipt !== "cancelled")
-			)
+			if (!commandId || !isCommandReceiptState(receipt))
 				throw new TypeError("Invalid native command receipt");
 			return singleEvent(event, state, "evidence.command_receipt", {
 				label: stringField(data["label"]) ?? "",
@@ -755,6 +763,10 @@ function isSessionPermissionMode(
 ): value is SessionPermissionModeValue {
 	return value != null && sessionPermissionModes.has(value);
 }
+
+const isCommandReceiptState = Schema.is(
+	CommandReceiptPayloadSchema.fields.state,
+);
 
 /** Evidence the store keeps whole: a payload its schema rejects is a runner bug, so it throws. */
 function decodeEvidence<A>(

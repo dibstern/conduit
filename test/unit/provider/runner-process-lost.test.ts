@@ -8,7 +8,12 @@
 // 5. a crash after a raw retirement leaves the loss unfolded after a restart;
 // 6. the release commit records the loss before its releases, or leaves it for a later commit;
 // 7. a failed loss append still commits the retirement;
-// 8. a prune removes a retirement row whose loss was never committed.
+// 8. a prune removes a retirement row whose loss was never committed;
+// 9. the loss carries no cause, or not the one its own row's stop reason says (hyx7k.8);
+// 10. a stop reason that is no StopReason (a row retired without one) fails the retirement;
+// 11. a later Stop with another reason changes the cause of a loss already recorded;
+// 12. the replacement's start precedes the old runner's loss, which then has no cause;
+// 13. a stop nobody asked for (an unreachable survivor) reads as one Conduit asked for.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,10 +34,12 @@ import {
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
 	makeRunnerReceiptStore,
 	type RunnerRetirement,
+	type StopReason,
 	stopRecord,
 } from "../../../src/lib/provider/runner/runner-receipts.js";
 import { makeRunnerRunLifecycle } from "../../../src/lib/provider/runner/runner-retirement.js";
@@ -178,7 +185,9 @@ it.effect(
 					yield* receipts.register("R1", { sessionId: "s1" }, "serving");
 					yield* receipts.register("R2", { sessionId: "s1" }, "candidate");
 					yield* TestClock.setTime(5000);
-					expect(yield* receipts.requestStop(target("R1"))).toMatchObject({
+					expect(
+						yield* receipts.requestStop(target("R1"), { _tag: "Explicit" }),
+					).toMatchObject({
 						_tag: "Requested",
 					});
 					expect(yield* losses).toEqual([
@@ -200,7 +209,7 @@ it.effect(
 					).toContain("s1");
 					// A repeat Stop of a retired runner records nothing new.
 					yield* TestClock.setTime(7000);
-					yield* receipts.requestStop(target("R1"));
+					yield* receipts.requestStop(target("R1"), { _tag: "Explicit" });
 					expect(yield* losses).toHaveLength(2);
 				}),
 			),
@@ -219,8 +228,12 @@ it.effect(
 					yield* receipts.register("ghost", { sessionId: "gone" }, "serving");
 					yield* receipts.register("orphan", { sessionId: "bare" }, "serving");
 					yield* TestClock.setTime(5000);
-					yield* receipts.requestStop(target("ghost", "gone"));
-					yield* receipts.requestStop(target("orphan", "bare"));
+					yield* receipts.requestStop(target("ghost", "gone"), {
+						_tag: "Explicit",
+					});
+					yield* receipts.requestStop(target("orphan", "bare"), {
+						_tag: "Explicit",
+					});
 					yield* receipts.commitRetirement({
 						...target("killed", "gone"),
 						retiredAt: 5000,
@@ -326,7 +339,9 @@ it.effect("a failed loss append rolls the raw retirement back", () =>
 				yield* sql`CREATE TRIGGER reject_loss BEFORE INSERT ON events WHEN NEW.type = 'evidence.process_lost' BEGIN SELECT RAISE(ABORT, 'loss failed'); END`;
 				expect(
 					Exit.isFailure(
-						yield* Effect.exit(receipts.requestStop(target("R1"))),
+						yield* Effect.exit(
+							receipts.requestStop(target("R1"), { _tag: "Explicit" }),
+						),
 					),
 				).toBe(true);
 				expect(
@@ -346,7 +361,7 @@ it.effect("startup recovery folds a raw loss a crash left unfolded", () =>
 					yield* seed;
 					const receipts = yield* makeRunnerReceiptStore(sql);
 					yield* receipts.register("R1", { sessionId: "s1" }, "serving");
-					yield* receipts.requestStop(target("R1"));
+					yield* receipts.requestStop(target("R1"), { _tag: "Explicit" });
 					expect(yield* ends).toEqual([]);
 				}),
 			);
@@ -358,4 +373,138 @@ it.effect("startup recovery folds a raw loss a crash left unfolded", () =>
 			);
 		}),
 	),
+);
+
+/** One open background Task Run on R1, as its provider announced it. */
+const taskRun = canonicalEvent(
+	"evidence.task_event",
+	"s1",
+	{
+		label: "R1:1",
+		key: { taskId: "t1", runId: "t1#1" },
+		event: {
+			tag: "started",
+			taskType: "local_agent",
+			description: "Review",
+			backgrounded: true,
+			ambient: false,
+		},
+	},
+	{ provider: "claude", createdAt: 1007 },
+);
+const crashed = { outcome: "lost", reason: "process ended" } as const;
+const asked = {
+	outcome: "stopped",
+	reason: "Conduit ended the process",
+} as const;
+
+it.effect.each<{
+	cause: string;
+	stop: StopReason;
+	ends: { outcome: string; reason: string };
+}>([
+	{
+		cause: "an idle exit",
+		stop: { _tag: "Idle" },
+		ends: { outcome: "stopped", reason: "runner exited idle" },
+	},
+	{ cause: "a crash", stop: { _tag: "Exited" }, ends: crashed },
+	{ cause: "a session end", stop: { _tag: "EndSession" }, ends: asked },
+	{
+		cause: "a restart's orphan",
+		stop: { _tag: "EndSession", orphan: true },
+		ends: asked,
+	},
+	{ cause: "a project removal", stop: { _tag: "ProjectRemoved" }, ends: asked },
+	{
+		cause: "a replacement",
+		stop: { _tag: "Superseded", successor: "R2", successorQuerySeq: 0 },
+		ends: asked,
+	},
+	{ cause: "an explicit stop", stop: { _tag: "Explicit" }, ends: asked },
+	{
+		cause: "a runner that retired itself",
+		stop: { _tag: "Retiring" },
+		ends: asked,
+	},
+	{
+		cause: "an unreachable survivor",
+		stop: { _tag: "Unreachable" },
+		ends: crashed,
+	},
+])(
+	"hyx7k.8 $cause ends the runner's Task Runs $ends.outcome, $ends.reason",
+	({ stop, ends: expected }) =>
+		withDir((open) =>
+			open(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const commit = yield* seed;
+					yield* commit([taskRun]);
+					const receipts = yield* makeRunnerReceiptStore(sql);
+					yield* receipts.register("R1", { sessionId: "s1" }, "serving");
+					if (stop._tag === "Superseded") {
+						yield* receipts.register("R2", { sessionId: "s1" }, "candidate");
+						// A runner holding a run is never swapped.
+						yield* sql`UPDATE provider_runs SET status = 'completed'`;
+					}
+					yield* TestClock.setTime(5000);
+					yield* receipts.requestStop(target("R1"), stop);
+					// Whatever asks next, the row and its loss keep the first reason.
+					if (stop._tag !== "Superseded")
+						yield* receipts.requestStop(target("R1"), {
+							_tag: stop._tag === "Explicit" ? "Exited" : "Explicit",
+						});
+					expect(
+						yield* sql`SELECT type, json_extract(data, '$.runnerId') AS runner, json_extract(data, '$.cause') AS cause
+						FROM events WHERE type LIKE 'evidence.process%' AND sequence > (SELECT MAX(sequence) FROM events WHERE type = 'evidence.task_event') ORDER BY sequence`,
+					).toEqual([
+						{
+							type: "evidence.process_lost",
+							runner: "R1",
+							cause: expected.reason,
+						},
+						...(stop._tag === "Superseded"
+							? [
+									{
+										type: "evidence.process_started",
+										runner: "R2",
+										cause: null,
+									},
+								]
+							: []),
+					]);
+					yield* (yield* ProjectionRunnerEffectTag).recover();
+					expect((yield* loadLedgerView("s1"))?.taskRuns).toMatchObject([
+						{ state: "ended", ...expected },
+					]);
+				}),
+			),
+		),
+);
+
+it.effect(
+	"hyx7k.8 a runner retired with no stop reason records a loss with no cause, which reads as a crash",
+	() =>
+		withDir((open) =>
+			open(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const commit = yield* seed;
+					yield* commit([taskRun]);
+					const receipts = yield* makeRunnerReceiptStore(sql);
+					yield* receipts.commitRetirement({
+						...target("R1"),
+						retiredAt: 5000,
+					});
+					expect(
+						yield* sql`SELECT json_type(data, '$.cause') AS cause FROM events WHERE type = 'evidence.process_lost'`,
+					).toEqual([{ cause: null }]);
+					yield* (yield* ProjectionRunnerEffectTag).recover();
+					expect((yield* loadLedgerView("s1"))?.taskRuns).toMatchObject([
+						{ state: "ended", ...crashed },
+					]);
+				}),
+			),
+		),
 );

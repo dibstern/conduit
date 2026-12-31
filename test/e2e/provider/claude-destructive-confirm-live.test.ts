@@ -34,10 +34,6 @@ const PROMPT = [
 
 type Shown = {
 	readonly id: string;
-	readonly kind?: string;
-	readonly taskType: string;
-	readonly description: string;
-	readonly detail?: string;
 };
 type StopConfirm = {
 	readonly snapshotEntry: number;
@@ -55,12 +51,6 @@ const confirmOf = (
 			} as StopConfirm)
 		: undefined;
 
-/** The decided copy for a task: "pnpm test (shell)", else "(kind): description". */
-const named = ({ kind, taskType, description, detail }: Shown) =>
-	detail
-		? `${detail} (${kind ?? taskType})`
-		: `(${kind ?? taskType}): ${description}`;
-
 const lostNotices = async (browser: BrowserClient, sessionId: string) =>
 	(await browser.history(sessionId)).flatMap((message) =>
 		(message.parts ?? []).flatMap((part) =>
@@ -73,7 +63,7 @@ const lostNotices = async (browser: BrowserClient, sessionId: string) =>
 describe.skipIf(!RUN_EXPENSIVE)("Claude stuck Stop confirm (real SDK)", () => {
 	// test-waits-allow timeout-override: a real SDK turn with a background and a foreground shell takes minutes.
 	it(
-		"asks with the real background shell past the deadline, and the confirm closes it with a lost-work entry",
+		"asks with the real background shell past the deadline, and the confirm stops its tasks",
 		{ timeout: 600_000 },
 		async () => {
 			const captureDir = mkdtempSync(join(tmpdir(), "conduit-confirm-live-"));
@@ -183,26 +173,34 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude stuck Stop confirm (real SDK)", () => {
 				);
 				evidence["stop"] = await stopped;
 
-				// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
-				const lost = await vi.waitFor(
-					async () => {
-						const found = await lostNotices(browser, sessionId);
-						expect(found).toHaveLength(1);
-						return found;
-					},
-					{ timeout: 60_000, interval: 500 },
-				);
-				evidence["notice"] = lost;
-				// The entry names the tasks as the confirmed ask showed them; a later snapshot may add the command.
 				expect(confirmed?.tasks?.map((task) => task.id)).toEqual(
 					tasks.map((task) => task.id),
 				);
-				for (const task of confirmed?.tasks ?? [])
-					expect(lost[0]).toContain(named(task));
-				const reloaded = await harness.connect(sessionId);
-				const afterReload = await lostNotices(reloaded, sessionId);
-				evidence["afterReload"] = afterReload;
-				expect(afterReload).toEqual(lost);
+				// Conduit asked for this end, so its runs are stopped and none is lost work (8.4 L5).
+				// test-waits-allow polling: the loss that ends a run reaches only the store.
+				await vi.waitFor(
+					() => {
+						const store = new Database(harness.daemonStorePath(), {
+							readonly: true,
+						});
+						try {
+							const runs = store
+								.prepare(
+									"SELECT concat_ws(' ', json_extract(value_json, '$.state'), json_extract(value_json, '$.outcome'), json_extract(value_json, '$.reason')) FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun'",
+								)
+								.pluck()
+								.all(sessionId);
+							evidence["taskRuns"] = runs;
+							expect(new Set(runs)).toEqual(
+								new Set(["Ended stopped Conduit ended the process"]),
+							);
+						} finally {
+							store.close();
+						}
+					},
+					{ timeout: 60_000, interval: 500 },
+				);
+				expect(await lostNotices(browser, sessionId)).toEqual([]);
 
 				const db = new Database(harness.daemonStorePath(), { readonly: true });
 				try {

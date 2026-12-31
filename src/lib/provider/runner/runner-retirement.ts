@@ -13,7 +13,7 @@ import {
 	Option,
 	PubSub,
 	Scheduler,
-	Schema,
+	type Schema,
 	type Semaphore,
 } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -66,6 +66,7 @@ import {
 	sendToken,
 } from "./runner-protocol.js";
 import {
+	decodeStopReason,
 	makeRunnerReceiptStore,
 	mergeRunnerMembers,
 	type RunnerCursorIdentity,
@@ -1089,29 +1090,7 @@ export const makeRunnerStopReconciler = (options: {
 							(answer?.status === "uncertain" &&
 								retirement.stopReason !== '{"_tag":"Exited"}')
 						) {
-							const reason: StopReason = yield* Schema.decodeUnknownEffect(
-								Schema.fromJsonString(
-									Schema.Union([
-										Schema.Struct({
-											_tag: Schema.Literals([
-												"Explicit",
-												"ProjectRemoved",
-												"Idle",
-												"Exited",
-												"CandidateAbandoned",
-											]),
-										}),
-										Schema.Struct({
-											_tag: Schema.Literal("EndSession"),
-											orphan: Schema.optionalKey(Schema.Literal(true)),
-										}),
-										Schema.Struct({
-											_tag: Schema.Literal("Superseded"),
-											successor: Schema.String,
-										}),
-									]),
-								),
-							)(retirement.stopReason);
+							const reason = yield* decodeStopReason(retirement.stopReason);
 							observed = { _tag: "process_lost", send, reason, observedAt };
 						} else observed = { _tag: "delivery_unknown", send, observedAt };
 						pendingGoneSettlements.set(key, observed);
@@ -1134,13 +1113,12 @@ export const makeRunnerStopReconciler = (options: {
 				// Every retirement but the user's End ends its launched runs process
 				// lost, an error as on main (3.8, 3.11). An orphan's EndSession
 				// carries `orphan`, so only the user's End reads interrupted. A crash
-				// keeps its failure code; an idle exit that commits Exited is
-				// runner_stopped like every other stop (3.8 reason 2.3).
+				// keeps its failure code; every other stop is runner_stopped (3.8
+				// reason 2.3).
 				const errorCode =
 					retirement.stopReason === '{"_tag":"EndSession"}'
 						? undefined
-						: retirement.stopReason === '{"_tag":"Exited"}' &&
-								!entry?.lifecycle.idleExiting
+						: retirement.stopReason === '{"_tag":"Exited"}'
 							? String(entry?.lifecycle.failure?.code ?? "provider_error")
 							: "runner_stopped";
 				// Claude's durable backstop: tool-linked child runs absent from memory.
@@ -1554,7 +1532,7 @@ export const makeRunnerStopReconciler = (options: {
 		 */
 		const requestStop = (
 			target: StopTarget,
-			reason: StopReason = { _tag: "Explicit" },
+			reason: StopReason,
 		): Effect.Effect<"Requested" | "Ignored", SessionFailure> =>
 			Effect.gen(function* () {
 				while (true) {
@@ -1602,7 +1580,7 @@ export const makeRunnerStopReconciler = (options: {
 							? input.refusalReason === "exiting"
 								? { _tag: "Idle" }
 								: input.refusalReason === "retiring"
-									? { _tag: "Exited" }
+									? { _tag: "Retiring" }
 									: undefined
 							: undefined;
 					const current = get(input.runnerId);
@@ -2131,14 +2109,12 @@ export const makeRunnerRetirement = (
 			grantOf: (holder: RunnerChild | RunnerAttachment) => grants.get(holder),
 			stopRunner: (
 				entry: RunnerChild,
+				reason: StopReason,
 				exceptCommandId?: string,
-				intent: "stop" | "failure" = "stop",
-				reason: StopReason = {
-					_tag: intent === "failure" ? "Exited" : "Explicit",
-				},
 			): Effect.Effect<void, SessionFailure> =>
 				Effect.gen(function* () {
-					if (intent === "failure")
+					// What a dead runner sent last is stored before its loss.
+					if (reason._tag === "Exited")
 						yield* entry.outputs.withPermits(1)(Effect.void);
 					if (exceptCommandId) endCommands.set(entry.runnerId, exceptCommandId);
 					const stop = yield* stops
@@ -2650,7 +2626,7 @@ export class RunnerProcessError extends Data.TaggedError("RunnerProcessError")<{
 export const stopRegisteredRunners = (
 	workspaceRoot: string,
 	configDir: string,
-	reason: StopReason = { _tag: "Explicit" },
+	reason: StopReason,
 ): Effect.Effect<void, RunnerProcessError> =>
 	Effect.scoped(
 		Effect.gen(function* () {

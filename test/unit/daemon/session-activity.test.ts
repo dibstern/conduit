@@ -162,7 +162,6 @@ describe("Session Activity", () => {
 				);
 				const background = {
 					sessionId: "background",
-					kind: "snapshot" as const,
 					tasks: [
 						{
 							id: "task",
@@ -180,11 +179,11 @@ describe("Session Activity", () => {
 				).toBe("work");
 				publishLedgerTasks(activity.background, {
 					sessionId: "background",
-					kind: "session-ended",
+					tasks: [],
 				});
 				publishLedgerTasks(activity.background, {
 					sessionId: "background",
-					kind: "session-ended",
+					tasks: [],
 				});
 
 				const compaction = canonicalEvent("session.compaction", "compaction", {
@@ -457,7 +456,6 @@ describe("Session Activity", () => {
 				const second = yield* makeSessionActivity;
 				publishLedgerTasks(first.background, {
 					sessionId: "same-session-id",
-					kind: "snapshot",
 					tasks: [{ id: "task", type: "local_bash", description: "Watching" }],
 				});
 				first.hintDismissals.set("same-session-id", 1);

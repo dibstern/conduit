@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import {
 	type CanonicalEvent,
 	type InputRequest,
+	ProcessEndCause,
 	TaskRunEventSchema,
 } from "../../contracts/stored-event.js";
 
@@ -424,12 +425,24 @@ export type Settlement =
 	| { readonly kind: "daemon_started" }
 	/**
 	 * Retires runnerId (L1, 3.3); one per (runnerId, retiredAt) (6.5). Its stop commit's
-	 * run.released events precede it in that transaction and fold first (4.5).
+	 * run.released events precede it in that transaction and fold first (4.5). An event from before
+	 * hyx7k.8 has no cause, and reads as a crash.
 	 */
 	| {
 			readonly kind: "process_lost";
 			readonly runnerId: string;
 			readonly retiredAt: number;
+			readonly cause?: ProcessEndCause;
+	  }
+	/**
+	 * 8.3 (hyx7k.8): the provider process that served this label's query is gone, so every Task Run its
+	 * runner has open ends. `asked`: Conduit closed or replaced the query, or a Stop ended it. No turn
+	 * and no send ends by it, unlike by the `query_ended` evidence of a provider's own report.
+	 */
+	| {
+			readonly kind: "query_ended";
+			readonly label: Label;
+			readonly asked: boolean;
 	  }
 	/** No producer at 1ba91324 or 6c9ff950: unbuilt (3.4). */
 	| {
@@ -777,9 +790,8 @@ export type NativeCommandView = NativeCommand;
 export const TaskRunReason = Schema.Literals([
 	"off list",
 	"stop unconfirmed",
-	"process ended",
 	"Run ended",
-	"runner exited idle",
+	...ProcessEndCause.literals,
 ]);
 export type TaskRunReason = typeof TaskRunReason.Type;
 export const TaskRunOutcome = Schema.Literals([

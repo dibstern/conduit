@@ -2335,40 +2335,6 @@
 		}
 	},
 	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "evidence.main_thread_idle",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"label": "",
-				"interrupted": false
-			}
-		}
-	},
-	{
-		"type": "event",
-		"sinkId": "turn-1",
-		"event": {
-			"type": "evidence.tasks_snapshot",
-			"providerId": "claude",
-			"sessionId": "session-1",
-			"providerRefs": {},
-			"rawSource": {
-				"kind": "claude.provider-runtime"
-			},
-			"data": {
-				"label": "",
-				"tasks": []
-			}
-		}
-	},
-	{
 		"type": "release-sink",
 		"sinkId": "turn-1"
 	}

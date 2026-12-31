@@ -2789,12 +2789,10 @@ describe("ClaudeEventTranslator", () => {
 	// 8.1 (CONTRACT.md 2778-2781): ambient tasks stay in the live set, flagged, so the ledger
 	// reads them as monitoring; plan tasks are not background work.
 	it("forwards the live set from background_tasks_changed, keeping ambient tasks flagged", async () => {
-		const transitions: unknown[] = [];
+		const lists: unknown[] = [];
 		const trackingTranslator = new ClaudeEventTranslator({
 			getSink: () => sink,
-			onBackgroundTask: (input) => {
-				transitions.push(input);
-			},
+			onBackgroundTasks: (tasks) => Effect.sync(() => lists.push(tasks)),
 		});
 		const snapshot = (
 			tasks: ReadonlyArray<Record<string, unknown>>,
@@ -2848,11 +2846,7 @@ describe("ClaudeEventTranslator", () => {
 			description: "watch",
 			ambient: true,
 		};
-		expect(
-			transitions.map(
-				(transition) => (transition as { tasks?: unknown }).tasks,
-			),
-		).toEqual([[bashTask, watchTask], [watchTask], []]);
+		expect(lists).toEqual([[bashTask, watchTask], [watchTask], []]);
 		expect(sink.events).toHaveLength(0);
 	});
 

@@ -16,8 +16,10 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
+import { runsOf } from "../../../src/lib/root-tasks.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
+import { readRoot } from "../../helpers/shown-sessions.js";
 
 const read = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
@@ -282,11 +284,12 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		);
 	});
 
-	// A query's end clears its stream's tasks (CONTRACT.md 2825-2826), so no row offers a Stop that
-	// no live query can answer (rmyx9). How it could fail: the runner reports no empty set when the
-	// stream ends, or main drops it because the send it names has closed; nothing sends it again,
-	// so the task lingers until the next query's snapshot.
-	it("empties the tasks of a query whose stream ends at Stop", async () => {
+	// A query's end ends its stream's tasks (CONTRACT.md 8.3, hyx7k.8), so no row offers a Stop that
+	// no live query can answer (rmyx9). How it could fail: the runner reports no end when the
+	// stream ends, or main drops it because the send it names has closed, so the task lingers until
+	// the next query; the runner sends an empty list the provider never gave. Stop's own result
+	// has settled its turn before the stream ends, so nobody asked for that end.
+	it("ends the tasks of a query whose stream ends after Stop", async () => {
 		const fixture = await ProcessHarness.start({
 			dist: process.env["CONDUIT_TEST_DIST"] ?? "dist",
 		});
@@ -309,7 +312,7 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 			`background-tasks:${JSON.stringify([{ task_id: "query-task", task_type: "local_bash", description: "Watch the build" }])}`,
 		);
 		await row(0, (tasks) => tasks.length > 0);
-		// The fake ends a stall- query's stream once Stop interrupts its turn.
+		// The fake ends a stall- query's stream after the result Stop gave its turn.
 		const stall = "stall-with-tasks";
 		const stalled = browser.send(sessionId, stall).catch(() => undefined);
 		await fixture.waitForMark(
@@ -324,12 +327,20 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		await stalled;
 		const emptied = await row(cursor, (tasks) => tasks.length === 0);
 		const ended = read(fixture, sessionId);
-		proof["queryEnded"] = { ...ended, row: emptied["tasks"] };
-		expect(ended.snapshots.at(-1)).toMatchObject({ tasks: [] });
+		const runs = runsOf(await readRoot(browser, sessionId), sessionId);
+		proof["queryEnded"] = { ...ended, row: emptied["tasks"], runs };
+		// The last list is the provider's own, which still names the task.
+		expect(ended.snapshots.at(-1)?.tasks).toMatchObject([
+			{ key: { taskId: "query-task" } },
+		]);
 		expect(ended.known?.taskIds).toEqual([]);
-		expect(ended.known?.decided).toBeGreaterThanOrEqual(
-			ended.snapshots.at(-1)?.sequence ?? Infinity,
-		);
+		expect(runs).toMatchObject([
+			{
+				key: { taskId: "query-task" },
+				outcome: "lost",
+				reason: "process ended",
+			},
+		]);
 	});
 
 	// 8.2 (CONTRACT.md 2778-2781): any other task_type is its own kind, verbatim. How it could fail

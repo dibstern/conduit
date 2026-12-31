@@ -128,12 +128,14 @@ async function replay(name: string): Promise<unknown> {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const ended = yield* Deferred.make<void>();
-				let listedAfterEnd = false;
 				const runner = yield* makeClaudeSessionRunner(
 					{
 						daemonConfigDir: getConfigDir(),
 						queryFactory: () => query,
 						capabilitiesService,
+						onQueryEnded: () => {
+							Deferred.doneUnsafe(ended, Effect.void);
+						},
 						// Only the final reads a delisted or finished agent gets.
 						subagentPollIntervalMs: 3_600_000,
 						subagentSdk: {
@@ -149,18 +151,8 @@ async function replay(name: string): Promise<unknown> {
 						},
 					},
 					(output) =>
-						Effect.gen(function* () {
+						Effect.sync(() => {
 							outputs.push(JSON.parse(JSON.stringify(output)));
-							// The query's end clears its tasks once the trace is played out.
-							if (
-								played === trace.length &&
-								output.type === "event" &&
-								output.event.type === "evidence.tasks_snapshot" &&
-								!listedAfterEnd
-							) {
-								listedAfterEnd = true;
-								yield* Deferred.succeed(ended, undefined);
-							}
 							return output.type === "read-subagent-transcript"
 								? { subagentTranscript: { messages: [], parts: [] } }
 								: {};

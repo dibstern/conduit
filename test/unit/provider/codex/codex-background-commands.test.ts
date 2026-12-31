@@ -16,7 +16,10 @@
 // 10. a list Codex never answers holds back the starts and ends read after it, so a reconnected
 //     daemon hears its tasks confirmed before them;
 // 11. an app-server replaced while the daemon has yet to acknowledge a start or an end says it again;
-// 12. a start or an end the daemon has yet to acknowledge holds up the frames behind it.
+// 12. a start or an end the daemon has yet to acknowledge holds up the frames behind it;
+// 13. an app-server's death is not said, is said after the turn it fails, twice, or as Conduit's own
+//     closing, or its terminals still hold the runner (hyx7k.8);
+// 14. a list no app-server gave is sent, or a new one's own list is not.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -174,6 +177,11 @@ function said({ type, data }: ProviderRuntimeEvent): string | undefined {
 		return ["list", ...tasks.map(({ key }) => key.runId ?? "?")].join(" ");
 	}
 	if (type === "evidence.tasks_confirmed") return "confirmed";
+	if (type === "evidence.query_ended") {
+		const { asked } = data as ProviderRuntimeEventPayloadMap[typeof type];
+		return asked ? "app-server closed" : "app-server died";
+	}
+	if (type === "turn.error") return "turn failed";
 	if (type !== "evidence.task_event") return undefined;
 	const { key, event } = data as ProviderRuntimeEventPayloadMap[typeof type];
 	return [
@@ -218,7 +226,7 @@ function transcript() {
 type Emit = Parameters<typeof makeCodexSessionRunner>[1];
 type Make = (
 	emit: Emit,
-	callbacks?: Pick<RunnerLaunchCallbacks, "queryStarted">,
+	callbacks?: Pick<RunnerLaunchCallbacks, "queryStarted" | "queryEnded">,
 ) => ReturnType<typeof makeCodexSessionRunner>;
 
 /** The real host and spool around a runner, and a daemon that acknowledges all but `withheld`. */
@@ -328,7 +336,7 @@ const replay = (
 		const ended = yield* Queue.unbounded<void>();
 		const make: Make = (
 			emit,
-			{ queryStarted } = { queryStarted: () => false },
+			callbacks = { queryStarted: () => {}, queryEnded: () => {} },
 		) =>
 			makeCodexSessionRunner(
 				{
@@ -340,7 +348,8 @@ const replay = (
 						CONDUIT_CODEX_APP_SERVER_TRACE: trace,
 					}),
 					tasks,
-					queryStarted,
+					queryStarted: callbacks.queryStarted,
+					queryEnded: callbacks.queryEnded,
 				},
 				(output) =>
 					Effect.suspend(() => {
@@ -398,6 +407,11 @@ const replay = (
 				type: "pre-warm",
 				sessionId: "session-1",
 				input,
+			}),
+			/** Closes the app-server, as Conduit does for an account's change. */
+			close: runner.executeNativeEffect({
+				type: "end-session",
+				sessionId: "session-1",
 			}),
 			stop: (taskId: string) =>
 				runner.executeNativeEffect({
@@ -754,13 +768,81 @@ describe("Codex background commands as Task Run evidence (hyx7k.12)", () => {
 						JSON.stringify(resumed).replaceAll(String(old), String(THREAD)),
 					),
 				);
+				appServer.silent = false;
+				appServer.silencedBy = undefined;
 				const opened = yield* Effect.forkChild(warm);
 				// The new app-server's own first list.
 				yield* says(...ran, end, "list");
 				yield* daemon.release;
 				yield* Fiber.join(opened);
 				yield* says(...ran, end, "list");
-				yield* daemon.hears("confirmed", ...ran, end, "list");
+				yield* daemon.hears(
+					"confirmed",
+					...ran,
+					end,
+					"app-server died",
+					"list",
+				);
+			}),
+	);
+
+	it.live("says an app-server died before the turn that fails with it", () =>
+		Effect.gen(function* () {
+			const daemon = hosted();
+			const { reach, says, send, tasks } = yield* replay(
+				[
+					...firstTurn.slice(0, -1),
+					...list(1040, [BG]),
+					{ dir: "exit", at: 2001, code: 1, signal: null },
+				],
+				daemon.start,
+			);
+			yield* reach(1040);
+			const turn = yield* Effect.forkChild(send);
+			yield* says("list");
+			yield* reach(2001);
+			yield* Fiber.join(turn);
+			yield* daemon.hears(
+				"confirmed",
+				"list",
+				"app-server died",
+				"turn failed",
+			);
+			expect(tasks.held).toBe(false);
+		}),
+	);
+
+	it.live.each([
+		["dies", "app-server died"],
+		["is closed by Conduit", "app-server closed"],
+	] as const)(
+		"says an app-server %s once, and holds no runner for its commands",
+		([how, end]) =>
+			Effect.gen(function* () {
+				const daemon = hosted();
+				const { close, reach, says, send, tasks } = yield* replay(
+					[
+						...firstTurn,
+						...list(1040, [BG]),
+						{ dir: "exit", at: 2001, code: 1, signal: null },
+					],
+					daemon.start,
+				);
+				yield* reach(600);
+				const turn = yield* Effect.forkChild(send);
+				yield* says("list");
+				yield* reach(1040);
+				yield* Fiber.join(turn);
+				const ran = ["list", "started 26952/call_bg", "list call_bg"];
+				yield* says(...ran);
+				expect(tasks.held).toBe(true);
+				if (how === "dies") {
+					yield* reach(2001);
+					yield* daemon.hears("confirmed", ...ran, end);
+				}
+				yield* close;
+				yield* daemon.hears("confirmed", ...ran, end);
+				expect(tasks.held).toBe(false);
 			}),
 	);
 

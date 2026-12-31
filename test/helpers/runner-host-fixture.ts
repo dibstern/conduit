@@ -153,6 +153,8 @@ export const startRunnerHost = (
 					yield* close;
 					yield* Deferred.await(serverDisconnected);
 				}),
+			/** Ends the runner's own fiber, as a signal does in its process, and waits for its cleanup. */
+			signalled: Effect.suspend(() => Fiber.interrupt(host)),
 			/** Waits until the host has begun a peer's backlog. */
 			attached: Effect.suspend(() => Deferred.await(serverAttached)),
 			/** Waits until an attached peer has acknowledged every output emitted. */

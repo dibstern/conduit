@@ -113,9 +113,9 @@ export const claudeSdk: typeof fakeSdk = {
 				try {
 					return readFileSync(`${holdFile}.released`, "utf8")
 						.split("\n")
-						.filter(Boolean).length;
+						.filter(Boolean);
 				} catch {
-					return 0;
+					return [];
 				}
 			};
 			const played = createClaudeTraceReplayer({
@@ -144,14 +144,14 @@ export const claudeSdk: typeof fakeSdk = {
 							`${holdFile}.reached`,
 							`${JSON.stringify({ pid: process.pid, hold, at: Date.now() })}\n`,
 						);
-						if (hold?.fail) failHeldLine = true;
-						else
+						if (!hold?.fail)
 							while (
 								hold
 									? readHold()?.id === hold.id && existsSync(holdFile)
-									: released() < reached
+									: released().length < reached
 							)
 								await sleep(10);
+						failHeldLine = hold?.fail ?? released()[reached - 1] === "fail";
 						played.release();
 					}
 				})();

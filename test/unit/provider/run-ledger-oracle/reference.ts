@@ -3,6 +3,9 @@
  * It is a plain interpreter: its entries are the decisions it accepted, and its state is the world
  * those entries fold to. Comments cite CONTRACT.md sections; `GAP:` marks a nearest reading.
  */
+
+import { assert } from "vitest";
+import type { ProcessEndCause } from "../../../../src/lib/contracts/stored-event.js";
 import type {
 	ActiveRunView,
 	Consumption,
@@ -27,6 +30,7 @@ import type {
 	SilenceReading,
 	Task,
 	TaskKey,
+	TaskRunReason,
 	TasksView,
 	Transport,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
@@ -247,6 +251,8 @@ interface Runner {
 	tasks: "Unknown" | "Known";
 	/** hyx7k.14: its current list has an entry the ledger cannot name, which is not ambient. */
 	unnamed: boolean;
+	/** hyx7k.8: its latest query is over. */
+	over: boolean;
 }
 
 type StopItem =
@@ -535,20 +541,16 @@ function knownList(world: World, runnerId: string): boolean {
 }
 function endLost(
 	run: TaskRunRec,
-	reason:
-		| "off list"
-		| "process ended"
-		| "Run ended"
-		| "stop unconfirmed"
-		| undefined,
+	reason: TaskRunReason,
 	now: number,
 	// hyx7k.7: whatever ends a run a person had stopped, it was stopped.
 	stopped = foldTaskRun(run).stopping,
+	query?: Label,
 ) {
 	run.facts.push({
 		at: now,
 		own: true,
-		says: { tag: "lost", ...(reason && { reason }), stopped },
+		says: { tag: "lost", reason, stopped, ...(query && { query }) },
 	});
 	delete run.checking;
 	delete run.stopBy;
@@ -567,7 +569,24 @@ function endSessionRuns(world: World, now: number, closed?: Send) {
 			(closed === undefined ||
 				(run.runnerId === closed.runnerId && run.issued <= closed.seq))
 		)
-			endLost(run, undefined, now, true);
+			endLost(run, "Conduit ended the process", now, true);
+}
+/**
+ * hyx7k.8: a provider process is gone, so nothing its runner still had open can report again. One
+ * nobody asked to go lost them; one Conduit asked to go, by its query or its runner, stopped them.
+ */
+function endProcessRuns(
+	world: World,
+	query: Label,
+	cause: ProcessEndCause,
+	now: number,
+) {
+	const { runnerId } = splitLabel(query);
+	for (const run of world.taskRuns) {
+		const { open, stopping } = foldTaskRun(run);
+		if (run.runnerId === runnerId && open)
+			endLost(run, cause, now, stopping || cause !== "process ended", query);
+	}
 }
 /** hyx7k.15: what waits for an open run: nothing does once it is in the background. */
 function waiterOf(run: TaskRunRec) {
@@ -1302,29 +1321,28 @@ function decideLostWork(world: World, label: Label): void {
 }
 
 /**
- * L5 (hyx7k.14): the markers, then each process's background runs that ended with it, under its last
- * label. A label whose tasks were unknown names none: more may be gone than the runs held.
+ * L5 (hyx7k.14, hyx7k.8): the markers, then the background runs that ended with their process, under
+ * the query each was on. A label whose tasks were unknown names none: more may be gone than the runs held.
  */
-const lostWork = (world: World): LostWork[] => [
-	...world.lostWork,
-	...[...world.runners].flatMap(([runnerId, { latest: label }]) => {
-		const tasks = world.taskRuns
-			.filter((run) => {
-				const { backgrounded, outcome, reason } = foldTaskRun(run);
-				return (
-					run.runnerId === runnerId &&
-					backgrounded &&
-					outcome === "lost" &&
-					reason === "process ended"
-				);
-			})
-			.map(shownTask);
-		return tasks.length === 0 ||
-			world.lostWork.some((lost) => lost.label === label)
-			? []
-			: [{ label, tag: "known" as const, tasks }];
-	}),
-];
+function lostWork(world: World): LostWork[] {
+	const known = new Map<Label, Task[]>();
+	for (const run of world.taskRuns) {
+		const { backgrounded, outcome, reason, query } = foldTaskRun(run);
+		if (!backgrounded || outcome !== "lost" || reason !== "process ended")
+			continue;
+		assert(query, "a run lost with its process names its query");
+		if (world.lostWork.some((lost) => lost.label === query)) continue;
+		known.set(query, [...(known.get(query) ?? []), shownTask(run)]);
+	}
+	return [
+		...world.lostWork,
+		...[...known].map(([label, tasks]) => ({
+			label,
+			tag: "known" as const,
+			tasks,
+		})),
+	];
+}
 
 /** A label newer than its runner's latest raises it (8.4 snapshotEntry, L5). */
 function noteLabel(world: World, label: Label): "older" | "current" {
@@ -1335,11 +1353,14 @@ function noteLabel(world: World, label: Label): "older" | "current" {
 	const latest = splitLabel(runner.latest).querySeq;
 	if (querySeq < latest) return "older";
 	if (querySeq > latest) {
+		// hyx7k.8: once the old query is over the new one has started nothing yet, so its tasks are
+		// Known. With no word of that end (D44) they are unknown until it lists or confirms them.
 		decideLostWork(world, runner.latest);
 		runner.latest = label;
-		// D44: the newer label's tasks are unknown until its first snapshot (8.4).
-		runner.tasks = reportsTasks(world.provider) ? "Unknown" : "Known";
+		runner.tasks =
+			reportsTasks(world.provider) && !runner.over ? "Unknown" : "Known";
 		runner.unnamed = false;
+		runner.over = false;
 		world.snapshotEntry++;
 		openRetireGate(world);
 	}
@@ -3277,17 +3298,59 @@ const isRetired = (world: World, runnerId: string) =>
 	world.runners.get(runnerId)?.retired === true ||
 	world.retiredUnstarted.has(runnerId);
 
+/**
+ * hyx7k.8: a provider query is over, asked or not. Facts come in the order the runner said them, so
+ * every run its runner has open was this query's, whichever query the ledger knows it by. When that is
+ * this one, nothing of it is left to list: its tasks are Known, and there are none.
+ */
+function queryClosed(
+	world: World,
+	step: Step,
+	{ label, asked }: { readonly label: Label; readonly asked: boolean },
+): Outcome {
+	const runner = world.runners.get(splitLabel(label).runnerId);
+	if (runner === undefined || runner.retired)
+		return noop("no live runner's query (L1)");
+	const facts = () =>
+		JSON.stringify([
+			recorded(world),
+			runner,
+			world.lostDecided.size,
+			world.lostWork,
+		]);
+	const before = facts();
+	const place = noteLabel(world, label);
+	const viewed = JSON.stringify(taskView(world));
+	endProcessRuns(
+		world,
+		label,
+		asked ? "Conduit ended the process" : "process ended",
+		step.now,
+	);
+	if (place === "current") {
+		runner.tasks = "Known";
+		decideLostWork(world, label);
+		runner.unnamed = false;
+		runner.over = true;
+	}
+	if (JSON.stringify(taskView(world)) !== viewed) relist(world);
+	return facts() === before ? noop("a query's end told again") : changed;
+}
+
 /** L1: a runner retires at its process_lost or, for totality, another runner's process_started. */
-function retire(world: World, runnerId: string, now: number): void {
+function retire(
+	world: World,
+	runnerId: string,
+	now: number,
+	// An event from before hyx7k.8 names no cause, nor does a start that comes first: a crash.
+	cause: ProcessEndCause = "process ended",
+): void {
 	const runner = world.runners.get(runnerId);
 	if (runner !== undefined) {
 		runner.retired = true;
 		decideLostWork(world, runner.latest);
+		endProcessRuns(world, runner.latest, cause, now);
 	} else world.retiredUnstarted.add(runnerId);
-	// hyx7k.4 (8.3): the process's open runs end lost; a real outcome may still replace that.
-	for (const run of world.taskRuns)
-		if (run.runnerId === runnerId && foldTaskRun(run).open)
-			endLost(run, "process ended", now);
 	if (world.current === runnerId) world.current = null;
 	const onRunner = (label: Label | null) =>
 		label !== null && splitLabel(label).runnerId === runnerId;
@@ -3458,6 +3521,7 @@ function settle(
 						? "Unknown"
 						: "Known",
 				unnamed: false,
+				over: false,
 			});
 			world.current = runnerId;
 			world.snapshotEntry++;
@@ -3484,9 +3548,11 @@ function settle(
 			if (world.retirements.has(key))
 				return noop("process_lost already folded (6.5)");
 			world.retirements.add(key);
-			retire(world, settlement.runnerId, step.now);
+			retire(world, settlement.runnerId, step.now, settlement.cause);
 			return changed;
 		}
+		case "query_ended":
+			return queryClosed(world, step, settlement);
 		case "session_ended": {
 			sessionEnd(world, world.seq, "session_ended");
 			endSessionRuns(world, step.now);

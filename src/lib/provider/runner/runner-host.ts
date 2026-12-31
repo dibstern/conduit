@@ -27,6 +27,7 @@ import {
 	runnerHelloFailure,
 	runnerIdleFailure,
 } from "./runner-protocol.js";
+import { makeRunnerQueries } from "./runner-queries.js";
 import {
 	registerRunner,
 	removeRunnerDiscovery,
@@ -86,6 +87,30 @@ export function decideRunnerRole(
 	}
 }
 
+type HostFact =
+	| readonly [type: "evidence.query_ended", data: { readonly asked: boolean }]
+	| readonly [type: "evidence.tasks_confirmed"];
+
+/** What the host itself knows of its queries and tasks; no send produced it. */
+const hostEvent = (
+	driverKind: string,
+	sessionId: string,
+	...[type, data]: HostFact
+): Extract<SessionOutput, { type: "event" }> => ({
+	type: "event",
+	sinkId: "",
+	event: {
+		eventId: createEventId(),
+		type,
+		providerId: driverKind,
+		sessionId,
+		providerRefs: {},
+		rawSource: { kind: "conduit.runner-host" },
+		createdAt: Date.now(),
+		data: { label: "", ...data },
+	},
+});
+
 export interface RunnerLaunchCallbacks {
 	readonly sessionId: string;
 	readonly runFork: (effect: Effect.Effect<void>) => unknown;
@@ -96,16 +121,18 @@ export interface RunnerLaunchCallbacks {
 	/** A rebind excludes the executing send's own command and admitted turn. */
 	readonly isBackgroundBusy: (ignoredCommands?: number) => boolean;
 	readonly turnStateChanged: (inFlight: boolean) => void;
-	/**
-	 * The host's one task table: the payload writes it, the idle exit reads it, and the host only
-	 * marks its lists unknown at a replacement.
-	 */
+	/** The host's one task table: the payload writes it and the idle exit reads it. */
 	readonly tasks: RunnerTaskTable;
 	/**
 	 * Every native query start (a Claude query, a Codex app-server child) after the host's first is a
-	 * replacement (CONTRACT 6.1); true for one.
+	 * replacement (CONTRACT 6.1).
 	 */
-	readonly queryStarted: (query: object) => boolean;
+	readonly queryStarted: (query: object) => void;
+	/**
+	 * A native query's end, asked for by Conduit (it closed the query, or a Stop ended it) or not. The
+	 * payload reports it before anything it causes, and the host sends it once (8.3).
+	 */
+	readonly queryEnded: (query: object, asked: boolean) => void;
 	/** True for a query the host has seen replaced; output with no query (Codex, Cursor) never is (6.1). */
 	readonly isReplacedQuery: (query: object | undefined) => boolean;
 	/** Only the producer can finish this exact terminal delivery. */
@@ -375,7 +402,11 @@ export const runSessionRunner = (
 			}, 2000);
 			exitDeadline.unref();
 			sendIdleExit(() => {
-				if (connection) connection.write({ type: "idle-exit" });
+				if (connection)
+					connection.write({
+						type: "idle-exit",
+						...(retirementInputId === undefined ? {} : { retiring: true }),
+					});
 				else finishExit();
 			});
 		};
@@ -395,14 +426,8 @@ export const runSessionRunner = (
 		let sendJournal: RunnerSendJournal | undefined;
 		let initializing = false;
 		let helloCount = 0;
-		// The host owns querySeq; a surviving host keeps it across daemon reconnects (6.1).
-		let querySeq = 0;
-		let currentQuery: object | undefined;
-		const isReplacedQuery = (query: object | undefined) =>
-			query !== undefined && query !== currentQuery;
-		const querySeqs = new WeakMap<object, number>();
 		const tasks = makeRunnerTaskTable();
-		const spool = new RunnerSpool(`${socketPath}.spool`, () => querySeq);
+		const spool = new RunnerSpool(`${socketPath}.spool`, () => queries.seq());
 		let activeCommands = 0;
 		let activeOutputs = 0;
 		let revision = 0;
@@ -421,6 +446,19 @@ export const runSessionRunner = (
 			activeCommands > ignoredCommands ||
 			activeOutputs > 0 ||
 			runner?.hasPendingSubagentFinalizers?.(sessionId) === true;
+		/**
+		 * 8.3: a runner that is itself exiting tells no query's end: its process's end carries the
+		 * reason, one killed before it exits included.
+		 */
+		const queries = makeRunnerQueries((asked) => {
+			if (!exiting) emitHostEvent("evidence.query_ended", { asked });
+		});
+		const emitHostEvent = (...fact: HostFact) =>
+			runFork(
+				spool
+					.emit(hostEvent(driverKind, sessionId, ...fact))
+					.pipe(Effect.orDie),
+			);
 		const isBackgroundBusy = (ignoredCommands = 0) =>
 			hostBusy(ignoredCommands) || idle?.isQuiescent(ignoredCommands) !== true;
 		const quiescent = () =>
@@ -496,19 +534,9 @@ export const runSessionRunner = (
 				reportUpgradeState();
 				if (!inFlight) retireWhenQuiescent();
 			},
-			queryStarted: (query) => {
-				if (query === currentQuery) return false;
-				const replaced = currentQuery !== undefined;
-				// 8.3 (CONTRACT.md 2813-2814): a replaced query's task and idle caches no longer hold.
-				if (replaced) {
-					querySeq++;
-					tasks.markListsUnknown();
-				}
-				currentQuery = query;
-				querySeqs.set(query, querySeq);
-				return replaced;
-			},
-			isReplacedQuery,
+			queryStarted: queries.started,
+			queryEnded: queries.ended,
+			isReplacedQuery: queries.isReplaced,
 			sourceDelivery: (source) => {
 				const owner = sourceSinkId ? bindings.get(sourceSinkId) : undefined;
 				if (
@@ -653,7 +681,7 @@ export const runSessionRunner = (
 												// under its own querySeq.
 												const origin = yield* currentRunnerQuery;
 												if (
-													isReplacedQuery(origin) &&
+													queries.isReplaced(origin) &&
 													!(output.type === "event"
 														? [
 																"run.started",
@@ -723,12 +751,7 @@ export const runSessionRunner = (
 														: Effect.void;
 												return yield* recordRun.pipe(
 													Effect.andThen(
-														spool.emit(
-															output,
-															origin
-																? (querySeqs.get(origin) ?? querySeq)
-																: querySeq,
-														),
+														spool.emit(output, queries.seqOf(origin)),
 													),
 													Effect.ensuring(
 														Effect.sync(() => {
@@ -855,26 +878,7 @@ export const runSessionRunner = (
 						spool.attach(peer, message.acknowledgedSequence);
 						// 8.3: once per connection, behind every undelivered fact: this runner's tasks are as
 						// it last reported them. A receipt-failure retry replays only the backlog.
-						if (firstAttachment)
-							runFork(
-								spool
-									.emit({
-										type: "event",
-										// No send produced it.
-										sinkId: "",
-										event: {
-											eventId: createEventId(),
-											type: "evidence.tasks_confirmed",
-											providerId: driverKind,
-											sessionId,
-											providerRefs: {},
-											rawSource: { kind: "conduit.runner-host" },
-											createdAt: Date.now(),
-											data: { label: "" },
-										},
-									})
-									.pipe(Effect.orDie),
-							);
+						if (firstAttachment) emitHostEvent("evidence.tasks_confirmed");
 						reportedQuiescent = undefined;
 						reportUpgradeState();
 					} else if (message.type === "output-reply") {
@@ -992,7 +996,8 @@ export const runSessionRunner = (
 								interruptedRuns.add(interruptedRun);
 						// Fence later frames synchronously, while the accepted Stop is
 						// allowed to finish and publish its reply before exit begins.
-						if (command.type === "end-session") exiting = true;
+						if (command.type === "end-session" || command.type === "shutdown")
+							exiting = true;
 						// Retirement is a reservation until the server commits its route.
 						// A command selected on the old route cancels it without waiting.
 						// The swap's own pre-warm reaches the Candidate before its commit, so
@@ -1299,7 +1304,7 @@ export const runSessionRunner = (
 				undefined,
 				launch.wire,
 			);
-			peer.querySeq = () => querySeq;
+			peer.querySeq = queries.seq;
 			connection = peer;
 			runFork(
 				peer.readToEndEffect.pipe(
@@ -1355,5 +1360,12 @@ export const runSessionRunner = (
 			channel: `conduit-${driverKind}-runner`,
 			type: "listening",
 		});
-		yield* Deferred.await(stopped);
+		yield* Deferred.await(stopped).pipe(
+			// A signal ends the wait too, before the cleanup that closes the query.
+			Effect.ensuring(
+				Effect.sync(() => {
+					exiting = true;
+				}),
+			),
+		);
 	});

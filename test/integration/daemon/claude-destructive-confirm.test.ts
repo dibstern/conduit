@@ -10,7 +10,7 @@
 // 18. a confirm with nothing asked changes state;
 // 16. a task that starts after the Stop (no gate at the Stop) is closed, or held with no ask;
 // 19. the list shown and the snapshot entry come from different reads;
-// 13, 14. a confirmed close leaves no timeline entry, or a close with no tasks leaves one.
+// 13, 14. a confirmed close leaves a run open, or reports its runs or no runs at all as lost work.
 // 24. a delete with tasks live ends them unasked, or a stale confirm deletes.
 // 30. a delete while every task is only Stopping ends them unasked (hyx7k.7).
 // 25. a refresh with tasks live ends them unasked, waits for the turn, or shows no ask.
@@ -141,6 +141,21 @@ const addAccounts = async (harness: ProcessHarness) => {
 	const [a, b] = ids;
 	if (!a || !b) throw new Error("Missing fixture accounts");
 	return { a, b };
+};
+
+/** Each Task Run the ledger holds, as `state outcome reason`. */
+const taskRuns = (harness: ProcessHarness, sessionId: string) => {
+	const db = new Database(harness.daemonStorePath(), { readonly: true });
+	try {
+		return db
+			.prepare(
+				"SELECT concat_ws(' ', json_extract(value_json, '$.state'), json_extract(value_json, '$.outcome'), json_extract(value_json, '$.reason')) FROM run_ledger_records WHERE session_id = ? AND kind = 'taskRun' ORDER BY id",
+			)
+			.pluck()
+			.all(sessionId) as string[];
+	} finally {
+		db.close();
+	}
 };
 
 const lostNotices = async (browser: BrowserClient, sessionId: string) =>
@@ -411,15 +426,20 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			tasks: settled["tasks"],
 		};
 		expect(settled["tasks"]).toEqual([]);
-		// 8.4 L5: the tasks the confirm ended are a timeline entry.
-		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
-		const lost = await vi.waitFor(async () => {
-			const found = await lostNotices(browser, sessionId);
-			expect(found).toHaveLength(1);
-			return found;
+		// 8.3, 8.4 L5: Conduit asked for this end, so its runs are stopped and none is lost work.
+		// test-waits-allow polling: the loss that ends a run reaches only the store.
+		const runs = await vi.waitFor(() => {
+			const runs = taskRuns(fixture, sessionId);
+			// The shell stopped above had already ended by its own stop.
+			expect([...runs].sort()).toEqual([
+				"Ended stopped",
+				...Array(3).fill("Ended stopped Conduit ended the process"),
+			]);
+			return runs;
 		});
-		proof["confirmed: lost work"] = lost;
-		expect(lost[0]).toMatch(/^Background work ended: .*\(shell\)/);
+		const lost = await lostNotices(browser, sessionId);
+		proof["confirmed: task runs"] = { runs, lost };
+		expect(lost).toEqual([]);
 	});
 
 	it("closes on its own when the tasks end while asked", async () => {
@@ -603,14 +623,18 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			"escalation.confirmed",
 			"session.end_requested",
 		]);
-		// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
-		const lost = await vi.waitFor(async () => {
-			const found = await lostNotices(after, sessionId);
-			expect(found).toHaveLength(1);
-			return found;
+		// 8.3, 8.4 L5: Conduit asked for this end, so its runs are stopped and none is lost work.
+		// test-waits-allow polling: the loss that ends a run reaches only the store.
+		const runs = await vi.waitFor(() => {
+			const runs = taskRuns(fixture, sessionId);
+			expect(new Set(runs)).toEqual(
+				new Set(["Ended stopped Conduit ended the process"]),
+			);
+			return runs;
 		});
-		proof["restart: lost work"] = lost;
-		expect(lost[0]).toMatch(/^Background work ended: .*\(shell\)/);
+		const lost = await lostNotices(after, sessionId);
+		proof["restart: task runs"] = { runs, lost };
+		expect(lost).toEqual([]);
 		// test-waits-allow polling: the retired process's end settles only in the store.
 		await vi.waitFor(
 			() =>

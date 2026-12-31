@@ -156,6 +156,23 @@
  *       included, or one an earlier build recorded with no issue order.
  * - K15 it ends a run that opened after it was issued, on the next query or on the old one; or nothing
  *       ends the old query's run after that.
+ * conduit-test-hyx7k.8 (a provider process, or its runner, is gone and says whether Conduit asked).
+ * Written before the code:
+ * - Q1  a run open when its process ends stays open, or goes off list 60 s later; a foreground one
+ *       reads "Run ended", or what waits beneath it stays open.
+ * - Q2  a process that died on its own leaves a run stopped, one Conduit ended leaves one lost, or the
+ *       reason is another cause's; a Stopping run reads lost.
+ * - Q3  a real outcome that lands after a crash is dropped, or one after an asked end replaces stopped.
+ * - Q4  the end told twice, or its runner's loss after it, ends a run again or changes its reason; or
+ *       it ends the next query's runs.
+ * - Q5  an end told after a reattach, when the ledger knows the runner by its newer query, ends nothing.
+ * - Q6  the next query starts Unknown though the old one said it was over, so its tasks read checking
+ *       and a confirm waits on them; or it starts Known when nothing said so.
+ * - Q7  work lost with its query is told again when the next query begins or its runner goes, or is
+ *       filed under another query; or work Conduit ended is told as lost.
+ * - Q8  a retired runner's query end, or one of a runner never started, changes anything.
+ * - Q9  a process_lost stored before it had a cause reads as asked.
+ * - Q10 the end settles its turn, so the result that lands after it is lost.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -186,6 +203,8 @@ import {
 	offList,
 	type Pair,
 	pair,
+	processLost,
+	queryEnds,
 	requestRun,
 	runIds,
 	runs,
@@ -1639,8 +1658,11 @@ describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
 		task(p, "r1:1", ...start("f", "r1", foreground));
 		sessionOver(p);
 		for (const run of p.view().taskRuns ?? []) {
-			expect(run).toMatchObject({ state: "ended", outcome: "stopped" });
-			expect(run).not.toHaveProperty("reason");
+			expect(run).toMatchObject({
+				state: "ended",
+				outcome: "stopped",
+				reason: "Conduit ended the process",
+			});
 		}
 		expect(p.view().lostWork).toEqual([]);
 	});
@@ -1745,8 +1767,11 @@ describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
 		opens(p);
 		sessionEnded(p);
 		// K14: opened with nothing issued between it and the end_session.
-		expect(runA(p)).toMatchObject({ state: "ended", outcome: "stopped" });
-		expect(runA(p)).not.toHaveProperty("reason");
+		expect(runA(p)).toMatchObject({
+			state: "ended",
+			outcome: "stopped",
+			reason: "Conduit ended the process",
+		});
 		return p;
 	};
 	const openAt = (label: string) => (p: Pair) => {
@@ -1785,6 +1810,11 @@ describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
 			by: "its process",
 			ends: lose,
 			reads: { outcome: "lost", reason: "process ended" },
+		},
+		{
+			by: "its query's end",
+			ends: (p) => queryEnds(p, true),
+			reads: { outcome: "stopped", reason: "Conduit ended the process" },
 		},
 	])("K15: a run the old query opened after the end was asked for stays open until $by ends it", ({
 		ends,
@@ -1865,11 +1895,228 @@ describe("[hyx7k.7] a stop resolves within 10 seconds", () => {
 	});
 });
 
+describe("[hyx7k.8] a provider process's end says whether Conduit asked for it", () => {
+	const a = keyOf("a", "r1");
+	const runA = (p: Pair) => runs(p.view()).get("a/r1");
+	const background = (p: Pair, taskId: string, label = "r1:1") =>
+		task(p, label, ...start(taskId, "r1"));
+	/** The four ways a run can be open when its process goes. */
+	const openFour = () => {
+		const p = pair();
+		background(p, "a");
+		background(p, "stopping");
+		task(
+			p,
+			"r1:1",
+			...start("fg", "r1", { backgrounded: false, awaitedBy: "main" }),
+		);
+		task(
+			p,
+			"r1:1",
+			...start("beneath", "r1", {
+				backgrounded: false,
+				awaitedBy: "parent",
+				parentTaskId: "fg",
+			}),
+		);
+		stopTasks(p, [keyOf("stopping", "r1")]);
+		return p;
+	};
+
+	it.each<{ how: string; ends(p: Pair): void; lost: boolean; reason: string }>([
+		{
+			how: "its query's process dies",
+			ends: (p) => queryEnds(p, false),
+			lost: true,
+			reason: "process ended",
+		},
+		{
+			how: "Conduit ends its query",
+			ends: (p) => queryEnds(p, true),
+			lost: false,
+			reason: "Conduit ended the process",
+		},
+		...([undefined, "process ended"] as const).map((cause) => ({
+			how: `its runner is lost, cause ${cause ?? "never stored"}`,
+			ends: (p: Pair) => processLost(p, cause),
+			lost: true,
+			reason: "process ended",
+		})),
+		...(["runner exited idle", "Conduit ended the process"] as const).map(
+			(cause) => ({
+				how: `its runner is gone because ${cause}`,
+				ends: (p: Pair) => processLost(p, cause),
+				lost: false,
+				reason: cause,
+			}),
+		),
+	])("Q1, Q2, Q9: every run ends at once when $how", ({
+		ends,
+		lost,
+		reason,
+	}) => {
+		const p = openFour();
+		ends(p);
+		expect(
+			[...runs(p.view())].map(([key, run]) => [key, run.outcome, run.reason]),
+		).toEqual([
+			["a/r1", lost ? "lost" : "stopped", reason],
+			["stopping/r1", "stopped", reason],
+			["fg/r1", lost ? "lost" : "stopped", reason],
+			["beneath/r1", lost ? "lost" : "stopped", reason],
+		]);
+		expect(p.alarmAt).toBeUndefined();
+	});
+
+	it("Q3: a real outcome that lands late replaces lost, and leaves an asked end stopped", () => {
+		for (const asked of [false, true]) {
+			const p = pair();
+			background(p, "a");
+			queryEnds(p, asked);
+			task(p, "r1:1", a, end("completed"));
+			expect(runA(p)?.outcome).toBe(asked ? "stopped" : "completed");
+		}
+	});
+
+	it("Q4: a query's end, then its runner's loss, ends a run once and keeps the first reason", () => {
+		for (const [asked, reason] of [
+			[false, "process ended"],
+			[true, "Conduit ended the process"],
+		] as const) {
+			const p = pair();
+			background(p, "a");
+			queryEnds(p, asked);
+			const ended = runA(p);
+			queryEnds(p, !asked);
+			processLost(p, "runner exited idle");
+			p.started("r2:1");
+			expect(runA(p)).toEqual(ended);
+			expect(ended?.reason).toBe(reason);
+		}
+	});
+
+	it("Q4: a runner lost with its cause keeps it when another runner starts", () => {
+		const p = pair();
+		background(p, "a");
+		processLost(p, "runner exited idle");
+		p.started("r2:1");
+		expect(runA(p)).toMatchObject({
+			outcome: "stopped",
+			reason: "runner exited idle",
+		});
+	});
+
+	it("Q5, Q6: an end told after a reattach ends the old query's runs, and the new one's list is still awaited", () => {
+		const p = pair();
+		background(p, "a");
+		p.started("r1:2", true);
+		expect(runA(p)).toMatchObject({ state: "open", checking: true });
+		queryEnds(p, false, "r1:1");
+		expect(runA(p)).toMatchObject({ outcome: "lost", reason: "process ended" });
+		expect(p.view().tasks).toMatchObject({ tag: "unknown", label: "r1:2" });
+		background(p, "b", "r1:2");
+		confirm(p, "r1:2");
+		expect(shown(p.view())).toEqual(["b/r1"]);
+	});
+
+	it("Q5: an end told at the label a reattach left Unknown settles it", () => {
+		const p = pair();
+		background(p, "a");
+		p.started("r1:1", true);
+		queryEnds(p, false);
+		expect(p.view().tasks).toEqual({ tag: "none" });
+		expect(p.view().lostWork).toMatchObject([{ tag: "known", tasks: [{}] }]);
+	});
+
+	it("Q6: the next query starts with no tasks, Known, when the last one said it was over, and Unknown when it did not", () => {
+		for (const told of [true, false]) {
+			const p = pair();
+			background(p, "a");
+			if (told) queryEnds(p, true);
+			p.observe("r1:2", { kind: "activity" });
+			expect(p.view().tasks.tag).toBe(told ? "none" : "unknown");
+			background(p, "b", "r1:2");
+			expect(runs(p.view()).get("b/r1")).toMatchObject({
+				state: "open",
+				checking: !told,
+			});
+		}
+	});
+
+	it("Q6: a query over before it said anything leaves the next one Known too", () => {
+		const p = pair();
+		background(p, "a");
+		queryEnds(p, true);
+		queryEnds(p, true, "r1:2");
+		p.observe("r1:3", { kind: "activity" });
+		expect(p.view()).toMatchObject({ tasks: { tag: "none" }, lostWork: [] });
+	});
+
+	it("Q7: work lost with a query is filed once, under that query, whatever comes after", () => {
+		const p = pair();
+		background(p, "a");
+		queryEnds(p, false);
+		const first = {
+			tag: "known",
+			label: "r1:1",
+			tasks: [{ key: a }],
+		};
+		expect(p.view().lostWork).toMatchObject([first]);
+		background(p, "b", "r1:2");
+		expect(p.view().lostWork).toMatchObject([first]);
+		queryEnds(p, false, "r1:2");
+		const both = [
+			first,
+			{ tag: "known", label: "r1:2", tasks: [{ key: keyOf("b", "r1") }] },
+		];
+		expect(p.view().lostWork).toMatchObject(both);
+		processLost(p, "process ended");
+		p.started("r2:1");
+		p.restart();
+		expect(p.view().lostWork).toMatchObject(both);
+	});
+
+	it("Q7: work Conduit ended is not lost work, but a list nobody could name still may be", () => {
+		const p = pair();
+		background(p, "a");
+		queryEnds(p, true);
+		expect(p.view().lostWork).toEqual([]);
+		background(p, "b", "r1:2");
+		list(p, "r1:2", [keyOf("b", "r1"), keyOf("p")]);
+		queryEnds(p, true, "r1:2");
+		expect(p.view()).toMatchObject({
+			tasks: { tag: "none" },
+			lostWork: [{ tag: "unknown", label: "r1:2" }],
+		});
+	});
+
+	it("Q8: the end of a query whose runner is retired, or never started, changes nothing", () => {
+		const p = pair();
+		background(p, "a");
+		p.started("r2:1");
+		background(p, "b", "r2:1");
+		const before = p.view();
+		queryEnds(p, false, "r1:1");
+		queryEnds(p, false, "r3:1");
+		expect(p.events).toBe(0);
+		expect(p.view()).toEqual(before);
+	});
+
+	it("Q10: a turn is still running after its query's end, and its own result ends it", () => {
+		const p = pair();
+		wake(p);
+		queryEnds(p, false);
+		expect(p.view().active).toBeDefined();
+		wakeEnds(p, "error");
+		expect(p.endedRuns).toMatchObject([{ outcome: "error" }]);
+	});
+});
+
 describe.each([
 	"claude",
 	"codex",
-] as const)("[hyx7k.4, hyx7k.12] %s Task Runs: generated evidence agrees with the oracle and keeps F2-F9", (provider) => {
-	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, main Runs, Stops, raises, reattaches, same-label reconnects, restarts and daemon starts", () => {
+] as const)("[hyx7k.4, hyx7k.8, hyx7k.12] %s Task Runs: generated evidence agrees with the oracle and keeps F2-F10", (provider) => {
+	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, main Runs, Stops, query ends, raises, reattaches, same-label reconnects, lost runners, restarts and daemon starts", () => {
 		fc.assert(
 			fc.property(traceArb, (actions) => {
 				runTrace(provider, actions);

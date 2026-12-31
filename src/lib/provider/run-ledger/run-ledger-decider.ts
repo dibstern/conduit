@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import type { ProcessEndCause } from "../../contracts/stored-event.js";
 import type {
 	ActiveRunView,
 	Consumption,
@@ -23,6 +24,7 @@ import type {
 	RunEnded,
 	SendToken,
 	Server,
+	Settlement,
 	Silence,
 	SilenceReading,
 	Task,
@@ -461,7 +463,7 @@ function foldPause(run: TaskRun, now: number): void {
  */
 function loseRun(
 	run: TaskRun,
-	reason: TaskRunReason | undefined,
+	reason: TaskRunReason,
 	now: number,
 	stopped = run.state === "Stopping",
 ): void {
@@ -475,6 +477,24 @@ function loseRun(
 /** 8.3 (hyx7k.15): a foreground run ends with what waited for it: stopped if by a Stop, else lost. */
 const endWithWaiter = (run: TaskRun, stopped: boolean, now: number) =>
 	loseRun(run, "Run ended", now, stopped || run.state === "Stopping");
+/**
+ * 8.3 (hyx7k.8): the provider process is gone, and ends every run its runner still has open: lost if
+ * nobody asked it to go, stopped if Conduit did. `label` is the query it served last.
+ */
+function endProcessRuns(
+	book: Book,
+	label: Label,
+	cause: ProcessEndCause,
+	now: number,
+): boolean {
+	const over = runnerRuns(book, splitLabel(label).runnerId);
+	for (const run of over) {
+		const stopped = cause !== "process ended" || run.state === "Stopping";
+		loseRun(run, cause, now, stopped);
+		run.lostOn = label;
+	}
+	return over.length > 0;
+}
 /** The foreground runs that the main thread, or that their parent, waits for. */
 const awaitedRuns = (book: Book, by: NonNullable<TaskRun["awaitedBy"]>) =>
 	book.taskRuns.filter(
@@ -568,26 +588,32 @@ function decideLostWork(book: Book, runner: LiveRunner): void {
 		book.lostWork.push({ label, tag: "unknown" });
 }
 /**
- * L5 (hyx7k.14): the marked labels, then each runner's background runs that ended lost with its
- * process, at its last label. A marked label names no run: it may have lost more than it can name.
+ * L5 (hyx7k.14, hyx7k.8): the marked labels, then the background runs that ended lost with their
+ * process, by the query it served last. A marked label names no run: it may have lost more than it
+ * can name. An earlier build recorded no query, and its runner's last one serves.
  */
-const lostWork = (book: Book): LostWork[] => [
-	...book.lostWork,
-	...[...book.runners].flatMap(([runnerId, { latest: label }]) => {
-		const tasks = book.taskRuns.filter(
-			(run) =>
-				run.runnerId === runnerId &&
-				run.backgrounded &&
-				run.outcome === "lost" &&
-				run.reason === "process ended",
-		);
-		return label === null ||
-			tasks.length === 0 ||
-			book.lostWork.some((lost) => lost.label === label)
-			? []
-			: [{ label, tag: "known" as const, tasks: tasks.map(runTask) }];
-	}),
-];
+function lostWork(book: Book): LostWork[] {
+	const known = new Map<Label, Task[]>();
+	for (const run of book.taskRuns) {
+		const label = run.lostOn ?? book.runners.get(run.runnerId)?.latest;
+		if (
+			run.backgrounded &&
+			run.outcome === "lost" &&
+			run.reason === "process ended" &&
+			label != null &&
+			!book.lostWork.some((lost) => lost.label === label)
+		)
+			known.set(label, [...(known.get(label) ?? []), runTask(run)]);
+	}
+	return [
+		...book.lostWork,
+		...[...known].map(([label, tasks]) => ({
+			label,
+			tag: "known" as const,
+			tasks,
+		})),
+	];
+}
 /** A label's Runs: each with a transmission on it, or woken on it (8.3). */
 const labelRuns = (book: Book, label: Label) =>
 	book.runs.filter(
@@ -1823,7 +1849,7 @@ function endSessionWork(
 			(run.seq ?? 0) <= before &&
 			(runnerId === undefined || run.runnerId === runnerId),
 	);
-	for (const run of over) loseRun(run, undefined, now, true);
+	for (const run of over) loseRun(run, "Conduit ended the process", now, true);
 	return asked.length + over.length > 0;
 }
 
@@ -2718,6 +2744,30 @@ function unreportedKind(
 	}[needs];
 }
 
+/** 8.3: a label's tasks at its start: known when none can be open, else unknown until listed. */
+const startingTasks = (book: Book, none: boolean) =>
+	none || !nativePolicies[book.provider].capabilities.backgroundTasks
+		? "Known"
+		: "Unknown";
+
+/**
+ * 8.4, L5, D44: a label newer than its live runner's latest raises it, ending the old label's scope.
+ * The new query's tasks are unknown until it lists or confirms them, unless the old one's end came
+ * first (hyx7k.8): then nothing is open, and what the new one starts it reports.
+ */
+function raiseLabel(book: Book, runner: LiveRunner, label: Label): boolean {
+	if (splitLabel(label).querySeq <= splitLabel(runner.latest).querySeq)
+		return false;
+	decideLostWork(book, runner);
+	runner.latest = label;
+	runner.tasks = startingTasks(book, runner.over === true);
+	runner.unnamed = undefined;
+	runner.over = undefined;
+	book.snapshotEntry++;
+	openRetireGate(book);
+	return true;
+}
+
 /** 3.4, 3.10, 8.3: evidence no send produced, under the label it names. */
 function unsolicited(
 	book: Book,
@@ -2729,7 +2779,6 @@ function unsolicited(
 	>,
 ): Outcome {
 	const { label, kind } = observation;
-	const { capabilities } = nativePolicies[book.provider];
 	const unreported = unreportedKind(book.provider, kind);
 	if (unreported !== undefined) return rejected(unreported);
 	// L1 (CONTRACT.md 353-355): a runner not started has no authority and changes nothing.
@@ -2739,18 +2788,7 @@ function unsolicited(
 		return noop("a runner not started has no authority (L1)");
 	// L1 item 4: a retired runner's labels are older, as is one below its latest querySeq.
 	const older = runner.retired || querySeq < splitLabel(runner.latest).querySeq;
-	// 8.4, L5, D44: a label newer than its live runner's latest raises it, ending the old label's
-	// scope; its tasks are unknown until it lists or confirms them.
-	let raised = false;
-	if (!runner.retired && querySeq > splitLabel(runner.latest).querySeq) {
-		decideLostWork(book, runner);
-		runner.latest = label;
-		runner.tasks = capabilities.backgroundTasks ? "Unknown" : "Known";
-		runner.unnamed = undefined;
-		book.snapshotEntry++;
-		openRetireGate(book);
-		raised = true;
-	}
+	const raised = !runner.retired && raiseLabel(book, runner, label);
 	const unchanged = (diagnostic?: string) =>
 		raised ? changed : noop(diagnostic);
 	const wake = book.wakes.find(
@@ -3290,15 +3328,59 @@ function daemonStarted(book: Book): Outcome {
 	return changed;
 }
 
-/** L1: a runner retires (its process_lost, or another runner's process_started). */
-function retire(book: Book, runnerId: string, now: number): void {
+/** 8.3 (hyx7k.8): the latest query is over, so nothing is left to list. False when told again. */
+function queryOver(book: Book, runner: LiveRunner): boolean {
+	const moved =
+		!runner.over || runner.tasks === "Unknown" || runner.unnamed === true;
+	runner.tasks = "Known";
+	decideLostWork(book, runner);
+	runner.unnamed = undefined;
+	runner.over = true;
+	return moved;
+}
+
+/**
+ * 8.3 (hyx7k.8): a query's provider process is gone, and every run its runner has open with it. The
+ * runner tells its facts in order, so they are that query's, whichever label the ledger holds. When
+ * that is this one nothing is left to list, and its tasks are Known; after a reattach at a newer
+ * label, that one's list is still awaited.
+ */
+function queryProcessEnded(
+	book: Book,
+	{ label, asked }: Extract<Settlement, { kind: "query_ended" }>,
+	now: number,
+): Outcome {
+	const runner = book.runners.get(splitLabel(label).runnerId);
+	if (runner === undefined || runner.latest === null || runner.retired)
+		return noop("a query's end needs its live runner (L1)");
+	let moved = raiseLabel(book, runner, label);
+	const viewed = JSON.stringify(taskView(book));
+	const cause = asked ? "Conduit ended the process" : "process ended";
+	moved = endProcessRuns(book, label, cause, now) || moved;
+	if (runner.latest === label) moved = queryOver(book, runner) || moved;
+	if (JSON.stringify(taskView(book)) !== viewed) {
+		book.snapshotEntry++;
+		openRetireGate(book);
+	}
+	return moved ? changed : noop("a query's end told again (8.3)");
+}
+
+/**
+ * L1: a runner retires (its process_lost, or another runner's process_started). A start that comes
+ * first, and an event from before hyx7k.8, name no cause: a crash.
+ */
+function retire(
+	book: Book,
+	runnerId: string,
+	now: number,
+	cause: ProcessEndCause = "process ended",
+): void {
 	const runner = book.runners.get(runnerId);
-	// L1 item 3, L5: retiring decides its latest label's lost work.
-	if (runner?.retired === false) decideLostWork(book, runner);
-	// 8.3 (hyx7k.4): its open runs end lost, process ended; a real outcome may still replace that.
-	runnerRuns(book, runnerId).forEach((run) => {
-		loseRun(run, "process ended", now);
-	});
+	if (runner?.retired === false) {
+		// L1 item 3, L5: retiring decides its latest label's lost work.
+		decideLostWork(book, runner);
+		endProcessRuns(book, runner.latest, cause, now);
+	}
 	// L1 (CONTRACT.md 349-350): retirement is final, a runner not yet started included.
 	book.runners.set(runnerId, {
 		latest: book.runners.get(runnerId)?.latest ?? null,
@@ -3488,11 +3570,7 @@ function settle(
 			book.runners.set(runnerId, {
 				latest: settlement.label,
 				retired: false,
-				tasks:
-					settlement.reattached &&
-					nativePolicies[book.provider].capabilities.backgroundTasks
-						? "Unknown"
-						: "Known",
+				tasks: startingTasks(book, !settlement.reattached),
 			});
 			book.current = runnerId;
 			book.snapshotEntry++;
@@ -3519,9 +3597,11 @@ function settle(
 			if (book.retirements.has(key))
 				return noop("process_lost already folded (6.5)");
 			book.retirements.add(key);
-			retire(book, settlement.runnerId, fact.now);
+			retire(book, settlement.runnerId, fact.now, settlement.cause);
 			return changed;
 		}
+		case "query_ended":
+			return queryProcessEnded(book, settlement, fact.now);
 		case "session_ended": {
 			// L5, 8.4 (CONTRACT.md 2884-2885): session_ended ends the latest label's scope.
 			// 3.4: the native session ends at this fact and covers every send issued before it.

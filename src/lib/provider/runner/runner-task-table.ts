@@ -44,11 +44,9 @@ export interface TaskFact {
  */
 export interface QueryTasks {
 	readonly facts: Map<string, TaskFact>;
-	/** The provider's live list in this query; undefined until it lists, and once it ended. */
+	/** The provider's live list in its running query; undefined until it lists, and once it ended. */
 	readonly listed: readonly ListedTask[] | undefined;
 	list(tasks: readonly ListedTask[]): void;
-	/** A replacing query starts on this record: it lists nothing yet. */
-	begin(): void;
 	/** Its query ended: it holds nothing. Only a list changes which tasks it lists. */
 	end(): void;
 	/** Listed once and no longer: its provider dropped it, finished or not. */
@@ -69,25 +67,21 @@ function makeQueryTasks(change: (apply: () => void) => void): QueryTasks {
 	const facts = new Map<string, TaskFact>();
 	const everListed = new Set<string>();
 	let last: readonly ListedTask[] = [];
-	let phase: "started" | "listed" | "ended" = "started";
+	let live = false;
 	return {
 		facts,
 		get listed() {
-			return phase === "listed" ? last : undefined;
+			return live ? last : undefined;
 		},
 		list: (next) =>
 			change(() => {
 				last = next;
-				phase = "listed";
+				live = true;
 				for (const task of next) everListed.add(task.id);
-			}),
-		begin: () =>
-			change(() => {
-				phase = "started";
 			}),
 		end: () =>
 			change(() => {
-				phase = "ended";
+				live = false;
 			}),
 		delisted: (taskId) =>
 			everListed.has(taskId) && !last.some((task) => task.id === taskId),
@@ -101,11 +95,8 @@ function makeQueryTasks(change: (apply: () => void) => void): QueryTasks {
  */
 export function makeRunnerTaskTable() {
 	const sessions = new Map<string, QueryTasks[]>();
-	// A replaced query's lists may no longer hold: unknown until the runner publishes a set (8.3).
-	let unknown = false;
 	let heldAt = 0;
 	const held = () =>
-		unknown ||
 		[...sessions.values()].some((records) =>
 			records.at(-1)?.listed?.some(needsProcess),
 		);
@@ -126,15 +117,6 @@ export function makeRunnerTaskTable() {
 		/** The session's current record, opening its first. */
 		session: (sessionId: string) =>
 			sessions.get(sessionId)?.at(-1) ?? open(sessionId),
-		/** Lists stop counting until the runner publishes a task set. */
-		markListsUnknown() {
-			unknown = true;
-		},
-		/** The runner published a task set: lists count again, as each snapshot settled main's idle. */
-		markListsKnown: () =>
-			change(() => {
-				unknown = false;
-			}),
 		/** Does anything still need this process? */
 		get held() {
 			return held();

@@ -18,8 +18,9 @@
 // 19. terminate is sent the item id, not the process id;
 // 22. traces without list rows break once the runner lists;
 // 23. Stop is hidden for Codex, or the driver drops the stop as a no-op success;
-// 24. a new app-server inside the live runner keeps its label, so the old one's terminals are
-//     delisted rather than lost, or the new Run's rows end with the old label (819ve.15);
+// 24. an app-server that exits inside the live runner leaves its terminals running or checking until
+//     the next send, or the new one keeps its label, so the new Run's rows end with the old label
+//     (819ve.15, hyx7k.8);
 // 25. the new app-server's first list fails, so the label rises only at a later list and the new
 //     Run's rows end lost with the old label (819ve.22);
 // 26. a daemon that comes back to a live Codex runner whose list has not changed leaves the command
@@ -269,6 +270,24 @@ const failedStopNotice = (browser: ProcessBrowser, sessionId: string) =>
 		);
 		expect(notice).toBeDefined();
 		return notice ?? "";
+	});
+
+/** The session's lost-work notices, once `count` are there (8.4 L5). */
+const lostWorkNotices = (
+	browser: ProcessBrowser,
+	sessionId: string,
+	count: number,
+) =>
+	// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
+	vi.waitFor(async () => {
+		const notices = (await browser.history(sessionId)).flatMap((message) =>
+			(message.parts ?? []).flatMap((part) =>
+				part.type === "notice" && part.text?.startsWith("Background work")
+					? [part.text]
+					: [],
+			),
+		);
+		expect(notices).toHaveLength(count);
 	});
 
 const read = (harness: ProcessHarness, sessionId: string) => {
@@ -840,7 +859,7 @@ describe("Codex background terminals", () => {
 	it.each([
 		{ list: "lists none", first: [], proofs: childLabels },
 		{ list: "fails", first: "error" as const, proofs: failedListLabels },
-	])("raises the label when a new app-server connection opens, before the next turn runs, and loses the old terminals; its first list $list (819ve.15, 819ve.22)", async ({
+	])("ends an exited app-server's terminals at once and raises the label for the next, whose first list $list (819ve.15, 819ve.22, hyx7k.8)", async ({
 		list,
 		first,
 		proofs,
@@ -858,56 +877,40 @@ describe("Codex background terminals", () => {
 		await submit(browser, sessionId);
 		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
+		const exiting = browser.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
-		// test-waits-allow polling: the app-server's exit reaches only its capture.
-		await vi.waitFor(() =>
-			expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
-		);
-		// The next turn opens a new app-server, which no longer runs the terminal. Its turn is held
-		// at the resume, so only the connection's own opening can take the terminal off its list (8.2, 2792).
+		// hyx7k.8: the exit itself ends the terminal, with no next turn and no list to wait for.
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 0, exiting);
+		const exited = read(fixture, sessionId);
+		expect(exited.taskRuns).toEqual(["Ended lost process ended"]);
+		const lostRow = {
+			status: null,
+			runId: exited.ends[0]?.runId,
+			endedBy: "lost",
+		};
+		expect(exited.commands).toEqual([lostRow]);
+		// No list says so: the last one is the app-server's own, which still names it.
+		expect(exited.snapshots.at(-1)).toEqual([
+			expect.objectContaining({ key: KEY }),
+		]);
+		// Its lost work is told once (8.4 L5).
+		await lostWorkNotices(browser, sessionId, 1);
+		// The next turn opens a new app-server. Its turn is held at the resume.
 		const resumed = resumedTrace(first);
 		writeTrace(resumed.trace);
 		writeFileSync(gatePath, String(resumed.held));
-		const cursor = browser.frames.length;
 		await submit(browser, sessionId);
-		// Its row greys while the ledger checks it: the invented empty list is no end (hyx7k.8 replaces
-		// it with the app-server's own).
-		const row = await browser.waitFor(
-			(message) =>
-				message["type"] === "session_shown" &&
-				message["id"] === sessionId &&
-				(message["checkingTasks"] as unknown[]).length > 0,
-			cursor,
-		);
-		expect(row["checkingTasks"]).toEqual([
-			expect.objectContaining({ id: PROCESS, description: "sleep 300" }),
-		]);
-		const reconnected = read(fixture, sessionId);
-		expect(reconnected.ends).toHaveLength(1);
-		expect(captured("thread/resume")).toHaveLength(1);
-		// 819ve.15: the new app-server is a new query of the same live runner, so its first set
-		// carries a raised label. That ends the old label's scope before the held turn runs: the
-		// terminal's row ends lost, with no outcome. Its Task Run is only checking, so there is no
-		// lost-work notice yet: hyx7k.8 ends it with the old app-server. 819ve.22: the set is sent
-		// whether or not the new app-server's first list succeeds.
+		// 819ve.22: the new app-server's first list answers or fails while its turn is held.
 		const failedLists = () =>
 			rows<TraceRow>(capturePath).flatMap((row) =>
 				row.dir === "in" && row.message?.error ? [row.message.error] : [],
 			);
-		// test-waits-allow polling: the list's reply reaches only the app-server capture.
-		await vi.waitFor(() =>
-			expect(failedLists()).toHaveLength(first === "error" ? 1 : 0),
-		);
-		const old = reconnected.labels[0];
-		const raised = reconnected.labels.at(-1);
-		expect(old).toMatch(/:0$/);
-		expect(raised).toBe(old?.replace(/:0$/, ":1"));
-		const lostRow = {
-			status: null,
-			runId: reconnected.ends[0]?.runId,
-			endedBy: "lost",
-		};
-		expect(reconnected.commands).toEqual([lostRow]);
+		// test-waits-allow polling: the list's reply reaches only the new app-server's capture.
+		await vi.waitFor(() => {
+			expect(captured("thread/resume")).toHaveLength(1);
+			expect(captured(LIST)).toHaveLength(1);
+			expect(failedLists()).toHaveLength(first === "error" ? 1 : 0);
+		});
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		// test-waits-allow polling: the second Run's end reaches only the store's ledger.
 		const ledger = await vi.waitFor(
@@ -921,10 +924,13 @@ describe("Codex background terminals", () => {
 			},
 			{ timeout: TIMEOUT, interval: 100 },
 		);
-		expect(ledger.snapshots.slice(-2)).toEqual([
-			[expect.objectContaining({ key: KEY })],
-			[],
-		]);
+		// The one further list is what the new app-server gave, under its own label (819ve.15).
+		expect(ledger.snapshots).toEqual([...exited.snapshots, []]);
+		const [old] = ledger.labels;
+		expect(old).toMatch(/:0$/);
+		expect(ledger.labels.at(-1)).toBe(old?.replace(/:0$/, ":1"));
+		expect(ledger.taskRuns).toEqual(exited.taskRuns);
+		await lostWorkNotices(browser, sessionId, 1);
 		expect(ledger.errors).toEqual([]);
 		// The new Run's own command ends by its outcome (the fixture's exit 7), and the replay's reused
 		// item id reaches only that row: the lost one waits for no finish from the dead app-server.
@@ -934,8 +940,7 @@ describe("Codex background terminals", () => {
 		]);
 		followUps.push({
 			case: `reconnect; first list ${list}`,
-			rowWhileHeld: row["checkingTasks"],
-			endsWhileHeld: reconnected.ends,
+			taskRunsAtExit: exited.taskRuns,
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
 			listCallsOnNewConnection: captured(LIST).length,
@@ -945,7 +950,7 @@ describe("Codex background terminals", () => {
 			failedLists: failedLists(),
 			labels: ledger.labels,
 			snapshots: ledger.snapshots,
-			rowsWhileHeld: reconnected.commands,
+			rowsAtExit: exited.commands,
 			rows: ledger.commands,
 			ends: ledger.ends,
 		});
@@ -1158,7 +1163,10 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("fails a stop at once when the app-server has exited, keeps the terminal, and opens nothing", async () => {
+	// hyx7k.8: the exit ended the terminal, so a Stop pressed on a row not yet redrawn has nothing to
+	// stop. How it could fail: it says the terminal is still running, reopens or restates its end,
+	// or starts an app-server.
+	it("stops nothing once the app-server has exited: its terminal has ended, and no app-server opens", async () => {
 		let held = 0;
 		const { fixture, browser, sessionId } = await start(
 			"dead-stop",
@@ -1171,39 +1179,23 @@ describe("Codex background terminals", () => {
 		await submit(browser, sessionId);
 		await rowTasks(browser, sessionId, (tasks) => tasks.length === 1);
 		await runEnded(fixture, sessionId);
+		const cursor = browser.frames.length;
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
-		// test-waits-allow polling: the app-server's exit reaches only its capture.
-		await vi.waitFor(() =>
-			expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
-		);
-		const asked = Date.now();
-		expect(
-			await Effect.runPromise(
-				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
-			),
-		).toEqual({ ok: true });
-		const failure = {
-			message: await failedStopNotice(browser, sessionId),
-		};
-		const elapsed = Date.now() - asked;
-		expect(failure.message).toMatch(/could not stop .*still running/i);
-		// 8.4 (2866): a failed stop is a diagnostic at once.
-		expect(elapsed).toBeLessThan(5_000);
+		await rowTasks(browser, sessionId, (tasks) => tasks.length === 0, cursor);
+		await expect(
+			Effect.runPromise(browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] })),
+		).rejects.toThrow("No background tasks are running");
 		const ledger = read(fixture, sessionId);
-		expect(ledger.outbox).toEqual([{ status: "failed", taskId: PROCESS }]);
+		expect(ledger.outbox).toEqual([]);
+		expect(ledger.taskRuns).toEqual(["Ended lost process ended"]);
 		// No terminate to the dead transport, and no new app-server opened for the stop.
 		expect(captured(TERMINATE)).toEqual([]);
 		expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit");
-		// 8.3 (2817): no later list omitted the terminal, so it stays listed.
-		expect(ledger.snapshots.at(-1)).toEqual([
-			expect.objectContaining({ key: KEY }),
-		]);
 		expect(ledger.errors).toEqual([]);
 		followUps.push({
 			case: "dead stop",
-			message: failure.message,
-			elapsedMs: elapsed,
 			outbox: ledger.outbox,
+			taskRuns: ledger.taskRuns,
 			snapshots: ledger.snapshots,
 		});
 	});

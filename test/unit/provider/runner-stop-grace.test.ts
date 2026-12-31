@@ -147,14 +147,17 @@ it.effect(
 					prune: () => Effect.void,
 					notice: () => Effect.succeed(false),
 				});
-				yield* reconciler.requestStop({
-					runnerId: "runner",
-					sessionId: "session",
-					driverKind: "claude",
-					identity: { tag: "Verified", pid: 123, startTime: "started" },
-					reaper: undefined,
-					members: [],
-				});
+				yield* reconciler.requestStop(
+					{
+						runnerId: "runner",
+						sessionId: "session",
+						driverKind: "claude",
+						identity: { tag: "Verified", pid: 123, startTime: "started" },
+						reaper: undefined,
+						members: [],
+					},
+					{ _tag: "Explicit" },
+				);
 				yield* TestClock.adjust("4 seconds");
 				expect(attempts).toHaveLength(2);
 				expect(new Set(attempts).size).toBe(2);
@@ -246,7 +249,7 @@ for (const restart of [false, true])
 							{ sessionId: "session", pid: 123, startTime: "started" },
 							"serving",
 						);
-						yield* reconciler.requestStop(record);
+						yield* reconciler.requestStop(record, { _tag: "Explicit" });
 						yield* TestClock.adjust("1 second");
 						expect(signals).toEqual([{ signal: "SIGTERM", at: 1_000 }]);
 						if (restart) {
@@ -285,14 +288,17 @@ for (const previousUntimedTerm of [false, true])
 					const receipts = yield* makeRunnerReceiptStore(sql);
 					const clock = yield* Clock.Clock;
 					const signals: Array<{ signal: string; at: number }> = [];
-					const commit = yield* receipts.requestStop({
-						runnerId: "runner",
-						sessionId: "session",
-						driverKind: "claude",
-						identity: { tag: "Verified", pid: 123, startTime: "started" },
-						reaper: undefined,
-						members: [],
-					});
+					const commit = yield* receipts.requestStop(
+						{
+							runnerId: "runner",
+							sessionId: "session",
+							driverKind: "claude",
+							identity: { tag: "Verified", pid: 123, startTime: "started" },
+							reaper: undefined,
+							members: [],
+						},
+						{ _tag: "Explicit" },
+					);
 					const record =
 						commit._tag === "Requested"
 							? commit.record
@@ -388,14 +394,17 @@ it.effect(
 					"serving",
 				);
 				yield* sql`CREATE TRIGGER reject_signal_log BEFORE UPDATE OF signal_log ON claude_runner_cursors BEGIN SELECT RAISE(ABORT, 'signal log temporarily unavailable'); END`;
-				yield* reconciler.requestStop({
-					runnerId: "runner",
-					sessionId: "session",
-					driverKind: "claude",
-					identity: { tag: "Verified", pid: 123, startTime: "started" },
-					reaper: undefined,
-					members: [],
-				});
+				yield* reconciler.requestStop(
+					{
+						runnerId: "runner",
+						sessionId: "session",
+						driverKind: "claude",
+						identity: { tag: "Verified", pid: 123, startTime: "started" },
+						reaper: undefined,
+						members: [],
+					},
+					{ _tag: "Explicit" },
+				);
 				yield* TestClock.adjust("0 millis");
 				expect(signals).toEqual([{ signal: "SIGTERM", at: 0 }]);
 				expect((yield* receipts.retirements()).rows[0]?.signalLog).toEqual([]);
@@ -455,14 +464,17 @@ it.effect(
 					"serving",
 				);
 				yield* sql`CREATE TRIGGER reject_signal_log BEFORE UPDATE OF signal_log ON claude_runner_cursors BEGIN SELECT RAISE(ABORT, 'signal log temporarily unavailable'); END`;
-				yield* reconciler.requestStop({
-					runnerId: "runner",
-					sessionId: "session",
-					driverKind: "claude",
-					identity: { tag: "Verified", pid: 123, startTime: "started" },
-					reaper: undefined,
-					members: [],
-				});
+				yield* reconciler.requestStop(
+					{
+						runnerId: "runner",
+						sessionId: "session",
+						driverKind: "claude",
+						identity: { tag: "Verified", pid: 123, startTime: "started" },
+						reaper: undefined,
+						members: [],
+					},
+					{ _tag: "Explicit" },
+				);
 				const escalated = yield* reconciler
 					.awaitStop("runner", "Escalated")
 					.pipe(Effect.forkChild);

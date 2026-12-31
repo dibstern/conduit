@@ -109,7 +109,7 @@ it.effect(
 				reaper,
 				members: [leader, reaper],
 			};
-			yield* receipts.requestStop(target);
+			yield* receipts.requestStop(target, { _tag: "Explicit" });
 			yield* receipts.commitRetirement(target);
 			yield* receipts.appendSignalLog(
 				"runner",
@@ -397,7 +397,9 @@ for (const status of ["pending", "running"] as const)
 				const receipts = yield* makeRunnerReceiptStore(sql);
 				yield* sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES ('session', 'test-project', 'cursor', 1, 1)`;
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at, runner_id) VALUES ('held-run', 'session', ${status}, 1, 'runner')`;
-				const record = stopped(yield* receipts.requestStop(decodedRetirement));
+				const record = stopped(
+					yield* receipts.requestStop(decodedRetirement, { _tag: "Explicit" }),
+				);
 				yield* receipts.stopProgress({ ...record, stopState: "Gone" });
 				yield* receipts.markGone("runner");
 				yield* receipts.pruneRetired("runner");
@@ -507,7 +509,9 @@ it.effect(
 			const receipts = yield* makeRunnerReceiptStore(sql);
 			yield* TestClock.setTime(100);
 			yield* receipts.attach("runner", "old", retirement);
-			const first = stopped(yield* receipts.requestStop(decodedRetirement));
+			const first = stopped(
+				yield* receipts.requestStop(decodedRetirement, { _tag: "Explicit" }),
+			);
 			expect(first).toMatchObject({
 				runnerId: "runner",
 				retiredAt: 100,
@@ -515,15 +519,20 @@ it.effect(
 			});
 			yield* receipts.attach("runner", "replacement", retirement);
 			yield* TestClock.setTime(200);
-			expect(stopped(yield* receipts.requestStop(decodedRetirement))).toEqual(
-				first,
-			);
+			expect(
+				stopped(
+					yield* receipts.requestStop(decodedRetirement, { _tag: "Explicit" }),
+				),
+			).toEqual(first);
 			expect((yield* receipts.retirements()).rows).toEqual([first]);
 			expect(
 				yield* sql`SELECT attachment_id FROM claude_runner_cursors`,
 			).toEqual([{ attachment_id: "" }]);
 			const gone = stopped(
-				yield* receipts.requestStop({ ...decodedRetirement, runnerId: "gone" }),
+				yield* receipts.requestStop(
+					{ ...decodedRetirement, runnerId: "gone" },
+					{ _tag: "Explicit" },
+				),
 			);
 			yield* receipts.stopProgress({ ...gone, stopState: "Gone" });
 			yield* receipts.markGone("gone");
@@ -554,7 +563,7 @@ it.effect(
 			yield* Deferred.await(entered);
 			yield* Effect.gen(function* () {
 				const stop = yield* receipts
-					.requestStop(decodedRetirement)
+					.requestStop(decodedRetirement, { _tag: "Explicit" })
 					.pipe(Effect.forkChild);
 				yield* TestClock.adjust("5 seconds");
 				expect(stop.pollUnsafe()).toBeUndefined();
@@ -583,7 +592,7 @@ it.effect(
 			yield* sql`CREATE TRIGGER reject_stop BEFORE INSERT ON claude_runner_cursors WHEN NEW.retired_at IS NOT NULL
 		BEGIN INSERT INTO stop_commit_check VALUES ('missing'); END`;
 			const failed = yield* Effect.exit(
-				receipts.requestStop(decodedRetirement),
+				receipts.requestStop(decodedRetirement, { _tag: "Explicit" }),
 			);
 			expect(failed._tag).toBe("Failure");
 			expect((yield* receipts.retirements()).rows).toEqual([]);
@@ -594,7 +603,9 @@ it.effect(
 			const writer = yield* makeCommitAndSignal;
 			yield* writer.write(() => Effect.void);
 			expect((yield* receipts.retirements()).rows).toEqual([]);
-			const record = stopped(yield* receipts.requestStop(decodedRetirement));
+			const record = stopped(
+				yield* receipts.requestStop(decodedRetirement, { _tag: "Explicit" }),
+			);
 			expect((yield* receipts.retirements()).rows).toEqual([record]);
 		}).pipe(Effect.provide(testLayer)),
 );

@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { it as effectIt } from "@effect/vitest";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -117,7 +116,6 @@ const list = (
 			...kind,
 		})),
 	);
-	tasks.markListsKnown();
 };
 
 describe("Claude runner idle exit", () => {
@@ -240,7 +238,7 @@ describe("Claude runner idle exit", () => {
 		}
 	});
 
-	it("is held by a replaced query until the runner publishes a set, which starts the idle window", () => {
+	it("is held by a query's listed work until that query ends, which starts the idle window", () => {
 		vi.useFakeTimers();
 		const onIdle = vi.fn();
 		const tasks = makeRunnerTaskTable();
@@ -254,11 +252,11 @@ describe("Claude runner idle exit", () => {
 			tasks,
 		);
 		try {
-			tasks.markListsUnknown();
+			list(tasks, [{ type: "local_bash" }]);
 			vi.advanceTimersByTime(300);
 			expect(onIdle).not.toHaveBeenCalled();
 			expect(idle.quiescent).toBe(false);
-			list(tasks, []);
+			tasks.session("session-1").end();
 			expect(idle.quiescent).toBe(true);
 			vi.advanceTimersByTime(99);
 			expect(onIdle).not.toHaveBeenCalled();
@@ -343,7 +341,7 @@ async function sendOnFreshQueries(
 	const events: RunnerEvent[] = [];
 	const done = Deferred.makeUnsafe<void>();
 	let ended = Deferred.makeUnsafe<void>();
-	let cleared = false;
+	let queryEnded = false;
 	await Effect.runPromise(
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -366,9 +364,13 @@ async function sendOnFreshQueries(
 									parent_agent_id: null,
 								})),
 						},
+						onQueryEnded: () => {
+							queryEnded = true;
+						},
 						// A query's end reports this once its ownership has ended.
 						onTurnStateChanged: (_sessionId, inFlight) => {
-							if (!inFlight && cleared) Deferred.doneUnsafe(ended, Effect.void);
+							if (!inFlight && queryEnded)
+								Deferred.doneUnsafe(ended, Effect.void);
 						},
 					},
 					(output) =>
@@ -376,11 +378,6 @@ async function sendOnFreshQueries(
 							if (output.type === "event") {
 								const { event } = roundTrip(output);
 								events.push(event);
-								if (event.type === "evidence.tasks_snapshot")
-									cleared = isDeepStrictEqual(event.data, {
-										label: "",
-										tasks: [],
-									});
 								if (settled(events)) Deferred.doneUnsafe(done, Effect.void);
 							}
 							return output.type === "read-subagent-transcript"
@@ -391,7 +388,7 @@ async function sendOnFreshQueries(
 				const admission = yield* makeRunnerAdmission(runner, "claude");
 				for (const [n, { at }] of turns.entries()) {
 					now = at;
-					cleared = false;
+					queryEnded = false;
 					ended = Deferred.makeUnsafe<void>();
 					const command = send(`turn-${n + 1}`);
 					yield* admitRunnerCommand(admission, runner, {
@@ -747,22 +744,24 @@ describe("in-process Claude session runner", () => {
 								? [output.event.data]
 								: [],
 						);
-					expect(taskLists()).toContainEqual({
-						label: "",
-						tasks: [
-							{
-								key: { taskId: "background-1" },
-								taskType: "local_bash",
-								description: "Watch tests",
-								ambient: false,
-							},
-						],
-					});
 					yield* runner.executeEffect({
 						type: "end-session",
 						sessionId: "session-1",
 					});
-					expect(taskLists().at(-1)).toEqual({ label: "", tasks: [] });
+					// Claude's one list, and none of the runner's own at the session's end.
+					expect(taskLists()).toEqual([
+						{
+							label: "",
+							tasks: [
+								{
+									key: { taskId: "background-1" },
+									taskType: "local_bash",
+									description: "Watch tests",
+									ambient: false,
+								},
+							],
+						},
+					]);
 					expect(ensureClaudeSubagentSession).not.toHaveBeenCalled();
 				}),
 			),
@@ -783,11 +782,9 @@ describe("in-process Claude session runner", () => {
 			.split("\n")
 			.map((line) => decodeClaudeSDKMessage(JSON.parse(line)) as SDKMessage);
 		const outputs: SessionOutput[] = [];
-		let completed = 0;
 		await Effect.runPromise(
 			Effect.scoped(
 				Effect.gen(function* () {
-					// The query's end clears its tasks after the trace's fourth result.
 					const queryEnded = yield* Deferred.make<void>();
 					const runner = yield* makeClaudeSessionRunner(
 						{
@@ -798,18 +795,13 @@ describe("in-process Claude session runner", () => {
 								listSubagents: async () => [],
 								getSubagentMessages: async () => [],
 							},
+							onQueryEnded: () => {
+								Deferred.doneUnsafe(queryEnded, Effect.void);
+							},
 						},
 						(output) =>
-							Effect.gen(function* () {
+							Effect.sync(() => {
 								outputs.push(roundTrip(output));
-								if (output.type === "event") {
-									if (output.event.type === "turn.completed") completed++;
-									if (
-										completed === 4 &&
-										output.event.type === "evidence.tasks_snapshot"
-									)
-										yield* Deferred.succeed(queryEnded, undefined);
-								}
 								return output.type === "read-subagent-transcript"
 									? { subagentTranscript: { messages: [], parts: [] } }
 									: {};
@@ -833,12 +825,9 @@ describe("in-process Claude session runner", () => {
 					]
 				: [],
 		);
-		// The query's end clears its tasks (CONTRACT.md 2825-2826).
-		expect(published.at(-1)).toEqual({ label: "", tasks: [] });
-		const listed = published.slice(0, -1);
 		// Each SDK list goes out once, in order, and the runner sends none of its own.
 		expect(
-			listed.map(({ tasks }) => tasks.map(({ key }) => key.taskId)),
+			published.map(({ tasks }) => tasks.map(({ key }) => key.taskId)),
 		).toEqual(
 			trace.flatMap((message) =>
 				message.type === "system" &&
@@ -1076,7 +1065,7 @@ describe("in-process Claude session runner", () => {
 
 	// conduit-test-hyx7k.15. The main thread's idle could be: missing for a wake's turn or an input's
 	// that has not started; sent for a local command, which runs no turn; or late, past facts Claude
-	// sent after it. Each result says it alone. The stream's end is the last one here (until .8).
+	// sent after it. Each result says it alone.
 	it("reports the main thread idle at each of its turns' results", async () => {
 		const events = await sendOnFreshQueries(
 			[
@@ -1102,17 +1091,9 @@ describe("in-process Claude session runner", () => {
 					],
 				},
 			],
-			(events) => idles(events).length === 7,
+			(events) => idles(events).length === 6,
 		);
-		expect(idles(events)).toEqual([
-			false,
-			true,
-			true,
-			false,
-			true,
-			false,
-			false,
-		]);
+		expect(idles(events)).toEqual([false, true, true, false, true, false]);
 		expect(
 			events
 				.flatMap(({ type }) =>
@@ -1129,24 +1110,25 @@ describe("in-process Claude session runner", () => {
 	});
 
 	// conduit-test-hyx7k.15. A user's Stop could: make a turn that failed by itself look stopped; or
-	// not show at all, when the query ends with no result for the turn (until .8).
+	// not show at all, when the query ends with no result for the turn: that end is then the Stop's
+	// (conduit-test-hyx7k.8), and no result means no idle.
 	it.each([
 		{
 			ending: "its own error's result",
 			messages: [makeErrorResult({ errors: ["API Error: 529 overloaded"] })],
-			interrupted: [false, false],
+			said: [false, "ended"],
 		},
 		{
 			ending: "the Stop's result",
 			messages: [makeErrorResult({ terminal_reason: "aborted_streaming" })],
-			interrupted: [true, false],
+			said: [true, "ended"],
 		},
-		{ ending: "no result", messages: [], interrupted: [true] },
+		{ ending: "no result", messages: [], said: ["ended by the Stop"] },
 	])("says whether the Stop ended the turn, given $ending", async ({
 		messages,
-		interrupted,
+		said,
 	}) => {
-		const events: RunnerEvent[] = [];
+		const heard: unknown[] = [];
 		const running = Deferred.makeUnsafe<void>();
 		const stopped = Deferred.makeUnsafe<void>();
 		const done = Deferred.makeUnsafe<void>();
@@ -1170,6 +1152,10 @@ describe("in-process Claude session runner", () => {
 						{
 							daemonConfigDir: getConfigDir(),
 							capabilitiesService,
+							onQueryEnded: (_query, asked) => {
+								heard.push(asked ? "ended by the Stop" : "ended");
+								Deferred.doneUnsafe(done, Effect.void);
+							},
 							queryFactory: ({ prompt }) =>
 								Object.assign(createMockQuery([]), {
 									[Symbol.asyncIterator]: () => answer(prompt),
@@ -1181,9 +1167,7 @@ describe("in-process Claude session runner", () => {
 						(output) =>
 							Effect.sync(() => {
 								if (output.type === "event")
-									events.push(roundTrip(output).event);
-								if (idles(events).length === interrupted.length)
-									Deferred.doneUnsafe(done, Effect.void);
+									heard.push(...idles([roundTrip(output).event]));
 								return {};
 							}),
 					);
@@ -1204,7 +1188,7 @@ describe("in-process Claude session runner", () => {
 				}),
 			),
 		);
-		expect(idles(events)).toEqual(interrupted);
+		expect(heard).toEqual(said);
 	});
 
 	// conduit-test-hyx7k.4: each wake for a finished run names that run, so a resumed task's wake is

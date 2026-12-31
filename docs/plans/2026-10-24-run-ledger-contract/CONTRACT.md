@@ -227,7 +227,7 @@ its number (rows 203, 204, 208 and 214 are deleted).
 | 211. A start Claude reports `cancelled` before `started` is Stop's own and returned behind the pause by the reactor's outcome body, which appends `input.requeued` when the cancelled intake lands, in the same write (4.8, D53) | ends it `interrupted` with no retry and its text dropped (`cancelled`, claude-runner-payload.ts 2495-2522; `interrupted`, orchestration-side-effect-reactor.ts 896-966 at 1ba91324) | S9.3 as amended: a stopped input that did not reach the agent returns to the inbox | 25scs: the reactor's outcome body (`recordSendReply`, orchestration-side-effect-reactor.ts 1065-1100 at 6c9ff950) |
 | 212. Tries within a reservation are capped at 5 (4.8) | caps controls, never a send (`maxControlAttempts`, orchestration-side-effect-reactor.ts 1216) | a send that always fails ends its input `failed` instead of looping | 25scs: `markRunning` reads the cap before its claim; 32.29: `holdRun`'s cap for a runner-held start or steer |
 | 213. A destructive step past the stop's deadline asks the user first while tasks are live or unknown (8.4); after a restart U2's restore asks the same confirm, keyed by the Stop's command id | retires the process without asking (`retireProcess`, provider-turn-service.ts 251-284) | background tasks are lost with the process | 25scs: U2's `retireProcess` reads the view before it retires; 32.25: the confirm (8.4) |
-| 215. Evidence events: each fact the arm needs that has no main event gets one, from its one observer (D59, 3.9): the write that writes main's terminal or status for that fact, or with none the write that ingests it: `process_started` (the lifecycle module's `register`, the swap commit's, 6.9, and OpenCode's reporter, 9), `process_lost` (each write that first sets a runner's `retired_at`, in its transaction, once per (runnerId, retiredAt), none for a runner whose session row is gone or has no project: `requestStop`'s raw write, `commitRetirement`'s raw upsert, and `persistRelease`'s `commitStop` inside the release commit; inside a `commitAndSignal` write it is projected with that write, and only a raw write appends it unprojected and marks the store for the next commit's recovery, 6.3, 6.5, 32.4; for OpenCode, `onInstanceStopped`'s `settleSessionRuns` batch, 9), `alarm_fired` (32.3's scheduler, a main-side fiber, 3.7), `daemon_started` (the same scheduler, before its first fire, 8.3), `effect_outcome` (each ledger effect's executor, with its status update; for every other effect main issues with no hold but a direct start, each writer of its row's outcome, sweeps included, naming the row's `command_id` and `attempt_count`, 0 when no claim reached it (3.4): `recordControlOutcome` where its guarded update changes the row (`recordControlOutcome`, orchestration-side-effect-reactor.ts 2276-2380 at 6c9ff950), and `markCompleted` and `writeFailure` on a non-send row, moved from their raw transaction into the reactor's `write` body, as `recordControlOutcome`'s is (2299), so the event is projected with its status; the refusal sweep, `drain`'s removed-project cancel and pending-prompt retirement, for each control row their update changes, in the write body they already run in (`refuseProjectCommand`, 2607-2642; `drain`, 432-445; `cancelControls`, retire-pending-prompts.ts 30-32, 145-163 at 6c9ff950)), `turn_started` (a Claude wake, where the payload sets `turnInFlight`, claude-runner-payload.ts 2187-2197 at 6c9ff950, while no send's `currentRunId` is set; a Codex successor), `turn_ended` (a Claude wake, at the payload's first clear of the `turnInFlight` its `turn_started` set; its result with no run, `endsCurrentRun`, 2301; its stream's end, `turnInFlight`, 2707; `cleanupSessionEffect`, 3089-3105; which a Stop with no foreground run reaches, `disposeSessionEffect`, 2763-2783 at 6c9ff950; the translator's `endTurn` when the wake's stream fails, claude-event-translator.ts 544-555 at 6c9ff950) and the direct `delivery_indeterminate` marker's event; main's projectors ignore them, and T2 masks them as one class | appends none: a Codex successor starts with no event (`executingTurnId`, codex-turn-lifecycle.ts 322-328 at 6c9ff950), a Claude wake sets and clears only its flag (`turnInFlight`, claude-runner-payload.ts 2187-2197, 2301, 2707, 3103 at 6c9ff950; the translator's `endTurn`, claude-event-translator.ts 544-555 at 6c9ff950), the direct marker writes no event (`delivery_indeterminate`, orchestration-side-effect-reactor.ts 916-955 at 6c9ff950), a runner's retirement sets `retired_at` with no event (`saveStop`, runner-receipts.ts 407-412 at 6c9ff950), a control's outcome writes only its outbox row and receipt (`markCompleted`, orchestration-side-effect-reactor.ts 2253-2274; `recordControlOutcome`, 2276-2380; `writeFailure`, 2753-2783 at 6c9ff950), as does a sweep that ends a control row (`refuseProjectCommand`, orchestration-side-effect-reactor.ts 2556-2660; `drain`, 385-470; `cancelControls`, retire-pending-prompts.ts 23, 145-163 at 6c9ff950), and a managed OpenCode stop settles its runs with no loss event (`settleSessionRuns`, opencode-runtime-ingress-service.ts 1758-1795 at 6c9ff950) | the arm reads only projected events (3.9) | 32.3: a runner's `process_started`, `alarm_fired`, `effect_outcome` (the three ledger effects' and every control's, a sweep's included; a native command's from its executor, 8.5); 32.4: `process_lost` (6.5); 32.6: a Claude wake's `turn_started` and `turn_ended`, and the swap commit's `process_started`; 32.21: a Codex successor; 32.11: OpenCode's `process_started`, `onInstanceStopped`'s `process_lost`, and the direct marker |
+| 215. Evidence events: each fact the arm needs that has no main event gets one, from its one observer (D59, 3.9): the write that writes main's terminal or status for that fact, or with none the write that ingests it: `process_started` (the lifecycle module's `register`, the swap commit's, 6.9, and OpenCode's reporter, 9), `process_lost` (with its cause, 6.5; each write that first sets a runner's `retired_at`, in its transaction, once per (runnerId, retiredAt), none for a runner whose session row is gone or has no project: `requestStop`'s raw write, `commitRetirement`'s raw upsert, and `persistRelease`'s `commitStop` inside the release commit; inside a `commitAndSignal` write it is projected with that write, and only a raw write appends it unprojected and marks the store for the next commit's recovery, 6.3, 6.5, 32.4; for OpenCode, `onInstanceStopped`'s `settleSessionRuns` batch, 9), `alarm_fired` (32.3's scheduler, a main-side fiber, 3.7), `daemon_started` (the same scheduler, before its first fire, 8.3), `effect_outcome` (each ledger effect's executor, with its status update; for every other effect main issues with no hold but a direct start, each writer of its row's outcome, sweeps included, naming the row's `command_id` and `attempt_count`, 0 when no claim reached it (3.4): `recordControlOutcome` where its guarded update changes the row (`recordControlOutcome`, orchestration-side-effect-reactor.ts 2276-2380 at 6c9ff950), and `markCompleted` and `writeFailure` on a non-send row, moved from their raw transaction into the reactor's `write` body, as `recordControlOutcome`'s is (2299), so the event is projected with its status; the refusal sweep, `drain`'s removed-project cancel and pending-prompt retirement, for each control row their update changes, in the write body they already run in (`refuseProjectCommand`, 2607-2642; `drain`, 432-445; `cancelControls`, retire-pending-prompts.ts 30-32, 145-163 at 6c9ff950)), `turn_started` (a Claude wake, where the payload sets `turnInFlight`, claude-runner-payload.ts 2187-2197 at 6c9ff950, while no send's `currentRunId` is set; a Codex successor), `turn_ended` (a Claude wake, at the payload's first clear of the `turnInFlight` its `turn_started` set; its result with no run, `endsCurrentRun`, 2301; its stream's end, `turnInFlight`, 2707; `cleanupSessionEffect`, 3089-3105; which a Stop with no foreground run reaches, `disposeSessionEffect`, 2763-2783 at 6c9ff950; the translator's `endTurn` when the wake's stream fails, claude-event-translator.ts 544-555 at 6c9ff950) and the direct `delivery_indeterminate` marker's event; main's projectors ignore them, and T2 masks them as one class | appends none: a Codex successor starts with no event (`executingTurnId`, codex-turn-lifecycle.ts 322-328 at 6c9ff950), a Claude wake sets and clears only its flag (`turnInFlight`, claude-runner-payload.ts 2187-2197, 2301, 2707, 3103 at 6c9ff950; the translator's `endTurn`, claude-event-translator.ts 544-555 at 6c9ff950), the direct marker writes no event (`delivery_indeterminate`, orchestration-side-effect-reactor.ts 916-955 at 6c9ff950), a runner's retirement sets `retired_at` with no event (`saveStop`, runner-receipts.ts 407-412 at 6c9ff950), a control's outcome writes only its outbox row and receipt (`markCompleted`, orchestration-side-effect-reactor.ts 2253-2274; `recordControlOutcome`, 2276-2380; `writeFailure`, 2753-2783 at 6c9ff950), as does a sweep that ends a control row (`refuseProjectCommand`, orchestration-side-effect-reactor.ts 2556-2660; `drain`, 385-470; `cancelControls`, retire-pending-prompts.ts 23, 145-163 at 6c9ff950), and a managed OpenCode stop settles its runs with no loss event (`settleSessionRuns`, opencode-runtime-ingress-service.ts 1758-1795 at 6c9ff950) | the arm reads only projected events (3.9) | 32.3: a runner's `process_started`, `alarm_fired`, `effect_outcome` (the three ledger effects' and every control's, a sweep's included; a native command's from its executor, 8.5); 32.4: `process_lost` (6.5); 32.6: a Claude wake's `turn_started` and `turn_ended`, and the swap commit's `process_started`; 32.21: a Codex successor; 32.11: OpenCode's `process_started`, `onInstanceStopped`'s `process_lost`, and the direct marker |
 | 216. Ledger effects: the reactor gains one executor per ledger effect (`probe`, `stop_task`, `cancel_request`) and a wake after the commit that inserts one, through the write's `afterCommit` (as `SettlementTx`'s `afterCommit`, orchestration-side-effect-reactor.ts 1088-1100 at 6c9ff950); the three are exempt from the session lane and from `armRetryWake` (3.12); T2 masks their three provider calls | rejects an effect type it has no executor for (`unknown_provider_command_effect`, orchestration-side-effect-reactor.ts 2108-2118 at 6c9ff950) and holds a row behind any earlier same-session row (`earlier`, orchestration-side-effect-reactor.ts 1292-1336 at 6c9ff950) | label work and lost work end only by these effects (3.5, 8.3) | 32.3: the reactor |
 
 Main already appends the terminal of every Run end the ledger decides: a retired runner's runs end
@@ -1431,7 +1431,12 @@ export type Settlement =
       | { readonly tag: "permanent"; readonly code: string } // includes "project_inactive"
       | { readonly tag: "not_sent"; readonly retryAt: number } }
   | { readonly kind: "process_started"; readonly label: Label; readonly reattached: boolean }
+  // 8.3: the provider process that served this label's query is gone; it ends Task Runs only, unlike the
+  // `query_ended` evidence of a provider's own report. asked: Conduit closed or replaced the query, or a Stop ended it
+  | { readonly kind: "query_ended"; readonly label: Label; readonly asked: boolean }
+  // cause: why the runner went (6.5); an event recorded before it was stored has none and reads as a crash
   | { readonly kind: "process_lost"; readonly runnerId: string; readonly retiredAt: number } // retires runnerId (L1, 3.3); one per (runnerId, retiredAt) (6.5); its stop commit's run.released events precede it in that transaction and fold first (4.5)
+    & { readonly cause?: "process ended" | "runner exited idle" | "Conduit ended the process" }
   | { readonly kind: "session_ended"; readonly cause: "native_session_vanished" }; // no producer at 1ba91324 or 6c9ff950: unbuilt (3.4)
 
 // decide issues only probe, stop_task and cancel_request (3.12), each Tokened; every other kind
@@ -2343,7 +2348,9 @@ revoke(r: Live, reason: Revocation): Exiting | Retired
 
 - **Every way a runner is stopped** (`StopReason` `Explicit`, end-session, project removal,
   supersede or retire, idle exit, a confirmed exit, a refusal with `exiting` or `retiring`, an
-  abandoned candidate) makes one call: `requestStop(target, reason)` (6.10).
+  abandoned candidate, a survivor recovery cannot reach) makes one call: `requestStop(target, reason)`
+  (6.10). The caller always names the reason; there is no default. The row's `stop_reason` is the
+  one record of why a runner went, and the Run Ledger gets it with the fact (6.5).
 - It commits one transaction. The transaction reads the target's row, its session and role,
   every hold on the runner (4.5), for `Superseded` the successor, and for any other Stop of a
   serving row every unretired candidate of the session. Its release evidence (4.5) is read before
@@ -2405,7 +2412,8 @@ revoke(r: Live, reason: Revocation): Exiting | Retired
 ```ts
 type StopReason =
   | { _tag: "Explicit" } | { _tag: "EndSession" } | { _tag: "ProjectRemoved" } | { _tag: "Idle" }
-  | { _tag: "Exited" } | { _tag: "CandidateAbandoned" } | { _tag: "Superseded"; successor: RunnerId };
+  | { _tag: "Exited" } | { _tag: "Retiring" } | { _tag: "Unreachable" }
+  | { _tag: "CandidateAbandoned" } | { _tag: "Superseded"; successor: RunnerId };
 type Identity = { tag: "Verified"; pid: number; startTime: string }
               | { tag: "Unverifiable"; pid?: number };
 ```
@@ -2453,13 +2461,14 @@ decideRunnerStop(state, observation) -> { state, actions }
   cache. `Ignored` resolves to `Running` with no Stop wait, and each joiner but a refusal (below)
   then rechecks its own reason.
 - A refusal with `exiting` or `retiring` registers no stop form of its own. It joins the runner's
-  `Committing` intent, or calls `requestStop` (`Idle` for `exiting`, `Exited` for `retiring`) when
+  `Committing` intent, or calls `requestStop` (`Idle` for `exiting`, `Retiring` for `retiring`) when
   the runner is `Running`. Once that stop leaves `Committing`, committed or returned to `Running`,
   its write fiber commits the release (4.5); a refusal read after it left commits at once, stale
   if that commit carried it, else a later release (F40). The refusal never rechecks or raises a
   second stop, and the runner's confirmed exit stops it (6.3). The host writes `idle-exit` before
   any `exiting` refusal on a connection, so an `exiting` refusal finds the `Idle` intent or its
-  commit; a `retiring` refusal is the daemon's first word of a self-retire (4.6).
+  commit; a `retiring` refusal is the daemon's first word of a self-retire (4.6), unless no send met
+  it: then the host's `idle-exit` says `retiring`, and its stop is `Retiring` too.
 - `Requested` to `Settled` map onto the row: its tag plus its signal log. Memory is a cache of the
   row and is rebuilt from it at startup.
 - `decideRunnerKill` is the signal part of `decideRunnerStop`.
@@ -2545,11 +2554,18 @@ decideRunnerStop(state, observation) -> { state, actions }
     work; evidence it still sends is recorded and folds by 3.8, and never reopens a run.
   - Process cleanup (kill, reaper, discovery files) still waits for `Gone` and runs in the
     background (6.6, 7.1). Settlement does not wait for it.
+  - **Its `cause`** goes with it and is read from the row's `stop_reason` in that same transaction, so a repeated stop keeps
+    the first. `Idle` is "runner exited idle". `Explicit`, `EndSession` (an orphan's included),
+    `ProjectRemoved`, `Superseded`, `Retiring` and `CandidateAbandoned` (which owns no runs) are
+    "Conduit ended the process". `Exited` and `Unreachable` (a survivor whose hello or adoption failed)
+    are "process ended": nobody asked. The kill's upsert of a row with no `stop_reason` names no cause,
+    and an event with none, every one recorded before conduit-test-hyx7k.8 included, reads as
+    "process ended" (8.3).
   - Rejected: recording `process_lost` when the process is confirmed gone (`runnerGone`), which
     matches the as-built reconciler but leaves a retired runner's runs open until the kill
     completes.
 
-<!-- src: STOP-INTENT S5; CONT Data shape, C2, C3; AUDIT A1 (with the ledger), A3; SWAP failure mode 17; review 2026-10-28 (H4, H5); contract r15 (32.2.15); REDESIGN-10 r1 (the per-provider switch deleted: main's retirement settlement and Send Settlement stay at every ticket, the arm folds `process_lost`; ub r1 P2-6, poteto r1 P2-14); REDESIGN-11 (D59: one observer of a runner's loss; ub R10 r3 P3 E); D59 spike gate pass 2 (each write that first sets `retired_at` appends it, projected in its commit or marked for the next commit's recovery) -->
+<!-- src: STOP-INTENT S5; CONT Data shape, C2, C3; AUDIT A1 (with the ledger), A3; SWAP failure mode 17; review 2026-10-28 (H4, H5); contract r15 (32.2.15); REDESIGN-10 r1 (the per-provider switch deleted: main's retirement settlement and Send Settlement stay at every ticket, the arm folds `process_lost`; ub r1 P2-6, poteto r1 P2-14); REDESIGN-11 (D59: one observer of a runner's loss; ub R10 r3 P3 E); D59 spike gate pass 2 (each write that first sets `retired_at` appends it, projected in its commit or marked for the next commit's recovery); conduit-test-hyx7k.8 (process lost carries its cause, read from `stop_reason`) -->
 
 ### 6.6 The reaper and the kill routine
 
@@ -2811,7 +2827,7 @@ At startup, in one recovery pass:
   |---|---|
   | upgrade candidate stop, register failure (`CandidateAbandoned`) | `recover` stops every unretired candidate row (`runner-retirement.ts:758-787`) |
   | idle exit, a dead process | `recover` stops a dead pid `Exited` |
-  | failure cleanup, dead process | pid/start-time recovery requests `Exited`; failed attachment retries up to four times, then retires the survivor (`process-session-runner.ts:3973-4045`) |
+  | failure cleanup, dead process | pid/start-time recovery requests `Exited`; failed attachment retries up to four times, then retires the survivor `Unreachable` (`process-session-runner.ts:3973-4045`) |
   | durable end-session or explicit user Stop | reactor `prepareRecovery` resets uncompleted running controls to pending (`orchestration-side-effect-reactor.ts:344-363`, bounded by `maxControlAttempts`); their committed control/cohort is replayed. A control is not acknowledged before the retirement commit |
   | live runner after a recoverable transport failure; direct lifecycle Stop with no durable control | if restart reconnects successfully, it cannot recover an uncommitted transient intent. Main also has no such persisted intent. This bounded Q26 limitation is explicit; 32.4/32.6/32.8 own durable process-loss/control reconciliation, not a new R2 intent table |
 
@@ -2954,7 +2970,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 
 ### 8.3 Task certainty and wake Runs
 
-- A fresh launch has no tasks (`Known`, empty). A reattach is `Unknown` until the runner's next list
+- A fresh launch has no tasks (`Known`, empty), and nor has a query that follows one whose end was
+  reported (below). A reattach is `Unknown` until the runner's next list
   or its confirmation (below), whichever comes first. A provider that reports no
   background tasks (OpenCode, Cursor, 8.1) is `Known`, empty, for every label, reattach included.
   An empty `Known` derives no tasks. Cursor starts no unsolicited turn (cursor-runner-payload.ts
@@ -2966,7 +2983,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   and none for any other session. A start that cannot record it fails. Send and stop deadlines do
   not read the list, so those due at the start fire then. The runner's next list or
   confirmation restarts the 60 s of each run still checking. A runner that sends neither ends its
-  runs at its retirement (process ended):
+  runs at its retirement, with its cause (below):
   its process is gone, its row names no process and no registration locates its host, or it is
   alive and every recovery attach failed, a hello that never came included.
 - **Recovery leaves no runner out.** Every serving row ends attached, or retired by its verified
@@ -2988,7 +3005,8 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   are already `Known`, or from an earlier query, it changes nothing, so one delivered twice is
   harmless. It names no entry either, so it never clears the mark below. It is not runner activity
   and never delays an idle exit.
-- The host's idle check uses the same reducer, and resets to `Unknown` when the query is replaced.
+- The host's idle check reads the provider's own list for its running query. Before a query lists it
+  holds nothing, and once it ends it holds nothing.
   Host idle is `Open{commands} | Draining{tokens} | Exiting`; sets keyed by command or token replace
   the turns counter, and the host's task and idle caches are invalidated on query replacement.
 - **No copy of the list (conduit-test-hyx7k.14).** Task Runs are the only record of a task. Of a
@@ -3011,8 +3029,24 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   nothing. Unless it is ambient, it marks that the runner's current list has one. While marked, the
   session's tasks are unknown and its runner is never retired as idle. The runs the ledger can name
   follow the list as usual, off-list alarms included, and the list still ends `Unknown`. The runner's
-  next list without such an entry clears the mark, and so do its query's end (a replacement, until
-  conduit-test-hyx7k.8) and process lost. A confirmation, a reattach and a daemon restart keep it.
+  next list without such an entry clears the mark, and so do its query's end and process lost. A confirmation, a reattach and a daemon restart keep it.
+- **The end of a provider process ends its runs, with the cause.** A task lives in the provider process
+  that started it: Claude's CLI, one per query, or Codex's app-server, one per query label. The runner
+  reports that end once per query, as `evidence.query_ended` with the query's label and `asked`: Conduit
+  closed or replaced the query, or a Stop ended it. It goes before whatever that end causes, such as the
+  turn's settlement, and before the next query's first fact; a query that is replaced reports its end
+  before `querySeq` rises. The runner sends no list and no idle in its place: every list the ledger gets
+  is one the provider sent. A runner that is itself exiting sends none, because its process lost follows
+  with the better cause; killed between the two, that process lost still ends the runs.
+  - Both facts end every run open on that runner, whatever label it opened under, since a runner's
+    facts arrive in order. The cause decides how. "process ended" was unasked: an Open run ends lost, and
+    one a person had asked to stop ends stopped. "Conduit ended the process" (an asked query end, or a runner Conduit ended)
+    and "runner exited idle" end both stopped. The first fact ends each run and its reason stands; a
+    late real outcome still replaces lost, and stopped stays.
+  - A query's end leaves its runner live and its tasks `Known`, empty, so the next query starts there
+    without a list. One told of an earlier query than the runner's latest ends the runs and leaves
+    `Unknown` as it was. It ends no Run, send or wake, which end by their own evidence.
+  - The daemon logs each run a decision ended, with its outcome and reason, from the committed change.
 - **Older runner builds are ignored.** There is no adapter for them and no fallback to a task id
   (user decision, 2026-12-21). An older build's task evidence decodes and changes no Task Run, so its
   session shows no tasks until it runs on the current build. Its lists still end `Unknown` and set the
@@ -3029,8 +3063,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
 - **Main thread idle.** A main thread waits for each foreground run it launched, so once it is idle
   none of them can be alive. The provider says so with `main_thread_idle`: at each main result that ran
   a turn, in the order it came, whatever input, Run or wake that turn was. A local command's result that
-  ran no turn sends none. Until a query's end is its own fact (conduit-test-hyx7k.8), it also says so
-  when its current query's stream ends, `interrupted` when a Stop ended the query. A run's start says who waits for it (`awaitedBy`), only when
+  ran no turn sends none, and nor does a query's end (above). A run's start says who waits for it (`awaitedBy`), only when
   the provider says its caller does: `main` when the main thread's own tool call launched it, else
   `parent` when it names one. `main` wins, because a subagent the main thread resumed keeps its first parent. At an idle
   each run of that runner awaited by `main` that has not ended ends: stopped when it was Stopping or the
@@ -3039,7 +3072,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   an earlier run of, does not, because the parent it names may not be what resumed it. Nobody waits for a run once it is in the background: it,
   and everything under it, runs on. The rule names no turn, so an idle that was missed, or that came
   before a late start, is made good by the next.
-  Nothing else here ends a run; a Stop's deadline and the session's end do (8.4). A Run or wake that Conduit ends itself (3.8) says Conduit stopped waiting, not
+  Nothing else here ends a run but its process's end (above); a Stop's deadline and the session's end do (8.4). A Run or wake that Conduit ends itself (3.8) says Conduit stopped waiting, not
   that the provider stopped. A run whose start names no waiter, such as a workflow or its agents'
   shells, stays open until its own end, its off-list alarm once a list has named it, or its process's.
 - **A child's Run ends with its Task Run.** A Claude subagent's main Run is a record in its own
@@ -3124,7 +3157,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   archive and delete `hasLiveWork`, the status poller's idle corrections, and the runner record
   deletion. The physical-process file guard stays.
 
-<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run; revised 2026-12-28: a guess report starts no wake turn); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing; revised 2026-12-28: a live runner's task facts apply whatever their query, which decides only what ends `Unknown`, so facts undelivered when their query was replaced are not lost); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart); conduit-test-hyx7k.17 (2026-12-28: recovery finds a runner by its id, and none is skipped); conduit-test-hyx7k.15 (the main thread going idle ends the Task Runs it waits for, and a child's Run ends in the transaction that ends its Task Run, which replaces the runner's own settlement); conduit-test-hyx7k.14 (no copy of a runner's list; an entry the ledger cannot name marks its runner; 2026-12-21 user decision: older runner builds are ignored, with no adapter and no run-id fallback) -->
+<!-- src: BG Decision 3; AUDIT A9; AUDIT-2 T6, T11, A20, Other changes (wake admission); OW Decision 3; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L1; REDESIGN review r2-1; REDESIGN oracle r8; REDESIGN-5 (wake executions own their deadline and cleanup; a user Run reads one only as activity; ub r3 P1-2, P1-3, P2-4, poteto r3 P2-4); REDESIGN-5 r1 (E2: one deadline, end rule and stop sequence per label; the Claude wake ends at a result naming no input uuid, where main returns to idle, claude-runner-payload.ts 2257-2294, 2413-2414 at 1ba91324; Stop interrupts every outstanding wake label; ub r1 P1-4, P2-1, P2-3, poteto r1 P2-A, P2-C); REDESIGN-5 r2 (a wake its reader or its wake Run leaves is the session's, with one deadline before and after Stop; the Claude wake also ends at `query_ended`; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (a wake ends at its label's `query_ended` for every provider, its result or coverage; E2 becomes its label's L6; ub r3 N1, P3-2, poteto r3 P2-1); REDESIGN-6 r1 (wake end at exhaustion; the Stop bullet a pointer; ub r1 removable 1); REDESIGN-6 r2 (a wake's activity extends no clock; ub r2 P2-1); REDESIGN-7 (a wake execution is label work a Stop adds to the stop; its end at an OpenCode stop's deadline step, not exhaustion); REDESIGN-7 r1 (the Stop bullet a pointer; admission steers only into a Launched user Run; ub r1 P3-3); REDESIGN-7 r2 (admission a pointer; ub r2 P3-1); REDESIGN-11 (D59: a wake execution ends at the stop's ledger alarm for every provider, not only OpenCode's step; ub R10 r3 F-B, poteto r3 F1); conduit-test-hyx7k.4 (2026-12-21 user decisions: per-task evidence gains authority to open and end Task Runs, keyed by run id; a run off the list with no outcome is checking, not gone; no run id opens nothing, with no tool-call-id or task-id fallback; revised: a later run ends the task's earlier open one, a guess report changes nothing, a paused run has no alarm, a checking work run reads working, and a wake names its run; revised 2026-12-28: a guess report starts no wake turn); conduit-test-hyx7k.16 (task facts apply in the order they arrive, because the spool, not the ledger, owns their order; the runner's position and the host's stored list are deleted, and one confirmation per connection says nothing is missing; revised 2026-12-28: a live runner's task facts apply whatever their query, which decides only what ends `Unknown`, so facts undelivered when their query was replaced are not lost); conduit-test-hyx7k.17 (a stored off-list alarm waits for the runner after a daemon restart); conduit-test-hyx7k.17 (2026-12-28: recovery finds a runner by its id, and none is skipped); conduit-test-hyx7k.15 (the main thread going idle ends the Task Runs it waits for, and a child's Run ends in the transaction that ends its Task Run, which replaces the runner's own settlement); conduit-test-hyx7k.14 (no copy of a runner's list; an entry the ledger cannot name marks its runner; 2026-12-21 user decision: older runner builds are ignored, with no adapter and no run-id fallback); conduit-test-hyx7k.8 (a query's end is its own fact and a process loss carries its cause; the lists and the idle the runner made up at a query's end are deleted, conduit-test-hyx7k.15's interim clause with them) -->
 
 ### 8.4 Stop tasks, the confirm gate and lost work
 
@@ -3134,7 +3167,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   process there are none. A foreground run is not among them: it ends with what waits for it. Either
   marker reads as tasks unknown; under the mark the view also carries the runs the ledger can name. A
   newer `querySeq` is `Unknown` until its first list or confirmation, for a provider that reports
-  tasks: the host drops its task cache on query replacement
+  tasks, unless the last query's end came first: then it is `Known`, empty
   (8.3). `"all"` means its live tasks. It is rejected, issuing nothing, when tasks are unknown or
   none, or when the provider has none. A stop that names a run works under the mark, is refused
   while `Unknown`, and reaches any run that has not ended, a foreground one included. `stop_task` runs through the SDK's
@@ -3162,7 +3195,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
     report has ended it: a Codex process id can be another command's by then, on that runner or on one
     that replaced it. What a retired runner reports of its own runs changes nothing here. A run that
     ended "stop unconfirmed" is still sent its stop, by a daemon that was down past the deadline.
-  - `session_ended` ends each run that has not ended stopped, with no reason. A succeeding
+  - `session_ended` ends each run that has not ended stopped, reason "Conduit ended the process". A succeeding
     `end_session` does so for its runner's runs that opened before it was issued (3.4): a run records
     the ledger's issue order when it opens, as a wake does, and one an earlier build recorded without
     it counts as before. A run that opened after stays open, the next query's and the old query's
@@ -3194,7 +3227,7 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   not one that moves to Stopping, which is live work either way; a
   list that changes a run, the mark or `Unknown`; a confirmation that ends `Unknown` (8.3);
   `process_started` settlements; and the decision that raises the current process's
-  latest `querySeq` (a query replacement, after which tasks are unknown).
+  latest `querySeq` (a query replacement), or a query's end that changes the view (8.3).
   A list that changes none of these counts
   nothing and decides no event (conduit-test-hyx7k.2), and a foreground run never counts. Any of them that leaves a pending confirm open refreshes `snapshotEntry` only (D3), so a
   confirm copied before it is stale. Callers copy it from `pendingConfirm`, never compute it.
@@ -3212,24 +3245,23 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   The `end_session` is main's control, run whole: the ledger neither holds nor escalates it, and U2's
   retire `end_session` goes to the stop row's process id, as main (L6), or pending when it went to
   pending (D32).
-- **Lost work (L5).** A view over each runner's background Task Runs that ended lost with its process
-  (reason "process ended"), under that runner's last label. The run holds the outcome, so a real one
+- **Lost work (L5).** A view over each runner's background Task Runs that ended lost with their process
+  (reason "process ended"), under the label of the query it served last, which each run records. The run holds the outcome, so a real one
   that arrives later takes it out of the view. The ledger stores only what no run can say: "may have been
   lost", for a label whose tasks were `Unknown` or marked (8.3). Each label is decided once, in the
-  decision that first ends its scope: the
+  decision that first ends its scope: its query's end (8.3), the
   label becoming older (a
   newer `querySeq` of its runner, or its runner's retirement, L1 item 4; D44), or `session_ended`
   (for the current process's latest label). A label so recorded names no run. A label `Known` and
   unmarked records nothing (as is
-  every Cursor and OpenCode label, 8.3). Until a query's end is its own fact (conduit-test-hyx7k.8),
-  runs a replaced query took with it end by their off-list alarm and are no lost work. A destruction addressed to pending
+  every Cursor and OpenCode label, 8.3). A run stopped with its process is no lost work. A destruction addressed to pending
   records nothing. An `end_session` success and a rejected resume end no label's scope: the
   first exits its runner, whose retirement does (4.6), and the second ran no query. A scope's end
   decides lost work only; a label's work ends by L6.
 - A process that dies before confirming a native command: the tracker reloads from the transcript and
   re-sends first on the next launch, only if the confirmed status does not already match.
 
-<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped) -->
+<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped); conduit-test-hyx7k.8 (a query's end decides its label's lost work; a session's end names its reason) -->
 
 ### 8.5 Native command issue
 
@@ -3588,7 +3620,7 @@ the ledger chain.
   re-sent.
 - F40. A runner retires itself after an abandoned run while a send waits: refused `retiring`,
   released, the runner stopped, the send delivered once on a new runner. Ledger chain: released
-  `Refused{retiring}` by the `Exited` stop's commit (4.5), so the Run unlaunches and relaunches on
+  `Refused{retiring}` by the `Retiring` stop's commit (4.5), so the Run unlaunches and relaunches on
   the next runner, showing nothing (3.6); a later refusal is stale or 6.4's later release, placed
   by D53 (3.9).
 - F41. Repeated daemon restarts during one long turn: adoption appends nothing; never `Exhausted`.

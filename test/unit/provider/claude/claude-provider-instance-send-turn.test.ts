@@ -1189,8 +1189,6 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 						}),
 					],
 				},
-				// The query's end clears its tasks.
-				{ label: "", tasks: [] },
 			]);
 			// The late facts did arrive.
 			expect(
@@ -1482,17 +1480,10 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 						.mock.calls.some(([event]) => event.type === "turn.interrupted"),
 				).toBe(true);
 			}
-			// The ended query's tasks can never report again: its list empties, once. Gap: a
-			// stream end that fails the turn reports no list to the turn's sink. It never did; the
-			// routed messages' republish hid that until conduit-test-hyx7k.2 deleted it.
-			if (ending !== "stream-end")
-				expect(
-					vi
-						.mocked(sink.push)
-						.mock.calls.flatMap(([event]) =>
-							event.type === "evidence.tasks_snapshot" ? [event.data] : [],
-						),
-				).toEqual([{ label: "", tasks: [] }]);
+			// Claude sent no list, so none goes out: the query's end is its own fact (hyx7k.8).
+			expect(
+				vi.mocked(sink.push).mock.calls.map(([event]) => event.type),
+			).not.toContain("evidence.tasks_snapshot");
 			await clock.runPromise(TestClock.adjust("99 millis"));
 			expect(runner?.hasPendingSubagentFinalizers?.(ctx.sessionId)).toBe(true);
 			expect(finalized).not.toHaveBeenCalled();

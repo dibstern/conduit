@@ -2,8 +2,14 @@
 // frame reaches the daemon; its evidence is dropped or stamped with the newer
 // querySeq; a dropped request hangs; cleanup is dropped; the old query's
 // earlier frames arrive after the new query's, live or replayed.
+//
+// Query ends (conduit-test-hyx7k.8): a query's end goes missing or goes out twice, whichever of its
+// stream and its replacement comes first; it carries the newer querySeq; it follows the settlement
+// it caused or the next query's first frame; a late end of a replaced query ends the new one; a
+// runner that is itself exiting sends one, ahead of the reason its exit has; an end spooled while
+// the daemon is away replays out of order; the runner publishes a list or an idle its provider
+// never sent; a replacement that lists nothing keeps the runner from its idle exit.
 import { Socket } from "node:net";
-import { isDeepStrictEqual } from "node:util";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { expect, it, vi } from "vitest";
 import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
@@ -88,7 +94,7 @@ type OutputFrame = Extract<RunnerMessage, { type: "output" }>;
 
 const event = (
 	eventId: string,
-	type: "text.delta" | "run.started" | "turn.interrupted",
+	type: "text.delta" | "run.started" | "turn.interrupted" | "turn.completed",
 ): Extract<SessionOutput, { type: "event" }> => ({
 	type: "event",
 	sinkId: "sink-1",
@@ -133,6 +139,13 @@ const event = (
 const label = (frame: OutputFrame) =>
 	`${frame.output.type === "event" ? frame.output.event.eventId : frame.output.type}@${frame.querySeq}`;
 
+/** A query's end as `asked@0` or `unasked@0`, any other frame as its label. */
+const endLabel = (frame: OutputFrame) =>
+	frame.output.type === "event" &&
+	frame.output.event.type === "evidence.query_ended"
+		? `${(frame.output.event.data as CanonicalEvent<"evidence.query_ended">["data"]).asked ? "asked" : "unasked"}@${frame.querySeq}`
+		: label(frame);
+
 const isConfirmation = ({ output }: OutputFrame) =>
 	output.type === "event" && output.event.type === "evidence.tasks_confirmed";
 
@@ -160,6 +173,10 @@ const withHost = (
 			replies: boolean,
 		) => Effect.Effect<void, unknown, import("effect").Scope.Scope>;
 		readonly disconnect: () => Effect.Effect<void>;
+		/** Sends the runner a command and waits until it has closed the connection. */
+		readonly stopWith: (command: SessionCommand) => Effect.Effect<void>;
+		/** Ends the runner as a signal does, and waits until it has closed the connection. */
+		readonly signalled: Effect.Effect<void>;
 	}) => Effect.Effect<void, unknown, import("effect").Scope.Scope>,
 	makePayload: (
 		callbacks: RunnerLaunchCallbacks,
@@ -238,7 +255,9 @@ const withHost = (
 				}),
 			);
 		yield* connect(0, true);
-		yield* Effect.addFinalizer(() => disconnectClient());
+		yield* Effect.addFinalizer(() =>
+			Deferred.isDoneUnsafe(current.closed) ? Effect.void : disconnectClient(),
+		);
 		const { emit, runner } = yield* host.ready;
 		yield* body({
 			callbacks,
@@ -254,6 +273,18 @@ const withHost = (
 				}),
 			connect,
 			disconnect: disconnectClient,
+			signalled: host.signalled.pipe(
+				Effect.andThen(Effect.suspend(() => Deferred.await(current.closed))),
+			),
+			stopWith: (command) =>
+				Effect.suspend(() => {
+					current.client.write({
+						type: "command",
+						commandId: "stop-command",
+						command,
+					});
+					return Deferred.await(current.closed);
+				}),
 		});
 		expect(host.untouched()).toBe(true);
 	});
@@ -294,10 +325,11 @@ it("drops a replaced query's output at capture and passes its evidence under its
 					).pipe(Effect.map((results) => results[5]));
 					// A dropped request is refused, so its SDK callback never waits on the daemon.
 					expect(Exit.isFailure(request)).toBe(true);
-					const labels = outputs().map(label);
+					const labels = outputs().map(endLabel);
 					expect(new Set(labels)).toEqual(
 						new Set([
 							"a-before@0",
+							"asked@0",
 							"b-delta@1",
 							"a-accepted@0",
 							"b-delta-2@1",
@@ -305,7 +337,7 @@ it("drops a replaced query's output at capture and passes its evidence under its
 							"release-sink@0",
 						]),
 					);
-					expect(labels).toHaveLength(6);
+					expect(labels).toHaveLength(7);
 					expect(labels.indexOf("b-delta@1")).toBeLessThan(
 						labels.indexOf("b-delta-2@1"),
 					);
@@ -341,16 +373,17 @@ it("delivers every frame a query emitted before its replacement ahead of the new
 					yield* emitUnder(replacement, event("b-2", "text.delta"));
 					const ordered = [...outputs()]
 						.sort((left, right) => (left.sequence ?? 0) - (right.sequence ?? 0))
-						.map(label);
+						.map(endLabel);
 					expect(ordered).toEqual([
 						"a-live@0",
 						"a-1@0",
 						"a-2@0",
 						"a-3@0",
+						"asked@0",
 						"b-1@1",
 						"b-2@1",
 					]);
-					expect(outputs().map(label)).toEqual(ordered);
+					expect(outputs().map(endLabel)).toEqual(ordered);
 				}),
 			),
 		),
@@ -405,6 +438,164 @@ it("confirms its tasks once per connection, behind every undelivered fact", asyn
 	);
 });
 
+it.each([
+	{
+		name: "before its first message",
+		life: ["replace"],
+		sent: ["asked@0", "b@1"],
+	},
+	{
+		name: "mid-turn",
+		life: ["work", "replace"],
+		sent: ["a@0", "asked@0", "b@1"],
+	},
+	{
+		name: "after its turn's result",
+		life: ["work", "result", "replace"],
+		sent: ["a@0", "result@0", "asked@0", "b@1"],
+	},
+	{
+		name: "after its stream ended",
+		life: ["work", "crash", "replace"],
+		sent: ["a@0", "unasked@0", "b@1"],
+	},
+	{
+		name: "with its stream ending late, after the replacement began",
+		life: ["work", "replace", "crash"],
+		sent: ["a@0", "asked@0", "b@1"],
+	},
+	{
+		name: "after two reports of its end",
+		life: ["crash", "crash", "replace"],
+		sent: ["unasked@0", "b@1"],
+	},
+] as const)("reports a query replaced $name ended once, under its own querySeq", async ({
+	life,
+	sent,
+}) => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(({ callbacks, emitUnder, outputs }) =>
+				Effect.gen(function* () {
+					const replaced = {};
+					const replacement = {};
+					callbacks.queryStarted(replaced);
+					for (const step of life)
+						if (step === "work")
+							yield* emitUnder(replaced, event("a", "text.delta"));
+						else if (step === "result")
+							yield* emitUnder(replaced, event("result", "turn.completed"));
+						else if (step === "crash") callbacks.queryEnded(replaced, false);
+						else callbacks.queryStarted(replacement);
+					yield* emitUnder(replacement, event("b", "text.delta"));
+					expect(outputs().map(endLabel)).toEqual(sent);
+				}),
+			),
+		),
+	);
+});
+
+it("replays an end spooled while the daemon was away between the old query's frames and the new one's", async () => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(
+				({
+					callbacks,
+					emitUnder,
+					outputs,
+					untilOutputs,
+					connect,
+					disconnect,
+				}) =>
+					Effect.gen(function* () {
+						const replaced = {};
+						const replacement = {};
+						callbacks.queryStarted(replaced);
+						yield* disconnect();
+						yield* emitUnder(replaced, event("a", "text.delta"));
+						callbacks.queryEnded(replaced, false);
+						// The settlement that end caused, then a query that never lists anything.
+						yield* emitUnder(replaced, event("a-ended", "turn.interrupted"));
+						callbacks.queryStarted(replacement);
+						yield* emitUnder(replacement, event("b", "text.delta"));
+						yield* connect(0, true);
+						yield* untilOutputs((frames) => frames.length >= 5);
+						expect(outputs().map(endLabel)).toEqual([
+							"a@0",
+							"unasked@0",
+							"a-ended@0",
+							"b@1",
+						]);
+					}),
+			),
+		),
+	);
+});
+
+it("sends no query end from a runner told to exit: its process's end says why", async () => {
+	const query = {};
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(
+				({ callbacks, emitUnder, outputs, stopWith }) =>
+					Effect.gen(function* () {
+						callbacks.queryStarted(query);
+						yield* emitUnder(query, event("a", "text.delta"));
+						yield* stopWith({ type: "shutdown" });
+						expect(outputs().map(endLabel)).toEqual(["a@0"]);
+					}),
+				(callbacks) =>
+					Effect.succeed({
+						hasLiveProcessEffect: () => Effect.succeed(true),
+						executeEffect: () => Effect.die("Only the host runs commands"),
+						// Its shutdown closes the query, as a payload's does.
+						executeNativeEffect: () =>
+							Effect.sync(() => {
+								callbacks.queryEnded(query, true);
+								return undefined;
+							}),
+					}),
+			),
+		),
+	);
+});
+
+it("sends no query end from a runner a signal ends: nobody it knows of asked for it", async () => {
+	const query = {};
+	let closed = false;
+	await Effect.runPromise(
+		Effect.scoped(
+			withHost(
+				({ callbacks, emitUnder, outputs, signalled, untilOutputs }) =>
+					Effect.gen(function* () {
+						callbacks.queryStarted(query);
+						yield* emitUnder(query, event("a", "text.delta"));
+						yield* untilOutputs((frames) => frames.length === 2);
+						yield* signalled;
+						expect(closed).toBe(true);
+						expect(outputs().map(endLabel)).toEqual(["a@0"]);
+					}),
+				(callbacks) => {
+					const executeEffect = () => Effect.die("It takes no commands");
+					return Effect.addFinalizer(() =>
+						// A payload's cleanup closes the query it still has.
+						Effect.sync(() => {
+							callbacks.queryEnded(query, true);
+							closed = true;
+						}),
+					).pipe(
+						Effect.as({
+							hasLiveProcessEffect: () => Effect.succeed(true),
+							executeEffect,
+							executeNativeEffect: executeEffect,
+						}),
+					);
+				},
+			),
+		),
+	);
+});
+
 it("keeps a coalesced delta with the query that produced it", async () => {
 	await Effect.runPromise(
 		Effect.scoped(
@@ -426,7 +617,11 @@ it("keeps a coalesced delta with the query that produced it", async () => {
 					yield* sink
 						.push(event("b-1", "run.started").event)
 						.pipe(Effect.provideService(currentRunnerQuery, replacement));
-					expect(outputs().map(label)).toEqual(["a-1@0", "b-1@1"]);
+					expect(outputs().map(endLabel)).toEqual([
+						"a-1@0",
+						"asked@0",
+						"b-1@1",
+					]);
 				}),
 			),
 		),
@@ -473,6 +668,8 @@ const withClaudeHost = (
 		) => SDKMessage | readonly SDKMessage[];
 		/** Each query's CLI exits once it has answered one prompt. */
 		readonly exitAfterAnswer?: true;
+		/** How that CLI exits: its stream throws this, instead of ending. */
+		readonly crash?: Error;
 		readonly prepareQuery?: ClaudeSessionRunnerDeps["prepareQuery"];
 	} = {},
 ) => {
@@ -486,6 +683,7 @@ const withClaudeHost = (
 			let turn = 0;
 			for await (const _message of prompt) {
 				yield* [options.answer?.(index, turn++) ?? makeSuccessResult()].flat();
+				if (options.crash) throw options.crash;
 				if (options.exitAfterAnswer) return;
 			}
 		})();
@@ -513,6 +711,7 @@ const withClaudeHost = (
 					// The host's table, as the Claude launch passes it.
 					tasks: callbacks.tasks,
 					onQueryStarted: callbacks.queryStarted,
+					onQueryEnded: callbacks.queryEnded,
 					...(options.prepareQuery
 						? { prepareQuery: options.prepareQuery }
 						: {}),
@@ -732,7 +931,7 @@ const taskSets = (frames: readonly OutputFrame[]) =>
 	);
 
 // conduit-test-hyx7k.3 review: only the provider's lists change task membership. A quiet
-// rebind publishes empty sets for the query it retires, which delist nothing.
+// rebind ends the query it retires, which delists nothing.
 it("keeps a listed ambient agent's feed across a quiet rebind until the provider delists it", async () => {
 	const childSessionId = claudeSubagentSessionId({
 		parentConduitSessionId: "session-1",
@@ -828,47 +1027,76 @@ it("keeps a listed ambient agent's feed across a quiet rebind until the provider
 	);
 });
 
+/** Each fact of the task lifecycle, in order: a list as its tasks, a query's end, an idle, a turn's end. */
+const lifecycle = (frames: readonly OutputFrame[]) =>
+	frames.flatMap((frame) => {
+		if (frame.output.type !== "event") return [];
+		switch (frame.output.event.type) {
+			case "evidence.query_ended":
+				return [endLabel(frame)];
+			case "evidence.tasks_snapshot":
+				return [
+					`listed ${taskSets([frame])
+						.flat()
+						.map(({ key }) => key.taskId)
+						.join(" ")}@${frame.querySeq}`,
+				];
+			case "evidence.main_thread_idle":
+				return [`idle@${frame.querySeq}`];
+			case "turn.completed":
+			case "turn.error":
+				return [`${frame.output.event.type}@${frame.querySeq}`];
+			default:
+				return [];
+		}
+	});
+
+const shellListed = backgroundTasks([
+	{ task_id: "shell-1", task_type: "local_bash" },
+]);
+
 // conduit-test-hyx7k.3 review: the payload alone keeps the table the idle exit reads.
-it("frees the runner from a query's tasks at its end and holds it while a replacing query starts", async () => {
+it("frees the runner from a query's tasks at its end, whatever a replacing query lists", async () => {
 	await Effect.runPromise(
 		Effect.scoped(
 			withClaudeHost(
-				({ runner, untilOutputs, queries, tasks }) =>
+				({ runner, outputs, untilOutputs, queries, tasks }) =>
 					Effect.gen(function* () {
 						const admission = yield* makeRunnerAdmission(runner, "claude");
 						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
-						// The query listed a serving shell, then ended.
+						// The query listed a serving shell and settled its turn, then its CLI exited.
 						yield* untilOutputs((frames) =>
-							isDeepStrictEqual(
-								taskSets(frames).map((set) => set.map(({ key }) => key.taskId)),
-								[["shell-1"], []],
-							),
+							lifecycle(frames).includes("unasked@0"),
 						);
 						expect(tasks.held).toBe(false);
-						// A query warmed after it replaces it: unknown until it starts.
 						yield* runner.executeEffect({
 							type: "pre-warm",
 							sessionId: "session-1",
 							input: claudeTurn("warm").input,
 						});
 						expect(queries).toHaveLength(2);
-						expect(tasks.held).toBe(true);
-						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
 						expect(tasks.held).toBe(false);
+						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-2"));
+						// The send retires the ended query, which discards the warm one, and starts its own.
+						yield* untilOutputs((frames) =>
+							lifecycle(frames).includes("unasked@2"),
+						);
+						expect(tasks.held).toBe(false);
+						// The one list is the provider's, and only a turn's result is an idle.
+						expect(lifecycle(outputs())).toEqual([
+							"listed shell-1@0",
+							"idle@0",
+							"turn.completed@0",
+							"unasked@0",
+							"asked@1",
+							"idle@2",
+							"turn.completed@2",
+							"unasked@2",
+						]);
 					}),
 				{
 					answer: (query, turn) =>
-						sdkAnswer(
-							query,
-							turn,
-							query === 0
-								? [
-										backgroundTasks([
-											{ task_id: "shell-1", task_type: "local_bash" },
-										]),
-									]
-								: [],
-						),
+						sdkAnswer(query, turn, query === 0 ? [shellListed] : []),
 					exitAfterAnswer: true,
 				},
 			),
@@ -876,8 +1104,6 @@ it("frees the runner from a query's tasks at its end and holds it while a replac
 	);
 });
 
-// conduit-test-hyx7k.3 review round 2: every set the runner publishes settles a replaced query's
-// lists, as main's idle settled on every snapshot, so a replacement that never starts holds nothing.
 it("frees the runner when a send retires a warmed replacement and its own query cannot start", async () => {
 	let refusePrepare = false;
 	await Effect.runPromise(
@@ -887,14 +1113,15 @@ it("frees the runner when a send retires a warmed replacement and its own query 
 					Effect.gen(function* () {
 						const admission = yield* makeRunnerAdmission(runner, "claude");
 						yield* admitRunnerCommand(admission, runner, claudeTurn("turn-1"));
-						yield* untilOutputs((frames) => taskSets(frames).length === 1);
+						yield* untilOutputs((frames) =>
+							lifecycle(frames).includes("unasked@0"),
+						);
 						yield* runner.executeEffect({
 							type: "pre-warm",
 							sessionId: "session-1",
 							input: claudeTurn("warm").input,
 						});
 						expect(queries).toHaveLength(2);
-						expect(tasks.held).toBe(true);
 						// The send retires the ended query, which discards the warm one, then fails.
 						refusePrepare = true;
 						const sent = yield* admitRunnerCommand(
@@ -904,7 +1131,7 @@ it("frees the runner when a send retires a warmed replacement and its own query 
 						).pipe(Effect.exit);
 						expect(sent._tag).toBe("Failure");
 						expect(queries).toHaveLength(2);
-						expect(taskSets(outputs())).toEqual([[], []]);
+						expect(taskSets(outputs())).toEqual([]);
 						expect(tasks.held).toBe(false);
 					}),
 				{
@@ -914,6 +1141,87 @@ it("frees the runner when a send retires a warmed replacement and its own query 
 							? Promise.reject(new Error("prepare refused"))
 							: Promise.resolve(),
 				},
+			),
+		),
+	);
+});
+
+it.each([
+	{ name: "ends with no result", crash: undefined },
+	{ name: "throws", crash: new Error("Claude Code process exited") },
+])("reports a stream that $name mid-turn before the turn it settles, with no idle", async ({
+	crash,
+}) => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(
+				({ runner, outputs, untilOutputs, tasks }) =>
+					Effect.gen(function* () {
+						const admission = yield* makeRunnerAdmission(runner, "claude");
+						yield* admitRunnerCommand(
+							admission,
+							runner,
+							claudeTurn("turn-1", { runId: "run-1" }),
+						).pipe(Effect.exit);
+						yield* untilOutputs((frames) =>
+							lifecycle(frames).includes("turn.error@0"),
+						);
+						expect(lifecycle(outputs())).toEqual([
+							"listed shell-1@0",
+							"unasked@0",
+							"turn.error@0",
+						]);
+						expect(tasks.held).toBe(false);
+					}),
+				{
+					// The CLI took the input, then is gone with its turn open: no result.
+					answer: (query, turn) =>
+						sdkAnswer(query, turn, [
+							{
+								type: "command_lifecycle",
+								state: "started",
+								command_uuid: "turn-1",
+							},
+							shellListed,
+						]).slice(0, -1),
+					exitAfterAnswer: true,
+					...(crash ? { crash } : {}),
+				},
+			),
+		),
+	);
+});
+
+it.each([
+	["agent change", { agent: "plan" }],
+	["settings rebind", { shellConfig: { interactive: true } }],
+] as const)("reports the query a %s replaces ended by Conduit, once, before the new one's first frame", async (_name, replacing) => {
+	await Effect.runPromise(
+		Effect.scoped(
+			withClaudeHost(({ runner, outputs }) =>
+				Effect.gen(function* () {
+					const admission = yield* makeRunnerAdmission(runner, "claude");
+					yield* admitRunnerCommand(
+						admission,
+						runner,
+						claudeTurn("turn-1", { shellConfig: { interactive: false } }),
+					);
+					yield* admitRunnerCommand(
+						admission,
+						runner,
+						claudeTurn("turn-2", {
+							shellConfig: { interactive: false },
+							...replacing,
+						}),
+					);
+					expect(lifecycle(outputs())).toEqual([
+						"idle@0",
+						"turn.completed@0",
+						"asked@0",
+						"idle@1",
+						"turn.completed@1",
+					]);
+				}),
 			),
 		),
 	);
@@ -1012,7 +1320,7 @@ it("keeps a replaced query's workspace move and native id out of the Claude laun
 						...callbacks,
 						queryStarted: (query) => {
 							started.push(query);
-							return callbacks.queryStarted(query);
+							callbacks.queryStarted(query);
 						},
 					}).pipe(
 						Effect.orDie,

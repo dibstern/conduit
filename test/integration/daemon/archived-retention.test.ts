@@ -299,7 +299,6 @@ it.each([
 							} else if (change === "background work") {
 								publishLedgerTasks(activity.background, {
 									sessionId: id,
-									kind: "snapshot",
 									tasks: [
 										{
 											id: "late",

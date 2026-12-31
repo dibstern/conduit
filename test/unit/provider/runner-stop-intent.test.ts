@@ -29,10 +29,13 @@ it.effect(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				const receipts = yield* makeRunnerReceiptStore(sql);
-				const result = yield* receipts.requestStop({
-					...target,
-					members: [{ pid: 456, startTime: "caller-snapshot" }],
-				});
+				const result = yield* receipts.requestStop(
+					{
+						...target,
+						members: [{ pid: 456, startTime: "caller-snapshot" }],
+					},
+					{ _tag: "Explicit" },
+				);
 				expect(result._tag).toBe("Requested");
 				expect(
 					yield* sql`SELECT member_snapshot FROM claude_runner_cursors`,
@@ -71,7 +74,7 @@ it.effect(
 							prune: () => Effect.void,
 							notice: () => Effect.succeed(false),
 						});
-						yield* reconciler.requestStop(target);
+						yield* reconciler.requestStop(target, { _tag: "Explicit" });
 						yield* reconciler.awaitStop("runner", "Escalated");
 						return (yield* receipts.retirements()).rows[0]?.stopState;
 					}),
@@ -107,7 +110,7 @@ it.effect(
 					prune: () => Effect.void,
 					notice: () => Effect.succeed(false),
 				}).pipe(Effect.provideService(Scope.Scope, owner));
-				yield* reconciler.requestStop(target);
+				yield* reconciler.requestStop(target, { _tag: "Explicit" });
 				yield* TestClock.adjust("0 millis");
 				yield* Scope.close(owner, Exit.void);
 				const stopping = yield* reconciler
@@ -168,7 +171,7 @@ it.effect(
 					prune: () => Effect.void,
 					notice: () => Effect.succeed(false),
 				});
-				yield* reconciler.requestStop(target);
+				yield* reconciler.requestStop(target, { _tag: "Explicit" });
 				yield* Deferred.await(entered);
 				expect(reconciler.state("runner")._tag).toBe("Requested");
 				expect(
@@ -189,7 +192,7 @@ it.effect(
 				const receipts = yield* makeRunnerReceiptStore(
 					yield* SqlClient.SqlClient,
 				);
-				yield* receipts.requestStop(target);
+				yield* receipts.requestStop(target, { _tag: "Explicit" });
 				yield* TestClock.adjust("3 seconds");
 				const shutdowns: number[] = [];
 				const memory = makeTestProcessTable({

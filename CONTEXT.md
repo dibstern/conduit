@@ -499,10 +499,10 @@ a Stop, otherwise lost. The Run Ledger owns every Task Run's lifecycle.
 A Task Run is Open, Stopping or Ended. Ended records one outcome, completed,
 failed, stopped or lost, and a reason. Lost is the one outcome Conduit concludes
 itself: a run that leaves the provider's live list with no outcome is labelled
-checking until a ledger alarm ends it lost, and process loss ends every Open
-run lost at once and every Stopping run stopped. Conduit ends a process's runs before it ends the process,
-including when a runner exits idle, so a run still open when its process
-ends was lost unasked. A real outcome that arrives later replaces lost; nothing
+checking until a ledger alarm ends it lost. The loss of the provider process,
+alone or with its runner, ends every run it still held at once and carries its
+cause: an end Conduit asked for, an idle exit included, ends them stopped; an
+unasked one ends Open runs lost and Stopping runs stopped. A real outcome that arrives later replaces lost; nothing
 reopens a run. Stopping is a requested stop with a deadline: the provider's
 outcome ends it, or the deadline ends it lost. A nested run belongs to the
 runtime root's Run Ledger and names its parent run. The Run Ledger owns the
