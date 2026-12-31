@@ -1,10 +1,9 @@
 import { HandoffTooLarge } from "../contracts/limit-recovery.js";
 import type { MessageWithParts } from "../persistence/read-model-types.js";
-import { historicalMessageText } from "./historical-message-text.js";
-
-/** 8.4: a Restart Note was Conduit's word to one agent process, not the conversation. */
-const isConversation = ({ kind, input_id }: MessageWithParts) =>
-	!(kind === "notice" && input_id);
+import {
+	historicalMessageText,
+	isConversation,
+} from "./historical-message-text.js";
 
 /**
  * The deterministic context handoff built from the store, with no model call

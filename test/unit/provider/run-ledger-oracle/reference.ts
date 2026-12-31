@@ -305,12 +305,11 @@ interface World {
 		| undefined;
 	lastNotified?: TaskKey | undefined;
 	readonly taskRuns: TaskRunRec[];
-	/** hyx7k.9 (F7): every note a Run took to the agent, and once that Run ends, whether it told it. */
+	/** hyx7k.9 (F7): every note a Run took to the agent. */
 	readonly notes: {
 		readonly runId: string;
 		readonly inputId: string;
 		readonly told: readonly TaskRunRec[];
-		end?: "told" | "returned";
 	}[];
 	/** hyx7k.9: the tries whose process died unasked while their Run was open. */
 	readonly died: Set<Tx>;
@@ -609,20 +608,29 @@ function endProcessRuns(
 }
 /**
  * F7: a run is in the Restart Note from the death that lost it until a Run has told the agent; a Run
- * that did not tell it, or died telling it, leaves it there. `runId`: the open Run taking it.
+ * that did not tell it, or died telling it, leaves it there. The Run that took it last says which,
+ * by what is known of its tries now, however late that is learned. `runId`: the open Run taking it.
  */
 function restartNote(world: World, run: TaskRunRec) {
 	const { owed } = foldTaskRun(run);
-	const takers = world.notes.filter(({ told }) => told.includes(run));
-	if (
-		owed === undefined ||
-		run.forgotten ||
-		takers.some(({ end }) => end === "told")
-	)
-		return undefined;
-	const taker = takers.find(({ end }) => end === undefined);
-	return { ...owed, ...(taker && { runId: taker.runId }) };
+	if (owed === undefined || run.forgotten) return undefined;
+	const taker = findRun(
+		world,
+		world.notes.filter(({ told }) => told.includes(run)).at(-1)?.runId,
+	);
+	if (taker === undefined) return owed;
+	if (taker.phase !== "Ended") return { ...owed, runId: taker.runId };
+	const told = handedOver(world, taker).some((tx) => !world.died.has(tx));
+	return told ? undefined : owed;
 }
+/** hyx7k.9: the notes of the ended Runs that never had their agent. */
+const unreadNotes = (world: World) =>
+	world.notes.flatMap(({ runId, inputId }) => {
+		const run = findRun(world, runId);
+		return run?.phase === "Ended" && handedOver(world, run).length === 0
+			? [inputId]
+			: [];
+	});
 /** hyx7k.9: the tries of a Run's own start that the provider was handed and did not turn away. */
 const handedOver = (world: World, run: Run) =>
 	world.sends
@@ -844,16 +852,7 @@ function endRun(
 	run.outcome = ended.outcome;
 	run.retryAt = undefined;
 	run.exec.settle = undefined;
-	const note = world.notes.find(({ runId }) => runId === run.runId);
-	const handed = note === undefined ? [] : handedOver(world, run);
-	if (note !== undefined)
-		note.end = handed.some((tx) => !world.died.has(tx)) ? "told" : "returned";
-	step.ended.push({
-		runId: run.runId,
-		...ended,
-		...(note !== undefined &&
-			handed.length === 0 && { unreadNote: note.inputId }),
-	});
+	step.ended.push({ runId: run.runId, ...ended });
 	// D43; an end's end_session step outlives its Run (8.4 2897).
 	if (
 		world.confirm?.runId === run.runId &&
@@ -2748,7 +2747,10 @@ function mainEvent(
 					world.notes.push({
 						runId: observation.runId,
 						inputId: observation.noteInputId,
-						told: world.taskRuns.filter((run) => restartNote(world, run)),
+						told: world.taskRuns.filter((run) => {
+							const note = restartNote(world, run);
+							return note !== undefined && !("runId" in note);
+						}),
 					});
 			}
 			const run = findRun(world, input.runId);
@@ -4069,8 +4071,10 @@ export function viewLedger(state: ReferenceState): LedgerView {
 		},
 	);
 	const confirm = world.confirm;
+	const unread = unreadNotes(world);
 	return {
 		...(run === undefined ? {} : { active: activeView(world, run) }),
+		...(unread.length > 0 && { unreadNotes: unread }),
 		live,
 		tasks,
 		...(world.taskRuns.length === 0

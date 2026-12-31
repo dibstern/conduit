@@ -9,9 +9,12 @@
 // 4. a command, a usage limit's continuation or a steer takes the note; or a command stops working.
 // 5. an empty prompt leaves a blank message behind the note.
 // 6. a send committed again after a retryable failure writes the text again, or loses it.
-// 7. a send the agent never had leaves its note in the transcript, or the next one is not fresh.
+// 7. a send the agent never had leaves its note in the transcript, or the next one is not fresh;
+//    or that is learned only after its Run ended, and nothing changes.
 // 8. the note has no row of its own, is not Conduit's, follows the message it came with, or counts as
 //    a message of the user: a queued input, a title, the last human message, a rewind target.
+//    A page that opens at the user's message leaves it out; or another agent reads it, as words of
+//    the assistant.
 // 9. a rebuild from the event log writes other rows than the live fold did.
 // 10. an event from before authors or notes no longer decodes, or reads as Conduit's.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -41,7 +44,9 @@ import {
 } from "../../../src/lib/persistence/events.js";
 import { messageRowsToHistory } from "../../../src/lib/persistence/session-history-adapter.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
+import { makeClaudeThreadRead } from "../../../src/lib/provider/claude/claude-thread-read.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { renderForkDigest } from "../../../src/lib/provider/fork-digest.js";
 import { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
@@ -58,12 +63,24 @@ Conduit wrote this, not the user. The process running this session's agent ended
 const HANDOFF_END = "[End conduit context handoff]\n\n";
 
 /** What the fake provider does with one send. */
-type Reply = "answers" | "dies" | "refuses" | "fails for now" | "waits";
+type Reply =
+	| "answers"
+	| "dies"
+	| "refuses"
+	| "fails for now"
+	| "waits"
+	| "is stopped while held";
+type Hold = Omit<
+	Parameters<typeof canonicalEvent<"run.released">>[2],
+	"reason"
+>;
 type Run = readonly [taskId: string, taskType: string, description: string];
 
 /** One session over a store: its engine, and a provider that keeps what it was sent. */
 const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 	Effect.gen(function* () {
+		/** Whose process serves the session now. */
+		let driver: string = provider;
 		const sql = yield* SqlClient.SqlClient;
 		const ingestion = yield* ProviderRuntimeIngestionTag;
 		const commit = yield* makeCommitAndSignal;
@@ -81,6 +98,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 		let runners = 0;
 		let alive = false;
 		const transmissions = new Map<string, number>();
+		const holds = new Map<string, Hold>();
 		const eventId = () =>
 			`evt_restart_note_${provider}_${Date.now()}_${events++}`;
 		const evidence = <
@@ -89,6 +107,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				| "evidence.query_ended"
 				| "evidence.process_lost"
 				| "evidence.task_event"
+				| "evidence.turn_started"
 				| "run.dispatched"
 				| "run.released",
 		>(
@@ -99,7 +118,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				canonicalEvent(type, "s1", data, {
 					createdAt: Date.now(),
 					metadata: {},
-					provider,
+					provider: driver,
 				}),
 			]);
 		/** The session's provider process, a fresh one when the last is gone. */
@@ -153,6 +172,11 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				Effect.as(hold),
 			);
 		};
+		/** The agent starts a turn nobody asked for. */
+		const woke = Effect.gen(function* () {
+			yield* process;
+			yield* evidence("evidence.turn_started", { label: `rn${runners}:1` });
+		});
 		const ended = (taskId: string) =>
 			evidence("evidence.task_event", {
 				label: `rn${runners}:1`,
@@ -188,6 +212,33 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 							};
 							yield* Effect.orDie(process);
 							const hold = yield* held(runId ?? "", inputId);
+							const place = input.continuation
+								? Effect.void
+								: placed("s1", text, {
+										messageId: inputId,
+										inputId,
+										...(runId && { runId }),
+										provider,
+									});
+							if (reply === "is stopped while held") {
+								holds.set(inputId, hold);
+								yield* place;
+								yield* ingest(
+									providerRuntimeEvent(
+										"turn.interrupted",
+										"s1",
+										{ messageId: inputId },
+										owner,
+									),
+								);
+								return {
+									status: "interrupted",
+									cost: 0,
+									tokens: { input: 0, output: 0 },
+									durationMs: 0,
+									providerStateUpdates: [],
+								};
+							}
 							if (reply === "refuses" || reply === "fails for now") {
 								// A temporary error is the agent's own answer, so its hold is not given back.
 								if (reply === "refuses")
@@ -215,13 +266,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 									cause: { retryable: reply !== "refuses" },
 								});
 							}
-							if (!input.continuation)
-								yield* placed("s1", text, {
-									messageId: inputId,
-									inputId,
-									...(runId && { runId }),
-									provider,
-								});
+							yield* place;
 							yield* ingest(
 								providerRuntimeEvent(
 									"run.started",
@@ -340,8 +385,22 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 			release: Deferred.succeed(release, undefined),
 			opened,
 			died,
+			woke,
 			ended,
 			lost: (runs: readonly Run[]) => Effect.andThen(opened(runs), died),
+			/** Runs lost under the provider the session has moved from. */
+			lostUnder: (before: string, runs: readonly Run[]) =>
+				Effect.gen(function* () {
+					driver = before;
+					yield* Effect.andThen(opened(runs), died);
+					driver = provider;
+				}),
+			/** The runner's word, after its Run was stopped, that it never sent a message. */
+			gaveBack: (inputId: string) =>
+				evidence("run.released", {
+					...(holds.get(inputId) as Hold),
+					reason: "NotSent",
+				}),
 			queued: (inputId: string, text: string) =>
 				commit([admitted(inputId, text)]),
 			handedOff,
@@ -534,21 +593,30 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 		),
 	);
 
-	it.live("gives no hint to a provider the session moved to since (3)", () =>
-		over(
-			":memory:",
-			Effect.gen(function* () {
-				const world = yield* makeWorld("cursor");
-				yield* born(world, "claude");
-				yield* world.lost([AUDIT]);
-				yield* world.said("u1", "Carry on");
-				expect(world.received[0]?.prompt).toBe(
-					`${note(`- subagent "Audit the auth module", id a1`)}\n\nCarry on`,
-				);
-				yield* world.said("u2", "And now?");
-				expect(world.received[1]?.prompt).toBe("And now?");
-			}),
-		),
+	it.live.each([
+		["claude", "codex", `- shell "pnpm test", id b2: run the command again.`],
+		["codex", "claude", `- shell "pnpm test", id b2: run the command again.`],
+		["claude", "cursor", `- shell "pnpm test", id b2`],
+	] as const)(
+		"hints only at the runs of the provider it goes to: %s, then %s (3)",
+		([before, now, own]) =>
+			over(
+				":memory:",
+				Effect.gen(function* () {
+					const world = yield* makeWorld(now);
+					yield* born(world, before);
+					yield* world.lostUnder(before, [AUDIT, TESTS]);
+					yield* world.lost([["b2", "local_bash", "pnpm test"]]);
+					yield* world.said("u1", "Carry on");
+					expect(world.received[0]?.prompt).toBe(
+						`${note(
+							`- subagent "Audit the auth module", id a1`,
+							`- shell "Run the tests", id b1`,
+							own,
+						)}\n\nCarry on`,
+					);
+				}),
+			),
 	);
 
 	it.live("promises a Side Thread no tool it lacks (3)", () =>
@@ -596,6 +664,18 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 					"/compact",
 					"Quickly",
 				]);
+				expect(yield* world.owed).toEqual(["a1"]);
+			}),
+		),
+	);
+
+	it.live("does not go with a steer into a turn nobody asked for (4)", () =>
+		inWorld((world) =>
+			Effect.gen(function* () {
+				yield* world.lost([AUDIT]);
+				yield* world.woke;
+				yield* world.said("u1", "Quickly", {}, "steer");
+				expect(world.received.map(({ prompt }) => prompt)).toEqual(["Quickly"]);
 				expect(yield* world.owed).toEqual(["a1"]);
 			}),
 		),
@@ -767,6 +847,29 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 			),
 	);
 
+	it.live(
+		"is given back when only later its send turns out never to have gone (7)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					const shown = Effect.map(
+						world.transcript,
+						(rows) => rows.filter(([who]) => who === "conduit").length,
+					);
+					yield* world.lost([AUDIT]);
+					world.replies.push("is stopped while held");
+					yield* world.said("u1", "Carry on");
+					expect([yield* world.owed, yield* shown]).toEqual([[], 1]);
+					yield* world.gaveBack("u1");
+					expect([yield* world.owed, yield* shown]).toEqual([["a1"], 0]);
+					yield* world.said("u2", "Again");
+					yield* world.said("u3", "And now?");
+					expect(world.received.map(({ notes }) => notes)).toEqual([1, 1, 0]);
+					expect([yield* world.owed, yield* shown]).toEqual([[], 1]);
+				}),
+			),
+	);
+
 	it.live("survives a restart of the server before the message (2, 6)", () =>
 		Effect.acquireUseRelease(
 			Effect.sync(() => mkdtempSync(join(tmpdir(), "restart-note-"))),
@@ -826,6 +929,81 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 						first,
 						{ user: undefined, conduit: text, notices: 0 },
 					]);
+				}),
+			),
+	);
+
+	it.live(
+		"is on the page that opens at the message it went with, once (8)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					yield* world.said("u1", "Start");
+					yield* world.lost([AUDIT]);
+					yield* world.said("u2", "Carry on");
+					const read = yield* ReadQueryEffectTag;
+					const page = (
+						options: Parameters<typeof read.readSessionTranscriptPage>[1],
+					) =>
+						Effect.map(
+							read.readSessionTranscriptPage("s1", options),
+							({ messages, hasMore }) => ({
+								shown: messages.map((row) =>
+									row.input_id && row.kind === "notice" ? "note" : row.id,
+								),
+								first: messages[0]?.id,
+								hasMore,
+							}),
+						);
+					const latest = yield* page({ limit: 1 });
+					expect(latest).toMatchObject({
+						shown: ["note", "u2"],
+						hasMore: true,
+					});
+					expect(
+						yield* page({ limit: 1, forward: { from: "u2", turn: true } }),
+					).toMatchObject({ shown: ["note", "u2"], hasMore: false });
+					// The page before it starts where that one began, so no page shows it twice.
+					expect(
+						(yield* page({ limit: 1, before: latest.first ?? "" })).shown,
+					).not.toContain("note");
+					// A page of another turn starts at that turn's own message.
+					expect(
+						(yield* page({ limit: 1, forward: { from: "u1", turn: true } }))
+							.shown,
+					).toEqual(["u1"]);
+				}),
+			),
+	);
+
+	it.live(
+		"is left out of every retelling of the conversation to an agent (8)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					yield* world.said("u1", "Start");
+					yield* world.lost([AUDIT]);
+					yield* world.said("u2", "Carry on");
+					const read = yield* ReadQueryEffectTag;
+					const digest = renderForkDigest(
+						yield* read.getSessionMessagesWithParts("s1"),
+					);
+					expect(digest).toContain("[Historical user]\nCarry on");
+					expect(digest).not.toContain(FIRST_LINE);
+					const threadRead = yield* makeClaudeThreadRead;
+					const told: string[] = [];
+					let cursor: string | undefined;
+					do {
+						const page = yield* threadRead("s1", {
+							limit: 1,
+							...(cursor === undefined ? {} : { cursor }),
+						});
+						if (!("items" in page)) throw new Error(page.code);
+						told.push(...page.items.map(({ text }) => text));
+						cursor = page.nextCursor;
+					} while (cursor !== undefined);
+					expect(told).toEqual(expect.arrayContaining(["Start", "Carry on"]));
+					expect(told.join("\n")).not.toContain(FIRST_LINE);
 				}),
 			),
 	);

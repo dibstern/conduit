@@ -2412,7 +2412,7 @@ revoke(r: Live, reason: Revocation): Exiting | Retired
 ```ts
 type StopReason =
   | { _tag: "Explicit" } | { _tag: "EndSession" } | { _tag: "ProjectRemoved" } | { _tag: "Idle" }
-  | { _tag: "Exited" } | { _tag: "Retiring" } | { _tag: "Unreachable" }
+  | { _tag: "Exited" } | { _tag: "Incompatible" } | { _tag: "Retiring" } | { _tag: "Unreachable" }
   | { _tag: "CandidateAbandoned" } | { _tag: "Superseded"; successor: RunnerId };
 type Identity = { tag: "Verified"; pid: number; startTime: string }
               | { tag: "Unverifiable"; pid?: number };
@@ -2556,8 +2556,9 @@ decideRunnerStop(state, observation) -> { state, actions }
     background (6.6, 7.1). Settlement does not wait for it.
   - **Its `cause`** goes with it and is read from the row's `stop_reason` in that same transaction, so a repeated stop keeps
     the first. `Idle` is "runner exited idle". `Explicit`, `EndSession` (an orphan's included),
-    `ProjectRemoved`, `Superseded`, `Retiring` and `CandidateAbandoned` (which owns no runs) are
-    "Conduit ended the process". `Exited` and `Unreachable` (a survivor whose hello or adoption failed)
+    `ProjectRemoved`, `Superseded`, `Retiring`, `Incompatible` (a live runner of a build this one
+    cannot speak to, found at recovery; its uncertain sends settle as `Exited`'s do) and
+    `CandidateAbandoned` (which owns no runs) are "Conduit ended the process". `Exited` and `Unreachable` (a survivor whose hello or adoption failed)
     are "process ended": nobody asked. The kill's upsert of a row with no `stop_reason` names no cause,
     and an event with none, every one recorded before conduit-test-hyx7k.8 included, reads as
     "process ended" (8.3).
@@ -2565,7 +2566,7 @@ decideRunnerStop(state, observation) -> { state, actions }
     matches the as-built reconciler but leaves a retired runner's runs open until the kill
     completes.
 
-<!-- src: STOP-INTENT S5; CONT Data shape, C2, C3; AUDIT A1 (with the ledger), A3; SWAP failure mode 17; review 2026-10-28 (H4, H5); contract r15 (32.2.15); REDESIGN-10 r1 (the per-provider switch deleted: main's retirement settlement and Send Settlement stay at every ticket, the arm folds `process_lost`; ub r1 P2-6, poteto r1 P2-14); REDESIGN-11 (D59: one observer of a runner's loss; ub R10 r3 P3 E); D59 spike gate pass 2 (each write that first sets `retired_at` appends it, projected in its commit or marked for the next commit's recovery); conduit-test-hyx7k.8 (process lost carries its cause, read from `stop_reason`) -->
+<!-- src: STOP-INTENT S5; CONT Data shape, C2, C3; AUDIT A1 (with the ledger), A3; SWAP failure mode 17; review 2026-10-28 (H4, H5); contract r15 (32.2.15); REDESIGN-10 r1 (the per-provider switch deleted: main's retirement settlement and Send Settlement stay at every ticket, the arm folds `process_lost`; ub r1 P2-6, poteto r1 P2-14); REDESIGN-11 (D59: one observer of a runner's loss; ub R10 r3 P3 E); D59 spike gate pass 2 (each write that first sets `retired_at` appends it, projected in its commit or marked for the next commit's recovery); conduit-test-hyx7k.8 (process lost carries its cause, read from `stop_reason`); conduit-test-hyx7k.9 (`Incompatible`) -->
 
 ### 6.6 The reaper and the kill routine
 
@@ -2827,6 +2828,7 @@ At startup, in one recovery pass:
   |---|---|
   | upgrade candidate stop, register failure (`CandidateAbandoned`) | `recover` stops every unretired candidate row (`runner-retirement.ts:758-787`) |
   | idle exit, a dead process | `recover` stops a dead pid `Exited` |
+  | a live runner of an incompatible build (`Incompatible`) | `recover` finds and stops it again |
   | failure cleanup, dead process | pid/start-time recovery requests `Exited`; failed attachment retries up to four times, then retires the survivor `Unreachable` (`process-session-runner.ts:3973-4045`) |
   | durable end-session or explicit user Stop | reactor `prepareRecovery` resets uncompleted running controls to pending (`orchestration-side-effect-reactor.ts:344-363`, bounded by `maxControlAttempts`); their committed control/cohort is replayed. A control is not acknowledged before the retirement commit |
   | live runner after a recoverable transport failure; direct lifecycle Stop with no durable control | if restart reconnects successfully, it cannot recover an uncommitted transient intent. Main also has no such persisted intent. This bounded Q26 limitation is explicit; 32.4/32.6/32.8 own durable process-loss/control reconciliation, not a new R2 intent table |
@@ -3277,15 +3279,21 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
     Conduit, and writes its words once: every later try of the send reuses them. A steer, a usage
     limit's continuation and a slash command, which a provider reads only at the start of a
     message, leave it pending.
-  - It ends with a Run whose own start may be with the agent (D52, D53) and whose process did not die
-    unasked under it. Any other end of that Run makes its runs pending again: refused, stopped before
-    delivery, or cut off, which adds the runs lost with it. Words the agent never had leave the
-    transcript, and the next Run writes new ones.
+  - Whether it was told is never stored. It is read each time from the last Run that took it and the
+    evidence that Run's sends have now: told, when one of them may be with the agent (D52, D53) and
+    its process did not die unasked under the Run. So evidence that comes after the Run ended, or
+    after a restart, still counts, either way. Otherwise its runs are pending again (refused, stopped
+    before delivery, or cut off, which adds the runs lost with it) and the next Run takes them.
+  - Its transcript row follows the same evidence: withdrawn while the agent never had the words, back
+    when it turns out it did. A page that opens at the user's message includes it. It is Conduit's
+    word to one agent process, so no retelling of the conversation to an agent has it.
+  - A run gets a resume hint only when its own runner was, by that runner's start evidence, of the
+    provider the message goes to.
   - `session_ended`, and an `end_session` for the runs opened before it, drop it.
 - A process that dies before confirming a native command: the tracker reloads from the transcript and
   re-sends first on the next launch, only if the confirmed status does not already match.
 
-<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped); conduit-test-hyx7k.8 (a query's end decides its label's lost work; a session's end names its reason); conduit-test-hyx7k.9 (the Restart Note) -->
+<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped); conduit-test-hyx7k.8 (a query's end decides its label's lost work; a session's end names its reason); conduit-test-hyx7k.9 (the Restart Note; whether it was told is derived from its last Run's sends) -->
 
 ### 8.5 Native command issue
 

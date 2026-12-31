@@ -358,7 +358,7 @@ const TaskRun = Schema.Struct({
 	lostOn: optional(Schema.String),
 	/**
 	 * 8.4 (hyx7k.9): the agent is owed word of it while it reads lost: whether it was work when its
-	 * process died, and the Run taking the Restart Note to the agent.
+	 * process died, and the Run that last took the Restart Note, whose tries say if the agent had it.
 	 */
 	note: optional(
 		Schema.Struct({

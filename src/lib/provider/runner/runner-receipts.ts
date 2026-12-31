@@ -36,6 +36,8 @@ export const StopReason = Schema.Union([
 			"ProjectRemoved",
 			"Idle",
 			"Exited",
+			// A live runner of a build this one cannot speak to, found at recovery.
+			"Incompatible",
 			// The runner retired itself after a run it abandoned.
 			"Retiring",
 			// A survivor that recovery could not reach; nobody asked for its end.
@@ -60,27 +62,23 @@ const StoredStopReason = Schema.fromJsonString(StopReason);
 export const decodeStopReason = Schema.decodeUnknownEffect(StoredStopReason);
 
 /** 8.3: what a runner's stop reason says of the runs its process took with it. */
-const processEndCause = (reason: StopReason): ProcessEndCause => {
-	switch (reason._tag) {
-		case "Idle":
-			return "runner exited idle";
-		case "Exited":
-		case "Unreachable":
-			return "process ended";
-		case "Explicit":
-		case "ProjectRemoved":
-		case "EndSession":
-		case "Superseded":
-		case "Retiring":
-		case "CandidateAbandoned":
-			return "Conduit ended the process";
-	}
+const processEndCause: Record<StopReason["_tag"], ProcessEndCause> = {
+	Idle: "runner exited idle",
+	Exited: "process ended",
+	Unreachable: "process ended",
+	Explicit: "Conduit ended the process",
+	ProjectRemoved: "Conduit ended the process",
+	EndSession: "Conduit ended the process",
+	Incompatible: "Conduit ended the process",
+	Superseded: "Conduit ended the process",
+	Retiring: "Conduit ended the process",
+	CandidateAbandoned: "Conduit ended the process",
 };
 /** A row retired with no StopReason (commitRetirement) names no cause. */
 const storedCause = (stopReason: string) =>
 	Option.match(Schema.decodeUnknownOption(StoredStopReason)(stopReason), {
 		onNone: () => ({}),
-		onSome: (reason) => ({ cause: processEndCause(reason) }),
+		onSome: (reason) => ({ cause: processEndCause[reason._tag] }),
 	});
 export interface RunnerRow {
 	readonly runnerId: string;

@@ -2136,11 +2136,11 @@ describe("[hyx7k.8] a provider process's end says whether Conduit asked for it",
 });
 
 /** hyx7k.9: Q11 is about the query's end alone, not about the note its Run took. */
-const unnoted = ({ view, ...said }: Pair["told"][number]) => ({
+const unnoted = ({
+	view: { unreadNotes: _unread, ...view },
+	...said
+}: Pair["told"][number]) => ({
 	...said,
-	...("ended" in said && {
-		ended: said.ended.map(({ unreadNote: _unread, ...end }) => end),
-	}),
 	view: {
 		...view,
 		taskRuns: view.taskRuns?.map(({ restartNote: _note, ...run }) => run),
@@ -2233,11 +2233,7 @@ describe("[hyx7k.9] the Restart Note (F7)", () => {
 		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
 		terminal(p, send(p, "one"));
 		expect(noted(p.view())).toEqual({});
-		expect(p.endedRuns.map(({ unreadNote }) => unreadNote)).toEqual([
-			undefined,
-			undefined,
-			undefined,
-		]);
+		expect(p.view().unreadNotes).toBeUndefined();
 	});
 
 	it("T5, T9: a Run whose agent never had it gives it back, and says so", () => {
@@ -2250,10 +2246,39 @@ describe("[hyx7k.9] the Restart Note (F7)", () => {
 		const stopped = requestRun(p, "two", "queue", "note-two");
 		terminal(p, stopped, "interrupted");
 		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
-		expect(p.endedRuns.map(({ unreadNote }) => unreadNote)).toEqual([
-			"note-one",
-			"note-two",
-		]);
+		expect(p.view().unreadNotes).toEqual(["note-one", "note-two"]);
+	});
+
+	it("T10: a Stop settles a Run while its send is held, and its release then says it told nothing", () => {
+		const p = pair();
+		lose(p, "a");
+		const stopped = send(p, "one");
+		stop(p);
+		terminal(p, stopped, "interrupted");
+		expect(noted(p.view())).toEqual({});
+		// A message sent meanwhile has nothing to take.
+		terminal(p, requestRun(p, "two"));
+		p.restart();
+		answer(p, stopped, { kind: "run_released", reason: "NotSent" });
+		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
+		expect(p.view().unreadNotes).toEqual(["note-one"]);
+		const next = send(p, "three");
+		expect(noted(p.view())).toEqual({ "a/r1": next });
+		terminal(p, next);
+		expect(noted(p.view())).toEqual({});
+	});
+
+	it("T10: an ended Run's agent turns out to have had it", () => {
+		const p = pair();
+		lose(p, "a");
+		const runId = send(p, "one");
+		answer(p, runId, { kind: "run_released", reason: "NotSent" });
+		terminal(p, runId, "error");
+		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
+		p.restart();
+		answer(p, runId, { kind: "input_accepted" });
+		expect(noted(p.view())).toEqual({});
+		expect(p.view().unreadNotes).toBeUndefined();
 	});
 
 	it("T5: a Run whose process dies unasked gives it back at its end, with what that death lost", () => {
@@ -2265,7 +2290,7 @@ describe("[hyx7k.9] the Restart Note (F7)", () => {
 		expect(noted(p.view())).toEqual({ "a/r1": runId, "b/r1": "pending" });
 		terminal(p, runId, "error");
 		expect(noted(p.view())).toEqual({ "a/r1": "pending", "b/r1": "pending" });
-		expect(p.endedRuns.at(-1)?.unreadNote).toBeUndefined();
+		expect(p.view().unreadNotes).toBeUndefined();
 	});
 
 	it("T5: a run lost on the Run's way, or after it told the agent, is told by the next", () => {
@@ -2353,6 +2378,7 @@ describe.each([
 		);
 	});
 
+	// test-waits-allow timeout-override: replays each of 300 histories three times: 6s alone, 10 to 13s in a commit hook's unit run on a loaded host, so 60s.
 	it("Q11: with no run open, a query's end does the same whether or not Conduit asked for it", () => {
 		fc.assert(
 			fc.property(
@@ -2375,7 +2401,7 @@ describe.each([
 			),
 			{ numRuns: 300 },
 		);
-	});
+	}, 60_000);
 });
 
 describe.each([

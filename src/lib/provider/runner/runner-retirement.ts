@@ -693,6 +693,11 @@ const hostExited = (
 				observed.get(identity.pid),
 			) === "gone";
 
+/** The runner crashed, or this build could not speak to it. */
+const runnerFailed = (stopReason: string | undefined) =>
+	stopReason === '{"_tag":"Exited"}' ||
+	stopReason === '{"_tag":"Incompatible"}';
+
 /** One controller owns both the live Stop window and durable recovery retries. */
 export const makeRunnerStopReconciler = (options: {
 	readonly receipts:
@@ -1005,6 +1010,7 @@ export const makeRunnerStopReconciler = (options: {
 					}>`SELECT id FROM sessions WHERE id = ${retirement.sessionId}`;
 					return !session;
 				}
+				const failed = runnerFailed(retirement.stopReason);
 				const commands = yield* heldCommands(sql, retirement);
 				for (const command of commands) {
 					const key = JSON.stringify([
@@ -1085,11 +1091,7 @@ export const makeRunnerStopReconciler = (options: {
 								answer: finished,
 								observedAt,
 							};
-						} else if (
-							reached ||
-							(answer?.status === "uncertain" &&
-								retirement.stopReason !== '{"_tag":"Exited"}')
-						) {
+						} else if (reached || (answer?.status === "uncertain" && !failed)) {
 							const reason = yield* decodeStopReason(retirement.stopReason);
 							observed = { _tag: "process_lost", send, reason, observedAt };
 						} else observed = { _tag: "delivery_unknown", send, observedAt };
@@ -1118,7 +1120,7 @@ export const makeRunnerStopReconciler = (options: {
 				const errorCode =
 					retirement.stopReason === '{"_tag":"EndSession"}'
 						? undefined
-						: retirement.stopReason === '{"_tag":"Exited"}'
+						: failed
 							? String(entry?.lifecycle.failure?.code ?? "provider_error")
 							: "runner_stopped";
 				// Claude's durable backstop: tool-linked child runs absent from memory.

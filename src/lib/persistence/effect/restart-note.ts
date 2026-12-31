@@ -16,10 +16,12 @@ import { loadLedger } from "./run-ledger-store.js";
 const NAMED_RUNS = 10;
 const DESCRIPTION_CHARS = 200;
 
+type Hints = { readonly [kind: string]: string };
+
 /** One run on one line. Its description is the model's own words, so they are quoted and capped. */
 const runLine = (
 	{ kind, description, key }: LedgerTaskRun,
-	hints: { readonly [kind: string]: string } | undefined,
+	hints: Hints | undefined,
 ) => {
 	const words = description.replace(/\s+/g, " ").trim();
 	const shown =
@@ -32,13 +34,17 @@ const runLine = (
 
 /** What the agent is told of the runs its process took with it: the note's one writer. */
 const noteText = (
-	runs: readonly LedgerTaskRun[],
-	hints: Parameters<typeof runLine>[1],
+	runs: ReturnType<typeof pendingNote>,
+	{ hints, runnerIds }: Effect.Success<ReturnType<typeof resumeHints>>,
 ) =>
 	[
 		"[Conduit restart note]",
 		"Conduit wrote this, not the user. The process running this session's agent ended unexpectedly, and these runs ended with it. Conduit saw no result for any of them, so check what each had done before you start it again.",
-		...runs.slice(0, NAMED_RUNS).map((run) => runLine(run, hints)),
+		...runs
+			.slice(0, NAMED_RUNS)
+			.map((run) =>
+				runLine(run, runnerIds.has(run.runnerId) ? hints : undefined),
+			),
 		...(runs.length > NAMED_RUNS
 			? [`and ${runs.length - NAMED_RUNS} more`]
 			: []),
@@ -59,13 +65,25 @@ export const readRestartNote = (sessionId: string, noteInputId: string) =>
 type Send = Pick<
 	SendTurnInput,
 	"sessionId" | "inputId" | "prompt" | "text" | "sideThread" | "continuation"
->;
+> & { readonly steer: boolean };
 
-/** A Side Thread has no SendMessage, so it is promised no way to resume a run. */
+/**
+ * How the provider a send goes to takes up its own runs again, and the runners that were its own: a
+ * run lost under another provider gets no hint. A Side Thread has no SendMessage, so it gets none.
+ */
 const resumeHints = (send: Send, driver: string) =>
-	send.sideThread || !isKnownDriverKind(driver)
-		? undefined
-		: nativePolicies[driver].resumeHints;
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const own = yield* sql<{ runner_id: string }>`
+			SELECT json_extract(data, '$.runnerId') AS runner_id FROM events
+			WHERE session_id = ${send.sessionId} AND type = 'evidence.process_started'
+				AND provider = ${driver}`;
+		const hints: Hints | undefined =
+			send.sideThread || !isKnownDriverKind(driver)
+				? undefined
+				: nativePolicies[driver].resumeHints;
+		return { hints, runnerIds: new Set(own.map((row) => row.runner_id)) };
+	});
 
 /** The one send that carries both: the note, a blank line, then what the user sent. */
 const sendWith = (
@@ -86,13 +104,18 @@ const WITHOUT_NOTE = { inputId: undefined, payload: {}, events: [] };
 
 /**
  * 8.4 (hyx7k.9): the Restart Note that goes with a user's message, decided and written in the
- * transaction that commits its handoff. A handoff committed again takes the words it had. A
- * hidden continuation is no user's message, and a command must open the prompt: the note waits.
+ * transaction that commits its handoff. A handoff committed again takes the words it had. A steer
+ * starts no Run, a hidden continuation is no user's message, and a command must open the prompt:
+ * the note waits.
  */
 export const carryRestartNote = (send: Send, driver: string, nowMs: number) =>
 	Effect.gen(function* () {
 		const { sessionId } = send;
-		if (send.continuation || isSlashCommand(userTextOf(send).trimStart()))
+		if (
+			send.steer ||
+			send.continuation ||
+			isSlashCommand(userTextOf(send).trimStart())
+		)
 			return WITHOUT_NOTE;
 		const ledger = yield* loadLedger(sessionId);
 		if (!ledger) return WITHOUT_NOTE;
@@ -104,7 +127,7 @@ export const carryRestartNote = (send: Send, driver: string, nowMs: number) =>
 			return sendWith(send, carried, words, []);
 		}
 		const inputId = randomUUID();
-		const text = noteText(runs, resumeHints(send, driver));
+		const text = noteText(runs, yield* resumeHints(send, driver));
 		return sendWith(send, inputId, text, [
 			canonicalEvent(
 				"input.admitted",

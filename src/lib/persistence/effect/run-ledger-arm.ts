@@ -38,7 +38,6 @@ import type {
 	ProviderKind,
 	QuietTool,
 	RunEffect,
-	RunEnded,
 	SendToken,
 	Silence,
 	TaskKey,
@@ -1211,14 +1210,25 @@ const placeRestartNote = (
 		);
 	});
 
-/** The rows of the Restart Notes that the agents of these ended Runs never had. */
-const unreadNoteRows = (sessionId: string, ended: readonly RunEnded[]) =>
+/** 8.4: a Restart Note's row is withdrawn while no agent had the note, whenever that is learned. */
+const stampNotes = (
+	event: StoredEvent,
+	{ unreadNotes: before = [] }: LedgerView,
+	{ unreadNotes: unread = [] }: LedgerView,
+) =>
 	Effect.gen(function* () {
-		const unread = ended.flatMap(({ unreadNote }) => unreadNote ?? []);
-		if (unread.length === 0) return [];
+		const changed = [
+			...unread.filter((id) => !before.includes(id)),
+			...before.filter((id) => !unread.includes(id)),
+		];
+		if (changed.length === 0) return [];
 		const sql = yield* SqlClient.SqlClient;
-		const rows = yield* sql<{ id: string }>`SELECT id FROM messages
-			WHERE session_id = ${sessionId} AND input_id IN ${sql.in(unread)}`;
+		const rows = yield* sql<{ id: string }>`UPDATE messages
+			SET withdrawn_sequence = CASE
+				WHEN input_id IN (SELECT value FROM json_each(${JSON.stringify(unread)}))
+				THEN ${event.sequence} END
+			WHERE session_id = ${event.sessionId} AND input_id IN ${sql.in(changed)}
+			RETURNING id`;
 		return rows.map(({ id }) => id);
 	});
 
@@ -1461,10 +1471,14 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
-				const withdrawn = yield* stampWithdrawn(event.sessionId, event, [
-					...decision.withdrawn,
-					...(yield* unreadNoteRows(event.sessionId, decision.ended)),
-				]);
+				const withdrawn = [
+					...(yield* stampWithdrawn(
+						event.sessionId,
+						event,
+						decision.withdrawn,
+					)),
+					...(yield* stampNotes(event, before, view)),
+				];
 				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(
 					[

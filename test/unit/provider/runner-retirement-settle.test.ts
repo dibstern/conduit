@@ -50,7 +50,7 @@ const settle = (
 	journals: boolean,
 	buildId: string,
 	reason: StopReason = { _tag: "Explicit" },
-	answer?: TurnResult,
+	answer?: TurnResult | "unfinished",
 	steer = false,
 	recovery?: "before-first-recovery-tick" | "after-recovery-kill",
 ) =>
@@ -102,10 +102,12 @@ const settle = (
 			startTime: "started",
 		});
 		if (answer)
-			yield* new RunnerSendJournal(directory, "session", "claude").execute(
-				sendToken("hold", "send", 1),
-				Effect.succeed(answer),
-			);
+			yield* new RunnerSendJournal(directory, "session", "claude")
+				.execute(
+					sendToken("hold", "send", 1),
+					answer === "unfinished" ? Effect.never : Effect.succeed(answer),
+				)
+				.pipe(Effect.forkScoped({ startImmediately: true }));
 		const released: RunRelease[] = [];
 		const committed: SendEvidence[] = [];
 		let alive = recovery === "after-recovery-kill";
@@ -358,17 +360,21 @@ const reasons: ReadonlyArray<StopReason> = [
 	{ _tag: "ProjectRemoved" },
 	{ _tag: "Idle" },
 	{ _tag: "Exited" },
+	{ _tag: "Incompatible" },
 ];
 const userEnd = (reason: StopReason) =>
 	reason._tag === "EndSession" && reason.orphan !== true;
-// Process lost for every retirement but the user's End; an exit without a
-// runner entry carries main's provider_error.
+// Process lost for every retirement but the user's End; an exit, or a refused
+// build, without a runner entry carries main's provider_error.
 const ownerEnd = (reason: StopReason) =>
 	userEnd(reason)
 		? { type: "turn.interrupted", code: null }
 		: {
 				type: "turn.error",
-				code: reason._tag === "Exited" ? "provider_error" : "runner_stopped",
+				code:
+					reason._tag === "Exited" || reason._tag === "Incompatible"
+						? "provider_error"
+						: "runner_stopped",
 			};
 
 for (const phase of [
@@ -475,6 +481,30 @@ it.effect.each(reasons)(
 			]);
 			expect(settled.again).toEqual({ _tag: "Ended" });
 			expect(settled.owner).toEqual([ownerEnd(reason)]);
+		}),
+);
+
+// 7.3: nobody chose when a crash cut the send, nor when a refused build did, so the send
+// stays unknown; under every stop that let the runner drain it is process lost.
+it.effect.each(reasons)(
+	"a %j stop's send with an unfinished journal is unknown only when the runner failed",
+	(reason) =>
+		Effect.gen(function* () {
+			const settled = yield* settle(
+				true,
+				runnerBuildId(),
+				reason,
+				"unfinished",
+			);
+			expect(settled.committed).toEqual([
+				{
+					_tag:
+						reason._tag === "Exited" || reason._tag === "Incompatible"
+							? "delivery_unknown"
+							: "process_lost",
+					runId: "run",
+				},
+			]);
 		}),
 );
 

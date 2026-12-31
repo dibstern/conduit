@@ -2110,25 +2110,39 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			return cursor;
 		});
 
-	// The newest prompt at or before the cursor, as turns are drawn, with the
-	// page length it takes to reach the cursor.
+	// A turn opens at its prompt, or at the Restart Note that went to the agent
+	// with it (8.4), whose row sits right before the prompt's.
+	const turnOpening = (sessionId: string, prompt: Fragment) => sql<MessageKey>`
+		SELECT opening.ordinal, opening.created_at, opening.id
+		FROM (${prompt}) prompt JOIN messages opening
+			ON opening.session_id = ${sessionId}
+			AND opening.ordinal IN (prompt.ordinal, prompt.ordinal - 0.5)
+			AND (opening.id = prompt.id
+				OR (opening.kind = 'notice' AND opening.input_id IS NOT NULL))
+		ORDER BY opening.ordinal LIMIT 1`;
+
+	// Where the newest turn at or before the cursor opens, as turns are drawn, with
+	// the page length it takes to reach the cursor.
 	const readTurnStart = (
 		sessionId: string,
 		cursor: MessageKey,
 		inBounds: Fragment,
 	) =>
 		sql<MessageKey & { reach: number }>`
-			SELECT ordinal, created_at, id, (
+			SELECT start.*, (
 				SELECT COUNT(*) FROM messages m
 				WHERE m.session_id = ${sessionId}
-					AND (m.ordinal, m.created_at, m.id) >= (messages.ordinal, messages.created_at, messages.id)
+					AND (m.ordinal, m.created_at, m.id) >= (start.ordinal, start.created_at, start.id)
 					AND (m.ordinal, m.created_at, m.id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
 			) AS reach
-			FROM messages
-			WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
-				AND (ordinal, created_at, id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
-			ORDER BY ordinal DESC, created_at DESC, id DESC
-			LIMIT 1`.pipe(Effect.map((rows) => rows[0]));
+			FROM (${turnOpening(
+				sessionId,
+				sql`SELECT ordinal, created_at, id FROM messages
+				WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
+					AND (ordinal, created_at, id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
+				ORDER BY ordinal DESC, created_at DESC, id DESC
+				LIMIT 1`,
+			)}) start`.pipe(Effect.map((rows) => rows[0]));
 
 	const readForwardRows = (
 		sessionId: string,
@@ -2189,8 +2203,9 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		inBounds: Fragment,
 	) =>
 		Effect.gen(function* () {
-			const [found] = yield* sql<MessageKey>`
-				SELECT ordinal, created_at, id FROM messages
+			const [found] = yield* turnOpening(
+				sessionId,
+				sql`SELECT ordinal, created_at, id FROM messages
 				WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
 				ORDER BY id IS (
 					SELECT id FROM turns
@@ -2200,7 +2215,8 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 						AND state NOT IN ('pending', 'running'))
 					ORDER BY requested_at ASC, rowid ASC LIMIT 1
 				) DESC, ordinal DESC, created_at DESC, id DESC
-				LIMIT 1`;
+				LIMIT 1`,
+			);
 			const anchor = keyOrNull(found);
 			const rows = yield* sql<PageRow>`
 				SELECT messages.id, messages.created_at

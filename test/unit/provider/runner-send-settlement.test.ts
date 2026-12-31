@@ -2637,6 +2637,10 @@ it.effect(
 				expect(
 					yield* f.sql`SELECT status FROM provider_command_outbox`,
 				).toEqual([{ status: "failed" }]);
+				// Conduit ended it, so its background work is no crash's to report (8.3).
+				expect(
+					yield* f.sql`SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'evidence.process_lost'`,
+				).toEqual([{ cause: "Conduit ended the process" }]);
 			}),
 		),
 );

@@ -103,6 +103,13 @@ function historicalPart(
 	}
 }
 
+/**
+ * Whether a row belongs in a retelling of the conversation to an agent. A Restart Note
+ * (8.4) does not: it was Conduit's word to one agent process, and no one's in the talk.
+ */
+export const isConversation = ({ kind, input_id }: MessageWithParts) =>
+	!(kind === "notice" && input_id);
+
 export const historicalMessageText = (
 	message: MessageWithParts,
 	options?: {

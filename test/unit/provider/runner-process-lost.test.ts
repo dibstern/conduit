@@ -428,6 +428,11 @@ it.effect.each<{
 		ends: asked,
 	},
 	{
+		cause: "a live runner of an incompatible build",
+		stop: { _tag: "Incompatible" },
+		ends: asked,
+	},
+	{
 		cause: "an unreachable survivor",
 		stop: { _tag: "Unreachable" },
 		ends: crashed,

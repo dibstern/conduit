@@ -571,8 +571,6 @@ export interface RunEnded {
 	readonly runId: string;
 	readonly outcome: RunOutcome;
 	readonly reason: EndReason;
-	/** 8.4 (hyx7k.9): its Restart Note's input, when the agent never had it. */
-	readonly unreadNote?: string;
 }
 /** 3.8. */
 export const EndReason = Schema.Union([
@@ -846,6 +844,11 @@ export interface LedgerView {
 	readonly tasks: TasksView;
 	/** 8.3 (hyx7k.4): the session's Task Runs in open order, every state; absent while it has none. */
 	readonly taskRuns?: readonly LedgerTaskRun[];
+	/**
+	 * 8.4 (hyx7k.9): the Restart Notes' inputs that no agent had, by what is known now of the ended
+	 * Runs that took them; absent while there are none.
+	 */
+	readonly unreadNotes?: readonly string[];
 	/**
 	 * 8.7: the session's live servers. Absent means none, so a view with no server equals one built
 	 * before 32.33.1 (3.13's model has none, 8.2).

@@ -2471,14 +2471,15 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								// delivery_indeterminate (CONTRACT 4.9, 7.3).
 								Entry.transition(entry, { _tag: "Fail", failure });
 								yield* Deferred.fail(entry.ready, failure);
+								const incompatible = { _tag: "Incompatible" } as const;
 								stopUnawaited(
 									Effect.gen(function* () {
-										yield* stops.stopRunner(entry, { _tag: "Exited" });
+										yield* stops.stopRunner(entry, incompatible);
 										if (stops.pidAlive(registration.pid, registration))
 											return yield* retireSurvivor(entry, failure);
 										Entry.transition(entry, { _tag: "Recovered" });
 										Entry.transition(entry, { _tag: "Fail", failure });
-										yield* stops.stopRunner(entry, { _tag: "Exited" });
+										yield* stops.stopRunner(entry, incompatible);
 									}),
 								);
 								return;

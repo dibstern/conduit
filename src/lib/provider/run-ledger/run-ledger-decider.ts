@@ -532,9 +532,25 @@ const noteStarts = (book: Book) =>
 			? []
 			: startTries(book, run),
 	);
-/** 8.4: what the Restart Note holds of a run: nothing once a late real outcome says what became of it. */
-const restartNote = (run: TaskRun) =>
-	run.outcome === "lost" ? run.note : undefined;
+/**
+ * 8.4: what the Restart Note holds of a run: nothing once a late real outcome says what became of
+ * it, or once the Run that took it last told the agent, by what its tries say now. `runId`: the
+ * open Run taking it.
+ */
+function restartNote(book: Book, run: TaskRun): LedgerTaskRun["restartNote"] {
+	if (run.outcome !== "lost" || run.note === undefined) return undefined;
+	const { work } = run.note;
+	const taker = findRun(book, run.note.runId);
+	if (taker === undefined) return { work };
+	if (taker.phase !== "Ended") return { work, runId: taker.runId };
+	const told = startTries(book, taker).some((tx) => handedOver(tx) && !tx.died);
+	return told ? undefined : { work };
+}
+const pendingRuns = (book: Book) =>
+	book.taskRuns.filter((run) => {
+		const note = restartNote(book, run);
+		return note !== undefined && note.runId === undefined;
+	});
 /** 8.4: a Run whose request names a note takes every run still in it. */
 function takeNote(
 	book: Book,
@@ -544,10 +560,7 @@ function takeNote(
 	}: { readonly runId: string; readonly noteInputId?: string | undefined },
 ): void {
 	if (noteInputId === undefined) return;
-	for (const item of book.taskRuns) {
-		const note = restartNote(item);
-		if (note) note.runId ??= runId;
-	}
+	for (const { note } of pendingRuns(book)) if (note) note.runId = runId;
 }
 /** hyx7k.9: with the session goes what its agent was owed of the runs opened before `before`. */
 function dropNote(book: Book, before: number): boolean {
@@ -556,13 +569,6 @@ function dropNote(book: Book, before: number): boolean {
 	);
 	for (const run of owed) run.note = undefined;
 	return owed.length > 0;
-}
-/** 8.4: a Run that takes the note ends: its agent was told, or the runs wait for the next Run. */
-function endNote(book: Book, run: Run): void {
-	const told = startTries(book, run).some((tx) => handedOver(tx) && !tx.died);
-	for (const item of book.taskRuns)
-		if (item.note?.runId === run.runId)
-			item.note = told ? undefined : { work: item.note.work };
 }
 /** The foreground runs that the main thread, or that their parent, waits for. */
 const awaitedRuns = (book: Book, by: NonNullable<TaskRun["awaitedBy"]>) =>
@@ -3974,19 +3980,25 @@ function control(
 	}
 }
 
-/** 8.4 (hyx7k.9): the Restart Note's input that an ended Run's agent never had. */
-const unreadNote = (book: Book, run: Run | undefined) =>
-	run?.noteInputId !== undefined &&
-	run.phase === "Ended" &&
-	!startTries(book, run).some(handedOver)
-		? { unreadNote: run.noteInputId }
-		: undefined;
+/** 8.4 (hyx7k.9): the ended Run's agent never had the Restart Note it took. */
+const noteUnread = (book: Book, run: Run) =>
+	run.phase === "Ended" && !startTries(book, run).some(handedOver);
+
+/** Every Restart Note's input that no agent had. */
+function unreadNotes(book: Book): Pick<LedgerView, "unreadNotes"> {
+	const unread = book.runs.flatMap((run) =>
+		run.noteInputId !== undefined && noteUnread(book, run)
+			? [run.noteInputId]
+			: [],
+	);
+	return unread.length === 0 ? {} : { unreadNotes: unread };
+}
 
 /** The Restart Note's input that went to the agent with this one; a joined steer came after it. */
 const noteWith = (book: Book, run: Run | undefined, inputId: string) =>
 	run?.noteInputId !== undefined &&
 	run.inputs[0] === inputId &&
-	!unreadNote(book, run)
+	!noteUnread(book, run)
 		? { noteInputId: run.noteInputId }
 		: undefined;
 
@@ -4001,7 +4013,6 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			run.retryAt = undefined;
 			run.exec.settle = undefined;
 			run.ended = { outcome: entry.outcome, reason: entry.reason };
-			endNote(book, run);
 			// D43: the gate drops with its Run; an end's end_session step outlives it (2897 "`end` then
 			// continues to its end_session step").
 			if (
@@ -4249,8 +4260,7 @@ export function decide(
 		ended: entries.flatMap((entry): RunEnded[] => {
 			if (entry.kind !== "end") return [];
 			const { runId, outcome, reason } = entry;
-			const run = findRun(current, runId);
-			return [{ runId, outcome, reason, ...unreadNote(current, run) }];
+			return [{ runId, outcome, reason }];
 		}),
 		delisted: step.delisted,
 		// L5: every label this decision first decided, whatever the provider's capabilities.
@@ -4441,7 +4451,7 @@ const viewStates = {
 	Ended: "ended",
 } as const;
 function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
-	const note = restartNote(run);
+	const note = restartNote(book, run);
 	return {
 		key: run.key,
 		...(run.parent === undefined ? {} : { parent: run.parent }),
@@ -4464,12 +4474,7 @@ function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 		ambient: run.ambient,
 		...(run.outcome === undefined ? {} : { outcome: run.outcome }),
 		...(run.reason === undefined ? {} : { reason: run.reason }),
-		...(note && {
-			restartNote: {
-				work: note.work,
-				...(note.runId && { runId: note.runId }),
-			},
-		}),
+		...(note && { restartNote: note }),
 		openedAt: run.openedAt,
 	};
 }
@@ -4539,6 +4544,7 @@ export function viewLedger(state: SessionLedgerState): LedgerView {
 		live,
 		tasks,
 		...taskRunsView(book),
+		...unreadNotes(book),
 		...(book.servers.size === 0 ? {} : { servers: new Map(book.servers) }),
 		// 8.3: a non-ended Run, a send that may still act, tasks live or unknown, a wake execution, or
 		// a server live (8.7).
@@ -4709,15 +4715,19 @@ export function inputPlacement(
 	};
 }
 
-/** 8.4 (hyx7k.9): the runs of the Restart Note that the next Run of a user's message takes. */
+/**
+ * 8.4 (hyx7k.9): the runs of the Restart Note that the next Run of a user's message takes, each with
+ * the runner that ran it. None while a Run is active: the ledger takes no request then.
+ */
 export function pendingNote(
 	state: SessionLedgerState,
-): readonly LedgerTaskRun[] {
+): readonly (LedgerTaskRun & Pick<TaskRun, "runnerId">)[] {
 	const book = bookOf(state);
 	if (activeInputRun(book) !== undefined) return [];
-	return book.taskRuns
-		.filter((run) => restartNote(run) && run.note?.runId === undefined)
-		.map((run) => taskRunView(book, run));
+	return pendingRuns(book).map((run) => ({
+		...taskRunView(book, run),
+		runnerId: run.runnerId,
+	}));
 }
 
 /** An ended Run: its id, which names the end, and how it ended. */

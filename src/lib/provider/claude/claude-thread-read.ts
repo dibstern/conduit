@@ -2,7 +2,10 @@ import { Effect, Option, Schema } from "effect";
 import { AttachmentRefSchema } from "../../contracts/attachment-ref.js";
 import { AttachmentStoreTag } from "../../domain/persistence/Services/attachment-store.js";
 import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.js";
-import { historicalMessageText } from "../historical-message-text.js";
+import {
+	historicalMessageText,
+	isConversation,
+} from "../historical-message-text.js";
 import type { ClaudeThreadReadInput, ClaudeThreadReadResult } from "./types.js";
 
 export const makeClaudeThreadRead = Effect.gen(function* () {
@@ -31,7 +34,7 @@ export const makeClaudeThreadRead = Effect.gen(function* () {
 				limit: limit + 1,
 				forward: input.cursor === undefined ? {} : { from: input.cursor },
 			});
-			const messages = page.messages.slice(0, limit);
+			const messages = page.messages.slice(0, limit).filter(isConversation);
 			const hashes = new Set<string>();
 			for (const message of messages) {
 				if (message.role !== "user") continue;

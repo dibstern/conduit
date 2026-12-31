@@ -354,6 +354,10 @@ const admittedCallSchema = Schema.Struct({
 	extraFolders: Schema.Array(Schema.String),
 });
 
+/** The commit hands its message to the Run it is already in. */
+const isSteer = (events: readonly CanonicalEvent[] = []) =>
+	events.some((event) => event.type === "input.sent" && event.data.steer);
+
 export class OrchestrationEngine {
 	private readonly registry: ProviderRegistry;
 	private readonly attachmentStore: OrchestrationEngineOptions["attachmentStore"];
@@ -1744,9 +1748,11 @@ export class OrchestrationEngine {
 				const realignment = command.input.continuation
 					? undefined
 					: yield* readOwedRealignment(durable.sql, command.input.sessionId);
-				const note = yield* carryRestartNote(command.input, driver, nowMs).pipe(
-					Effect.provideService(SqlClient.SqlClient, durable.sql),
-				);
+				const note = yield* carryRestartNote(
+					{ ...command.input, steer: isSteer(command.events) },
+					driver,
+					nowMs,
+				).pipe(Effect.provideService(SqlClient.SqlClient, durable.sql));
 				const [maxRow] = yield* durable.sql<{ readonly m: number }>`
 					SELECT COALESCE(MAX(request_sequence), 0) AS m FROM provider_command_outbox`;
 				const requestSequence = (maxRow?.m ?? 0) + 1;

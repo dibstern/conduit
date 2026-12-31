@@ -419,6 +419,8 @@ export type Action =
 	| { readonly t: "input"; readonly notes: boolean }
 	/** The provider turns the running input away, before its agent has it. */
 	| { readonly t: "refuse" }
+	/** hyx7k.9: word of an ended input, counted back from the latest: its agent had it, or never did. */
+	| { readonly t: "late"; readonly back: number; readonly had: boolean }
 	/** hyx7k.7: a person stops tasks; `late` as a replay of an old Stop decides it. */
 	| {
 			readonly t: "stopTasks";
@@ -447,7 +449,16 @@ export const nameArb = fc.constantFrom("name 1", "name 2", "name 3");
 export const inputArb = fc
 	.nat(3)
 	.map((n) => ({ t: "input" as const, notes: n > 0 }));
+/** hyx7k.9: what an ended input's hold says, which may come long after its Run ended. */
+export const lateArb = fc.record({
+	t: fc.constant("late" as const),
+	back: fc.nat(2),
+	had: fc.boolean(),
+});
 export const turnOutcomes = ["completed", "error", "interrupted"] as const;
+export const turnEndArb = fc
+	.constantFrom(...turnOutcomes)
+	.map((outcome) => ({ t: "turnEnd" as const, outcome }));
 export const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 	{
 		weight: 4,
@@ -559,6 +570,7 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		}),
 	},
 	{ weight: 1, arbitrary: fc.constant({ t: "sessionOver" as const }) },
+	{ weight: 1, arbitrary: lateArb },
 	{
 		weight: 3,
 		arbitrary: fc.constantFrom(
@@ -706,26 +718,26 @@ export const replacingArb: fc.Arbitrary<Action[]> = fc
 		next,
 		...after,
 	]);
-/** hyx7k.9: work lost to a death nobody asked for, then a message, its end, and another message. */
+/**
+ * hyx7k.9: work lost to a death nobody asked for, then a message, its end, what is learned of it
+ * late, with other messages between, and another message.
+ */
 export const crashArb: fc.Arbitrary<Action[]> = fc
 	.tuple(
 		fc.array(frameArb, { minLength: 1, maxLength: 4 }),
 		fc.boolean(),
 		inputArb,
 		fc.array(actionArb, { maxLength: 3 }),
-		fc.oneof(
-			fc.constant({ t: "refuse" as const }),
-			fc
-				.constantFrom(...turnOutcomes)
-				.map((outcome) => ({ t: "turnEnd" as const, outcome })),
-		),
+		fc.oneof(fc.constant({ t: "refuse" as const }), turnEndArb),
+		fc.array(fc.oneof(lateArb, inputArb, turnEndArb), { maxLength: 4 }),
 	)
-	.map(([before, asked, input, during, ends]) => [
+	.map(([before, asked, input, during, ends, late]) => [
 		...before,
 		{ t: "queryEnds", asked, older: false },
 		input,
 		...during,
 		ends,
+		...late,
 		{ t: "input", notes: true },
 	]);
 export const traceArb = fc
@@ -1038,33 +1050,51 @@ export function runTrace(
 	const ending = new Map<string, ReadonlySet<string>>();
 	let ends = 0;
 	let inputs = 0;
-	/** hyx7k.9: the runs the agent is owed word of, and the Run that took word of them to it. */
+	/** hyx7k.9: the runs a death lost, and every input's Run, with those it took word of. */
 	const owed = new Set<string>();
-	let taker:
-		| {
-				readonly runId: string;
-				readonly told: readonly string[];
-				handed: boolean;
-				died: boolean;
-		  }
-		| undefined;
+	const sent: {
+		readonly runId: string;
+		readonly note?: string;
+		readonly told: readonly string[];
+		handed: boolean;
+		/** Its agent said it had it, which no later word takes back. */
+		had: boolean;
+		died: boolean;
+		ended: boolean;
+	}[] = [];
+	const reached = (run: (typeof sent)[number]) => run.had || run.handed;
+	/** What F7 says of an owed run: "pending", the open Run taking it, or nothing once told. */
+	const noteOf = (key: string) => {
+		const taker = sent.filter(({ told }) => told.includes(key)).at(-1);
+		if (taker === undefined) return "pending";
+		if (!taker.ended) return taker.runId;
+		return reached(taker) && !taker.died ? undefined : "pending";
+	};
 	/** A message goes to the engine, which gives its Run the pending note, if there is one. */
 	const send = (notes: boolean) => {
 		const inputId = `input-${++inputs}`;
-		const pending = Object.values(noted(p.view())).includes("pending");
-		const takes = notes && pending;
-		const runId = requestRun(
-			p,
-			inputId,
-			"queue",
-			takes ? `note-${inputId}` : undefined,
-		);
-		if (takes) taker = { runId, told: [...owed], handed: false, died: false };
+		const told = notes
+			? [...owed].filter((key) => noteOf(key) === "pending")
+			: [];
+		const note = told.length > 0 ? `note-${inputId}` : undefined;
+		const runId = requestRun(p, inputId, "queue", note);
+		sent.push({
+			runId,
+			...(note !== undefined && { note }),
+			told,
+			handed: false,
+			had: false,
+			died: false,
+			ended: false,
+		});
 		return runId;
 	};
+	const dispatched = new Set<string>();
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
-		if (taker?.runId === runId) taker.handed = true;
+		dispatched.add(runId);
+		const input = sent.find((run) => run.runId === runId);
+		if (input) input.handed = true;
 		turn = {
 			runId,
 			end: (how) => terminal(p, runId, how),
@@ -1221,12 +1251,28 @@ export function runTrace(
 				else queued = runId;
 				break;
 			}
-			case "refuse":
-				if (turn === undefined || !turn.runId.startsWith("main-")) continue;
+			case "refuse": {
+				const input = sent.find((run) => run.runId === turn?.runId);
+				if (turn === undefined || input === undefined) continue;
 				answer(p, turn.runId, { kind: "run_released", reason: "NotSent" });
-				if (taker?.runId === turn.runId) taker.handed = false;
+				input.handed = false;
 				turn.end("error");
 				break;
+			}
+			case "late": {
+				const input = sent.filter((run) => run.ended).at(-1 - action.back);
+				if (input === undefined || !dispatched.has(input.runId)) continue;
+				answer(
+					p,
+					input.runId,
+					action.had
+						? { kind: "input_accepted" }
+						: { kind: "run_released", reason: "NotSent" },
+				);
+				if (action.had) input.had = true;
+				else input.handed = false;
+				break;
+			}
 			case "stop":
 				if (turn === undefined) continue;
 				stop(p, `stop-${p.endedRuns.length}-${turn.runId}`);
@@ -1349,29 +1395,27 @@ export function runTrace(
 		const ended = p.endedRuns.slice(endedBefore);
 		for (const [key, run] of died ?? [])
 			if (run.state === "open" && !run.ambient) owed.add(key);
-		if (died !== undefined && taker?.handed) taker.died = true;
+		if (died !== undefined)
+			for (const run of sent)
+				if (!run.ended && dispatched.has(run.runId)) run.died = true;
 		for (const [key, { outcome }] of runs(p.view()))
 			if (outcome !== undefined && realOutcomes.has(outcome)) owed.delete(key);
-		for (const { runId, unreadNote } of ended) {
-			const took = runId === taker?.runId ? taker : undefined;
-			assert.equal(
-				unreadNote !== undefined,
-				took?.handed === false,
-				`T9: whether ${runId}'s agent had its note`,
-			);
-			if (took === undefined) continue;
-			if (took.handed && !took.died)
-				for (const key of took.told) owed.delete(key);
-			taker = undefined;
-		}
+		for (const run of sent)
+			run.ended ||= ended.some(({ runId }) => runId === run.runId);
+		assert.deepEqual(
+			p.view().unreadNotes ?? [],
+			sent.flatMap((run) =>
+				run.note !== undefined && run.ended && !reached(run) ? [run.note] : [],
+			),
+			"T9: the notes of the ended Runs whose agent never had them",
+		);
 		assert.deepEqual(
 			noted(p.view()),
 			Object.fromEntries(
-				[...runs(p.view()).keys()].flatMap((key) =>
-					owed.has(key)
-						? [[key, taker?.told.includes(key) ? taker.runId : "pending"]]
-						: [],
-				),
+				[...owed].flatMap((key) => {
+					const note = noteOf(key);
+					return note === undefined ? [] : [[key, note]];
+				}),
 			),
 			"F7: the note is the runs a death nobody asked for lost, until the agent is told",
 		);
