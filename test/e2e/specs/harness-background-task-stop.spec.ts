@@ -137,11 +137,12 @@ function assertTurnUntouched(harness: ProcessHarness, queryId: string): void {
 }
 
 async function expectTasks(page: Page, descriptions: readonly string[]) {
+	// An unconfirmed Stop keeps its row for the whole 10 s it waits for an answer.
 	await expect(
 		page
 			.getByTestId("background-tasks-panel")
 			.getByTestId("background-task-description"),
-	).toHaveText(descriptions);
+	).toHaveText(descriptions, { timeout: 30_000 });
 	const count = descriptions.length;
 	await expect(
 		page.getByRole("button", {
