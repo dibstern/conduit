@@ -1439,6 +1439,8 @@ export const CanonicalEvents = {
 			runnerId: Schema.String,
 			label: Schema.String,
 			reattached: Schema.Boolean,
+			/** The driver kind the runner runs; the event's provider is its account's id. An older event has none. */
+			driver: Schema.optionalKey(Schema.String),
 		}),
 	),
 	/** `cause` comes from the runner's own stop reason; an event from before hyx7k.8 has none. */

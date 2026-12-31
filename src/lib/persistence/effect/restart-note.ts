@@ -77,7 +77,7 @@ const resumeHints = (send: Send, driver: string) =>
 		const own = yield* sql<{ runner_id: string }>`
 			SELECT json_extract(data, '$.runnerId') AS runner_id FROM events
 			WHERE session_id = ${send.sessionId} AND type = 'evidence.process_started'
-				AND provider = ${driver}`;
+				AND json_extract(data, '$.driver') = ${driver}`;
 		const hints: Hints | undefined =
 			send.sideThread || !isKnownDriverKind(driver)
 				? undefined

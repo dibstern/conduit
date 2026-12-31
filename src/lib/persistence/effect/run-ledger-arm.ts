@@ -1124,6 +1124,8 @@ const FOLDED = [
 	"permission.resolved",
 	"question.asked",
 	"question.resolved",
+	// Decides nothing: it brings back rows the ledger decides (`stampNotes`).
+	"head.moved",
 ] as const;
 const folded = new Set<string>(FOLDED);
 const activity = new Set<string>(ACTIVITY_TYPES);
@@ -1181,24 +1183,46 @@ const stampWithdrawn = (
 	});
 
 /**
- * 8.4 (hyx7k.9): the Restart Note shows where the agent read it, directly before the user's message
- * it went with, once however often that message is placed.
+ * 8.4: every Restart Note's row on the head path shows exactly while an agent had its words, as the
+ * ledger has it now: whenever that is not what it was `before`, and whenever rows join the path. A
+ * fork's copy names a Run of its Source, so it stays as it was copied.
  */
-const placeRestartNote = (
+const stampNotes = (
+	event: StoredEvent,
+	{ unreadNotes = [] }: LedgerView,
+	before?: LedgerView,
+) =>
+	Effect.gen(function* () {
+		if (before && unreadNotes.join() === (before.unreadNotes ?? []).join())
+			return [];
+		const sql = yield* SqlClient.SqlClient;
+		const unread = sql`(SELECT value FROM json_each(${JSON.stringify(unreadNotes)}))`;
+		const rows = yield* sql<{ id: string }>`UPDATE messages
+			SET withdrawn_sequence = CASE WHEN input_id IN ${unread} THEN ${event.sequence} END
+			WHERE session_id = ${event.sessionId} AND kind = 'notice' AND input_id IS NOT NULL
+				AND is_inherited = 0 AND (withdrawn_sequence IS NOT NULL) != (input_id IN ${unread})
+			RETURNING id`;
+		return rows.map(({ id }) => id);
+	});
+
+/**
+ * 8.4 (hyx7k.9): the Restart Note shows where the agent read it, directly before the user's message
+ * it went with, once however often that message is placed. A head move brings such rows back as
+ * they were when they left; the message projector has done so by now.
+ */
+const joinNotes = (
 	event: StoredEvent,
 	state: SessionLedgerState,
 	{ version }: ProjectionContext,
 ) =>
 	Effect.gen(function* () {
+		if (event.type === "head.moved")
+			return yield* stampNotes(event, viewLedger(state));
 		if (event.type !== "message.created" || event.data.role !== "user")
 			return [];
 		const { messageId, inputId } = event.data;
 		const noteInputId = inputId && inputPlacement(state, inputId)?.noteInputId;
 		if (!noteInputId) return [];
-		const sql = yield* SqlClient.SqlClient;
-		const placed = yield* sql`SELECT 1 FROM messages
-			WHERE session_id = ${event.sessionId} AND input_id = ${noteInputId}`;
-		if (placed.length > 0) return [];
 		return yield* writeTranscriptNotice(
 			event,
 			{
@@ -1208,28 +1232,6 @@ const placeRestartNote = (
 			},
 			{ version, runWasOpen: true },
 		);
-	});
-
-/** 8.4: a Restart Note's row is withdrawn while no agent had the note, whenever that is learned. */
-const stampNotes = (
-	event: StoredEvent,
-	{ unreadNotes: before = [] }: LedgerView,
-	{ unreadNotes: unread = [] }: LedgerView,
-) =>
-	Effect.gen(function* () {
-		const changed = [
-			...unread.filter((id) => !before.includes(id)),
-			...before.filter((id) => !unread.includes(id)),
-		];
-		if (changed.length === 0) return [];
-		const sql = yield* SqlClient.SqlClient;
-		const rows = yield* sql<{ id: string }>`UPDATE messages
-			SET withdrawn_sequence = CASE
-				WHEN input_id IN (SELECT value FROM json_each(${JSON.stringify(unread)}))
-				THEN ${event.sequence} END
-			WHERE session_id = ${event.sessionId} AND input_id IN ${sql.in(changed)}
-			RETURNING id`;
-		return rows.map(({ id }) => id);
 	});
 
 /**
@@ -1364,7 +1366,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				const command = yield* ledgerCommandFor(event, ledger);
 				if (!command)
 					return yield* stampMessage(
-						yield* placeRestartNote(event, ledger.state, ctx),
+						yield* joinNotes(event, ledger.state, ctx),
 						ctx,
 					);
 				let minted = 0;
@@ -1477,7 +1479,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						event,
 						decision.withdrawn,
 					)),
-					...(yield* stampNotes(event, before, view)),
+					...(yield* stampNotes(event, view, before)),
 				];
 				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(

@@ -1094,7 +1094,11 @@ export function runTrace(
 		dispatch(p, runId, `r${runner}`);
 		dispatched.add(runId);
 		const input = sent.find((run) => run.runId === runId);
-		if (input) input.handed = true;
+		if (input) {
+			input.handed = true;
+			// Its session is over, so its send ended it.
+			input.ended = p.endedRuns.some((run) => run.runId === runId);
+		}
 		turn = {
 			runId,
 			end: (how) => terminal(p, runId, how),

@@ -2374,7 +2374,22 @@ describe.each([
 			fc.property(traceArb, (actions) => {
 				runTrace(provider, actions);
 			}),
-			{ numRuns: 300 },
+			{
+				numRuns: 300,
+				examples: [
+					// T9: the session ends under a queued message with a note, so its send ends it.
+					[
+						[
+							{ t: "start", task: "a", run: "r1", bg: true },
+							{ t: "wake" },
+							{ t: "queryEnds", asked: false, older: false },
+							{ t: "input", notes: true },
+							{ t: "sessionOver" },
+							{ t: "refuse" },
+						],
+					],
+				],
+			},
 		);
 	});
 

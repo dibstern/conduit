@@ -1540,6 +1540,19 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		expect(harness.marks.filter((mark) => mark.kind === "enqueue")).toEqual([
 			expect.objectContaining({ queryId: query.queryId, promptIndex: 1 }),
 		]);
+		// The account that served, and the driver it is of: the Restart Note's hints read the driver.
+		const db = new Database(harness.daemonStorePath(), { readonly: true });
+		try {
+			expect(
+				db
+					.prepare(
+						"SELECT provider, json_extract(data, '$.driver') AS driver FROM events WHERE session_id = ? AND type = 'evidence.process_started'",
+					)
+					.all(sessionId),
+			).toEqual([{ provider: added.addedInstanceId, driver: "claude" }]);
+		} finally {
+			db.close();
+		}
 	});
 
 	it("settles a first send interrupted while initialization is pending and allows the next send", async ({

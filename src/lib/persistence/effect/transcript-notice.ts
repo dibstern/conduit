@@ -6,8 +6,8 @@ import { joinHeadWhileIdle } from "./history-graph.js";
 /**
  * A Transcript Notice is a row conduit writes into a transcript itself: a notice, or a turn's
  * error. This is its one writer, for the projector and the Run Ledger arm alike. The caller decides
- * whether to post; this decides the row: its id (the key and the causing event's sequence, so a
- * replay writes the same row), its kind and cause, its place in the session's write order, its one
+ * whether to post; this decides the row: its id (the key and the causing event's sequence, or the
+ * Run Input whose words it holds, so a replay writes the same row), its kind and cause, its place in the session's write order, its one
  * part, and its History Node. Readers go by the kind and cause, never the id. It returns the row it
  * wrote, which the caller stamps; a replay returns none.
  *
@@ -45,7 +45,7 @@ export const writeTranscriptNotice = (
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const input = notice.input ?? { inputId: null, beforeMessageId: null };
-		const id = [notice.key, event.sequence, notice.index]
+		const id = [notice.key, input.inputId ?? event.sequence, notice.index]
 			.filter((part) => part !== undefined)
 			.join("-");
 		// A replay finds the row and writes nothing, whatever id an older build gave its part.

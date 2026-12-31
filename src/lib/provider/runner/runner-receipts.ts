@@ -543,7 +543,8 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 			sql<{
 				session_id: string;
 				provider: string;
-			}>`SELECT runner.session_id, session.provider
+				driver_kind: string;
+			}>`SELECT runner.session_id, session.provider, runner.driver_kind
 				FROM claude_runner_cursors runner JOIN sessions session ON session.id = runner.session_id
 				WHERE runner.runner_id = ${runnerId} AND runner.retired_at IS NULL
 				AND COALESCE(session.project_id, '') <> ''
@@ -555,7 +556,12 @@ export const makeRunnerReceiptStore = (sql: SqlClient.SqlClient) =>
 						canonicalEvent(
 							"evidence.process_started",
 							row.session_id,
-							{ runnerId, label: `${runnerId}:${querySeq}`, reattached },
+							{
+								runnerId,
+								label: `${runnerId}:${querySeq}`,
+								reattached,
+								driver: row.driver_kind,
+							},
 							{ provider: row.provider },
 						),
 					),

@@ -3284,11 +3284,13 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
     its process did not die unasked under the Run. So evidence that comes after the Run ended, or
     after a restart, still counts, either way. Otherwise its runs are pending again (refused, stopped
     before delivery, or cut off, which adds the runs lost with it) and the next Run takes them.
-  - Its transcript row follows the same evidence: withdrawn while the agent never had the words, back
-    when it turns out it did. A page that opens at the user's message includes it. It is Conduit's
+  - Its transcript row, one for each note, follows the same evidence: withdrawn while the agent never
+    had the words, else shown. That is set again whenever the answer changes and whenever the head
+    moves, because a row off the head path misses a change. A fork's copy keeps what the row said
+    when the fork was taken. A page that opens at the user's message includes it. It is Conduit's
     word to one agent process, so no retelling of the conversation to an agent has it.
   - A run gets a resume hint only when its own runner was, by that runner's start evidence, of the
-    provider the message goes to.
+    driver of the account the message goes to. Accounts of one driver share its hints.
   - `session_ended`, and an `end_session` for the runs opened before it, drop it.
 - A process that dies before confirming a native command: the tracker reloads from the transcript and
   re-sends first on the next launch, only if the confirmed status does not already match.

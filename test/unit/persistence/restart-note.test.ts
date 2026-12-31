@@ -5,7 +5,8 @@
 //    message, or a restored draft, shows Conduit's text as the user's.
 // 2. the note names no run, one that got a real outcome, more than ten, or none of the rest; or a
 //    run's own words break a line, run on, or pass for the note's first line.
-// 3. a hint is missing, promises what the provider cannot do, or outlives a move to another one.
+// 3. a hint is missing, promises what the provider cannot do, or outlives a move to another one; or
+//    an account with a name of its own is taken for another provider.
 // 4. a command, a usage limit's continuation or a steer takes the note; or a command stops working.
 // 5. an empty prompt leaves a blank message behind the note.
 // 6. a send committed again after a retryable failure writes the text again, or loses it.
@@ -17,6 +18,9 @@
 //    the assistant.
 // 9. a rebuild from the event log writes other rows than the live fold did.
 // 10. an event from before authors or notes no longer decodes, or reads as Conduit's.
+// 11. the ledger's answer changes while the row is off the head path, and the row comes back with
+//    the old one, or at a version no open browser reads; or a fork's copy, whose Run the fork's
+//    ledger does not know, changes; or a message placed again has two notes.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +28,7 @@ import { describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { historyToChatMessages } from "../../../src/lib/frontend/utils/history-logic.js";
 import { segmentTurns } from "../../../src/lib/frontend/utils/turns.js";
@@ -76,12 +81,17 @@ type Hold = Omit<
 >;
 type Run = readonly [taskId: string, taskType: string, description: string];
 
+type Driver = "claude" | "codex" | "cursor";
+/** Who serves a session: an account id, and the driver it is of. */
+type Server = readonly [account: string, driver: Driver];
+
 /** One session over a store: its engine, and a provider that keeps what it was sent. */
-const makeWorld = (provider: "claude" | "codex" | "cursor") =>
+const makeWorld = ([account, provider]: Server) =>
 	Effect.gen(function* () {
 		/** Whose process serves the session now. */
-		let driver: string = provider;
+		let serving: Server = [account, provider];
 		const sql = yield* SqlClient.SqlClient;
+		const read = yield* ReadQueryEffectTag;
 		const ingestion = yield* ProviderRuntimeIngestionTag;
 		const commit = yield* makeCommitAndSignal;
 		const persist = yield* makeClaudeEventPersistEffect;
@@ -118,7 +128,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				canonicalEvent(type, "s1", data, {
 					createdAt: Date.now(),
 					metadata: {},
-					provider: driver,
+					provider: serving[0],
 				}),
 			]);
 		/** The session's provider process, a fresh one when the last is gone. */
@@ -130,6 +140,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				runnerId,
 				label: `${runnerId}:1`,
 				reattached: false,
+				driver: serving[1],
 			});
 		});
 		/** Runs open in that process. */
@@ -352,7 +363,7 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 			engine.dispatchEffect({
 				type: "send_turn",
 				commandId: inputId,
-				providerId: provider,
+				providerId: account,
 				events: [
 					...before,
 					canonicalEvent("input.sent", "s1", {
@@ -369,8 +380,15 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 					providerState: {},
 					workspaceRoot: "/repo",
 					extraFolders: [],
-					configDir: configuredClaudeConfigDir("/tmp/hyx7k-9/claude"),
+					configDir: CLAUDE_FOLDER,
 					folderSource: "account",
+					account: {
+						driver: provider,
+						id: AccountIdSchema.make(account),
+						name: account,
+						folder: CLAUDE_FOLDER,
+						usageEligible: false,
+					},
 					eventSink: createMockEventSink(),
 					abortSignal: new AbortController().signal,
 					...input,
@@ -388,12 +406,12 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 			woke,
 			ended,
 			lost: (runs: readonly Run[]) => Effect.andThen(opened(runs), died),
-			/** Runs lost under the provider the session has moved from. */
-			lostUnder: (before: string, runs: readonly Run[]) =>
+			/** Runs lost under the account the session has moved from. */
+			lostUnder: (before: Server, runs: readonly Run[]) =>
 				Effect.gen(function* () {
-					driver = before;
+					serving = before;
 					yield* Effect.andThen(opened(runs), died);
-					driver = provider;
+					serving = [account, provider];
 				}),
 			/** The runner's word, after its Run was stopped, that it never sent a message. */
 			gaveBack: (inputId: string) =>
@@ -401,6 +419,22 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 					...(holds.get(inputId) as Hold),
 					reason: "NotSent",
 				}),
+			/** The user's message as its own row, once more or only now. */
+			placed: (inputId: string) =>
+				commit([
+					canonicalEvent("message.created", "s1", {
+						sessionId: "s1",
+						messageId: inputId,
+						inputId,
+						role: "user",
+					}),
+				]),
+			head: sql<{ node_id: string | null }>`
+				SELECT node_id FROM history_heads WHERE session_id = 's1'`.pipe(
+				Effect.map(([head]) => head?.node_id ?? null),
+			),
+			movedTo: (to: string | null) =>
+				commit([canonicalEvent("head.moved", "s1", { moveId: eventId(), to })]),
 			queued: (inputId: string, text: string) =>
 				commit([admitted(inputId, text)]),
 			handedOff,
@@ -444,6 +478,21 @@ const makeWorld = (provider: "claude" | "codex" | "cursor") =>
 				SELECT id, input_id, ordinal, cause_sequence, withdrawn_sequence, history_node_id, created_at
 				FROM messages WHERE session_id = 's1' AND kind = 'notice' AND input_id IS NOT NULL
 				ORDER BY ordinal`,
+			version: Effect.map(
+				read.readSessionTranscript("s1"),
+				(page) => page.version,
+			),
+			/** Whether the note is withdrawn, as an open browser that has all up to `after` is sent it. */
+			noteNews: (after: number) =>
+				Effect.map(read.readSessionTranscript("s1", { after }), (page) =>
+					page.messages
+						.filter((row) => row.kind === "notice" && row.input_id)
+						.map((row) => row.withdrawn_sequence != null),
+				),
+			savedNoteSaysUntold: sql`
+				UPDATE history_off_head SET row_json = json_set(row_json, '$.withdrawn_sequence', 1)
+				WHERE source_table = 'messages' AND json_extract(row_json, '$.kind') = 'notice'
+					AND json_extract(row_json, '$.input_id') IS NOT NULL`,
 			/** The runs still in the session's note. */
 			owed: loadLedgerView("s1").pipe(
 				Effect.map((view) =>
@@ -465,27 +514,29 @@ const over = <A, E, R>(path: string, effect: Effect.Effect<A, E, R>) =>
 			),
 		),
 	);
-const born = (world: World, provider: string) =>
+const born = (world: World, [provider, driver]: Server) =>
 	world.commit([
 		canonicalEvent("session.created", "s1", {
 			sessionId: "s1",
 			provider,
+			driver,
 			title: "Work",
 		}),
 	]);
 const inWorld = <A, E, R>(
 	test: (world: World) => Effect.Effect<A, E, R>,
-	provider: "claude" | "codex" | "cursor" = "claude",
+	server: Server = ["claude", "claude"],
 ) =>
 	over(
 		":memory:",
 		Effect.gen(function* () {
-			const world = yield* makeWorld(provider);
-			yield* born(world, provider);
+			const world = yield* makeWorld(server);
+			yield* born(world, server);
 			return yield* test(world);
 		}),
 	);
 
+const CLAUDE_FOLDER = configuredClaudeConfigDir("/tmp/hyx7k-9/claude");
 const AUDIT: Run = ["a1", "local_agent", "Audit the auth module"];
 const TESTS: Run = ["b1", "local_bash", "Run the tests"];
 const AUDIT_LINE = `- subagent "Audit the auth module", id a1: resume it with SendMessage to its id.`;
@@ -558,30 +609,36 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 			),
 	);
 
-	it.live.each<readonly ["claude" | "codex", Run, string]>([
-		["claude", AUDIT, AUDIT_LINE],
-		["claude", TESTS, TESTS_LINE],
+	it.live.each<readonly [Server, Run, string]>([
+		[["claude", "claude"], AUDIT, AUDIT_LINE],
+		[["claude", "claude"], TESTS, TESTS_LINE],
 		[
-			"claude",
+			["claude", "claude"],
 			["w1", "local_workflow", "Review"],
 			`- workflow "Review", id w1: start it again with the Workflow tool, giving its scriptPath and resumeFromRunId.`,
 		],
 		[
-			"claude",
+			["claude", "claude"],
 			["m1", "monitor", "Watch CI"],
 			`- monitor "Watch CI", id m1: start the monitor again.`,
 		],
 		[
-			"claude",
+			["claude", "claude"],
 			["r1", "remote_agent", "Far"],
 			`- remote_agent "Far", id r1: start it again.`,
 		],
 		[
-			"codex",
+			["codex", "codex"],
 			["c1", "local_bash", "pnpm dev"],
 			`- shell "pnpm dev", id c1: run the command again.`,
 		],
-	])("tells %s how to take up a run of %j (3)", ([provider, run, line]) =>
+		[["work-claude", "claude"], AUDIT, AUDIT_LINE],
+		[
+			["work-codex", "codex"],
+			["c1", "local_bash", "pnpm dev"],
+			`- shell "pnpm dev", id c1: run the command again.`,
+		],
+	])("tells %j how to take up a run of %j (3)", ([server, run, line]) =>
 		inWorld(
 			(world) =>
 				Effect.gen(function* () {
@@ -589,16 +646,24 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 					yield* world.said("u1", "Carry on");
 					expect(world.received[0]?.prompt).toBe(`${note(line)}\n\nCarry on`);
 				}),
-			provider,
+			server,
 		),
 	);
 
 	it.live.each([
-		["claude", "codex", `- shell "pnpm test", id b2: run the command again.`],
-		["codex", "claude", `- shell "pnpm test", id b2: run the command again.`],
-		["claude", "cursor", `- shell "pnpm test", id b2`],
+		[
+			["claude", "claude"],
+			["codex", "codex"],
+			`- shell "pnpm test", id b2: run the command again.`,
+		],
+		[
+			["codex", "codex"],
+			["claude", "claude"],
+			`- shell "pnpm test", id b2: run the command again.`,
+		],
+		[["claude", "claude"], ["cursor", "cursor"], `- shell "pnpm test", id b2`],
 	] as const)(
-		"hints only at the runs of the provider it goes to: %s, then %s (3)",
+		"hints only at the runs of the provider it goes to: %j, then %j (3)",
 		([before, now, own]) =>
 			over(
 				":memory:",
@@ -617,6 +682,22 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 					);
 				}),
 			),
+	);
+
+	it.live("keeps the hint from one account of a provider to another (3)", () =>
+		over(
+			":memory:",
+			Effect.gen(function* () {
+				const home: Server = ["home-claude", "claude"];
+				const world = yield* makeWorld(["work-claude", "claude"]);
+				yield* born(world, home);
+				yield* world.lostUnder(home, [AUDIT]);
+				yield* world.said("u1", "Carry on");
+				expect(world.received[0]?.prompt).toBe(
+					`${note(AUDIT_LINE)}\n\nCarry on`,
+				);
+			}),
+		),
 	);
 
 	it.live("promises a Side Thread no tool it lacks (3)", () =>
@@ -870,6 +951,128 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 			),
 	);
 
+	it.live(
+		"says after an undo what the ledger learned while its message was away (11)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					yield* world.said("u0", "Start");
+					yield* world.lost([AUDIT]);
+					const before = yield* world.head;
+					world.replies.push("is stopped while held");
+					yield* world.said("u1", "Carry on");
+					const tip = yield* world.head;
+					expect(tip).not.toBe(before);
+					const withNote = yield* world.transcript;
+					const withoutNote = withNote.filter(([who]) => who !== "conduit");
+					expect(withNote).toHaveLength(withoutNote.length + 1);
+
+					// Told when it left, never sent by the time it is back.
+					yield* world.movedTo(before);
+					yield* world.gaveBack("u1");
+					const seen = yield* world.version;
+					yield* world.movedTo(tip);
+					expect(yield* world.transcript).toEqual(withoutNote);
+					expect(yield* world.noteNews(seen)).toEqual([true]);
+				}),
+			),
+	);
+
+	it.live(
+		"shows a told note after an undo, though its row left saying it was not (11)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					yield* world.said("u0", "Start");
+					yield* world.lost([AUDIT]);
+					const before = yield* world.head;
+					yield* world.said("u1", "Carry on");
+					const tip = yield* world.head;
+					const told = yield* world.transcript;
+					yield* world.movedTo(before);
+					// No event the ledger folds for these providers takes "never had it" back, so the saved row
+					// is made to disagree by hand.
+					yield* world.savedNoteSaysUntold;
+					const seen = yield* world.version;
+					yield* world.movedTo(tip);
+					expect(yield* world.transcript).toEqual(told);
+					expect(yield* world.noteNews(seen)).toEqual([false]);
+				}),
+			),
+	);
+
+	it.live(
+		"leaves a fork's copy as it was when the fork was taken (8, 11)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					const fork = (id: string) =>
+						world.commit([
+							canonicalEvent("session.created", id, {
+								sessionId: id,
+								provider: "claude",
+								title: id,
+								forkedFrom: "s1",
+								inheritsHistory: true,
+								forkPointMessageId: "u1",
+								forkPointTimestamp: Date.now(),
+							}),
+						]);
+					const copies = world.sql`
+						SELECT session_id, withdrawn_sequence IS NOT NULL AS withdrawn FROM messages
+						WHERE session_id != 's1' AND kind = 'notice' AND input_id IS NOT NULL
+						ORDER BY session_id`;
+					yield* world.lost([AUDIT]);
+					world.replies.push("is stopped while held");
+					yield* world.said("u1", "Carry on");
+					yield* fork("told");
+					yield* world.gaveBack("u1");
+					yield* fork("untold");
+					const asForked = [
+						{ session_id: "told", withdrawn: 0 },
+						{ session_id: "untold", withdrawn: 1 },
+					];
+					expect(yield* copies).toEqual(asForked);
+					for (const id of ["told", "untold"]) {
+						// Its own ledger, which knows nothing of the note it was copied with.
+						yield* world.commit([
+							canonicalEvent("input.admitted", id, {
+								sessionId: id,
+								inputId: `${id}-1`,
+								delivery: "queue",
+								request: { text: "Hi", images: [] },
+							}),
+						]);
+						const [head] = yield* world.sql<{ node_id: string }>`
+							SELECT node_id FROM history_heads WHERE session_id = ${id}`;
+						for (const to of [null, head?.node_id ?? null])
+							yield* world.commit([
+								canonicalEvent("head.moved", id, { moveId: `${id}-${to}`, to }),
+							]);
+					}
+					expect(yield* copies).toEqual(asForked);
+				}),
+			),
+	);
+
+	it.live(
+		"stands once before a message that is placed again off its branch (8, 11)",
+		() =>
+			inWorld((world) =>
+				Effect.gen(function* () {
+					yield* world.said("u0", "Start");
+					yield* world.lost([AUDIT]);
+					const before = yield* world.head;
+					yield* world.said("u1", "Carry on");
+					const tip = yield* world.head;
+					yield* world.movedTo(before);
+					yield* world.placed("u1");
+					yield* world.movedTo(tip);
+					expect(yield* world.noteRows).toHaveLength(1);
+				}),
+			),
+	);
+
 	it.live("survives a restart of the server before the message (2, 6)", () =>
 		Effect.acquireUseRelease(
 			Effect.sync(() => mkdtempSync(join(tmpdir(), "restart-note-"))),
@@ -879,15 +1082,15 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 					yield* over(
 						path,
 						Effect.gen(function* () {
-							const world = yield* makeWorld("claude");
-							yield* born(world, "claude");
+							const world = yield* makeWorld(["claude", "claude"]);
+							yield* born(world, ["claude", "claude"]);
 							yield* world.lost([AUDIT]);
 						}),
 					);
 					yield* over(
 						path,
 						Effect.gen(function* () {
-							const world = yield* makeWorld("claude");
+							const world = yield* makeWorld(["claude", "claude"]);
 							yield* world.said("u1", "Carry on");
 							expect(world.received[0]?.prompt).toBe(
 								`${note(AUDIT_LINE)}\n\nCarry on`,
@@ -1042,7 +1245,7 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 							)) as CanonicalEvent,
 						);
 					yield* (yield* ProjectionRunnerEffectTag).recover();
-					const world = yield* makeWorld("claude");
+					const world = yield* makeWorld(["claude", "claude"]);
 					expect(yield* world.transcript).toEqual(shown);
 					expect(yield* world.noteRows).toEqual(noted);
 				}),
@@ -1080,7 +1283,7 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 			),
 	);
 
-	it("reads an input from before authors as the user's, and a run request from before notes (10)", () => {
+	it("reads an input from before authors as the user's, a run request from before notes, and a start from before drivers (10)", () => {
 		const read = (type: string, data: object) =>
 			Effect.runSync(
 				decodeStoredEventRow(
@@ -1116,5 +1319,7 @@ describe("[hyx7k.9] the Restart Note on its way to the agent", () => {
 			...run,
 			noteInputId: "n1",
 		});
+		const start = { runnerId: "rn1", label: "rn1:1", reattached: false };
+		expect(read("evidence.process_started", start)).toEqual(start);
 	});
 });
