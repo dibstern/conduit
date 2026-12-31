@@ -1063,14 +1063,16 @@ export function runTrace(
 			case "queryEnds": {
 				const label = action.older ? olderLabel() : labelNow();
 				if (label === undefined) continue;
+				// After any reconnect above, which may change the runs by itself.
+				const attached = runs(p.view());
 				queryEnds(p, action.asked, label);
 				if (label.startsWith(`r${runner}:`))
 					checkProcessEnd(
-						before,
+						attached,
 						runs(p.view()),
 						action.asked ? "Conduit ended the process" : "process ended",
 					);
-				else assert.deepEqual(runs(p.view()), before, "Q8: a retired runner");
+				else assert.deepEqual(runs(p.view()), attached, "Q8: a retired runner");
 				if (label === labelNow()) {
 					unknown = false;
 					marked = false;

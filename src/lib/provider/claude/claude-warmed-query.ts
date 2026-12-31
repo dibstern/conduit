@@ -16,6 +16,7 @@ import type { ClaudePermissionBridge } from "./claude-permission-bridge.js";
 import type { ClaudeProviderInstanceDeps } from "./claude-provider-runtime.js";
 import { buildClaudeQueryOptions } from "./claude-query-options.js";
 import { makeClaudeQueryProcesses } from "./claude-query-processes.js";
+import type { ClaudeQueryReports } from "./claude-query-reports.js";
 import {
 	type ClaudeConfigDir,
 	type ClaudeLaunchConfig,
@@ -247,11 +248,11 @@ export function inheritedSettingsFingerprint(
 
 /** Owns empty queries until initialization succeeds and a real turn adopts them. */
 export const makeClaudeWarmedQueryOwner = (
+	reports: ClaudeQueryReports,
 	queryFactory: NonNullable<ClaudeProviderInstanceDeps["queryFactory"]>,
 	prepareQuery?: (input: ClaudePreWarmSessionInput) => Promise<void>,
 	readGoalStatus?: ReadClaudeGoalStatus,
 	onNativeSessionId?: (sessionId: string, nativeSessionId: string) => void,
-	onQueryStarted?: (query: Query) => void,
 ) =>
 	Effect.gen(function* () {
 		const initializing = yield* FiberMap.make<symbol, void>();
@@ -259,7 +260,9 @@ export const makeClaudeWarmedQueryOwner = (
 		const pending = new Map<string, PendingWarmedQuery>();
 		let closing = false;
 		const close = (entry: PendingWarmedQuery) =>
-			closeClaudeEmptyQuery(entry.resource);
+			closeClaudeEmptyQuery(entry.resource).pipe(
+				Effect.ensuring(reports.closed(entry.resource.query)),
+			);
 		const discardEntry = (sessionId: string, entry: PendingWarmedQuery) =>
 			Effect.gen(function* () {
 				if (pending.get(sessionId) !== entry) return;
@@ -341,7 +344,7 @@ export const makeClaudeWarmedQueryOwner = (
 								prepareQuery ? () => prepareQuery(input) : undefined,
 							);
 							// A warm query is the session's current one from creation (CONTRACT 6.1).
-							onQueryStarted?.(empty.query);
+							reports.started(empty.query);
 							const resource: WarmedClaudeQuery = {
 								...empty,
 								bindContext: (ctx) => {
@@ -374,6 +377,7 @@ export const makeClaudeWarmedQueryOwner = (
 													cause,
 												}),
 								}).pipe(
+									Effect.tapError(() => reports.died(resource.query)),
 									Effect.timeoutOrElse({
 										duration: "10 seconds",
 										orElse: () =>

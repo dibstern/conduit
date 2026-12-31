@@ -9,7 +9,6 @@ import type {
 
 type OutputFrame = Extract<RunnerMessage, { type: "output" }>;
 
-/** The live runner owns the spool. It never opens Conduit's event store. */
 /**
  * Cleanup, the idle tail and a query's end must not hold the next SDK enqueue. Each notice remains
  * retained until its durable acknowledgement.
@@ -24,6 +23,7 @@ const isNotice = (output: SessionOutput) =>
 				"status" in output.event.data &&
 				output.event.data.status === "idle")));
 
+/** The live runner owns the spool. It never opens Conduit's event store. */
 export class RunnerSpool {
 	private sequence = 0;
 	private connection: RunnerSocket | undefined;

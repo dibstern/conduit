@@ -1157,13 +1157,13 @@
 		"src/lib/provider/claude/claude-runner-payload.ts": {
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 97,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 26,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 91,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 86,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.enqueueTurnEffect": 35,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleCommandLifecycleEffect": 19,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleStreamFailureEffect": 18,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.interruptSessionEffect": 92,
-			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.launchIdleEffect": 21,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.launchIdleEffect": 20,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.nativeCommandMessageEffect": 16,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnEffect": 10,
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnLocalEffect": 33,
@@ -1226,7 +1226,7 @@
 		},
 		"src/lib/provider/claude/claude-warmed-query.ts": {
 			"lib.provider.claude.claude-warmed-query.inheritedSettingsFingerprint": 13,
-			"lib.provider.claude.claude-warmed-query.makeClaudeWarmedQueryOwner": 27
+			"lib.provider.claude.claude-warmed-query.makeClaudeWarmedQueryOwner": 26
 		},
 		"src/lib/provider/claude/normalize-tool-input.ts": {
 			"lib.provider.claude.normalize-tool-input.normalizeToolInput": 17
