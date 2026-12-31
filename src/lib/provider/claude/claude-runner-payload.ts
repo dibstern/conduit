@@ -359,15 +359,13 @@ export const makeClaudeSessionRunner = (
 						void,
 						never
 					>();
-					const queryReports = makeClaudeQueryReports(
-						deps,
+					const queryReports = makeClaudeQueryReports(deps);
+					const warmedQueries = yield* makeClaudeWarmedQueryOwner(
+						queryReports,
 						deps.queryFactory ??
 							(sdkQuery as NonNullable<
 								ClaudeProviderInstanceDeps["queryFactory"]
 							>),
-					);
-					const warmedQueries = yield* makeClaudeWarmedQueryOwner(
-						queryReports,
 						deps.prepareQuery,
 						deps.readGoalStatus,
 						deps.onNativeSessionId,
@@ -536,6 +534,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	private permissionBridge: ClaudePermissionBridge =
 		new ClaudePermissionBridge();
 
+	/** Injectable query factory (defaults to real SDK). */
+	private readonly queryFactory: NonNullable<
+		ClaudeProviderInstanceDeps["queryFactory"]
+	>;
+
 	constructor(
 		private readonly deps: ClaudeSessionRunnerDeps,
 		private readonly stateRef: Ref.Ref<ClaudeProviderRuntimeState>,
@@ -554,6 +557,9 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		private readonly scope: Scope.Scope,
 		private readonly sinks: RunnerSinkBindings,
 	) {
+		this.queryFactory =
+			deps.queryFactory ??
+			(sdkQuery as NonNullable<ClaudeProviderInstanceDeps["queryFactory"]>);
 		this.tasks = deps.tasks ?? makeRunnerTaskTable();
 	}
 
@@ -1215,7 +1221,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	}
 
 	private closeQueryEffect(query: Query): Effect.Effect<void> {
-		return Effect.try(() => query.close()).pipe(Effect.ignore);
+		return Effect.try(() => {
+			this.queryReports.abandoned(query);
+			query.close();
+		}).pipe(Effect.ignore);
 	}
 
 	/** Closes the query of a launch that failed, and its session if it has one by now. */
@@ -1781,28 +1790,31 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				const query =
 					warmed?.query ??
 					(yield* Effect.try({
-						try: () =>
-							this.queryReports.start((queryFactory) => {
-								const createQuery = (prompt: AsyncIterable<SDKUserMessage>) =>
-									queryFactory({
-										configDir: launchInput.configDir,
-										prompt,
-										options,
-									});
-								return launchInput.clearInheritedGoal
-									? makeClaudeForkQuery(
-											createQuery,
-											queue,
-											launchInput,
-											this.deps.readGoalStatus,
-											(nativeId) =>
-												this.deps.onNativeSessionId?.(sessionId, nativeId),
-										)
-									: createQuery(queue);
-							}),
+						try: () => {
+							const createQuery = (prompt: AsyncIterable<SDKUserMessage>) =>
+								this.queryFactory({
+									configDir: launchInput.configDir,
+									prompt,
+									options,
+								});
+							return launchInput.clearInheritedGoal
+								? makeClaudeForkQuery(
+										createQuery,
+										queue,
+										launchInput,
+										this.deps.readGoalStatus,
+										(nativeId) =>
+											this.deps.onNativeSessionId?.(sessionId, nativeId),
+									)
+								: createQuery(queue);
+						},
 						catch: (cause) =>
 							new ClaudeBoundaryError({ operation: "Claude SDK", cause }),
-					}));
+					}).pipe(
+						Effect.tap((created) =>
+							Effect.sync(() => this.queryReports.started(created)),
+						),
+					));
 				activeQuery = query;
 				if (launchInput.clearInheritedGoal)
 					yield* Effect.tryPromise({
@@ -2427,21 +2439,27 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				Effect.ensuring(Effect.sync(() => ctx.tasks?.end())),
 			);
 			// 8.3: its end is told before what that causes; an interrupted read's too.
-			yield* this.queryReports.read(ctx.query, output).pipe(
-				Effect.andThen(
-					Effect.suspend(() =>
-						!ctx.stopped && ctx.turnInFlight && ctx.currentRunId
-							? Effect.fail(new Error("SDK stream ended without result"))
-							: Effect.void,
+			yield* this.queryReports
+				.read(
+					ctx.query,
+					output,
+					() => ctx.stopped || ctx.interruptInputId !== undefined,
+				)
+				.pipe(
+					Effect.andThen(
+						Effect.suspend(() =>
+							!ctx.stopped && ctx.turnInFlight && ctx.currentRunId
+								? Effect.fail(new Error("SDK stream ended without result"))
+								: Effect.void,
+						),
 					),
-				),
-				Effect.catch((err) =>
-					this.handleStreamFailureEffect(ctx, translator, err),
-				),
-				Effect.ensuring(
-					this.finalizeStreamConsumerEffect(ctx).pipe(Effect.ignore),
-				),
-			);
+					Effect.catch((err) =>
+						this.handleStreamFailureEffect(ctx, translator, err),
+					),
+					Effect.ensuring(
+						this.finalizeStreamConsumerEffect(ctx).pipe(Effect.ignore),
+					),
+				);
 		});
 	}
 

@@ -61,11 +61,14 @@ export function pair(provider: TaskProvider = "claude") {
 	let now = 100;
 	let serial = 0;
 	const endedRuns: RunEnded[] = [];
+	const told: ReturnType<typeof publicStep>[] = [];
 	const step = (command: LedgerCommand) => {
 		const want = expected.step(command, now);
 		const got = actual.step(command, now);
+		const said = publicStep(got, actual.view());
+		told.push(said);
 		assert.deepEqual(
-			publicStep(got, actual.view()),
+			said,
 			publicStep(want, expected.view()),
 			`${JSON.stringify(command)} at ${now}`,
 		);
@@ -101,6 +104,8 @@ export function pair(provider: TaskProvider = "claude") {
 		started,
 		/** Every main Run a step ended. */
 		endedRuns,
+		/** What each step decided, and the view after it. */
+		told,
 		get now() {
 			return now;
 		},
@@ -958,7 +963,7 @@ export function runTrace(
 	provider: TaskProvider,
 	actions: readonly Action[],
 	seen?: (view: LedgerView) => void,
-) {
+): Pair {
 	const p = pair(provider);
 	let runner = 1;
 	let querySeq = 1;
@@ -1296,6 +1301,7 @@ export function runTrace(
 			queued = undefined;
 		}
 	}
+	return p;
 }
 
 /** Every fact of every run but its off-list check, which a list that settles Unknown restarts. */

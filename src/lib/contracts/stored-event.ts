@@ -1447,8 +1447,8 @@ export const CanonicalEvents = {
 	),
 	/**
 	 * The provider process behind a runner's query is gone (8.3, hyx7k.8), said once per query, before
-	 * anything that end causes. `asked`: Conduit closed or replaced it, or a Stop ended it. The daemon
-	 * stamps its label.
+	 * anything that end causes. `asked` says how the runner's open Task Runs end. The daemon stamps its
+	 * label.
 	 */
 	"evidence.query_ended": live(
 		Schema.Struct({ label: Schema.String, asked: Schema.Boolean }),

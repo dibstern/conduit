@@ -1432,7 +1432,7 @@ export type Settlement =
       | { readonly tag: "not_sent"; readonly retryAt: number } }
   | { readonly kind: "process_started"; readonly label: Label; readonly reattached: boolean }
   // 8.3: the provider process that served this label's query is gone; it ends Task Runs only, unlike the
-  // `query_ended` evidence of a provider's own report. asked: Conduit closed or replaced the query, or a Stop ended it
+  // `query_ended` evidence of a provider's own report. asked: how the runner's open Task Runs end, and nothing else (8.3)
   | { readonly kind: "query_ended"; readonly label: Label; readonly asked: boolean }
   // cause: why the runner went (6.5); an event recorded before it was stored has none and reads as a crash
   | { readonly kind: "process_lost"; readonly runnerId: string; readonly retiredAt: number } // retires runnerId (L1, 3.3); one per (runnerId, retiredAt) (6.5); its stop commit's run.released events precede it in that transaction and fold first (4.5)
@@ -3032,12 +3032,16 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   next list without such an entry clears the mark, and so do its query's end and process lost. A confirmation, a reattach and a daemon restart keep it.
 - **The end of a provider process ends its runs, with the cause.** A task lives in the provider process
   that started it: Claude's CLI, one per query, or Codex's app-server, one per query label. The runner
-  reports that end once per query, as `evidence.query_ended` with the query's label and `asked`: Conduit
-  closed or replaced the query, or a Stop ended it. It goes before whatever that end causes, such as the
+  reports that end once per query, as `evidence.query_ended` with the query's label and `asked`, which
+  only says how the runner's open Task Runs end. It goes before whatever that end causes, such as the
   turn's settlement, and before the next query's first fact; a query that is replaced reports its end
   before `querySeq` rises. The runner sends no list and no idle in its place: every list the ledger gets
   is one the provider sent. A runner that is itself exiting sends none, because its process lost follows
   with the better cause; killed between the two, that process lost still ends the runs.
+  - One place decides `asked` for each query. A replaced query's end always says asked. Otherwise the
+    reader of the query's messages decides, when they end: asked if the session was closing or a Stop was
+    out. (Codex's app-server closes asked, and exits by itself unasked.) A query that ended before Conduit read it opened no run, so its end always says asked and nothing
+    depends on it. That end is still sent, because it ends an `Unknown` its label raised.
   - Both facts end every run open on that runner, whatever label it opened under, since a runner's
     facts arrive in order. The cause decides how. "process ended" was unasked: an Open run ends lost, and
     one a person had asked to stop ends stopped. "Conduit ended the process" (an asked query end, or a runner Conduit ended)

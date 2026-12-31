@@ -173,6 +173,8 @@
  * - Q8  a retired runner's query end, or one of a runner never started, changes anything.
  * - Q9  a process_lost stored before it had a cause reads as asked.
  * - Q10 the end settles its turn, so the result that lands after it is lost.
+ * - Q11 with no run open on its runner, the end's cause changes the state, at once or later on. A
+ *       query Conduit never read opened no run, so its end may always say asked (8.3).
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -189,6 +191,7 @@ import type {
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { driver } from "./harness.js";
 import {
+	actionArb,
 	confirm,
 	dispatch,
 	end,
@@ -2121,6 +2124,30 @@ describe.each([
 			fc.property(traceArb, (actions) => {
 				runTrace(provider, actions);
 			}),
+			{ numRuns: 300 },
+		);
+	});
+
+	it("Q11: with no run open, a query's end does the same whether or not Conduit asked for it", () => {
+		fc.assert(
+			fc.property(
+				traceArb,
+				fc.boolean(),
+				fc.array(actionArb, { maxLength: 5 }),
+				(actions, older, after) => {
+					const { view } = runTrace(provider, actions);
+					fc.pre(
+						[...runs(view()).values()].every(({ state }) => state === "ended"),
+					);
+					const toldWhen = (asked: boolean) =>
+						runTrace(provider, [
+							...actions,
+							{ t: "queryEnds", asked, older },
+							...after,
+						]).told;
+					expect(toldWhen(false)).toEqual(toldWhen(true));
+				},
+			),
 			{ numRuns: 300 },
 		);
 	});

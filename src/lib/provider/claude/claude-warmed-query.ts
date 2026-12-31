@@ -13,6 +13,7 @@ import {
 import { makeClaudeForkQuery } from "./claude-fork-query.js";
 import type { ReadClaudeGoalStatus } from "./claude-goal-tracker.js";
 import type { ClaudePermissionBridge } from "./claude-permission-bridge.js";
+import type { ClaudeProviderInstanceDeps } from "./claude-provider-runtime.js";
 import { buildClaudeQueryOptions } from "./claude-query-options.js";
 import { makeClaudeQueryProcesses } from "./claude-query-processes.js";
 import type { ClaudeQueryReports } from "./claude-query-reports.js";
@@ -248,6 +249,7 @@ export function inheritedSettingsFingerprint(
 /** Owns empty queries until initialization succeeds and a real turn adopts them. */
 export const makeClaudeWarmedQueryOwner = (
 	reports: ClaudeQueryReports,
+	queryFactory: NonNullable<ClaudeProviderInstanceDeps["queryFactory"]>,
 	prepareQuery?: (input: ClaudePreWarmSessionInput) => Promise<void>,
 	readGoalStatus?: ReadClaudeGoalStatus,
 	onNativeSessionId?: (sessionId: string, nativeSessionId: string) => void,
@@ -261,6 +263,8 @@ export const makeClaudeWarmedQueryOwner = (
 			Effect.gen(function* () {
 				if (pending.get(sessionId) !== entry) return;
 				pending.delete(sessionId);
+				// 8.3: its end is told before the failure it causes.
+				reports.abandoned(entry.resource.query);
 				yield* Deferred.fail(
 					entry.ready,
 					new ClaudeBoundaryError({
@@ -309,20 +313,17 @@ export const makeClaudeWarmedQueryOwner = (
 											message: "Claude session is not ready",
 										};
 							const empty = yield* makeClaudeEmptyQuery(
-								// A warm query is the session's current one from creation (CONTRACT 6.1).
 								(params) =>
-									reports.start((queryFactory) =>
-										input.clearInheritedGoal
-											? makeClaudeForkQuery(
-													(prompt) => queryFactory({ ...params, prompt }),
-													params.prompt,
-													input,
-													readGoalStatus,
-													(nativeId) =>
-														onNativeSessionId?.(input.sessionId, nativeId),
-												)
-											: queryFactory(params),
-									),
+									input.clearInheritedGoal
+										? makeClaudeForkQuery(
+												(prompt) => queryFactory({ ...params, prompt }),
+												params.prompt,
+												input,
+												readGoalStatus,
+												(nativeId) =>
+													onNativeSessionId?.(input.sessionId, nativeId),
+											)
+										: queryFactory(params),
 								(abortController) => {
 									const options = buildClaudeQueryOptions(
 										input,
@@ -340,6 +341,8 @@ export const makeClaudeWarmedQueryOwner = (
 								input,
 								prepareQuery ? () => prepareQuery(input) : undefined,
 							);
+							// A warm query is the session's current one from creation (CONTRACT 6.1).
+							reports.started(empty.query);
 							const resource: WarmedClaudeQuery = {
 								...empty,
 								bindContext: (ctx) => {
@@ -388,6 +391,7 @@ export const makeClaudeWarmedQueryOwner = (
 											} else {
 												if (pending.get(input.sessionId) === created) {
 													pending.delete(input.sessionId);
+													reports.abandoned(resource.query);
 													yield* closeClaudeEmptyQuery(resource);
 												}
 												yield* Deferred.failCause(created.ready, exit.cause);

@@ -1,9 +1,9 @@
 // Ways a query announced as started can miss its one end (CONTRACT 8.3, conduit-test-hyx7k.8):
 // nothing reads its stream, because it was warm, or its launch failed or was stopped before the
-// consumer began; two owners both close it, so it ends twice; its own failure is called Conduit's,
-// or the reverse; the end follows what it caused; a launch that gives up leaves its query open.
-// The cause must not be guessed from the failure: Conduit refuses a fork whose CLI is alive with the
-// same error it gives when that CLI died, and a CLI also exits because Conduit ended its input.
+// consumer began; two owners both close it, so it ends twice; the end follows what it caused, such as
+// the failure of its warm launch or of the send that waits for it; a launch that gives up leaves its
+// query open. A query that is read can end with the wrong cause. One nobody read opened no run, so
+// its end always says asked, however its CLI went.
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -79,10 +79,9 @@ const activeGoal = async () => ({ met: false, condition: "Ship it" });
 
 /** The Claude payload, and what it tells its host of each query, in order. */
 const withPayload = (options: {
-	/** The query's initialization, given its prompt and abort signal; it succeeds by default. */
+	/** The query's initialization, given its prompt; it succeeds by default. */
 	readonly initialize?: (
 		prompt: AsyncIterable<SDKUserMessage>,
-		aborted: AbortSignal | undefined,
 	) => Promise<unknown>;
 	/** What the query says to its prompt; by default, one result to each input until it ends. */
 	readonly answer?: (
@@ -100,11 +99,10 @@ const withPayload = (options: {
 		const ended = yield* Deferred.make<void>();
 		const queryFactory: NonNullable<
 			ClaudeProviderInstanceDeps["queryFactory"]
-		> = ({ prompt, options: { abortController } = {} }) => {
+		> = ({ prompt }) => {
 			const query = Object.assign(createMockQuery([]), {
 				initializationResult: () =>
-					options.initialize?.(prompt, abortController?.signal) ??
-					Promise.resolve({}),
+					options.initialize?.(prompt) ?? Promise.resolve({}),
 				interrupt: async () => options.interrupt?.(),
 				close: () => void open.delete(query),
 				[Symbol.asyncIterator]: () => (options.answer ?? answerEach)(prompt),
@@ -168,7 +166,7 @@ describe("[hyx7k.8] a query nothing reads still has its one end", () => {
 				initialize: () => Promise.reject(new Error("CLI exited")),
 			});
 			yield* Effect.exit(warm());
-			expect(said).toEqual(["started 1", "unasked 1", "warm failed"]);
+			expect(said).toEqual(["started 1", "asked 1", "warm failed"]);
 			expect(open.size).toBe(0);
 		}),
 	);
@@ -190,21 +188,31 @@ describe("[hyx7k.8] a query nothing reads still has its one end", () => {
 	it.effect("warm, and discarded while it initializes", () =>
 		Effect.gen(function* () {
 			const { said, started, warm, run } = yield* withPayload({
-				// The SDK gives up its input and its initialization as soon as it is aborted.
-				initialize: (prompt, aborted) =>
-					new Promise((_, reject) => {
-						aborted?.addEventListener("abort", () => {
-							void prompt[Symbol.asyncIterator]().return?.();
-							reject(new Error("Aborted"));
-						});
-					}),
+				initialize: never,
 			});
 			const warming = yield* Effect.forkChild(Effect.exit(warm()));
 			yield* started;
 			yield* run({ type: "end-session", sessionId: "session-1" });
 			yield* Fiber.join(warming);
-			// The discard fails the warm launch, then closes its query.
-			expect(said).toEqual(["started 1", "warm failed", "asked 1"]);
+			expect(said).toEqual(["started 1", "asked 1", "warm failed"]);
+		}),
+	);
+
+	it.effect("warm, and discarded while a send waits for it", () =>
+		Effect.gen(function* () {
+			const { said, started, warm, send, run } = yield* withPayload({
+				initialize: never,
+			});
+			const warming = yield* Effect.forkChild(Effect.exit(warm()));
+			yield* started;
+			const sending = yield* Effect.forkChild(Effect.exit(send()), {
+				startImmediately: true,
+			});
+			yield* run({ type: "end-session", sessionId: "session-1" });
+			yield* Fiber.join(warming);
+			yield* Fiber.join(sending);
+			expect(said.slice(0, 2)).toEqual(["started 1", "asked 1"]);
+			expect(said.slice(2).sort()).toEqual(["send failed", "warm failed"]);
 		}),
 	);
 
@@ -240,7 +248,7 @@ describe("[hyx7k.8] a query nothing reads still has its one end", () => {
 			});
 			yield* warm();
 			yield* Effect.exit(send());
-			expect(said).toEqual(["started 1", "unasked 1", "send failed"]);
+			expect(said).toEqual(["started 1", "asked 1", "send failed"]);
 			expect(open.size).toBe(0);
 		}),
 	);
@@ -271,44 +279,27 @@ describe("[hyx7k.8] a query nothing reads still has its one end", () => {
 			}),
 	);
 
-	it.effect("warm, and its CLI dies before it is discarded", () =>
-		Effect.gen(function* () {
-			const { said, warm, run } = yield* withPayload({
-				initialize: async (prompt) => {
-					await prompt[Symbol.asyncIterator]().return?.();
-				},
-			});
-			yield* warm();
-			yield* run({ type: "end-session", sessionId: "session-1" });
-			expect(said).toEqual(["started 1", "unasked 1"]);
-		}),
-	);
-
-	for (const [failure, cause, options] of [
+	for (const [failure, options] of [
 		[
 			"its CLI fails to initialize",
-			"unasked",
 			{ initialize: () => Promise.reject(new Error("CLI exited")) },
 		],
 		[
 			"Conduit cannot read its goal",
-			"asked",
 			{ readGoalStatus: () => Promise.reject(new Error("No transcript")) },
 		],
-		[
-			"its CLI takes the goal clear for a turn",
-			"asked",
-			{ readGoalStatus: activeGoal },
-		],
+		["its CLI takes the goal clear for a turn", { readGoalStatus: activeGoal }],
 		[
 			"its CLI ends before it confirms the goal clear",
-			"unasked",
 			{ readGoalStatus: activeGoal, answer: afterOneInput(() => []) },
 		],
 		[
 			"its CLI crashes before it confirms the goal clear",
-			"unasked",
 			{ readGoalStatus: activeGoal, answer: afterOneInput(cliDies) },
+		],
+		[
+			"its CLI is gone while Conduit reads its goal",
+			{ readGoalStatus: activeGoal, answer: () => createMockQuery([]) },
 		],
 	] as const)
 		for (const launch of ["warm", "send"] as const)
@@ -318,7 +309,7 @@ describe("[hyx7k.8] a query nothing reads still has its one end", () => {
 					yield* Effect.exit(payload[launch]({ clearInheritedGoal: true }));
 					expect(payload.said).toEqual([
 						"started 1",
-						`${cause} 1`,
+						"asked 1",
 						`${launch} failed`,
 					]);
 					expect(payload.open.size).toBe(0);

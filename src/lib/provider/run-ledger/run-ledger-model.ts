@@ -436,7 +436,9 @@ export type Settlement =
 	  }
 	/**
 	 * 8.3 (hyx7k.8): the provider process that served this label's query is gone, so every Task Run its
-	 * runner has open ends. `asked`: Conduit closed or replaced the query, or a Stop ended it. No turn
+	 * runner has open ends. `asked` says how those end, and nothing else. It is always true for a
+	 * replaced query, and for one Conduit never read, which opened none; otherwise the reader of the
+	 * query's messages says, when they end, whether the session was closing or a Stop was out. No turn
 	 * and no send ends by it, unlike by the `query_ended` evidence of a provider's own report.
 	 */
 	| {
