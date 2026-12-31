@@ -1,5 +1,6 @@
 import { Clock, Deferred, Effect, Option, Schema, Semaphore } from "effect";
 import type { CursorUsageBinding } from "../../contracts/account.js";
+import { ReadRequest } from "../../domain/daemon/Services/read-request.js";
 import type { UsageAccount, UsageRead, UsageReader } from "../usage-reader.js";
 import {
 	type CursorKeychainRead,
@@ -134,6 +135,8 @@ export const makeCursorUsage = (options: {
 					}).pipe(Effect.andThen(Deferred.done(done, exit))),
 				),
 				Effect.interruptible,
+				// Shared and detached, so no read RPC waits on it past its own deadline.
+				Effect.provideService(ReadRequest, undefined),
 				Effect.forkDetach,
 			);
 			return done;
