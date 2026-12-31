@@ -20,7 +20,7 @@
 // is off head is dropped or lands differently, a tree walk stops at a store boundary, or an
 // off-head message is stamped.
 import { Effect, ManagedRuntime } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, Statement } from "effect/sql";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -788,4 +788,50 @@ describe("Lost property", () => {
 			{ numRuns: 100 },
 		);
 	});
+});
+
+// The planner's statistics from a store of 980,000 parts, where it read the whole table into a
+// temporary index on every snapshot that dropped a task and every Run's end: up to 5 s, with the
+// event loop blocked.
+it("finds child rows by index on a large store", async () => {
+	const details = await run(
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			yield* seed([{ id: "task", metadata: { providerTaskId: "t1" } }]);
+			yield* sql`ANALYZE`;
+			yield* sql`DELETE FROM sqlite_stat1`;
+			for (const [table, index, stat] of [
+				["message_parts", "idx_message_parts_parent_tool", "9311 134"],
+				["message_parts", "idx_message_parts_run", "17619 37"],
+				["message_parts", "idx_message_parts_message", "55696 1 1"],
+				["message_parts", "sqlite_autoindex_message_parts_1", "55696 1"],
+				["messages", "idx_messages_session_order", "60229 134 1 1 1"],
+				["messages", "sqlite_autoindex_messages_1", "60229 1"],
+			] as const)
+				yield* sql`INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (${table}, ${index}, ${stat})`;
+			yield* sql`ANALYZE sqlite_schema`;
+			const walks: (readonly [string, readonly unknown[]])[] = [];
+			const capture = Effect.provideService(
+				Statement.CurrentTransformer,
+				(statement) =>
+					Effect.sync(() => {
+						const compiled = statement.compile();
+						if (compiled[0].includes("tree(")) walks.push(compiled);
+						return statement;
+					}),
+			);
+			for (const cause of [
+				{ _tag: "Delisted", session: "s1", tasks: ["t1"], at: 2 },
+				{ _tag: "Lost", runs: ["r1"], at: 3 },
+				{ _tag: "RunEnded", run: "r1", liveTasks: live(), at: 4 },
+			] satisfies ToolCallEnd[])
+				yield* end(cause).pipe(capture);
+			expect(walks).toHaveLength(3);
+			const plans = yield* Effect.forEach(walks, ([text, params]) =>
+				sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params),
+			);
+			return plans.flat().map(({ detail }) => detail);
+		}),
+	);
+	expect(details.filter((detail) => detail.includes("AUTOMATIC"))).toEqual([]);
 });
