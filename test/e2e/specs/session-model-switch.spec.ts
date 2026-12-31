@@ -22,7 +22,10 @@ test.describe("Claude session model on session switch", () => {
 		const trigger = page.getByTestId("model-picker-trigger");
 		await app.goto(appUrl);
 		await app.sendMessage("One");
-		await new ChatPage(page).waitForStreamingComplete();
+		// The reply first: before the Stop button shows, the turn already looks complete.
+		const chat = new ChatPage(page);
+		await chat.waitForAssistantMessage();
+		await chat.waitForStreamingComplete();
 		const sessionId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
 
 		// A different global default, so the draft's chip cannot stand in for

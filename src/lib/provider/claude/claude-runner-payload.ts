@@ -359,13 +359,15 @@ export const makeClaudeSessionRunner = (
 						void,
 						never
 					>();
-					const queryReports = makeClaudeQueryReports(deps);
-					const warmedQueries = yield* makeClaudeWarmedQueryOwner(
-						queryReports,
+					const queryReports = makeClaudeQueryReports(
+						deps,
 						deps.queryFactory ??
 							(sdkQuery as NonNullable<
 								ClaudeProviderInstanceDeps["queryFactory"]
 							>),
+					);
+					const warmedQueries = yield* makeClaudeWarmedQueryOwner(
+						queryReports,
 						deps.prepareQuery,
 						deps.readGoalStatus,
 						deps.onNativeSessionId,
@@ -534,11 +536,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	private permissionBridge: ClaudePermissionBridge =
 		new ClaudePermissionBridge();
 
-	/** Injectable query factory (defaults to real SDK). */
-	private readonly queryFactory: NonNullable<
-		ClaudeProviderInstanceDeps["queryFactory"]
-	>;
-
 	constructor(
 		private readonly deps: ClaudeSessionRunnerDeps,
 		private readonly stateRef: Ref.Ref<ClaudeProviderRuntimeState>,
@@ -557,9 +554,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		private readonly scope: Scope.Scope,
 		private readonly sinks: RunnerSinkBindings,
 	) {
-		this.queryFactory =
-			deps.queryFactory ??
-			(sdkQuery as NonNullable<ClaudeProviderInstanceDeps["queryFactory"]>);
 		this.tasks = deps.tasks ?? makeRunnerTaskTable();
 	}
 
@@ -1220,13 +1214,17 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		});
 	}
 
+	private closeQueryEffect(query: Query): Effect.Effect<void> {
+		return Effect.try(() => query.close()).pipe(Effect.ignore);
+	}
+
 	/** Closes the query of a launch that failed, and its session if it has one by now. */
 	private abandonQueryEffect(
 		sessionId: string,
 		query: Query,
 	): Effect.Effect<void> {
 		return Effect.gen({ self: this }, function* () {
-			yield* this.queryReports.close(query);
+			yield* this.closeQueryEffect(query);
 			const current = yield* getSession(this.stateRef, sessionId);
 			if (current?.query === query) yield* this.removeSessionEffect(sessionId);
 		});
@@ -1572,7 +1570,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 									// Consumer cleanup and target intake also need message ownership.
 									yield* FiberMap.remove(this.shutdownFibers, sessionId);
 									yield* previous.promptQueue.close().pipe(Effect.ignore);
-									yield* this.queryReports.close(previous.query);
+									yield* this.closeQueryEffect(previous.query);
 									yield* FiberMap.remove(this.streamFibers, sessionId);
 									yield* this.removeSessionEffect(sessionId);
 								}),
@@ -1783,29 +1781,29 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				const query =
 					warmed?.query ??
 					(yield* Effect.try({
-						try: () => {
-							const createQuery = (prompt: AsyncIterable<SDKUserMessage>) =>
-								this.queryFactory({
-									configDir: launchInput.configDir,
-									prompt,
-									options,
-								});
-							return launchInput.clearInheritedGoal
-								? makeClaudeForkQuery(
-										createQuery,
-										queue,
-										launchInput,
-										this.deps.readGoalStatus,
-										(nativeId) =>
-											this.deps.onNativeSessionId?.(sessionId, nativeId),
-									)
-								: createQuery(queue);
-						},
+						try: () =>
+							this.queryReports.start((queryFactory) => {
+								const createQuery = (prompt: AsyncIterable<SDKUserMessage>) =>
+									queryFactory({
+										configDir: launchInput.configDir,
+										prompt,
+										options,
+									});
+								return launchInput.clearInheritedGoal
+									? makeClaudeForkQuery(
+											createQuery,
+											queue,
+											launchInput,
+											this.deps.readGoalStatus,
+											(nativeId) =>
+												this.deps.onNativeSessionId?.(sessionId, nativeId),
+										)
+									: createQuery(queue);
+							}),
 						catch: (cause) =>
 							new ClaudeBoundaryError({ operation: "Claude SDK", cause }),
 					}));
 				activeQuery = query;
-				if (!warmed) this.queryReports.started(query);
 				if (launchInput.clearInheritedGoal)
 					yield* Effect.tryPromise({
 						try: () => query.initializationResult(),
@@ -1816,17 +1814,14 @@ class ClaudeRunnerPayload implements RunnerPayload {
 										operation: "Claude fork initialization",
 										cause,
 									}),
-					}).pipe(Effect.tapError(() => this.queryReports.died(query)));
+					});
 				ctx = {
 					...context,
 					query,
 					configDir: resolvedClaudeConfigDir(input),
 				};
 				warmed?.bindContext(ctx);
-				if (warmed)
-					yield* admitPrompt.pipe(
-						Effect.tapError(() => this.queryReports.died(query)),
-					);
+				if (warmed) yield* admitPrompt;
 
 				this.sinks.retainSink(ctx.eventSink);
 				yield* setSession(this.stateRef, sessionId, ctx);
@@ -1859,6 +1854,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					Exit.isFailure(exit)
 						? Effect.gen({ self: this }, function* () {
 								const failure = asError(Failure.squashCause(exit.cause));
+								// 8.3: its end is told before the settlement it causes.
+								if (activeQuery) yield* this.closeQueryEffect(activeQuery);
 								// A refused replacement still belongs to the live source query.
 								if (
 									(yield* pendingIntakes(this.stateRef, sessionId)).get(
@@ -2430,27 +2427,21 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				Effect.ensuring(Effect.sync(() => ctx.tasks?.end())),
 			);
 			// 8.3: its end is told before what that causes; an interrupted read's too.
-			yield* this.queryReports
-				.read(
-					ctx.query,
-					output,
-					() => ctx.stopped || ctx.interruptInputId !== undefined,
-				)
-				.pipe(
-					Effect.andThen(
-						Effect.suspend(() =>
-							!ctx.stopped && ctx.turnInFlight && ctx.currentRunId
-								? Effect.fail(new Error("SDK stream ended without result"))
-								: Effect.void,
-						),
+			yield* this.queryReports.read(ctx.query, output).pipe(
+				Effect.andThen(
+					Effect.suspend(() =>
+						!ctx.stopped && ctx.turnInFlight && ctx.currentRunId
+							? Effect.fail(new Error("SDK stream ended without result"))
+							: Effect.void,
 					),
-					Effect.catch((err) =>
-						this.handleStreamFailureEffect(ctx, translator, err),
-					),
-					Effect.ensuring(
-						this.finalizeStreamConsumerEffect(ctx).pipe(Effect.ignore),
-					),
-				);
+				),
+				Effect.catch((err) =>
+					this.handleStreamFailureEffect(ctx, translator, err),
+				),
+				Effect.ensuring(
+					this.finalizeStreamConsumerEffect(ctx).pipe(Effect.ignore),
+				),
+			);
 		});
 	}
 
@@ -3823,7 +3814,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			yield* this.cleanupSessionEffect(ctx, reason, true, interruptQuery);
 
 			// Terminal close of the SDK query (vs interrupt(), which is resumable).
-			yield* this.queryReports.close(ctx.query);
+			yield* this.closeQueryEffect(ctx.query);
 
 			yield* settlePendingIntakesEffect(this.stateRef, ctx.sessionId, reason);
 			yield* FiberMap.remove(this.streamFibers, ctx.sessionId);

@@ -760,7 +760,10 @@ test.describe("Claude replay lane", () => {
 					expect(countEvents(harness.eventsDbPath, "turn.completed")).toBe(0);
 
 					await expect
-						.poll(() => countEvents(harness.eventsDbPath, "turn.completed"))
+						.poll(() => countEvents(harness.eventsDbPath, "turn.completed"), {
+							// The replay's delays alone take about 10 s.
+							timeout: 30_000,
+						})
 						.toBe(1);
 					await chat.waitForStreamingComplete();
 					await expect(chat.userMessages).toHaveText([/\bAlpha\b/]);
