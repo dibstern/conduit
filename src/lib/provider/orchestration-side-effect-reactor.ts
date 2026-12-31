@@ -113,13 +113,14 @@ import {
 import type { SessionFailure } from "./runner/session-runner.js";
 import { legacyStopOwnersQuery, stopCovers } from "./session-run-settlement.js";
 import { planSwitchHandoff } from "./switch-handoff.js";
-import type {
-	EventSink,
-	ProviderCall,
-	ProviderInstance,
-	ResolvedSendTurnInput,
-	SendTurnInput,
-	TurnResult,
+import {
+	type EventSink,
+	type ProviderCall,
+	type ProviderInstance,
+	type ResolvedSendTurnInput,
+	type SendTurnInput,
+	type TurnResult,
+	userTextOf,
 } from "./types.js";
 
 type ProbeFinding = Extract<Evidence, { kind: "probe_result" }>["finding"];
@@ -3504,7 +3505,7 @@ export class ProviderSideEffectReactor {
 								const driver = payload.account?.driver ?? row.provider_id;
 								yield* this.options.persistUserMessage(
 									row.session_id,
-									payload.prompt,
+									userTextOf(payload),
 									{
 										project,
 										messageId:

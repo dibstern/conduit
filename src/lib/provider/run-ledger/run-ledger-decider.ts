@@ -182,6 +182,8 @@ function seal(tx: Tx): void {
 	tx.sealed ??= { value: value(tx), unconsumed: unconsumed(tx) };
 }
 const sealedValue = (tx: Tx): Value => tx.sealed?.value ?? value(tx);
+/** D52, D53: its input may be with the agent, by the current value, so a late release counts. */
+const handedOver = (tx: Tx) => value(tx) !== "never" && !unconsumed(tx);
 
 /** 3.5, 8.4: a stop_task acts while its task's run does; with none held, while tasks are unknown. */
 const stopTaskMayAct = (book: Book, key: TaskKey) => {
@@ -384,6 +386,21 @@ const runTask = (run: TaskRun): Task =>
 		description: run.description,
 		ambient: run.ambient,
 	});
+/**
+ * 8.2 (CONTRACT.md 2780-2782): a work task with a live linked server and no declared awaited covering
+ * it is serving; derived here so it falls back the moment server_gone lands.
+ */
+function liveTask(book: Book, run: TaskRun): Task {
+	const task = runTask(run);
+	const own = [...book.servers.values()].filter(
+		(server) => server.taskKey && sameKey(server.taskKey, task.key),
+	);
+	return task.class === "work" &&
+		own.length > 0 &&
+		own.every((server) => server.role !== "awaited")
+		? { ...task, class: "serving" }
+		: task;
+}
 /** 8.4: a runner's background runs that have not ended, paused ones included. */
 const backgroundRuns = (book: Book, runnerId: string | null) =>
 	book.taskRuns.filter(
@@ -487,13 +504,65 @@ function endProcessRuns(
 	cause: ProcessEndCause,
 	now: number,
 ): boolean {
-	const over = runnerRuns(book, splitLabel(label).runnerId);
+	const { runnerId } = splitLabel(label);
+	const over = runnerRuns(book, runnerId);
+	const unasked = cause === "process ended";
 	for (const run of over) {
-		const stopped = cause !== "process ended" || run.state === "Stopping";
+		const stopped = !unasked || run.state === "Stopping";
+		if (!stopped && !run.ambient)
+			run.note = { work: liveTask(book, run).class === "work" };
 		loseRun(run, cause, now, stopped);
 		run.lostOn = label;
 	}
-	return over.length > 0;
+	const cut = unasked
+		? noteStarts(book).filter((tx) => tx.runnerId === runnerId && !tx.died)
+		: [];
+	for (const tx of cut) tx.died = true;
+	return over.length + cut.length > 0;
+}
+/** 8.4 (hyx7k.9): the tries of a Run's own start, with which its Restart Note went. */
+const startTries = (book: Book, run: Run) =>
+	deliverySends(book, run).flatMap((send) =>
+		send.effect.kind === "start" ? send.txs : [],
+	);
+/** Those of the open Runs taking a note. */
+const noteStarts = (book: Book) =>
+	book.runs.flatMap((run) =>
+		run.phase === "Ended" || run.noteInputId === undefined
+			? []
+			: startTries(book, run),
+	);
+/** 8.4: what the Restart Note holds of a run: nothing once a late real outcome says what became of it. */
+const restartNote = (run: TaskRun) =>
+	run.outcome === "lost" ? run.note : undefined;
+/** 8.4: a Run whose request names a note takes every run still in it. */
+function takeNote(
+	book: Book,
+	{
+		runId,
+		noteInputId,
+	}: { readonly runId: string; readonly noteInputId?: string | undefined },
+): void {
+	if (noteInputId === undefined) return;
+	for (const item of book.taskRuns) {
+		const note = restartNote(item);
+		if (note) note.runId ??= runId;
+	}
+}
+/** hyx7k.9: with the session goes what its agent was owed of the runs opened before `before`. */
+function dropNote(book: Book, before: number): boolean {
+	const owed = book.taskRuns.filter(
+		(run) => run.note && (run.seq ?? 0) <= before,
+	);
+	for (const run of owed) run.note = undefined;
+	return owed.length > 0;
+}
+/** 8.4: a Run that takes the note ends: its agent was told, or the runs wait for the next Run. */
+function endNote(book: Book, run: Run): void {
+	const told = startTries(book, run).some((tx) => handedOver(tx) && !tx.died);
+	for (const item of book.taskRuns)
+		if (item.note?.runId === run.runId)
+			item.note = told ? undefined : { work: item.note.work };
 }
 /** The foreground runs that the main thread, or that their parent, waits for. */
 const awaitedRuns = (book: Book, by: NonNullable<TaskRun["awaitedBy"]>) =>
@@ -553,21 +622,9 @@ function taskView(book: Book): TasksView {
 		return { tag: "none" };
 	if (runner.tasks === "Unknown")
 		return { tag: "unknown", label: runner.latest };
-	// 8.2 (CONTRACT.md 2780-2782): a work task with a live linked server and no declared awaited
-	// covering it is serving; derived here so it falls back the moment server_gone lands.
-	const linked = [...book.servers.values()];
-	const serving = (task: Task) => {
-		const own = linked.filter(
-			(server) => server.taskKey && sameKey(server.taskKey, task.key),
-		);
-		return own.length > 0 && own.every((server) => server.role !== "awaited");
-	};
-	const tasks = backgroundRuns(book, book.current).map((run): Task => {
-		const task = runTask(run);
-		return task.class === "work" && serving(task)
-			? { ...task, class: "serving" }
-			: task;
-	});
+	const tasks = backgroundRuns(book, book.current).map((run) =>
+		liveTask(book, run),
+	);
 	if (runner.unnamed) return { tag: "unknown", label: runner.latest, tasks };
 	return tasks.length === 0
 		? { tag: "none" }
@@ -1850,7 +1907,8 @@ function endSessionWork(
 			(runnerId === undefined || run.runnerId === runnerId),
 	);
 	for (const run of over) loseRun(run, "Conduit ended the process", now, true);
-	return asked.length + over.length > 0;
+	const dropped = dropNote(book, before);
+	return dropped || asked.length + over.length > 0;
 }
 
 /** An answer resolved to its send and transmission (3.4). */
@@ -3025,8 +3083,10 @@ function observe(
 							phase: "Queued",
 							asked: false,
 							exec: newExec(0),
+							noteInputId: observation.noteInputId,
 						});
 						input.runId = observation.runId;
+						takeNote(book, observation);
 					}
 					const run = findRun(book, input.runId);
 					if (run === undefined || run.phase === "Ended")
@@ -3914,6 +3974,22 @@ function control(
 	}
 }
 
+/** 8.4 (hyx7k.9): the Restart Note's input that an ended Run's agent never had. */
+const unreadNote = (book: Book, run: Run | undefined) =>
+	run?.noteInputId !== undefined &&
+	run.phase === "Ended" &&
+	!startTries(book, run).some(handedOver)
+		? { unreadNote: run.noteInputId }
+		: undefined;
+
+/** The Restart Note's input that went to the agent with this one; a joined steer came after it. */
+const noteWith = (book: Book, run: Run | undefined, inputId: string) =>
+	run?.noteInputId !== undefined &&
+	run.inputs[0] === inputId &&
+	!unreadNote(book, run)
+		? { noteInputId: run.noteInputId }
+		: undefined;
+
 /** Applies one entry to a draft; the caller discards the draft unless it changed. */
 function apply(book: Book, entry: Entry, step: Step): Outcome {
 	switch (entry.kind) {
@@ -3925,6 +4001,7 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 			run.retryAt = undefined;
 			run.exec.settle = undefined;
 			run.ended = { outcome: entry.outcome, reason: entry.reason };
+			endNote(book, run);
 			// D43: the gate drops with its Run; an end's end_session step outlives it (2897 "`end` then
 			// continues to its end_session step").
 			if (
@@ -4169,11 +4246,12 @@ export function decide(
 		tag: "Accepted",
 		events: [event as unknown as LedgerEvent],
 		effects: step.effects,
-		ended: entries.flatMap((entry): RunEnded[] =>
-			entry.kind === "end"
-				? [{ runId: entry.runId, outcome: entry.outcome, reason: entry.reason }]
-				: [],
-		),
+		ended: entries.flatMap((entry): RunEnded[] => {
+			if (entry.kind !== "end") return [];
+			const { runId, outcome, reason } = entry;
+			const run = findRun(current, runId);
+			return [{ runId, outcome, reason, ...unreadNote(current, run) }];
+		}),
 		delisted: step.delisted,
 		// L5: every label this decision first decided, whatever the provider's capabilities.
 		lost: [...current.lostDecided]
@@ -4363,6 +4441,7 @@ const viewStates = {
 	Ended: "ended",
 } as const;
 function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
+	const note = restartNote(run);
 	return {
 		key: run.key,
 		...(run.parent === undefined ? {} : { parent: run.parent }),
@@ -4385,6 +4464,12 @@ function taskRunView(book: Book, run: TaskRun): LedgerTaskRun {
 		ambient: run.ambient,
 		...(run.outcome === undefined ? {} : { outcome: run.outcome }),
 		...(run.reason === undefined ? {} : { reason: run.reason }),
+		...(note && {
+			restartNote: {
+				work: note.work,
+				...(note.runId && { runId: note.runId }),
+			},
+		}),
 		openedAt: run.openedAt,
 	};
 }
@@ -4614,16 +4699,25 @@ export function inputPlacement(
 		place:
 			input.failed !== undefined
 				? "failed"
-				: // D52, D53: the current value, not the sealed one, so a release after process_lost counts.
-					sends.some((send) =>
-							send.txs.some((tx) => value(tx) !== "never" && !unconsumed(tx)),
-						)
+				: sends.some((send) => send.txs.some(handedOver))
 					? "sent"
 					: "unplaced",
 		transmissions: sends
 			.flatMap((send) => send.txs)
 			.filter((tx) => !tx.notSent && !claimOf(tx, claim)).length,
+		...noteWith(book, run, inputId),
 	};
+}
+
+/** 8.4 (hyx7k.9): the runs of the Restart Note that the next Run of a user's message takes. */
+export function pendingNote(
+	state: SessionLedgerState,
+): readonly LedgerTaskRun[] {
+	const book = bookOf(state);
+	if (activeInputRun(book) !== undefined) return [];
+	return book.taskRuns
+		.filter((run) => restartNote(run) && run.note?.runId === undefined)
+		.map((run) => taskRunView(book, run));
 }
 
 /** An ended Run: its id, which names the end, and how it ended. */

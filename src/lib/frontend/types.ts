@@ -250,6 +250,8 @@ export interface SystemMessage {
 	setupOutput?: string;
 	/** When a finished setup script ended. */
 	completedAt?: number;
+	/** The Run Input Conduit sent with these words. Only a notice that is one has it. */
+	inputId?: string | undefined;
 }
 
 // Session Types (frontend-only)

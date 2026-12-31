@@ -57,7 +57,7 @@ export const ledgerFacts = (
 	links: RunLinks,
 ): Omit<SessionActivityFacts, "prompts"> => ({
 	...(ledger.active ? { run: ledger.active } : {}),
-	runs: (ledger.taskRuns ?? []).map(({ cwd: _, ...run }) => ({
+	runs: (ledger.taskRuns ?? []).map(({ cwd: _, restartNote: __, ...run }) => ({
 		...links.get(runKey(run.key)),
 		...run,
 	})),

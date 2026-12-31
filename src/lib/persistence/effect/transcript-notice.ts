@@ -23,6 +23,14 @@ export const writeTranscriptNotice = (
 		readonly text: string;
 		/** Present for a turn's error, which renders as an error rather than a notice. */
 		readonly error?: { readonly code?: string | undefined };
+		/**
+		 * The Run Input whose words these are, one Conduit wrote; the row stands directly before the
+		 * user's message it went with, if any (hyx7k.9).
+		 */
+		readonly input?: {
+			readonly inputId: string;
+			readonly beforeMessageId: string | null;
+		};
 	},
 	context: {
 		readonly version: number;
@@ -36,16 +44,19 @@ export const writeTranscriptNotice = (
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
+		const input = notice.input ?? { inputId: null, beforeMessageId: null };
 		const id = [notice.key, event.sequence, notice.index]
 			.filter((part) => part !== undefined)
 			.join("-");
 		// A replay finds the row and writes nothing, whatever id an older build gave its part.
 		const [inserted] = yield* sql<{ id: string }>`INSERT INTO messages
 			(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal,
-				kind, cause_sequence)
+				kind, cause_sequence, input_id)
 			VALUES (${id}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt},
-				${context.version}, (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM messages WHERE session_id = ${event.sessionId}),
-				${notice.error ? "turn_error" : "notice"}, ${event.sequence})
+				${context.version}, COALESCE(
+					(SELECT ordinal - 0.5 FROM messages WHERE id = ${input.beforeMessageId}),
+					(SELECT COALESCE(MAX(ordinal), 0) + 1 FROM messages WHERE session_id = ${event.sessionId})),
+				${notice.error ? "turn_error" : "notice"}, ${event.sequence}, ${input.inputId})
 			ON CONFLICT (id) DO NOTHING
 			RETURNING id`;
 		if (!inserted) return [];

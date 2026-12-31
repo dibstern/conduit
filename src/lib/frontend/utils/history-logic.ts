@@ -191,6 +191,7 @@ function convertAssistantParts(
 	messageOrder?: ChatMessage["messageOrder"],
 	cache?: HistoryConversionCache,
 	turnId?: string,
+	inputId?: string,
 ): ChatMessage[] {
 	const result: ChatMessage[] = [];
 	// One fork point per message, on the text the transcript shows as the reply.
@@ -387,6 +388,7 @@ function convertAssistantParts(
 					variant: part.type === "notice" ? "info" : "error",
 					...(part.code !== undefined && { errorCode: part.code }),
 					...(partCreatedAt != null && { createdAt: partCreatedAt }),
+					inputId,
 				} satisfies SystemMessage);
 				break;
 			default:
@@ -508,6 +510,7 @@ export function historyToChatMessages(
 						messageOrder,
 						cache,
 						msg.turnId,
+						msg.inputId,
 					),
 				);
 			}

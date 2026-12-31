@@ -95,6 +95,8 @@ export interface DurableCommandOutboxRequest {
 	readonly effectType: "send_turn" | ProviderControlPayload["type"];
 	readonly providerProcessId?: string;
 	readonly payloadJson: string;
+	/** The Restart Note's input, when this send takes one (hyx7k.9). */
+	readonly noteInputId?: string | undefined;
 }
 
 export interface DurableCommandCommitPlan {

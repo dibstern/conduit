@@ -74,6 +74,12 @@
 					<pre class="whitespace-pre-wrap break-words font-mono text-mono-xs text-text-secondary">{message.setupOutput}</pre>
 				</Surface>
 			{/if}
+		{:else if message.inputId}
+			<div class="flex items-center gap-2 text-sm">
+				<ConduitMark size={14} />
+				<strong class="font-medium">Conduit to the agent</strong>
+			</div>
+			<p class="text-sm text-text-secondary whitespace-pre-wrap break-words">{message.text}</p>
 		{:else}
 			<div class="flex items-start gap-2">
 				<span class="shrink-0 mt-0.5 [&_.lucide]:w-3 [&_.lucide]:h-3">

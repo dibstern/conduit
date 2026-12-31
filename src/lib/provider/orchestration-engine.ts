@@ -47,6 +47,7 @@ import {
 	makeEventStoreEffect,
 } from "../persistence/effect/event-store-effect.js";
 import { readOwedRealignment } from "../persistence/effect/head-realignment.js";
+import { carryRestartNote } from "../persistence/effect/restart-note.js";
 import {
 	endedRowOutcome,
 	settleOutboxRow,
@@ -1743,6 +1744,9 @@ export class OrchestrationEngine {
 				const realignment = command.input.continuation
 					? undefined
 					: yield* readOwedRealignment(durable.sql, command.input.sessionId);
+				const note = yield* carryRestartNote(command.input, driver, nowMs).pipe(
+					Effect.provideService(SqlClient.SqlClient, durable.sql),
+				);
 				const [maxRow] = yield* durable.sql<{ readonly m: number }>`
 					SELECT COALESCE(MAX(request_sequence), 0) AS m FROM provider_command_outbox`;
 				const requestSequence = (maxRow?.m ?? 0) + 1;
@@ -1759,6 +1763,7 @@ export class OrchestrationEngine {
 					try: () =>
 						JSON.stringify({
 							...payload,
+							...note.payload,
 							projectId: durable.projectId,
 							...(account ? { account: { ...account, env: undefined } } : {}),
 							...((traits?.supportsNativeResume ||
@@ -1784,12 +1789,14 @@ export class OrchestrationEngine {
 							nowMs,
 							requestSequence,
 							payloadJson,
+							noteInputId: note.inputId,
 							// A native revert confirms the removal itself, after it succeeds.
 							events: [
 								...(traits?.revertsConversationNatively && realignment?.rewind
 									? []
 									: (realignment?.events ?? [])),
 								...(command.events ?? []),
+								...note.events,
 							],
 						}),
 						durable.projectId,

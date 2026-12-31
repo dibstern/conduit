@@ -2,6 +2,10 @@ import { HandoffTooLarge } from "../contracts/limit-recovery.js";
 import type { MessageWithParts } from "../persistence/read-model-types.js";
 import { historicalMessageText } from "./historical-message-text.js";
 
+/** 8.4: a Restart Note was Conduit's word to one agent process, not the conversation. */
+const isConversation = ({ kind, input_id }: MessageWithParts) =>
+	!(kind === "notice" && input_id);
+
 /**
  * The deterministic context handoff built from the store, with no model call
  * (ad4c). Fresh handoffs and native catch-ups share one cap and context reserve.
@@ -16,7 +20,7 @@ export const buildContextHandoff = (input: {
 	/** The tool that reads omitted history, when the target has one. */
 	readonly threadRead?: string | undefined;
 }) => {
-	const { messages } = input;
+	const messages = input.messages.filter(isConversation);
 	const window = input.contextWindow ?? 128000;
 	const configured = Number(
 		process.env["CONDUIT_CONTEXT_HANDOFF_TOKEN_CAP"] ?? 16000,

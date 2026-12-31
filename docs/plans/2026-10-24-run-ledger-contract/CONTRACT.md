@@ -3262,10 +3262,30 @@ type NativeCommand = Sent | Queued | Started | Unconfirmed | Completed | Cancell
   records nothing. An `end_session` success and a rejected resume end no label's scope: the
   first exits its runner, whose retirement does (4.6), and the second ran no query. A scope's end
   decides lost work only; a label's work ends by L6.
+- **Restart Note.** What Conduit tells the agent about the Task Runs it lost when its process ended
+  unasked. The ledger alone holds it, on those runs, so nothing else records that a note exists or
+  was sent.
+  - A run enters it exactly when it ends lost, reason "process ended", and is not ambient: foreground,
+    nested, serving and monitoring runs alike. The decision that ends the run stores whether it was
+    work then, because its class can change when its servers go away. An end Conduit asked for, an
+    idle exit, a run a person had stopped and one the list or its deadline ended lost give no note,
+    nor do tasks unknown, which name no run.
+  - A session has at most one, its pending runs: a later unasked end adds its runs. A run that no
+    longer reads lost is not in it, and a note with no run left is none; both are read from the runs.
+  - The next Run that a user's message starts takes it, one queued before the end included.
+    The commit that reserves the Run names the note's own Run Input (`noteInputId`), authored by
+    Conduit, and writes its words once: every later try of the send reuses them. A steer, a usage
+    limit's continuation and a slash command, which a provider reads only at the start of a
+    message, leave it pending.
+  - It ends with a Run whose own start may be with the agent (D52, D53) and whose process did not die
+    unasked under it. Any other end of that Run makes its runs pending again: refused, stopped before
+    delivery, or cut off, which adds the runs lost with it. Words the agent never had leave the
+    transcript, and the next Run writes new ones.
+  - `session_ended`, and an `end_session` for the runs opened before it, drop it.
 - A process that dies before confirming a native command: the tracker reloads from the transcript and
   re-sends first on the next launch, only if the confirmed status does not already match.
 
-<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped); conduit-test-hyx7k.8 (a query's end decides its label's lost work; a session's end names its reason) -->
+<!-- src: BG Decision 2, Decision 3, Decision 4; AUDIT Already covered (32.8 defers to 32.25); AUDIT A4 (recovery); model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L2, L3, L5; REDESIGN review r1-1 (03-rewrite-gap-decisions.md); REDESIGN review r1-2; REDESIGN review r2-1; REDESIGN review r2-2 (L5 Known empty); REDESIGN review r3-1 (runner not started); REDESIGN oracle r8 (D43); REDESIGN harness r9 (D44); REDESIGN harness r12; REDESIGN-5 r1 (E1: a wake execution's gated step is dropped when it stops being outstanding; ub r1 P2-4, poteto r1 P1-3); REDESIGN-5 r2 (no Tombstone cleanup of a wake; ub r2 F-B); REDESIGN-6 (a gated step drops with its label's work; a scope's end decides lost work only; ub r3 N1); REDESIGN-6 r1 (`end` stops the Run; ub r1 P3-1, poteto r1 P3-1); REDESIGN-7 (an `end_session` joins or opens the stop, whose deadline step escalates it, so a Run-less end escalates as D4 says; the `close` scope end deleted; a gated step drops with the stop's work; poteto r3 P2-1); REDESIGN-7 r1 (an `end_session` joins the stop before its step, else opens a new one; ub r1 P1-1 trace C); REDESIGN-7 r2 (the step decides at issue and its Run ends by 3.8; the stop's step drops only when the stop ends; the escalation a pointer to L6; ub r2 P2-A, poteto r2 P2-1, removable 8.4); REDESIGN-11 (D59: the `end_session` is main's control, never a ledger item or escalation, as main's U2 escalates only its owners); conduit-test-hyx7k.14 (the per-runner task snapshot set is deleted: the gate, stop all and `anythingMayAct` read background Task Runs and two markers, and lost work is a view); conduit-test-hyx7k.7 (a stopped Task Run is Stopping until its provider's word or its deadline; a named Stop reaches foreground runs; a session's end ends its runs stopped); conduit-test-hyx7k.8 (a query's end decides its label's lost work; a session's end names its reason); conduit-test-hyx7k.9 (the Restart Note) -->
 
 ### 8.5 Native command issue
 

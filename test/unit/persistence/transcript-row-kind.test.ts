@@ -2,17 +2,21 @@
 // notice, a turn's error) is told from a conversation row by its id, so a reader that misses one
 // prefix treats it as a row the provider held; a fork of a fork loses a turn error kept past its
 // cut, because the copy's owner is found by parsing ids; head realignment resumes the provider at
-// a notice it never saw; a fork's last message time counts a notice.
+// a notice it never saw; a rewind of a Run that a notice opens names the notice, which the provider
+// cannot cut at and which keeps no files, and gives the user's own message back as a draft; a fork's last message time counts a notice.
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
+import { previewHeadMove } from "../../../src/lib/domain/project-services/Services/session-rewind.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { readOwedRealignment } from "../../../src/lib/persistence/effect/head-realignment.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { messageRowsToHistory } from "../../../src/lib/persistence/session-history-adapter.js";
+import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 
 const testLayer = makePersistenceEffectLayer(":memory:", "test-project");
 
@@ -192,5 +196,55 @@ describe("Transcript row kind and cause", () => {
 					(yield* readOwedRealignment(sql, "s"))?.rewind?.resumeSessionAt,
 				).toBe("kept-assistant");
 			}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect(
+		"cuts a Run that a notice opens at its user message, for the provider and the user",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				const sql = yield* SqlClient.SqlClient;
+				yield* commit([
+					created("s", 1),
+					message("s", "kept-user", "user", 10),
+					message("s", "kept-assistant", "assistant", 11),
+					notice("s", 12),
+					message("s", "cut-user", "user", 13),
+				]);
+				for (const [node, parent] of [
+					["kept", null],
+					["cut", "kept"],
+				] as const)
+					yield* sql`INSERT INTO history_nodes (session_id, id, parent_id, run_id, available, created_at)
+						VALUES ('s', ${node}, ${parent}, ${node}, 1, 0)`;
+				yield* sql`UPDATE messages SET history_node_id = CASE WHEN id LIKE 'kept%'
+					THEN 'kept' ELSE 'cut' END WHERE session_id = 's'`;
+				yield* sql`INSERT OR REPLACE INTO history_heads (session_id, node_id) VALUES ('s', 'cut')`;
+				// The notice has no message.created event, so a cut named by it has no files to restore.
+				expect(
+					(yield* previewHeadMove("s", {
+						_tag: "rewind",
+						messageId: "cut-user",
+					})).files,
+				).toBe("available");
+				yield* commit([
+					canonicalEvent("head.move_started", "s", {
+						moveId: "rewind",
+						kind: "rewind",
+						messageId: "cut-user",
+						from: "cut",
+						to: "kept",
+					}),
+					canonicalEvent("head.moved", "s", { moveId: "rewind", to: "kept" }),
+				]);
+				expect((yield* readOwedRealignment(sql, "s"))?.rewind).toEqual({
+					resumeSessionAt: "kept-assistant",
+					targetMessageId: "cut-user",
+					removedMessageIds: ["cut-user"],
+				});
+			}).pipe(
+				Effect.provideService(AccountDirectory, makeMockAccountDirectory()),
+				Effect.provide(testLayer, { local: true }),
+			),
 	);
 });

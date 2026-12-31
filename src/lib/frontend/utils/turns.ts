@@ -83,6 +83,8 @@ export interface Turn {
 	id: string;
 	/** Durable turns.id; absent for display-only placeholders. */
 	storeId?: string | undefined;
+	/** What Conduit sent to the agent just ahead of the user's message, or alone. */
+	conduitInput?: SystemMessage | undefined;
 	user?: UserMessage;
 	/** Completed compactions before the turn's first activity, reply or hand-back. */
 	preface: CompactionPart[];
@@ -365,6 +367,39 @@ export function appendActivity(segment: OpenSegment, part: ActivityPart): void {
 	}
 }
 
+const conduitInputIn = (msg: ChatMessage | undefined) =>
+	msg?.type === "system" && msg.inputId !== undefined ? msg : undefined;
+
+/** A user's message takes over the turn that Conduit's input, right before it, opened. */
+const takeConduitInput = (turns: Turn[], before: ChatMessage | undefined) => {
+	const conduitInput = conduitInputIn(before);
+	if (conduitInput) turns.pop();
+	return conduitInput;
+};
+
+const emptyTurn = (): Pick<
+	Turn,
+	"preface" | "segments" | "notices" | "live"
+> => ({
+	preface: [],
+	segments: [{ activity: [], reply: [] }],
+	notices: [],
+	live: false,
+});
+
+const userTurn = (
+	user: Extract<ChatMessage, { type: "user" }>,
+	conduitInput: SystemMessage | undefined,
+): Turn => ({
+	// A send keeps its turn, and the hand choices keyed by it, when the
+	// server's row replaces the local copy.
+	id: user.inputId ?? user.uuid,
+	storeId: user.turnId ?? user.messageId,
+	conduitInput,
+	user,
+	...emptyTurn(),
+});
+
 /**
  * Split a flat transcript into turns.
  *
@@ -381,33 +416,24 @@ export function segmentTurns(
 	processing: boolean,
 ): Turn[] {
 	const turns: Turn[] = [];
-	for (const msg of messages) {
+	for (const [index, msg] of messages.entries()) {
 		if (msg.type === "user") {
-			turns.push({
-				// A send keeps its turn, and the hand choices keyed by it, when the
-				// server's row replaces the local copy.
-				id: msg.inputId ?? msg.uuid,
-				storeId: msg.turnId ?? msg.messageId,
-				user: msg,
-				preface: [],
-				segments: [{ activity: [], reply: [] }],
-				notices: [],
-				live: false,
-			});
+			turns.push(userTurn(msg, takeConduitInput(turns, messages[index - 1])));
 			continue;
 		}
+		const conduitInput = conduitInputIn(msg);
 		let turn = turns.at(-1);
-		if (!turn) {
-			// Transcript opens mid-turn (history trimmed above the prompt).
+		if (!turn || conduitInput) {
+			// Conduit's own input, or a transcript that opens mid-turn (history
+			// trimmed above the prompt).
 			turn = {
 				id: `turn-${msg.uuid}`,
 				storeId: msg.turnId,
-				preface: [],
-				segments: [{ activity: [], reply: [] }],
-				notices: [],
-				live: false,
+				conduitInput,
+				...emptyTurn(),
 			};
 			turns.push(turn);
+			if (conduitInput) continue;
 		}
 		let segment = turn.segments.at(-1);
 		if (segment === undefined) continue;

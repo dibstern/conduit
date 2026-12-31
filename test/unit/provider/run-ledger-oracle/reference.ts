@@ -305,6 +305,15 @@ interface World {
 		| undefined;
 	lastNotified?: TaskKey | undefined;
 	readonly taskRuns: TaskRunRec[];
+	/** hyx7k.9 (F7): every note a Run took to the agent, and once that Run ends, whether it told it. */
+	readonly notes: {
+		readonly runId: string;
+		readonly inputId: string;
+		readonly told: readonly TaskRunRec[];
+		end?: "told" | "returned";
+	}[];
+	/** hyx7k.9: the tries whose process died unasked while their Run was open. */
+	readonly died: Set<Tx>;
 }
 
 interface Step {
@@ -545,12 +554,12 @@ function endLost(
 	now: number,
 	// hyx7k.7: whatever ends a run a person had stopped, it was stopped.
 	stopped = foldTaskRun(run).stopping,
-	query?: Label,
+	died: Pick<Extract<RunFact["says"], { tag: "lost" }>, "query" | "owed"> = {},
 ) {
 	run.facts.push({
 		at: now,
 		own: true,
-		says: { tag: "lost", reason, stopped, ...(query && { query }) },
+		says: { tag: "lost", reason, stopped, ...died },
 	});
 	delete run.checking;
 	delete run.stopBy;
@@ -582,12 +591,46 @@ function endProcessRuns(
 	now: number,
 ) {
 	const { runnerId } = splitLabel(query);
+	const unasked = cause === "process ended";
 	for (const run of world.taskRuns) {
-		const { open, stopping } = foldTaskRun(run);
-		if (run.runnerId === runnerId && open)
-			endLost(run, cause, now, stopping || cause !== "process ended", query);
+		const { open, stopping, ambient } = foldTaskRun(run);
+		if (run.runnerId !== runnerId || !open) continue;
+		const work = shownTask(run).class === "work";
+		endLost(run, cause, now, stopping || !unasked, {
+			query,
+			...(unasked && !stopping && !ambient && { owed: { work } }),
+		});
 	}
+	if (!unasked) return;
+	for (const send of world.sends)
+		if (findRun(world, send.runId)?.phase !== "Ended")
+			for (const tx of send.txs)
+				if (tx.runnerId === runnerId) world.died.add(tx);
 }
+/**
+ * F7: a run is in the Restart Note from the death that lost it until a Run has told the agent; a Run
+ * that did not tell it, or died telling it, leaves it there. `runId`: the open Run taking it.
+ */
+function restartNote(world: World, run: TaskRunRec) {
+	const { owed } = foldTaskRun(run);
+	const takers = world.notes.filter(({ told }) => told.includes(run));
+	if (
+		owed === undefined ||
+		run.forgotten ||
+		takers.some(({ end }) => end === "told")
+	)
+		return undefined;
+	const taker = takers.find(({ end }) => end === undefined);
+	return { ...owed, ...(taker && { runId: taker.runId }) };
+}
+/** hyx7k.9: the tries of a Run's own start that the provider was handed and did not turn away. */
+const handedOver = (world: World, run: Run) =>
+	world.sends
+		.filter(
+			({ runId, effect }) => runId === run.runId && effect.kind === "start",
+		)
+		.flatMap(({ txs }) => txs)
+		.filter((tx) => value(tx) !== "never" && !unconsumed(tx));
 /** hyx7k.15: what waits for an open run: nothing does once it is in the background. */
 function waiterOf(run: TaskRunRec) {
 	const { open, backgrounded, awaitedBy } = foldTaskRun(run);
@@ -801,7 +844,16 @@ function endRun(
 	run.outcome = ended.outcome;
 	run.retryAt = undefined;
 	run.exec.settle = undefined;
-	step.ended.push({ runId: run.runId, ...ended });
+	const note = world.notes.find(({ runId }) => runId === run.runId);
+	const handed = note === undefined ? [] : handedOver(world, run);
+	if (note !== undefined)
+		note.end = handed.some((tx) => !world.died.has(tx)) ? "told" : "returned";
+	step.ended.push({
+		runId: run.runId,
+		...ended,
+		...(note !== undefined &&
+			handed.length === 0 && { unreadNote: note.inputId }),
+	});
 	// D43; an end's end_session step outlives its Run (8.4 2897).
 	if (
 		world.confirm?.runId === run.runId &&
@@ -1273,6 +1325,8 @@ function sessionEnd(
 	before: number,
 	cause: "session_ended",
 ): void {
+	for (const run of world.taskRuns)
+		if (foldTaskRun(run).owed && run.issued <= before) run.forgotten = true;
 	world.freshSince = world.seq;
 	world.coveredBefore = Math.max(world.coveredBefore, before);
 	for (const send of world.sends)
@@ -2690,6 +2744,12 @@ function mainEvent(
 					return noop("run.requested while another Run is active");
 				// 3.4: the Run is reserved at main's run.requested, under main's runId.
 				reserve(world, observation.runId, input.inputId);
+				if (observation.noteInputId !== undefined)
+					world.notes.push({
+						runId: observation.runId,
+						inputId: observation.noteInputId,
+						told: world.taskRuns.filter((run) => restartNote(world, run)),
+					});
 			}
 			const run = findRun(world, input.runId);
 			if (run === undefined || run.phase === "Ended")
@@ -3317,6 +3377,7 @@ function queryClosed(
 			runner,
 			world.lostDecided.size,
 			world.lostWork,
+			world.died.size,
 		]);
 	const before = facts();
 	const place = noteLabel(world, label);
@@ -3658,6 +3719,8 @@ function emptyWorld(
 		lostDecided: new Set(),
 		snapshotEntry: 0,
 		taskRuns: [],
+		notes: [],
+		died: new Set(),
 	};
 }
 
@@ -4015,6 +4078,7 @@ export function viewLedger(state: ReferenceState): LedgerView {
 			: {
 					taskRuns: world.taskRuns.map((item) => {
 						const { open, stopping, ...run } = foldTaskRun(item);
+						const note = restartNote(world, item);
 						return {
 							key: item.key,
 							...(run.parent === undefined ? {} : { parent: run.parent }),
@@ -4048,6 +4112,7 @@ export function viewLedger(state: ReferenceState): LedgerView {
 							ambient: run.ambient,
 							...(run.outcome === undefined ? {} : { outcome: run.outcome }),
 							...(run.reason === undefined ? {} : { reason: run.reason }),
+							...(note && { restartNote: note }),
 							openedAt: item.openedAt,
 						};
 					}),

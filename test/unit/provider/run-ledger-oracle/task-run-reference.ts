@@ -37,6 +37,8 @@ export interface RunFact {
 				 * one a person had stopped, unless nothing confirmed that in time (hyx7k.7).
 				 */
 				readonly stopped?: boolean;
+				/** hyx7k.9: nobody asked its process to go: the agent is owed word of it, as work or not. */
+				readonly owed?: { readonly work: boolean };
 		  };
 }
 
@@ -50,6 +52,8 @@ export interface TaskRunRec {
 	checking?: { readonly at: number; readonly opened: number };
 	/** hyx7k.7: when its Stop goes unconfirmed. */
 	stopBy?: { readonly at: number; readonly opened: number };
+	/** hyx7k.9: its session ended, so the agent is owed nothing. */
+	forgotten?: boolean;
 }
 
 interface Said {
@@ -89,6 +93,8 @@ export function foldTaskRun({ facts }: TaskRunRec) {
 			(lost && (lost.stopped ? ("stopped" as const) : ("lost" as const))),
 		reason: end === undefined ? lost?.reason : undefined,
 		query: lost?.query,
+		/** F7: a real outcome says what became of it, so nothing is owed. */
+		owed: end === undefined ? lost?.owed : undefined,
 		taskType: last("taskType") ?? "",
 		subagentType: last("subagentType"),
 		description: last("description") ?? "",

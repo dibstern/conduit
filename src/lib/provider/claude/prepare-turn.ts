@@ -17,6 +17,7 @@ import {
 import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.js";
 import { readForkSource } from "../../persistence/fork-history.js";
 import type { MessageWithParts } from "../../persistence/read-model-types.js";
+import { isSlashCommand } from "../../skill-recognition.js";
 import { assertNever } from "../../utils.js";
 import { THREAD_READ_TOOL_NAME } from "../conduit-tools.js";
 import { buildContextHandoff } from "../context-handoff.js";
@@ -110,10 +111,7 @@ function planTurn(input: {
 		return new ContinuationNotReady({
 			message: "The cut-off request was dismissed.",
 		});
-	// The SDK runs a slash command only when it opens the prompt, and the rest of
-	// the text is its arguments, so nothing hidden may precede or follow it.
-	const isCommand =
-		!options.continuation && /^\/[A-Za-z0-9][\w:-]*(?![\w:/-])/.test(userText);
+	const isCommand = !options.continuation && isSlashCommand(userText);
 	// A cut-off remains an open request until Dismiss or a real assistant reply.
 	const note =
 		input.limitRecovery?.cutOffMessageId && userText && !isCommand
@@ -851,6 +849,7 @@ export const launchClaudeTurn = <
 	readonly turn: Pick<
 		SendTurnInput,
 		| "prompt"
+		| "text"
 		| "inputId"
 		| "agent"
 		| "continuation"
@@ -885,7 +884,7 @@ export const launchClaudeTurn = <
 		send: (prepared, nativeResumeFallback) =>
 			input.send({
 				prompt: prepared.prompt,
-				text: turn.prompt,
+				text: turn.text ?? turn.prompt,
 				configDir: prepared.configDir,
 				resumeSessionId: prepared.resumeSessionId,
 				resumeSessionAt: prepared.resumeSessionAt,

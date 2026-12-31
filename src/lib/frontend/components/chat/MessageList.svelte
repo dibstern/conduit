@@ -297,7 +297,7 @@
 		return (messages: ChatMessage[], processing: boolean): Turn[] => {
 			const next = segmentTurns(messages, processing).map((turn) => {
 				const held = previous.get(turn.id);
-				return held && held.user === turn.user && held.live === turn.live && held.opening === turn.opening &&
+				return held && held.conduitInput === turn.conduitInput && held.user === turn.user && held.live === turn.live && held.opening === turn.opening &&
 					same(held.preface, turn.preface) &&
 					same(held.notices, turn.notices) &&
 					held.segments.length === turn.segments.length &&
@@ -642,6 +642,9 @@
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
 		{@const answeredQuestion = answeredQuestions.get(turn.id)}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
+		{#if turn.conduitInput}
+			{@render systemNotice(turn.conduitInput)}
+		{/if}
 		{#if turn.user && answeredQuestion}
 			<div class="msg-container"><AnswerMessage tool={answeredQuestion} followUp={turn.user} /></div>
 		{:else if turn.user}

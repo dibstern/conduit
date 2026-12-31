@@ -362,6 +362,7 @@ export class DurableCommandCommitRepository {
 					...(typeof payload["workspaceRoot"] === "string" && {
 						folder: payload["workspaceRoot"],
 					}),
+					noteInputId: request.noteInputId,
 				},
 				{
 					provider: request.providerId,

@@ -444,6 +444,19 @@ export const taskStopMonitorFixture = [
 	},
 ] as const;
 
+/** A shell in the background, and a subagent the turn is still waiting on. */
+export const taskStopDyingFixture = [
+	taskStopFixture[0],
+	{
+		task_id: "task-stop-waited",
+		tool_use_id: "task-stop-waited-tool",
+		task_type: "local_agent",
+		description: "Audit the session store",
+		parentToolUseId: null,
+		foreground: true,
+	},
+] as const;
+
 const taskStopUsage: Extract<SDKMessage, { type: "result" }>["usage"] = {
 	input_tokens: 1,
 	output_tokens: 2,
@@ -725,6 +738,7 @@ function query(params: {
 	let taskStopLive: (
 		| (typeof taskStopFixture)[number]
 		| (typeof taskStopMonitorFixture)[number]
+		| (typeof taskStopDyingFixture)[number]
 	)[] = [];
 	const pendingTaskStops = new Set<string>();
 	let turnHeld = false;
@@ -1846,11 +1860,13 @@ function query(params: {
 				if (!proof) throw new Error("Missing task-stop proof gates");
 				taskStopLive = request.endsWith("no-tasks")
 					? []
-					: request.includes("correction")
-						? [...taskStopMonitorFixture]
-						: request.endsWith("monitor")
+					: request.endsWith("dying")
+						? [...taskStopDyingFixture]
+						: request.includes("correction")
 							? [...taskStopMonitorFixture]
-							: [...taskStopFixture];
+							: request.endsWith("monitor")
+								? [...taskStopMonitorFixture]
+								: [...taskStopFixture];
 				for (const task of taskStopLive) {
 					const toolMessageId = randomUUID();
 					yield stream(
@@ -1961,7 +1977,7 @@ function query(params: {
 						tool_use_id: task.tool_use_id,
 						task_type: task.task_type,
 						description: task.description,
-						is_backgrounded: true,
+						is_backgrounded: !("foreground" in task),
 						...(task.task_type === "local_agent"
 							? { subagent_type: "general-purpose", spawn_depth: 1 }
 							: {}),
@@ -1976,7 +1992,7 @@ function query(params: {
 					subtype: "background_tasks_changed",
 					session_id: sessionId,
 					uuid: randomUUID(),
-					tasks: taskStopLive,
+					tasks: taskStopLive.filter((task) => !("foreground" in task)),
 				};
 			}
 			const workspaceFile = join(
@@ -2083,6 +2099,11 @@ function query(params: {
 						!taskTurnInterrupted
 					) {
 						releaseTaskStops();
+						// The SDK's own words when its CLI is killed.
+						if (consumeMarker("task-stop-cli-dies"))
+							throw new Error(
+								"Claude Code process terminated by signal SIGKILL",
+							);
 						// A task that ends on its own while the turn is held.
 						for (const task of taskStopLive.filter((entry) =>
 							consumeMarker(`task-stop-end-${entry.task_id}`),

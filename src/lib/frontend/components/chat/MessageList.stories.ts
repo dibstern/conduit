@@ -301,3 +301,42 @@ export const FollowLiveLight: Story = {
 	...FollowLive,
 	globals: { theme: "light" },
 };
+
+/** Conduit's words to the agent, ahead of the user's message that took them along. */
+export const ConduitInput: Story = {
+	beforeEach: () =>
+		seed([
+			mockUserMessage,
+			mockAssistantSimple,
+			{
+				type: "system",
+				uuid: "conduit-input",
+				inputId: "conduit-input",
+				variant: "info",
+				text: [
+					"[Conduit restart note]",
+					"Conduit wrote this, not the user. The process running this session's agent ended unexpectedly, and these runs ended with it. Conduit saw no result for any of them, so check what each had done before you start it again.",
+					'- subagent "Audit the token refresh path", id a1b2c3: resume it with SendMessage to its id.',
+					'- shell "pnpm test:unit", id b7: run the command again.',
+				].join("\n"),
+			},
+			{
+				...mockUserMessage,
+				uuid: "after-conduit-input",
+				text: "Carry on with the fix.",
+			},
+		]),
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const conduit = canvas.getByText("Conduit to the agent");
+		const user = canvas.getByText("Carry on with the fix.");
+		await expect(
+			conduit.compareDocumentPosition(user) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		await expect(conduit.closest(".msg-user")).toBeNull();
+	},
+};
+export const ConduitInputLight: Story = {
+	...ConduitInput,
+	globals: { theme: "light" },
+};

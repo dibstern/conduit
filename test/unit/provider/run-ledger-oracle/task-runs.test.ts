@@ -11,7 +11,7 @@
  *       change nothing.
  * - F5  an unchanged task list writes events: "repeat" says lists twice too.
  * - F6  a run ends lost without a reason: every lost run names one of the ledger's reasons.
- * - F7  the Restart Note misfires: an off-list loss records no lost work (the unit case).
+ * - F7  the Restart Note misfires (T1-T9).
  * - F8  the wake Run's start limits: out of scope here (.10).
  * - F9  the alarm fires while a runner's tasks are Unknown: no off-list loss while the trace's
  *       model holds the runner Unknown, and alarmAt omits its runs (the unit case).
@@ -174,7 +174,25 @@
  * - Q9  a process_lost stored before it had a cause reads as asked.
  * - Q10 the end settles its turn, so the result that lands after it is lost.
  * - Q11 with no run open on its runner, the end's cause changes the state, at once or later on. A
- *       query Conduit never read opened no run, so its end may always say asked (8.3).
+ *       query Conduit never read opened no run, so its end may always say asked (8.3). Only the Run
+ *       it leaves unread by the agent differs: T5.
+ *
+ * conduit-test-hyx7k.9: the Restart Note (F7). It is the runs lost to a death nobody asked for, until
+ * the agent has been told. Written before the code:
+ * - T1  a run lost to an unasked death is not in the note: a foreground one, a nested one, one off its
+ *       list; or one lost, stopped or ended any other way is, or an ambient one, or a Stopping one.
+ * - T2  a second death before the message starts a second note, or loses the first one's runs.
+ * - T3  a run whose real outcome came before the message is still in the note, or the only one leaves
+ *       an empty note; or its outcome coming takes its neighbours along.
+ * - T4  the note is told twice: by the next Run too, once one that told it ended; or by a Run that
+ *       does not start from a user's message.
+ * - T5  the note is lost: its Run was refused or stopped before the agent had it, or its process died
+ *       unasked in the middle of it; or a run lost while its Run was on its way counts as told.
+ * - T6  the end of the session, or its delete, leaves a note.
+ * - T7  whether a run was work is read later, when its server is gone and its class has changed.
+ * - T8  a restart loses the note or which Run carries it.
+ * - T9  a Run whose note never reached the agent does not say so, so its row stays in the transcript
+ *       beside the next one's.
  * The generated traces and the F12 shuffle run for both providers.
  */
 import fc from "fast-check";
@@ -192,6 +210,7 @@ import type {
 import { driver } from "./harness.js";
 import {
 	actionArb,
+	answer,
 	confirm,
 	dispatch,
 	end,
@@ -203,6 +222,7 @@ import {
 	keyOf,
 	list,
 	listed,
+	noted,
 	offList,
 	type Pair,
 	pair,
@@ -2115,10 +2135,215 @@ describe("[hyx7k.8] a provider process's end says whether Conduit asked for it",
 	});
 });
 
+/** hyx7k.9: Q11 is about the query's end alone, not about the note its Run took. */
+const unnoted = ({ view, ...said }: Pair["told"][number]) => ({
+	...said,
+	...("ended" in said && {
+		ended: said.ended.map(({ unreadNote: _unread, ...end }) => end),
+	}),
+	view: {
+		...view,
+		taskRuns: view.taskRuns?.map(({ restartNote: _note, ...run }) => run),
+	},
+});
+
+describe("[hyx7k.9] the Restart Note (F7)", () => {
+	const lose = (p: Pair, ...taskIds: string[]) => {
+		for (const taskId of taskIds) task(p, "r1:1", ...start(taskId, "r1"));
+		queryEnds(p, false);
+	};
+	/** A message whose Run takes the note, handed to the runner. */
+	const send = (p: Pair, inputId: string, runnerId = "r1") => {
+		const runId = requestRun(p, inputId, "queue", `note-${inputId}`);
+		dispatch(p, runId, runnerId);
+		return runId;
+	};
+
+	it("T1: every open run that is not ambient enters it, and none that ended or was being stopped", () => {
+		const p = pair();
+		task(p, "r1:1", ...start("fg", "r1", { backgrounded: false }));
+		task(p, "r1:1", ...start("child", "r1", { parentTaskId: "fg" }));
+		task(p, "r1:1", ...start("off", "r1"));
+		task(p, "r1:1", ...start("ambient", "r1", { ambient: true }));
+		task(p, "r1:1", ...start("monitor", "r1", { taskType: "monitor" }));
+		task(p, "r1:1", ...start("done", "r1"));
+		task(p, "r1:1", keyOf("done", "r1"), end("completed"));
+		list(p, "r1:1", [keyOf("fg", "r1"), keyOf("child", "r1")]);
+		task(p, "r1:1", ...start("stopping", "r1"));
+		stopTasks(p, [keyOf("stopping", "r1")]);
+		processLost(p, "process ended");
+		expect(noted(p.view())).toEqual({
+			"fg/r1": "pending",
+			"child/r1": "pending",
+			"off/r1": "pending",
+			"monitor/r1": "pending",
+		});
+		const held = runs(p.view());
+		expect(held.get("fg/r1")?.restartNote).toEqual({ work: true });
+		expect(held.get("monitor/r1")?.restartNote).toEqual({ work: false });
+	});
+
+	it("T1: no other end of a run starts one", () => {
+		const ends: readonly ((p: Pair) => unknown)[] = [
+			(p) => queryEnds(p, true),
+			(p) => processLost(p, "runner exited idle"),
+			(p) => processLost(p, "Conduit ended the process"),
+			(p) => sessionOver(p),
+			(p) => {
+				list(p, "r1:1", []);
+				p.advance(offList);
+			},
+		];
+		for (const over of ends) {
+			const p = pair();
+			task(p, "r1:1", ...start("a", "r1"));
+			over(p);
+			expect(runs(p.view()).get("a/r1")?.state).toBe("ended");
+			expect(noted(p.view())).toEqual({});
+		}
+	});
+
+	it("T2: a second death before the message adds its runs to the same note", () => {
+		const p = pair();
+		lose(p, "a");
+		task(p, "r1:2", ...start("b", "r1"));
+		processLost(p);
+		expect(noted(p.view())).toEqual({ "a/r1": "pending", "b/r1": "pending" });
+		const runId = send(p, "one", "r2");
+		expect(noted(p.view())).toEqual({ "a/r1": runId, "b/r1": runId });
+	});
+
+	it("T3: a run whose outcome comes before the message leaves it, and the last one takes it away", () => {
+		const p = pair();
+		lose(p, "a", "b");
+		task(p, "r1:1", keyOf("a", "r1"), end("completed"));
+		expect(noted(p.view())).toEqual({ "b/r1": "pending" });
+		task(p, "r1:1", keyOf("b", "r1"), end("failed"));
+		expect(noted(p.view())).toEqual({});
+	});
+
+	it("T4: a Run that told it ends it, and one that does not take it leaves it", () => {
+		const p = pair();
+		lose(p, "a");
+		const plain = requestRun(p, "command");
+		dispatch(p, plain);
+		terminal(p, plain);
+		wake(p);
+		wakeEnds(p);
+		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
+		terminal(p, send(p, "one"));
+		expect(noted(p.view())).toEqual({});
+		expect(p.endedRuns.map(({ unreadNote }) => unreadNote)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
+	it("T5, T9: a Run whose agent never had it gives it back, and says so", () => {
+		const p = pair();
+		lose(p, "a");
+		const refused = send(p, "one");
+		answer(p, refused, { kind: "run_released", reason: "NotSent" });
+		terminal(p, refused, "error");
+		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
+		const stopped = requestRun(p, "two", "queue", "note-two");
+		terminal(p, stopped, "interrupted");
+		expect(noted(p.view())).toEqual({ "a/r1": "pending" });
+		expect(p.endedRuns.map(({ unreadNote }) => unreadNote)).toEqual([
+			"note-one",
+			"note-two",
+		]);
+	});
+
+	it("T5: a Run whose process dies unasked gives it back at its end, with what that death lost", () => {
+		const p = pair();
+		lose(p, "a");
+		const runId = send(p, "one");
+		task(p, "r1:2", ...start("b", "r1"));
+		queryEnds(p, false, "r1:2");
+		expect(noted(p.view())).toEqual({ "a/r1": runId, "b/r1": "pending" });
+		terminal(p, runId, "error");
+		expect(noted(p.view())).toEqual({ "a/r1": "pending", "b/r1": "pending" });
+		expect(p.endedRuns.at(-1)?.unreadNote).toBeUndefined();
+	});
+
+	it("T5: a run lost on the Run's way, or after it told the agent, is told by the next", () => {
+		const p = pair();
+		lose(p, "a");
+		const runId = requestRun(p, "one", "queue", "note-one");
+		task(p, "r1:2", ...start("b", "r1"));
+		processLost(p);
+		dispatch(p, runId, "r2");
+		terminal(p, runId);
+		expect(noted(p.view())).toEqual({ "b/r1": "pending" });
+	});
+
+	it("T6: the session's end drops it, whether a Run was taking it or not", () => {
+		for (const taken of [false, true]) {
+			const p = pair();
+			lose(p, "a");
+			if (taken) send(p, "one");
+			sessionOver(p);
+			expect(noted(p.view())).toEqual({});
+			if (taken) terminal(p, "main-one", "error");
+			expect(noted(p.view())).toEqual({});
+		}
+	});
+
+	it("T7: whether a run was work is what it was at its process's death", () => {
+		// The reference model has no servers, so the decider stands alone here.
+		const d = driver(decider, "claude", "reference");
+		const settle = (
+			settlement: Extract<LedgerCommand, { verb: "settle" }>["settlement"],
+		) => d.step({ verb: "settle", settlement }, 100);
+		const key = keyOf("a", "r1");
+		const server = { pid: 1, startedAt: 1, port: 3000 };
+		settle({ kind: "process_started", label: "r1:1", reattached: false });
+		const [, event] = start("a", "r1", { taskType: "local_bash" });
+		d.step(
+			{
+				verb: "observe",
+				observation: {
+					tag: "Unsolicited",
+					label: "r1:1",
+					eventId: "e1",
+					kind: "task_event",
+					key,
+					event,
+				},
+			},
+			100,
+		);
+		settle({
+			kind: "server_seen",
+			server,
+			command: "vite",
+			cwd: "/",
+			taskKey: key,
+			source: "detected",
+		});
+		settle({ kind: "query_ended", label: "r1:1", asked: false });
+		settle({ kind: "server_gone", server });
+		expect(d.view().taskRuns?.[0]?.restartNote).toEqual({ work: false });
+	});
+
+	it("T8: a restart keeps it and the Run taking it", () => {
+		const p = pair();
+		lose(p, "a");
+		p.restart();
+		const runId = send(p, "one");
+		p.restart();
+		expect(noted(p.view())).toEqual({ "a/r1": runId });
+		terminal(p, runId);
+		expect(noted(p.view())).toEqual({});
+	});
+});
+
 describe.each([
 	"claude",
 	"codex",
-] as const)("[hyx7k.4, hyx7k.8, hyx7k.12] %s Task Runs: generated evidence agrees with the oracle and keeps F2-F10", (provider) => {
+] as const)("[hyx7k.4, hyx7k.8, hyx7k.9, hyx7k.12] %s Task Runs: generated evidence agrees with the oracle and keeps F2-F10", (provider) => {
 	it("holds over repeated, missing, late and out-of-order reports, confirmations, alarms, main Runs, Stops, query ends, raises, reattaches, same-label reconnects, lost runners, restarts and daemon starts", () => {
 		fc.assert(
 			fc.property(traceArb, (actions) => {
@@ -2144,7 +2369,7 @@ describe.each([
 							...actions,
 							{ t: "queryEnds", asked, older },
 							...after,
-						]).told;
+						]).told.map(unnoted);
 					expect(toldWhen(false)).toEqual(toldWhen(true));
 				},
 			),

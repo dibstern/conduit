@@ -109,6 +109,14 @@ export const nativePolicies: ProviderPolicyTable = {
 		runEnd: "result",
 		intake: runnerIntake,
 		rules: claudeRules,
+		resumeHints: {
+			subagent: "resume it with SendMessage to its id",
+			shell: "run the command again",
+			monitor: "start the monitor again",
+			workflow:
+				"start it again with the Workflow tool, giving its scriptPath and resumeFromRunId",
+			other: "start it again",
+		},
 	},
 	// OPEN-6 (CONTRACT.md 3143-3154): runner-held, its own row. Background terminals are its tasks
 	// (8.2); it sends no command receipts and no turn_ended, so a wake ends at its result (8.3).
@@ -130,6 +138,7 @@ export const nativePolicies: ProviderPolicyTable = {
 			// a wake Run, so the result the ledger sees ends the work (CONTRACT.md 3087, 3118-3119).
 			workEnded: (evidence) => has(evidence, "result"),
 		},
+		resumeHints: { other: "run the command again" },
 	},
 	cursor: {
 		capabilities: {

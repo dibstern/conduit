@@ -196,7 +196,7 @@ export const backfillSessionPicks = () =>
 				SELECT old.request_sequence FROM provider_command_outbox old
 				WHERE old.project_key = ${store.projectId} AND u.input_id IS NULL AND old.session_id = t.session_id AND old.effect_type = 'send_turn'
 					AND old.status IN ('running', 'completed', 'failed', 'retryable_failed') AND old.error_code IS NOT 'orphaned'
-					AND json_extract(old.payload_json, '$.prompt') = u.text
+					AND COALESCE(json_extract(old.payload_json, '$.text'), json_extract(old.payload_json, '$.prompt')) = u.text
 					AND old.requested_at <= COALESCE(t.started_at, t.requested_at)
 				ORDER BY old.request_sequence DESC LIMIT 1
 			)) AND o.project_key = ${store.projectId} AND o.effect_type = 'send_turn' AND json_valid(o.payload_json)

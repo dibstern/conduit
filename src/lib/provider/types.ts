@@ -258,6 +258,12 @@ export interface ProviderCall {
 		| undefined;
 }
 
+/** What the user sent, whatever Conduit put around it in the prompt. */
+export const userTextOf = ({
+	text,
+	prompt,
+}: Pick<SendTurnInput, "text" | "prompt">): string => text ?? prompt;
+
 export interface SendTurnInput
 	extends Pick<ProviderCall, "sessionId" | "workspaceRoot" | "extraFolders">,
 		Partial<Pick<ProviderCall, "projectId" | "shellEnv" | "shellConfig">> {

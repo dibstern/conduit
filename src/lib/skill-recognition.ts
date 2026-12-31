@@ -12,6 +12,13 @@ import {
 	type ReplyReference,
 } from "./composer-references.js";
 
+/**
+ * Whether a provider runs this prompt as a command: only one that opens it, and the rest is its
+ * arguments, so nothing hidden may precede or follow it.
+ */
+export const isSlashCommand = (prompt: string) =>
+	/^\/[A-Za-z0-9][\w:-]*(?![\w:/-])/.test(prompt);
+
 export type SkillSegmentKind = "text" | "skill" | "unknown" | "reference";
 
 export interface SkillSegment {

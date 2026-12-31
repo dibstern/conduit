@@ -42,10 +42,11 @@ const planHeadMove = (sessionId: string, intent: MoveIntent) =>
 			SELECT json_extract(data, '$.moveId') AS id FROM events
 			WHERE session_id = ${sessionId} AND type = 'head.move_started'
 			ORDER BY sequence DESC LIMIT 1`;
+		// A row conduit wrote itself (a notice, a Restart Note) is no message to go back to.
 		const nodeRows = (node: string | null) =>
 			sql<{ id: string; role: string; text: string }>`
 				SELECT id, role, text FROM messages
-				WHERE session_id = ${sessionId} AND history_node_id IS ${node}
+				WHERE session_id = ${sessionId} AND history_node_id IS ${node} AND kind IS NULL
 				ORDER BY ordinal, created_at, id`;
 		const target = yield* Effect.gen(function* () {
 			switch (intent._tag) {
@@ -123,8 +124,10 @@ const planHeadMove = (sessionId: string, intent: MoveIntent) =>
 				? []
 				: yield* sql<{ id: string }>`
 					SELECT id FROM messages WHERE session_id = ${sessionId} AND history_node_id = ${target.to}
+						AND kind IS NULL
 					UNION ALL SELECT row_key FROM history_off_head
 					WHERE session_id = ${sessionId} AND node_id = ${target.to} AND source_table = 'messages'
+						AND json_extract(row_json, '$.kind') IS NULL
 					LIMIT 1`;
 		const filesAt = "filesAt" in target ? target.filesAt : tip?.id;
 		const files =

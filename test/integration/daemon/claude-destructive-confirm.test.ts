@@ -1417,7 +1417,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		const { sessionId, queryId } = await startTurn(fixture, browser);
 		await endTurn(fixture, browser, sessionId);
 		await browser.switchAgent(sessionId, "reviewer");
-		const { inputId, text, enqueued } = await holdSend(
+		const { inputId, text } = await holdSend(
 			"lost",
 			started,
 			sessionId,
@@ -1427,15 +1427,20 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			.remainingRunnerPids()
 			.filter((pid) => fixture.signalOwnedRunner(pid, "SIGKILL"));
 		expect(killed).not.toEqual([]);
+		const sent = () =>
+			marks(fixture).filter(
+				(mark) =>
+					mark["kind"] === "enqueue" && String(mark["request"]).endsWith(text),
+			);
 		// test-waits-allow polling: the fake SDK reports its sends only through sdk-proof.ndjson.
-		await vi.waitFor(() => expect(enqueued()).toHaveLength(1), {
+		await vi.waitFor(() => expect(sent()).toHaveLength(1), {
 			timeout: 15_000,
 		});
 		const rows = endTargets(fixture, sessionId);
 		proof["lost: outcome"] = {
 			killed,
 			rows,
-			sent: sendsOf(fixture, [text]),
+			sent: sent(),
 			session: browser.frames
 				.map(({ message }) => message)
 				.filter(
@@ -1448,7 +1453,12 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 			`inbox-close:${inputId}`,
 		]);
 		expect(rows[0]?.status).not.toBe("held");
-		expect(enqueued()[0]?.["queryId"]).not.toBe(queryId);
+		expect(sent()[0]?.["queryId"]).not.toBe(queryId);
+		// 8.4 (hyx7k.9): it waited as the runs died, so it takes the Restart Note, once, with each of them.
+		const words = String(sent()[0]?.["request"]);
+		expect(words.split("[Conduit restart note]")).toHaveLength(2);
+		for (const id of allIds) expect(words).toContain(`, id ${id}`);
+		expect(words.endsWith(`\n\n${text}`)).toBe(true);
 	});
 
 	// 44: a second message queued behind a dismissed one needs the same new process: it is held again, with its own ask.

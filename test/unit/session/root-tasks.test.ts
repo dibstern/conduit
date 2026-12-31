@@ -984,11 +984,13 @@ function checkHeld(
 		"F14: a run is missing or invented",
 	);
 	for (const want of ledger) {
-		const { cwd: _, ...fields } = want;
+		const { cwd: _, restartNote: __, ...fields } = want;
 		const got = byKey.get(runKey(want.key));
 		assert(got, `F14: ${runKey(want.key)} is missing`);
 		// F1, F13: what every surface shows is the ledger's own state and description.
 		expect(got).toMatchObject(fields);
+		// hyx7k.9: the note is the ledger's alone, so a change to it is no news of the run.
+		expect(got).not.toHaveProperty("restartNote");
 		expect(got).toMatchObject(
 			childOf.has(want.key.taskId)
 				? { childSessionId: childOf.get(want.key.taskId) }

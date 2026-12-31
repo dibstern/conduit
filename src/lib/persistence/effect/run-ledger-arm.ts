@@ -26,6 +26,7 @@ import {
 	decide,
 	endSessionStep,
 	fenceHolds,
+	inputPlacement,
 	type SessionLedgerState,
 	viewLedger,
 } from "../../provider/run-ledger/run-ledger-decider.js";
@@ -37,6 +38,7 @@ import type {
 	ProviderKind,
 	QuietTool,
 	RunEffect,
+	RunEnded,
 	SendToken,
 	Silence,
 	TaskKey,
@@ -57,6 +59,7 @@ import {
 	runTerminalStatus,
 	stampMessage,
 } from "./projectors-effect.js";
+import { readRestartNote } from "./restart-note.js";
 import { loadRunLinks } from "./root-tasks-store.js";
 import {
 	commitLedger,
@@ -625,6 +628,7 @@ export const commandFor = (
 						kind: "run_requested",
 						runId: event.data.runId,
 						inputId: event.data.inputId,
+						noteInputId: event.data.noteInputId,
 						// 3.4: a direct start is its own transmission; the driver's trait names it (gap).
 						direct: getProviderDriver(provider)?.runsOpenCodeServer === true,
 					},
@@ -1178,6 +1182,47 @@ const stampWithdrawn = (
 	});
 
 /**
+ * 8.4 (hyx7k.9): the Restart Note shows where the agent read it, directly before the user's message
+ * it went with, once however often that message is placed.
+ */
+const placeRestartNote = (
+	event: StoredEvent,
+	state: SessionLedgerState,
+	{ version }: ProjectionContext,
+) =>
+	Effect.gen(function* () {
+		if (event.type !== "message.created" || event.data.role !== "user")
+			return [];
+		const { messageId, inputId } = event.data;
+		const noteInputId = inputId && inputPlacement(state, inputId)?.noteInputId;
+		if (!noteInputId) return [];
+		const sql = yield* SqlClient.SqlClient;
+		const placed = yield* sql`SELECT 1 FROM messages
+			WHERE session_id = ${event.sessionId} AND input_id = ${noteInputId}`;
+		if (placed.length > 0) return [];
+		return yield* writeTranscriptNotice(
+			event,
+			{
+				key: "restart-note",
+				text: yield* readRestartNote(event.sessionId, noteInputId),
+				input: { inputId: noteInputId, beforeMessageId: messageId },
+			},
+			{ version, runWasOpen: true },
+		);
+	});
+
+/** The rows of the Restart Notes that the agents of these ended Runs never had. */
+const unreadNoteRows = (sessionId: string, ended: readonly RunEnded[]) =>
+	Effect.gen(function* () {
+		const unread = ended.flatMap(({ unreadNote }) => unreadNote ?? []);
+		if (unread.length === 0) return [];
+		const sql = yield* SqlClient.SqlClient;
+		const rows = yield* sql<{ id: string }>`SELECT id FROM messages
+			WHERE session_id = ${sessionId} AND input_id IN ${sql.in(unread)}`;
+		return rows.map(({ id }) => id);
+	});
+
+/**
  * D64 (5dwwx.32.3): a subagent's progress, any activity but a ping, is activity for every
  * session above it, naming the child on the path to each. Only a session whose row says a notice
  * is outstanding loads its ledger, so a subagent's events cost one walk up its parents. A nested
@@ -1307,7 +1352,11 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				const ledger = yield* ledgerFor(event);
 				if (!ledger || event.sequence <= ledger.eventSequence) return untouched;
 				const command = yield* ledgerCommandFor(event, ledger);
-				if (!command) return untouched;
+				if (!command)
+					return yield* stampMessage(
+						yield* placeRestartNote(event, ledger.state, ctx),
+						ctx,
+					);
 				let minted = 0;
 				const decision = decide(ledger.state, command, {
 					now: event.createdAt,
@@ -1412,11 +1461,10 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
-				const withdrawn = yield* stampWithdrawn(
-					event.sessionId,
-					event,
-					decision.withdrawn,
-				);
+				const withdrawn = yield* stampWithdrawn(event.sessionId, event, [
+					...decision.withdrawn,
+					...(yield* unreadNoteRows(event.sessionId, decision.ended)),
+				]);
 				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(
 					[

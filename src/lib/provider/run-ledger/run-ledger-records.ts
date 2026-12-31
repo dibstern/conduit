@@ -91,6 +91,8 @@ const Tx = Schema.Struct({
 	mainEnded: optional(Schema.Boolean),
 	nativeMessageId: optional(Schema.String),
 	accounted: mutable(Schema.Boolean),
+	/** 8.4 (hyx7k.9): the Restart Note went with it, and its process died unasked before its Run ended. */
+	died: optional(Schema.Literal(true)),
 });
 export type Tx = typeof Tx.Type;
 
@@ -246,6 +248,8 @@ const Run = Schema.Struct({
 	retryAt: optional(Schema.Number),
 	/** The Tombstone (3.8). */
 	ended: optional(Schema.Struct({ outcome: RunOutcome, reason: EndReason })),
+	/** 8.4 (hyx7k.9): the input Conduit wrote that takes the Restart Note to the agent in this Run. */
+	noteInputId: Schema.optional(Schema.String),
 });
 export type Run = typeof Run.Type;
 
@@ -352,6 +356,16 @@ const TaskRun = Schema.Struct({
 	reason: optional(TaskRunReason),
 	/** The query its provider process served last, when that process's end ended it. */
 	lostOn: optional(Schema.String),
+	/**
+	 * 8.4 (hyx7k.9): the agent is owed word of it while it reads lost: whether it was work when its
+	 * process died, and the Run taking the Restart Note to the agent.
+	 */
+	note: optional(
+		Schema.Struct({
+			work: Schema.Boolean,
+			runId: optional(Schema.String),
+		}),
+	),
 	error: optional(Schema.String),
 });
 export type TaskRun = typeof TaskRun.Type;

@@ -46,6 +46,8 @@ export const readOwedRealignment = (
 		const onHead = new Set(yield* pathToRoot(sessionId, head));
 		const held = yield* pathToRoot(sessionId, first.from_node);
 		const lost = held.filter((id) => !onHead.has(id)).reverse();
+		// Rows the provider held: one conduit wrote itself (a notice, an error, a compaction marker, a
+		// setup) never reached it.
 		const removed =
 			lost.length === 0
 				? []
@@ -53,13 +55,13 @@ export const readOwedRealignment = (
 					SELECT row_key AS id, node_id AS node FROM history_off_head
 					WHERE session_id = ${sessionId} AND source_table = 'messages'
 						AND node_id IN ${sql.in(lost)}
+						AND json_extract(row_json, '$.kind') IS NULL
 					ORDER BY json_extract(row_json, '$.ordinal'), json_extract(row_json, '$.created_at'), row_key`;
 		const target = removed.find(({ node }) => node === lost[0])?.id;
 		if (upstreamRemovedId !== undefined && upstreamRemovedId !== target)
 			return undefined;
-		// The provider resumes at the newest row it holds. A row conduit wrote itself (a notice, an
-		// error, a compaction marker, a setup) never reached it, and nothing written since the first
-		// move did either: a send that reached it would have confirmed the move.
+		// The provider resumes at the newest row it holds. Nothing written since the first move
+		// reached it: a send that did would have confirmed the move.
 		const [resume] = yield* sql<{
 			id: string;
 			node: string | null;

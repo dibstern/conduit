@@ -222,11 +222,19 @@ export const main = (p: Pair, eventId: string, event: MainRunEvent) =>
 		verb: "observe",
 		observation: { tag: "Main", eventId, ...event },
 	});
-/** An input's Run, requested of main: `main-<inputId>`. */
+/** hyx7k.9: the runs in the Restart Note, by key: "pending", or the Run taking it to the agent. */
+export const noted = (view: LedgerView) =>
+	Object.fromEntries(
+		(view.taskRuns ?? []).flatMap(({ key, restartNote }) =>
+			restartNote ? [[id(key), restartNote.runId ?? "pending"]] : [],
+		),
+	);
+/** An input's Run, requested of main: `main-<inputId>`. `noteInputId`: it takes the Restart Note. */
 export const requestRun = (
 	p: Pair,
 	inputId: string,
 	delivery: "queue" | "steer" = "queue",
+	noteInputId?: string,
 ) => {
 	const runId = `main-${inputId}`;
 	p.step({ verb: "admit", inputId, delivery, request: { text: inputId } });
@@ -235,6 +243,7 @@ export const requestRun = (
 		runId,
 		inputId,
 		direct: false,
+		...(noteInputId !== undefined && { noteInputId }),
 	});
 	return runId;
 };
@@ -405,7 +414,11 @@ export type Action =
 	/** The host confirms, at the current query or an earlier one. */
 	| { readonly t: "confirm"; readonly older: boolean }
 	/** The main Run: a turn the provider starts, an input's, a Stop, and its end. */
-	| { readonly t: "wake" | "input" | "stop" }
+	| { readonly t: "wake" | "stop" }
+	/** `notes`: the message can take a Restart Note: no command, and no hidden continuation. */
+	| { readonly t: "input"; readonly notes: boolean }
+	/** The provider turns the running input away, before its agent has it. */
+	| { readonly t: "refuse" }
 	/** hyx7k.7: a person stops tasks; `late` as a replay of an old Stop decides it. */
 	| {
 			readonly t: "stopTasks";
@@ -431,6 +444,9 @@ export const runArb = fc.option(fc.constantFrom(...runIds), {
 	freq: 6,
 });
 export const nameArb = fc.constantFrom("name 1", "name 2", "name 3");
+export const inputArb = fc
+	.nat(3)
+	.map((n) => ({ t: "input" as const, notes: n > 0 }));
 export const turnOutcomes = ["completed", "error", "interrupted"] as const;
 export const frameArb: fc.Arbitrary<Frame> = fc.oneof(
 	{
@@ -575,10 +591,14 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 		}),
 	},
 	{
+		weight: 1,
+		arbitrary: inputArb,
+	},
+	{
 		weight: 4,
 		arbitrary: fc.constantFrom(
 			{ t: "wake" as const },
-			{ t: "input" as const },
+			{ t: "refuse" as const },
 			{ t: "stop" as const },
 			...turnOutcomes.map((outcome) => ({ t: "turnEnd" as const, outcome })),
 		),
@@ -606,9 +626,9 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
 /** A whole turn: its runs, then its idle and its end, with a Stop first or an input waiting behind. */
 export const turnArb: fc.Arbitrary<Action[]> = fc
 	.tuple(
-		fc.constantFrom({ t: "wake" as const }, { t: "input" as const }),
+		fc.oneof(fc.constant({ t: "wake" as const }), inputArb),
 		fc.array(actionArb, { maxLength: 5 }),
-		fc.subarray([{ t: "input" as const }, { t: "stop" as const }]),
+		inputArb.chain((input) => fc.subarray([input, { t: "stop" as const }])),
 		fc.constantFrom(...turnOutcomes),
 	)
 	.map(([begin, during, before, outcome]) => [
@@ -686,6 +706,28 @@ export const replacingArb: fc.Arbitrary<Action[]> = fc
 		next,
 		...after,
 	]);
+/** hyx7k.9: work lost to a death nobody asked for, then a message, its end, and another message. */
+export const crashArb: fc.Arbitrary<Action[]> = fc
+	.tuple(
+		fc.array(frameArb, { minLength: 1, maxLength: 4 }),
+		fc.boolean(),
+		inputArb,
+		fc.array(actionArb, { maxLength: 3 }),
+		fc.oneof(
+			fc.constant({ t: "refuse" as const }),
+			fc
+				.constantFrom(...turnOutcomes)
+				.map((outcome) => ({ t: "turnEnd" as const, outcome })),
+		),
+	)
+	.map(([before, asked, input, during, ends]) => [
+		...before,
+		{ t: "queryEnds", asked, older: false },
+		input,
+		...during,
+		ends,
+		{ t: "input", notes: true },
+	]);
 export const traceArb = fc
 	.array(
 		fc.oneof(
@@ -693,6 +735,7 @@ export const traceArb = fc
 			{ weight: 1, arbitrary: replacingArb },
 			{ weight: 1, arbitrary: turnArb },
 			{ weight: 1, arbitrary: replacedArb },
+			{ weight: 1, arbitrary: crashArb },
 		),
 		{ maxLength: 40 },
 	)
@@ -864,7 +907,12 @@ export function checkProcessEnd(
 	for (const [key, run] of after) {
 		const was = before.get(key);
 		if (was === undefined || was.state === "ended") {
-			assert.deepEqual(run, was, `Q4: ${key} had already ended`);
+			// F7 says what its Restart Note does, which its Run's end may settle in the same step.
+			assert.deepEqual(
+				{ ...run, restartNote: undefined },
+				was && { ...was, restartNote: undefined },
+				`Q4: ${key} had already ended`,
+			);
 			continue;
 		}
 		const lost = cause === "process ended" && was.state === "open";
@@ -990,8 +1038,33 @@ export function runTrace(
 	const ending = new Map<string, ReadonlySet<string>>();
 	let ends = 0;
 	let inputs = 0;
+	/** hyx7k.9: the runs the agent is owed word of, and the Run that took word of them to it. */
+	const owed = new Set<string>();
+	let taker:
+		| {
+				readonly runId: string;
+				readonly told: readonly string[];
+				handed: boolean;
+				died: boolean;
+		  }
+		| undefined;
+	/** A message goes to the engine, which gives its Run the pending note, if there is one. */
+	const send = (notes: boolean) => {
+		const inputId = `input-${++inputs}`;
+		const pending = Object.values(noted(p.view())).includes("pending");
+		const takes = notes && pending;
+		const runId = requestRun(
+			p,
+			inputId,
+			"queue",
+			takes ? `note-${inputId}` : undefined,
+		);
+		if (takes) taker = { runId, told: [...owed], handed: false, died: false };
+		return runId;
+	};
 	const runInput = (runId: string) => {
 		dispatch(p, runId, `r${runner}`);
+		if (taker?.runId === runId) taker.handed = true;
 		turn = {
 			runId,
 			end: (how) => terminal(p, runId, how),
@@ -1048,6 +1121,8 @@ export function runTrace(
 		const wasUnknown = unknown;
 		const running = turn;
 		const endedBefore = p.endedRuns.length;
+		/** hyx7k.9: the runs open just before a death nobody asked for. */
+		let died: ReadonlyMap<string, LedgerTaskRun> | undefined;
 		let frame: Frame | undefined;
 		let idled: { readonly interrupted: boolean } | undefined;
 		let retired = false;
@@ -1071,13 +1146,15 @@ export function runTrace(
 				// After any reconnect above, which may change the runs by itself.
 				const attached = runs(p.view());
 				queryEnds(p, action.asked, label);
-				if (label.startsWith(`r${runner}:`))
+				if (label.startsWith(`r${runner}:`)) {
 					checkProcessEnd(
 						attached,
 						runs(p.view()),
 						action.asked ? "Conduit ended the process" : "process ended",
 					);
-				else assert.deepEqual(runs(p.view()), attached, "Q8: a retired runner");
+					if (!action.asked) died = attached;
+				} else
+					assert.deepEqual(runs(p.view()), attached, "Q8: a retired runner");
 				if (label === labelNow()) {
 					unknown = false;
 					marked = false;
@@ -1097,6 +1174,9 @@ export function runTrace(
 				marked = false;
 				over = false;
 				detached = false;
+				// A start that comes first is a death nobody told of.
+				if ((action.cause ?? "process ended") === "process ended")
+					died = before;
 				if (action.cause !== undefined) {
 					processLost(p, action.cause);
 					checkProcessEnd(before, runs(p.view()), action.cause);
@@ -1136,11 +1216,17 @@ export function runTrace(
 			case "input": {
 				if (queued !== undefined || p.view().active?.origin === "input")
 					continue;
-				const runId = requestRun(p, `input-${++inputs}`);
+				const runId = send(action.notes);
 				if (turn === undefined) runInput(runId);
 				else queued = runId;
 				break;
 			}
+			case "refuse":
+				if (turn === undefined || !turn.runId.startsWith("main-")) continue;
+				answer(p, turn.runId, { kind: "run_released", reason: "NotSent" });
+				if (taker?.runId === turn.runId) taker.handed = false;
+				turn.end("error");
+				break;
 			case "stop":
 				if (turn === undefined) continue;
 				stop(p, `stop-${p.endedRuns.length}-${turn.runId}`);
@@ -1175,6 +1261,7 @@ export function runTrace(
 			}
 			case "sessionOver":
 				sessionOver(p);
+				owed.clear();
 				for (const [key, run] of runs(p.view()))
 					if (before.get(key)?.state !== "ended") {
 						assert.equal(run.state, "ended", `K9: ${key} outlived its session`);
@@ -1190,6 +1277,7 @@ export function runTrace(
 				const [commandId, held] = oldest;
 				ending.delete(commandId);
 				sessionEnded(p, commandId);
+				for (const key of held) owed.delete(key);
 				for (const [key, run] of runs(p.view())) {
 					const was = before.get(key);
 					if (was === undefined || was.state === "ended") continue;
@@ -1259,6 +1347,34 @@ export function runTrace(
 				said.push(frame);
 		}
 		const ended = p.endedRuns.slice(endedBefore);
+		for (const [key, run] of died ?? [])
+			if (run.state === "open" && !run.ambient) owed.add(key);
+		if (died !== undefined && taker?.handed) taker.died = true;
+		for (const [key, { outcome }] of runs(p.view()))
+			if (outcome !== undefined && realOutcomes.has(outcome)) owed.delete(key);
+		for (const { runId, unreadNote } of ended) {
+			const took = runId === taker?.runId ? taker : undefined;
+			assert.equal(
+				unreadNote !== undefined,
+				took?.handed === false,
+				`T9: whether ${runId}'s agent had its note`,
+			);
+			if (took === undefined) continue;
+			if (took.handed && !took.died)
+				for (const key of took.told) owed.delete(key);
+			taker = undefined;
+		}
+		assert.deepEqual(
+			noted(p.view()),
+			Object.fromEntries(
+				[...runs(p.view()).keys()].flatMap((key) =>
+					owed.has(key)
+						? [[key, taker?.told.includes(key) ? taker.runId : "pending"]]
+						: [],
+				),
+			),
+			"F7: the note is the runs a death nobody asked for lost, until the agent is told",
+		);
 		const turnEnd = ended.find(({ runId }) => runId === running?.runId);
 		// The first start to say so stands; a retired runner's says nothing.
 		if (frame?.t === "start" && frame.awaitedBy !== undefined && !retired) {

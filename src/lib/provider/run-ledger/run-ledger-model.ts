@@ -137,6 +137,8 @@ export type MainRunEvent =
 			readonly runId: string;
 			readonly inputId: string;
 			readonly direct: boolean;
+			/** 8.4 (hyx7k.9): the input Conduit wrote that takes the pending Restart Note to the agent. */
+			readonly noteInputId?: string | undefined;
 	  }
 	/**
 	 * 3.9: joins its input, requested under requestedRunId, into the run main started it in (runId,
@@ -569,6 +571,8 @@ export interface RunEnded {
 	readonly runId: string;
 	readonly outcome: RunOutcome;
 	readonly reason: EndReason;
+	/** 8.4 (hyx7k.9): its Restart Note's input, when the agent never had it. */
+	readonly unreadNote?: string;
 }
 /** 3.8. */
 export const EndReason = Schema.Union([
@@ -684,6 +688,8 @@ export interface InputPlacement {
 	readonly place: "sent" | "failed" | "unplaced";
 	/** 4.8: its transmissions in its reservation, but `not_sent` ones and the claim's own. */
 	readonly transmissions: number;
+	/** 8.4 (hyx7k.9): the Restart Note its Run takes, or took, to the agent with it. */
+	readonly noteInputId?: string;
 }
 
 /**
@@ -825,6 +831,11 @@ export interface LedgerTaskRun {
 	readonly ambient: boolean;
 	readonly outcome?: TaskRunOutcome;
 	readonly reason?: TaskRunReason;
+	/**
+	 * 8.4 (hyx7k.9): it is in the session's Restart Note: whether it was work when its process died,
+	 * and the open Run taking the note to the agent; no `runId` while the note is pending.
+	 */
+	readonly restartNote?: { readonly work: boolean; readonly runId?: string };
 	readonly openedAt: number;
 }
 
@@ -884,6 +895,11 @@ export interface ProviderPolicy {
 	readonly runEnd: "result" | "query_ended";
 	readonly intake: ProviderIntake;
 	readonly rules: ProviderDecisionRules;
+	/** 8.4 (hyx7k.9): how the agent can take up a run its process took with it, by kind; absent, it cannot. */
+	readonly resumeHints?: {
+		readonly [kind: string]: string;
+		readonly other: string;
+	};
 }
 export type ProviderPolicyTable = {
 	readonly [P in ProviderKind]: ProviderPolicy;

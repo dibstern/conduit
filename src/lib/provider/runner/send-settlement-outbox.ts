@@ -13,7 +13,7 @@ import { isRecord } from "../../utils.js";
 import { isClaudeResumeRefused } from "../event-sink-errors.js";
 import { COMMAND_RECEIPTS_AS_READ } from "../orchestration-read-model.js";
 import { translateProviderRuntimeEventToDomain } from "../provider-runtime-event-to-domain.js";
-import type { TurnResult } from "../types.js";
+import { type TurnResult, userTextOf } from "../types.js";
 import type { runningRunnerCommands } from "./runner-recovery.js";
 import {
 	classify,
@@ -161,7 +161,7 @@ const settleRunnerCommandReply = (
 				cutOffMessageId ??
 				options.userMessageIdForInput?.(driver, inputId) ??
 				inputId;
-			yield* options.persistUserMessage(row.session_id, payload.prompt, {
+			yield* options.persistUserMessage(row.session_id, userTextOf(payload), {
 				projectId: row.project_key,
 				project: options.project,
 				messageId: placedMessageId,
@@ -184,7 +184,7 @@ const settleRunnerCommandReply = (
 				{ session: row.session_id },
 				inputId,
 				payload.images ?? [],
-				payload.text ?? payload.prompt,
+				userTextOf(payload),
 				now,
 				{ project: options.project },
 			);

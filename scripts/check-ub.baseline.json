@@ -1586,7 +1586,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.decide": 10,
 			"lib.provider.run-ledger.run-ledger-decider.dispatched": 32,
 			"lib.provider.run-ledger.run-ledger-decider.effectOutcome": 26,
-			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 12,
+			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 11,
 			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
 			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
 			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,
@@ -1599,7 +1599,6 @@
 			"lib.provider.run-ledger.run-ledger-decider.sessionEnd": 18,
 			"lib.provider.run-ledger.run-ledger-decider.settle": 52,
 			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
-			"lib.provider.run-ledger.run-ledger-decider.taskView": 11,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
 			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 74,
 			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 34,
@@ -1750,7 +1749,7 @@
 		"src/lib/provider/runner/send-settlement-outbox.ts": {
 			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
 			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 12,
-			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 74,
+			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 73,
 			"lib.provider.runner.send-settlement-outbox.settleSend": 15
 		},
 		"src/lib/provider/runner/send-settlement.ts": {

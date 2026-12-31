@@ -10,6 +10,7 @@ export interface DurableSendTurnCommandDecisionInput {
 	readonly nowMs: number;
 	readonly requestSequence: number;
 	readonly payloadJson: string;
+	readonly noteInputId?: string | undefined;
 	readonly events: readonly CanonicalEvent[];
 }
 
@@ -38,6 +39,7 @@ export function decideDurableSendTurnCommand(
 				providerId: input.providerId,
 				effectType: "send_turn",
 				payloadJson: input.payloadJson,
+				noteInputId: input.noteInputId,
 			},
 		],
 		readModelRows: ["provider_command_meta"],

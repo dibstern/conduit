@@ -816,6 +816,8 @@ export const CanonicalEvents = {
 		Schema.Struct({
 			runId: Schema.String,
 			inputId: Schema.String,
+			/** The input Conduit wrote that goes to the agent in one prompt with this one (hyx7k.9). */
+			noteInputId: Schema.optional(Schema.String),
 			/** The folder the Run is launched in: its tool rows' folder, on a replay too (82tn.65). */
 			folder: Schema.optionalKey(Schema.String),
 		}),
@@ -935,6 +937,8 @@ export const CanonicalEvents = {
 			request: InputRequestSchema,
 			/** A usage-limit continuation's hidden send: admitted for its Run, never a queued input. */
 			continuation: Schema.optionalKey(Schema.Literal(true)),
+			/** Who wrote it; absent, the user (hyx7k.9). */
+			author: Schema.optionalKey(Schema.Literal("conduit")),
 		}),
 	),
 	"input.sent": live(
