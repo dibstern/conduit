@@ -1089,20 +1089,31 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				).length;
 			// 8.2, 8.3: the ledger's task set, labelled by the daemon. A query's end clears its
 			// stream's tasks (CONTRACT.md 2825-2826), so it reports an empty set.
-			if (ctx?.eventSink)
-				yield* ctx.eventSink
-					.push(
-						claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
-							label: "",
-							tasks: tasks.map(({ id, type, ambient, ...display }) => ({
-								key: { taskId: id },
-								taskType: type,
-								ambient: ambient === true,
-								...display,
-							})),
+			if (!ctx?.eventSink) return;
+			const listed = tasks.map(({ id, type, ambient, ...display }) => ({
+				key: { taskId: id },
+				taskType: type,
+				ambient: ambient === true,
+				...display,
+			}));
+			// Each step of a subagent publishes the list again. Every one sent is a stored event.
+			const sent = JSON.stringify(listed);
+			if (sent === ctx.sentBackgroundTasks) return;
+			yield* ctx.eventSink
+				.push(
+					claudeRuntimeEvent("evidence.tasks_snapshot", ctx.sessionId, {
+						label: "",
+						tasks: listed,
+					}),
+				)
+				.pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							ctx.sentBackgroundTasks = sent;
 						}),
-					)
-					.pipe(Effect.ignore);
+					),
+					Effect.ignore,
+				);
 		});
 	}
 

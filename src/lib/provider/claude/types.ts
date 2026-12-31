@@ -341,6 +341,8 @@ export interface ClaudeSessionContext {
 	nativeStarted?: string | undefined;
 	/** Number of live tasks in the latest filtered SDK snapshot, including monitors. */
 	liveBackgroundTaskCount?: number;
+	/** The task list last reported, as JSON: an unchanged one is not sent again. */
+	sentBackgroundTasks?: string;
 	/** Input whose Stop kept the query live for background tasks or a pending steer. */
 	interruptInputId?: string | undefined;
 	/** The terminal result covers the interrupted input. Set only while translating it. */
